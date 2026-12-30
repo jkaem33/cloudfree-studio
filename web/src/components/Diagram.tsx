@@ -4,6 +4,7 @@ import { tableOnly, parseChart, slices, ticks, type ChartSpec } from '../lib/cha
 import { FONT, LINE_HEIGHT, placeFlow, placeSequence, textWidth, type PlacedEdge, type PlacedFlow, type PlacedNode, type PlacedSequence } from '../lib/diagram'
 import { parseMermaid } from '../lib/mermaid'
 import { useLang, useT, type Lang } from '../i18n'
+import { ChartKey, ChartPatterns, dashOf, patternOf, useChartMarks } from './ChartMarks'
 import './diagram.css'
 
 export type Drawing =
@@ -86,6 +87,8 @@ function Pie({ chart }: { chart: ChartSpec }) {
   const lang = useLang()
   const t = useT()
   const [active, setActive] = useState<number | null>(null)
+  const id = useId()
+  const marks = useChartMarks() ? id : undefined
   const parts = slices(chart)
   const total = parts.reduce((sum, p) => sum + p.value, 0)
   const R = 80, r = 48
@@ -94,28 +97,29 @@ function Pie({ chart }: { chart: ChartSpec }) {
   return (
     <div className="chart__pie">
       <svg viewBox="0 0 200 200" width={180} height={180} aria-hidden>
+        {marks && <ChartPatterns id={marks} />}
         {parts.length === 1 ? (
           <circle cx={100} cy={100} r={(R + r) / 2} fill="none" stroke={color(0)} strokeWidth={R - r} />
         ) : parts.map((p, i) => {
           const from = angle, to = (angle += (p.value / total) * 2 * Math.PI)
           const large = to - from > Math.PI ? 1 : 0
+          const slice = {
+            d: `M${at(from, R)} A${R},${R} 0 ${large} 1 ${at(to, R)} L${at(to, r)} A${r},${r} 0 ${large} 0 ${at(from, r)} Z`,
+            className: 'chart__slice',
+            opacity: active === null || active === i ? 1 : 0.35,
+          }
           return (
-            <path
-              key={i}
-              d={`M${at(from, R)} A${R},${R} 0 ${large} 1 ${at(to, R)} L${at(to, r)} A${r},${r} 0 ${large} 0 ${at(from, r)} Z`}
-              fill={color(i)}
-              className="chart__slice"
-              opacity={active === null || active === i ? 1 : 0.35}
-              onPointerEnter={() => setActive(i)}
-              onPointerLeave={() => setActive(null)}
-            />
+            <g key={i} onPointerEnter={() => setActive(i)} onPointerLeave={() => setActive(null)}>
+              <path {...slice} fill={color(i)} />
+              {marks && patternOf(marks, i) && <path {...slice} fill={patternOf(marks, i)} />}
+            </g>
           )
         })}
       </svg>
       <ul className="chart__parts">
         {parts.map((p, i) => (
           <li key={i} className={active === i ? 'is-active' : undefined} onPointerEnter={() => setActive(i)} onPointerLeave={() => setActive(null)}>
-            <span className="chart__key" style={{ background: color(i) }} aria-hidden />
+            <ChartKey series={i} id={marks} />
             <span className="chart__part">{p.rest ? t('chatTools.diagram.others', { count: p.rest }) : p.label}</span>
             <span className="chart__value">{withUnit(p.value, chart.unit, lang)}</span>
             {chart.unit !== '%' && <span className="chart__share">{withUnit(Math.round((p.value / total) * 1000) / 10, '%', lang)}</span>}
@@ -151,6 +155,8 @@ function Plot({ chart, labelledBy }: { chart: ChartSpec; labelledBy?: string }) 
   }, [])
 
   const { labels, series, type } = chart
+  const id = useId()
+  const marks = useChartMarks() && series.length > 1 ? id : undefined
   const n = labels.length
   const widest = Math.max(...labels.map((l) => textWidth(l) * 0.9))
   // names that do not fit below their bars go to the left of lying bars
@@ -209,7 +215,11 @@ function Plot({ chart, labelledBy }: { chart: ChartSpec; labelledBy?: string }) 
       if (v === null) return null
       const start = middle(i) - all / 2 + k * (size + 2)
       const a = lying ? x(zero) : y(zero), b = lying ? x(v) : y(v)
-      return <path key={`${i}.${k}`} d={bar(start, size, a, b, lying)} fill={color(k)} opacity={active === null || active === i ? 1 : 0.45} />
+      const shape = { d: bar(start, size, a, b, lying), opacity: active === null || active === i ? 1 : 0.45 }
+      return <g key={`${i}.${k}`}>
+        <path {...shape} fill={color(k)} />
+        {marks && patternOf(marks, k) && <path {...shape} fill={patternOf(marks, k)} />}
+      </g>
     }))
   }
   const lines = () => series.map((s, k) => {
@@ -222,7 +232,7 @@ function Plot({ chart, labelledBy }: { chart: ChartSpec; labelledBy?: string }) 
           return (
             <g key={i}>
               {type === 'area' && <path d={`${d}L${r.at(-1)![0]},${y(zero)}L${r[0][0]},${y(zero)}Z`} fill={color(k)} opacity={0.12} />}
-              {r.length > 1 && <path d={d} fill="none" stroke={color(k)} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
+              {r.length > 1 && <path d={d} fill="none" stroke={color(k)} strokeWidth={2} strokeLinejoin="round" strokeLinecap={marks ? 'butt' : 'round'} strokeDasharray={marks && dashOf(k)} />}
               {(n <= 12 || r.length === 1) && r.map(([cx, cy], j) => <circle key={j} cx={cx} cy={cy} r={4} fill={color(k)} stroke="var(--bg)" strokeWidth={2} />)}
             </g>
           )
@@ -239,7 +249,7 @@ function Plot({ chart, labelledBy }: { chart: ChartSpec; labelledBy?: string }) 
         <ul className="chart__legend">
           {series.map((s, k) => (
             <li key={k}>
-              <span className={type === 'line' ? 'chart__key chart__key--line' : 'chart__key'} style={{ background: color(k) }} aria-hidden />
+              <ChartKey series={k} line={type === 'line' || (type === 'area' && !!marks)} id={marks} />
               {s.name || t('chatTools.diagram.series', { n: k + 1 })}
             </li>
           ))}
@@ -260,6 +270,7 @@ function Plot({ chart, labelledBy }: { chart: ChartSpec; labelledBy?: string }) 
         onBlur={() => setActive(null)}
       >
         <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden onPointerMove={find} onPointerDown={find} onPointerLeave={() => setActive(null)}>
+          {marks && <ChartPatterns id={marks} />}
           {scale.map((v) => (
             <g key={v}>
               <line className={v === 0 ? 'chart__zero' : 'chart__grid'} {...(lying ? { x1: x(v), x2: x(v), y1: top, y2: top + plotH } : { x1: left, x2: width - right, y1: y(v), y2: y(v) })} />
@@ -283,7 +294,7 @@ function Plot({ chart, labelledBy }: { chart: ChartSpec; labelledBy?: string }) 
             <div className="chart__tip-label">{labels[active]}</div>
             {series.map((s, k) => (
               <div key={k} className="chart__tip-row">
-                {series.length > 1 && <span className="chart__key chart__key--line" style={{ background: color(k) }} />}
+                {series.length > 1 && <ChartKey series={k} line={!marks || type !== 'bar'} id={marks} />}
                 <strong>{withUnit(s.values[active], chart.unit, lang)}</strong>
                 {series.length > 1 && <span>{s.name || t('chatTools.diagram.series', { n: k + 1 })}</span>}
               </div>

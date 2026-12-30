@@ -30,7 +30,7 @@ export const chatMore: Shape<typeof en> = {
   plus: {
     label: 'Hinzufügen',
     title: 'Datei anhängen, Prompts und mehr. Im Feld öffnet / die Befehle.',
-    attachHint: 'PDF, Word, Excel, Text',
+    attachHint: 'PDF, Word, Excel, PowerPoint, Text',
     attachHintVision: 'auch ins Fenster ziehen',
     helperHint: 'Idee wird Bild-Prompt',
   },

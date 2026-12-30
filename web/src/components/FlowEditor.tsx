@@ -1,6 +1,7 @@
 import type {Model} from '../api/models'
 import { FileField } from './FileField'
 import {FlowMap} from './FlowMap'
+import { FlowDraft } from './FlowDraft'
 import {restoreFlow,recoveryKey,unchanged,type Roles,type Snapshot} from '../lib/flow'
 import {CutOff,runStep} from '../lib/step'
 import {useDraft} from '../lib/drafts'
@@ -117,6 +118,7 @@ export function FlowEditor({models,propose,nodes,set,source,steps,profile,busy,o
     <summary>{t('models.workspace.graph')}</summary>
     <p>{t('models.workspace.flowHelp')}</p>
     <fieldset disabled={busy} className="layer-tools">
+      <FlowDraft blocked={blocked} perform={perform} progress={progress} onDraft={replace}/>
       <div className="library-tools">
         <button className="btn btn--secondary btn--sm" disabled={!steps.length || steps.length>16}
           onClick={() => replace(steps.map((instruction,i) => ({...node(i+1,i?[i]:[]),instruction})))}>

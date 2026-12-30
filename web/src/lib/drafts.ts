@@ -19,14 +19,19 @@ const fields = new Map<string, Set<() => void>>()
 export const TEMPORARY_DRAFT = 'chat.temporary'
 /** Messages of temporary chats: they stay on this page and are written nowhere. */
 const pageOnly = new Set([TEMPORARY_DRAFT])
-const ofMessage = (name: string) => name.replace(/^files\.(documents|images)\./, '')
-const staysHere = (name: string) => pageOnly.has(ofMessage(name))
+/** What belongs to a message besides its text (attachments.ts): files, and earlier chats as sources. */
+const ATTACHED = ['files.documents.', 'files.images.', 'files.chats.']
+const ofMessage = (name: string) => name.replace(/^files\.(documents|images|chats)\./, '')
+/** Is anything written or attached there? */
+export const hasDraft = (message: string) => ['', ...ATTACHED].some((kind) => !!draftOf(kind + message))
+/** A message of a temporary chat: nothing about it is stored. */
+export const staysHere = (name: string) => pageOnly.has(ofMessage(name))
 
 /** `on`: the unsent message of this chat is not stored. Off: it is from now on ("Keep this chat"). */
 export function keepOnPage(chat: string, on: boolean) {
   const message = chatDraft(chat)
   if (pageOnly.has(message) === on) return
-  const names = ['', 'files.documents.', 'files.images.'].map((kind) => kind + message)
+  const names = ['', ...ATTACHED].map((kind) => kind + message)
   const now = names.map(draftOf)
   if (on) pageOnly.add(message)
   else pageOnly.delete(message)

@@ -98,8 +98,13 @@ def last_message_id(chat: dict[str, Any], generating: bool = False) -> str | Non
     return next((m["id"] for m in shown if m.get("id")), None)
 
 
+# Fields of a message with text the person did not write
+FOREIGN_FIELDS = ("documents", "wissen", "images", "chat_sources", "calls")
+
+
 def has_foreign_text(chat: dict[str, Any]) -> bool:
-    """True if text the person did not write is or was in this chat: documents, passages, images.
+    """True if text the person did not write is or was in this chat: documents, passages, images, other
+    chats, calls of connected programs.
 
     The one rule for image orders, Enterprise and "Summarize and continue". An answer that quotes such
     text can outlive its source (an edited question, a summary), so `ChatStore` stores `foreign` for
@@ -109,7 +114,7 @@ def has_foreign_text(chat: dict[str, Any]) -> bool:
     if chat.get("foreign", "summary_of" in chat):
         return True
     messages = [*(chat.get("messages") or []), *((chat.get("replaced") or {}).get("messages") or [])]
-    return any(m.get("documents") or m.get("wissen") or m.get("images") for m in messages if isinstance(m, dict))
+    return any(m.get(key) for m in messages if isinstance(m, dict) for key in FOREIGN_FIELDS)
 
 
 def chat_file_ids(chat: Any) -> set[str]:
@@ -180,6 +185,7 @@ def _row(chat: dict[str, Any]) -> dict[str, Any]:
         "message_count": len(messages),
         "pinned": bool(chat.get("pinned")),
         "projekt_id": chat.get("projekt_id") if isinstance(chat.get("projekt_id"), str) else None,
+        "archived": bool(chat.get("archived_at")),
     }
 
 
@@ -285,6 +291,7 @@ class ChatStore:
         summary_of: dict[str, Any] | None = None,
         foreign: bool = False,
         temporary: bool = False,
+        manner: str | None = None,
     ) -> dict[str, Any]:
         now = now_iso()
         title = " ".join((title or "").split())[:TITLE_MAX]
@@ -302,6 +309,8 @@ class ChatStore:
             chat["persona_id"] = persona_id
         if projekt_id:
             chat["projekt_id"] = projekt_id
+        if manner:
+            chat["manner"] = manner  # answer_manners.py; without it "standard"
         if summary:
             chat["summary"] = summary
             chat["summary_of"] = summary_of or {}
@@ -383,7 +392,7 @@ class ChatStore:
             if message.get("id") != message_id:
                 continue
             now = now_iso()
-            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign", "temporary") if key in source}
+            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign", "temporary", "manner") if key in source}
             branch.update(id=secrets.token_hex(16), title=("⑂ " + source["title"])[:TITLE_MAX],
                           auto_title=False, created_at=now, updated_at=now,
                           messages=source["messages"][:index + 1])

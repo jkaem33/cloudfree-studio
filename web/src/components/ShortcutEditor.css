@@ -1,0 +1,93 @@
+/* Own keys (Settings > Keyboard and the shortcuts dialog) */
+.keys-edit {
+  grid-column: 1 / -1;
+}
+.keys-edit__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+  padding-block: var(--s-3) var(--s-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.keys-edit__off {
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--wait-soft);
+  color: var(--wait-ink);
+  font-size: var(--fs-sm);
+}
+.keys-edit__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.keys-edit__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s-1) var(--s-4);
+  min-height: 40px;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.keys-edit__row:last-child {
+  border-bottom: 0;
+}
+.keys-edit__keys {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  color: var(--ink-3);
+}
+.keys-edit__press {
+  padding: 3px var(--s-2);
+  border: 1px dashed var(--accent);
+  border-radius: var(--r-xs);
+  color: var(--accent-ink);
+}
+.keys-edit__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-1);
+}
+.keys-edit__note {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--bg-inset);
+  color: var(--ink);
+}
+@media (max-width: 600px) {
+  .keys-edit__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .keys-edit__actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+@media (hover: none) {
+  /* stronger than the rule that hides keys on a touch screen */
+  .keys-edit .keys-edit__row .keys-edit__keys .kbd {
+    display: inline-flex;
+  }
+}
+.keys-dialog__foot--edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+}

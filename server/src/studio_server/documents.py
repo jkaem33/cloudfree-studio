@@ -1,7 +1,7 @@
-"""Documents in the chat: attach a PDF, Word, Excel or text file and extract its text locally.
+"""Documents in the chat: attach a PDF, Word, Excel, PowerPoint or text file and extract its text locally.
 
 Flow: the interface uploads the file (`POST /api/dokumente?name=…`, raw body). Studio
-extracts the text right away (PDF via pypdf, page by page; DOCX/XLSX via office_text.py;
+extracts the text right away (PDF via pypdf, page by page; DOCX/XLSX via office_text.py; PPTX via pptx_text.py, slide by slide;
 everything else as plain text in UTF-8, UTF-16 or Windows-1252) and stores the text in `data/documents/<id>.json` (legacy:
 `daten/dokumente/`, 0600) and beside it the unchanged file as `<id>.original`. On sending, the
 text moves into the own message (`documents`) and `<id>.json` disappears; the original stays as
@@ -14,8 +14,8 @@ An original without its `<id>.json` was therefore sent, and it is no longer need
 shows it: `forget` (a chat was deleted for good) and `prune_originals` (at start and hourly).
 
 Qwen sees each document before the question, PDFs with page markers ("=== Page 3 ===",
-German: "=== Seite 3 ===") and the request to cite pages as "(p. 3)" / "(S. 3)". The
-markers follow the UI language.
+German: "=== Seite 3 ===") and the request to cite pages as "(p. 3)" / "(S. 3)". The slides of a
+presentation count as its pages. The markers follow the UI language.
 
 Limits: long PDFs cost a lot of prefill time (on the M5 about 270–760 tokens/s) and
 memory. So Studio takes at most `MAX_DOC_CHARS` characters per document (whole pages from
@@ -74,16 +74,16 @@ i18n.register({
     },
     "docs.not_pdf": {"en": "This file is called .pdf but is not a PDF.", "de": "Diese Datei heißt .pdf, ist aber kein PDF."},
     "docs.unsupported": {
-        "en": "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), text, tables (CSV) and code. "
+        "en": "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text, tables (CSV) and code. "
               "Other formats do not work.",
-        "de": "Cloudfree Studio kann PDF, Word (.docx), Excel (.xlsx), Text, Tabellen (CSV) und Code anhängen. "
+        "de": "Cloudfree Studio kann PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), Text, Tabellen (CSV) und Code anhängen. "
               "Andere Formate gehen nicht.",
     },
     "docs.office_locked": {
-        "en": "This Office file has a password or an old format. Save it as .docx or .xlsx without a password "
+        "en": "This Office file has a password or an old format. Save it as .docx, .xlsx or .pptx without a password "
               "and attach it again.",
-        "de": "Diese Office-Datei hat ein Passwort oder ein altes Format. Speichere sie ohne Passwort als .docx "
-              "oder .xlsx und hänge sie neu an.",
+        "de": "Diese Office-Datei hat ein Passwort oder ein altes Format. Speichere sie ohne Passwort als .docx, "
+              ".xlsx oder .pptx und hänge sie neu an.",
     },
     "docs.broken_office": {
         "en": "The Office file could not be read. Is it damaged?",
@@ -115,6 +115,10 @@ i18n.register({
         "en": "Only Excel files (.xlsx) can be shown as sheets.",
         "de": "Nur Excel-Dateien (.xlsx) lassen sich als Tabellen zeigen.",
     },
+    "docs.not_pptx": {
+        "en": "Only PowerPoint files (.pptx) can be shown as slides.",
+        "de": "Nur PowerPoint-Dateien (.pptx) lassen sich als Folien zeigen.",
+    },
     "docs.too_many": {"en": "At most {max} documents per message.", "de": "Höchstens {max} Dokumente pro Nachricht."},
     "docs.too_long_together": {
         "en": "Together the documents are too long (≈ {need}k tokens, at most ≈ {max}k). Send them one by one.",
@@ -133,6 +137,21 @@ i18n.register({
         "de": "Hinweis: Hier stehen nur die Seiten 1–{last} von {total}; der Rest fehlt, weil das Dokument "
               "zu lang ist. Sag das, wenn die Frage den Rest betrifft.",
     },
+    # A presentation: its slides are the pages, so that "(p. 3)" leads to slide 3 in the panel
+    "docs.prompt.head_slides_one": {"en": "[Presentation: {name} · 1 slide]", "de": "[Präsentation: {name} · 1 Folie]"},
+    "docs.prompt.head_slides": {"en": "[Presentation: {name} · {total} slides]", "de": "[Präsentation: {name} · {total} Folien]"},
+    "docs.prompt.cite_slides": {
+        "en": "When you use information from this presentation, give the number of the slide in the form (p. 3).",
+        "de": "Nenne bei Angaben aus dieser Präsentation die Nummer der Folie in der Form (S. 3).",
+    },
+    "docs.prompt.truncated_slides": {
+        "en": "Note: only slides 1–{last} of {total} are included here; the rest is missing because the "
+              "presentation is too long. Say so if the question concerns the rest.",
+        "de": "Hinweis: Hier stehen nur die Folien 1–{last} von {total}; der Rest fehlt, weil die Präsentation "
+              "zu lang ist. Sag das, wenn die Frage den Rest betrifft.",
+    },
+    "docs.prompt.slide": {"en": "=== Slide {n} ===", "de": "=== Folie {n} ==="},
+    "docs.prompt.empty_slide": {"en": "(no text on this slide)", "de": "(kein Text auf dieser Folie)"},
     "docs.prompt.page": {"en": "=== Page {n} ===", "de": "=== Seite {n} ==="},
     "docs.prompt.empty_page": {"en": "(no text on this page)", "de": "(kein Text auf dieser Seite)"},
     "docs.prompt.end": {"en": "[End of document: {name}]", "de": "[Ende des Dokuments: {name}]"},
@@ -174,7 +193,9 @@ TEXT_EXTENSIONS = {".txt": "txt", ".text": "txt", ".md": "md", ".markdown": "md"
 CHAT_TEXT_EXTENSIONS = frozenset(
     ".csv .tsv .json .log .xml .yaml .yml .ini .toml .html .htm .css .srt .vtt .py .js .ts .tsx .jsx .java "
     ".c .h .cpp .cs .go .rs .rb .php .swift .kt .sql .sh .ps1 .bat .r".split())
-OFFICE_EXTENSIONS = {".docx": "docx", ".xlsx": "xlsx"}
+OFFICE_EXTENSIONS = {".docx": "docx", ".xlsx": "xlsx", ".pptx": "pptx"}
+# Kinds whose text comes page by page; the slides of a presentation are its pages
+PAGED = ("pdf", "pptx")
 _MB = MAX_UPLOAD_BYTES // (1024 * 1024)
 # German texts (kept for callers that import them); the errors use the catalog
 SCAN_HINT = msg("docs.scan", "de")
@@ -316,7 +337,7 @@ def _pdf_pages(data: bytes) -> tuple[list[str], int]:
 
 
 def _broken_key(kind: str) -> str:
-    return "docs.broken_office" if kind in ("docx", "xlsx") else "docs.broken_pdf"
+    return "docs.broken_office" if kind in OFFICE_EXTENSIONS.values() else "docs.broken_pdf"
 
 
 def _scan_error(pages: int | None = None) -> DocumentError:
@@ -338,6 +359,17 @@ def _plain_text(kind: str, data: bytes) -> str:
         return docx_text(data) if kind == "docx" else xlsx_text(data)
     except OfficeError as exc:
         raise _error(422, "docs.broken_office") from exc
+
+
+def _slides(data: bytes) -> tuple[list[str], int]:
+    from .office_text import OfficeError
+    from .pptx_text import slide_texts
+
+    try:
+        texts, total = slide_texts(data)
+    except OfficeError as exc:
+        raise _error(422, "docs.broken_office") from exc
+    return [clean_text(text) for text in texts], total
 
 
 def _token_limit(max_chars: int) -> int | None:
@@ -396,7 +428,7 @@ def from_scan(name: str, data: bytes, text: str, total: int) -> dict[str, Any]:
 
 
 def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, Any]:
-    """Text from PDF/DOCX/XLSX and plain text files. Raises DocumentError with a message in the current language.
+    """Text from PDF/DOCX/XLSX/PPTX and plain text files. Raises DocumentError with a message in the current language.
 
     `max_chars`: this much text is taken (whole pages from the start). For the chat
     `MAX_DOC_CHARS`, and at most `MAX_DOC_TOKENS`; the index of your folders (knowledge.py) reads more.
@@ -420,6 +452,11 @@ def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, A
         if sum(len(p) for p in raw_pages) < 10:
             raise _error(422, "docs.scan", scan=total or None)
         doc.update(_whole_pages(raw_pages, total, max_chars))
+    elif kind == "pptx":
+        slides, total = _slides(data)
+        if not any(slides):
+            raise _error(422, "docs.no_text")
+        doc.update(_whole_pages(slides, total, max_chars))
     else:
         text = clean_text(_plain_text(kind, data))
         if not text:
@@ -568,16 +605,19 @@ def render_for_prompt(doc: dict[str, Any]) -> str:
     """How Qwen sees a document: with page markers and the request to cite pages (UI language)."""
     name = doc.get("name") or default_doc_name()
     pages = doc.get("pages") or []
-    if doc.get("kind") == "pdf":
+    if doc.get("kind") in PAGED:
         total = doc.get("pages_total") or len(pages)
-        head_key = "docs.prompt.head_pdf_one" if total == 1 else "docs.prompt.head_pdf"
-        head = [msg(head_key, name=name, total=str(total)), msg("docs.prompt.cite_pages")]
+        slides = doc["kind"] == "pptx"
+        head_key = "docs.prompt.head_slides" if slides else "docs.prompt.head_pdf"
+        head = [msg(head_key + "_one" if total == 1 else head_key, name=name, total=str(total)),
+                msg("docs.prompt.cite_slides" if slides else "docs.prompt.cite_pages")]
         if doc.get("truncated") and pages:
-            head.append(msg("docs.prompt.truncated_pdf", last=str(pages[-1]["n"]), total=str(total)))
+            head.append(msg("docs.prompt.truncated_slides" if slides else "docs.prompt.truncated_pdf",
+                            last=str(pages[-1]["n"]), total=str(total)))
         body = []
         for p in pages:
-            body.append(msg("docs.prompt.page", n=str(p["n"])))
-            body.append(p.get("text") or msg("docs.prompt.empty_page"))
+            body.append(msg("docs.prompt.slide" if slides else "docs.prompt.page", n=str(p["n"])))
+            body.append(p.get("text") or msg("docs.prompt.empty_slide" if slides else "docs.prompt.empty_page"))
         return "\n".join([*head, *body, msg("docs.prompt.end", name=name)])
     text = pages[0].get("text", "") if pages else ""
     head = [msg("docs.prompt.head_text", name=name)]
@@ -592,9 +632,18 @@ def message_text(message: dict[str, Any]) -> str:
     docs = message.get("documents") or []
     found = message.get("wissen") or []
     skill = message.get("skill")
-    if (not docs and not found and not skill) or message.get("role") != "user":
+    chats = message.get("chat_sources")
+    from .talk import style
+
+    spoken = style(message)
+    if (not docs and not found and not skill and not chats and not spoken and not message.get("research")) or message.get("role") != "user":
         return content
     parts = [render_for_prompt(d) for d in docs if isinstance(d, dict)]
+    if chats:
+        # earlier chats chosen with @
+        from .chat_sources import render_chats
+
+        parts += filter(None, [render_chats(chats)])
     if found:
         # passages from your folders (knowledge.py), with sources [W1], [W2] …
         from .knowledge import render_passages
@@ -602,10 +651,16 @@ def message_text(message: dict[str, Any]) -> str:
         block = render_passages(found)
         if block:
             parts.append(block)
+    if message.get("research"):
+        from .research import render
+
+        parts += filter(None, [render(message)])
     if skill:
         from .skills import by_hand
 
         parts.append(by_hand(skill))
+    if spoken:
+        parts.append(spoken)
     return "\n\n".join([*parts, content]) if parts else content
 
 
@@ -768,6 +823,9 @@ def find_in_chat(chat: dict[str, Any], doc_id: str) -> dict[str, Any] | None:
 
 
 def public_message(message: dict[str, Any], has_original: Callable[[Any], bool]) -> dict[str, Any]:
+    chats = message.get("chat_sources")
+    if chats:  # the page shows which chats, never their text
+        message = {**message, "chat_sources": [{k: v for k, v in c.items() if k != "text"} for c in chats if isinstance(c, dict)]}
     docs = message.get("documents")
     if not docs:
         return message

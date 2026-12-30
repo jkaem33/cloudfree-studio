@@ -8,6 +8,7 @@ import { CircleCheck, FolderInput, Grid2x2, ImageIcon, PencilLine, Star, StarOff
 import type { StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
 import { SIZES, basePrompt } from '../lib/format'
+import { useNameWithKeys } from './ShortcutKeys'
 import { IconButton, Kbd, Spinner, cx, modKey, undoHint, useToast } from './ui'
 import { useT } from '../i18n'
 import { ProjektPicker } from './Projects'
@@ -346,6 +347,7 @@ export function SelectionBar({
   onTrashed: (ids: string[]) => void
 }) {
   const t = useT()
+  const named = useNameWithKeys()
   const { gallery } = useStudio()
   const bulk = useBulkActions()
   const [busy, setBusy] = useState<'fav' | 'unfav' | 'trash' | null>(null)
@@ -377,7 +379,7 @@ export function SelectionBar({
             type="button"
             className="link-btn select-bar__all"
             onClick={onSelectAll}
-            title={t('image.gallery.selectAllTitle', { keys: `${modKey()}A` })}
+            title={named('image.gallery.selectAllTitle', 'image.selectAll')}
           >
             {t('image.gallery.selectAll')}
           </button>

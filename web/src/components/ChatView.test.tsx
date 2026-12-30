@@ -635,7 +635,7 @@ describe('attachments and errors of a message', () => {
     kind = '' // the browser knows no type for most of them
     await attach('a.sql', 'a.zip')
     expect(attached()).toEqual(['list.CSV', 'main.rs', 'a.sql', 'a.zip'])
-    expect(why()).toBe('Only PDF, Word (.docx), Excel (.xlsx), text, tables (CSV) and code.')
+    expect(why()).toBe('Only PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text, tables (CSV) and code.')
   })
 
   const SCAN = 'This PDF contains no readable text; it is probably a scan.'

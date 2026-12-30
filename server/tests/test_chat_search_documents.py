@@ -283,8 +283,8 @@ def test_the_page_offers_the_same_text_files():
     source = Path(documents.__file__).parents[3] / "web/src/components/ChatDocuments.tsx"
     listed = re.search(r"const TEXT_FILES = '([^']+)'", source.read_text(encoding="utf-8"))[1].split()
     assert sorted(listed) == sorted(e[1:] for e in (*documents.TEXT_EXTENSIONS, *documents.CHAT_TEXT_EXTENSIONS))
-    # the folders of Knowledge take in no more than before
-    assert set(knowledge.SUFFIXES) == {".pdf", ".docx", ".xlsx", ".txt", ".text", ".md", ".markdown"}
+    # the folders of Knowledge take in documents, no code
+    assert set(knowledge.SUFFIXES) == {".pdf", ".docx", ".xlsx", ".pptx",".txt", ".text", ".md", ".markdown"}
 
 
 def test_the_pages_of_a_scan_keep_their_numbers():

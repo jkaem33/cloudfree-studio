@@ -6,7 +6,7 @@ import { draftOf, setDraft } from './drafts'
  * kept here is which message they belong to, next to its text (drafts.ts). The server does not clean up
  * files that are named there (`drafted_ids` in workspace_state.py).
  */
-type Kind = 'documents' | 'images'
+type Kind = 'documents' | 'images' | 'chats'
 type Kept<T> = { chat: string; value: T }
 
 /** `files.documents.chat.new`; the name of the message comes last, `forgetChatDrafts` looks for it. */

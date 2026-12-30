@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { agent, calculate, parseAction } from './agent'
+import { agent, calculate, parseAction, parseVerdict, STEP_LIMIT } from './agent'
 import { VoiceGate } from './conversation'
 import { request } from '../api/client'
 
@@ -39,4 +39,47 @@ it('blocks knowledge without explicit access', async () => {
   const mock = vi.mocked(request)
   mock.mockResolvedValueOnce(Response.json({text: '{"action":"knowledge","value":"hello"}'}))
   await expect(agent('test', '', new AbortController().signal, () => {}, 'no')).rejects.toThrow('no')
+})
+
+/** Answers for the calls of the model, one after the other, and what each call was given. */
+function plays(...answers: unknown[]) {
+  const mock = vi.mocked(request)
+  mock.mockReset()
+  mock.mockImplementation(async () => Response.json({ text: JSON.stringify(answers.length > 1 ? answers.shift() : answers[0]) }))
+  return () => mock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as { instruction: string; text: string })
+}
+const run = (rounds: number, checked = vi.fn()) =>
+  agent('Three rhymes', 'moon', new AbortController().signal, () => {}, 'invalid', { rounds, checked })
+
+it('checks with a fresh view whether the goal is reached, and goes on if not', async () => {
+  const calls = plays({ action: 'finish', value: 'spoon' }, { reached: false, reason: 'Only one rhyme.' },
+    { action: 'finish', value: 'spoon, June, tune' }, { reached: true, reason: 'Three rhymes.' })
+  const checked = vi.fn()
+  const result = await run(3, checked)
+  expect(result).toMatchObject({ action: 'finish', value: 'spoon, June, tune', check: { reached: true, reason: 'Three rhymes.' } })
+  // the check sees goal, source and answer, and not the rules of the agent
+  expect(calls()[1].instruction).not.toContain('planning agent')
+  expect(JSON.parse(calls()[1].text)).toMatchObject({ goal: 'Three rhymes', source: 'moon', answer: 'spoon' })
+  // the next round knows what was missing
+  expect(calls()[2].text).toContain('Only one rhyme.')
+  expect(checked.mock.calls.map(([round, verdict]) => [round, verdict?.reached])).toEqual([[1, undefined], [1, false], [2, undefined]])
+})
+
+it('stops after the chosen rounds and says what is missing', async () => {
+  const calls = plays({ action: 'finish', value: 'spoon' }, { reached: false, reason: 'Only one rhyme.' })
+  expect((await run(1)).check).toEqual({ reached: false, reason: 'Only one rhyme.' })
+  expect(calls()).toHaveLength(2)
+})
+
+it('ends with an answer when the steps are used up', async () => {
+  const calls = plays({ action: 'count', value: '' })
+  const result = await run(5)
+  // every step, the answer from what is there, and one check that said nothing usable
+  expect(calls()).toHaveLength(STEP_LIMIT + 2)
+  expect(result).toMatchObject({ action: 'finish', check: { reached: null } })
+})
+
+it('reads a verdict also with words around it', () => {
+  expect(parseVerdict('Sure: {"reached": false, "reason": "No."}')).toEqual({ reached: false, reason: 'No.' })
+  for (const text of ['', 'yes', '{"reached":"true"}', '{']) expect(parseVerdict(text)).toBeNull()
 })

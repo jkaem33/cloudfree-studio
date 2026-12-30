@@ -21,9 +21,10 @@ fire requests at http://localhost:<port>. What helps:
 
 Local API (`/v1`, opt-in, see local_api.py): for programs on this computer (curl, editors,
 scripts) with a Bearer token, never for browsers. On top of the loopback and Host checks,
-any `Origin` header, any `Sec-Fetch-Site` other than `none`, any `Sec-Fetch-Mode` and every
-`OPTIONS` request are rejected with 403; no CORS headers are ever sent. Errors there have
-the OpenAI shape `{"error": {"message", "type", "code", "param"}}`.
+any `Origin` header, any `Sec-Fetch-Site` other than `none`, any `Sec-Fetch-Mode` (except a
+lone `cors`, which only Node.js sends) and every `OPTIONS` request are rejected with 403; no
+CORS headers are ever sent. Errors there have the OpenAI shape
+`{"error": {"message", "type", "code", "param"}}`, under `/v1/messages` the Anthropic one.
 
 Network: Cloudfree Studio itself never connects anywhere, except for model
 downloads the person starts explicitly in the model manager (only to the catalog
@@ -78,7 +79,8 @@ i18n.register({
 
 # Local OpenAI-compatible API (local_api.py): own rules, OpenAI-shaped errors
 API_PREFIX = "/v1"
-API_BODY_LIMIT = 1024 * 1024
+# An agent sends its whole conversation, with everything it read, again at every step
+API_BODY_LIMIT = 4 * 1024 * 1024
 _API_ERROR_TYPES = {400: "invalid_request_error", 401: "authentication_error", 403: "permission_error",
                     404: "invalid_request_error", 405: "invalid_request_error", 413: "invalid_request_error",
                     421: "invalid_request_error", 422: "invalid_request_error", 429: "rate_limit_error"}
@@ -92,6 +94,16 @@ def api_error_payload(status: int, message: str, code: str | None = None, param:
     """{"error": {...}} as OpenAI clients expect it."""
     kind = _API_ERROR_TYPES.get(status, "server_error" if status >= 500 else "invalid_request_error")
     return {"error": {"message": message, "type": kind, "code": code, "param": param}}
+
+
+_ANTHROPIC_ERROR_TYPES = {401: "authentication_error", 403: "permission_error", 404: "not_found_error",
+                          413: "request_too_large", 429: "rate_limit_error", 503: "overloaded_error"}
+
+
+def anthropic_error_payload(status: int, message: str) -> dict:
+    """The same for `/v1/messages` (anthropic_api.py)."""
+    kind = _ANTHROPIC_ERROR_TYPES.get(status, "api_error" if status >= 500 else "invalid_request_error")
+    return {"type": "error", "error": {"type": kind, "message": message}}
 
 # Largest allowed request body in bytes. Applies before FastAPI parses it.
 BODY_LIMIT = 512 * 1024  # enough for a 100,000 character chat message
@@ -204,7 +216,9 @@ def _with_security_headers(headers: Iterable[tuple[bytes, bytes]]) -> list[tuple
 
 async def _reject(send, status: int, detail: str, path: str, code: str | None = None) -> None:
     if is_api_path(path):
-        data = json.dumps(api_error_payload(status, detail, code), ensure_ascii=False).encode("utf-8")
+        messages = path == API_PREFIX + "/messages" or path.startswith(API_PREFIX + "/messages/")
+        payload = anthropic_error_payload(status, detail) if messages else api_error_payload(status, detail, code)
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         ctype = b"application/json; charset=utf-8"
     elif path.startswith(("/api", "/media")):
         data = json.dumps({"detail": detail}, ensure_ascii=False).encode("utf-8")
@@ -290,11 +304,14 @@ class LocalOnlyMiddleware:
                 return await _reject(send, 403, msg(enterprise.denied()), path, "enterprise")
 
         site = headers.get("sec-fetch-site")
+        # Browsers send the Sec-Fetch headers together. The `fetch` of Node.js (many editors and agents) sends
+        # the mode alone: that is a program, and no page can leave the other headers out.
+        lone_mode = headers.get("sec-fetch-mode") == "cors" and site is None and "sec-fetch-dest" not in headers
         if is_api_path(path) and (
             method == "OPTIONS"
             or "origin" in headers
             or (site is not None and site != "none")
-            or "sec-fetch-mode" in headers
+            or "sec-fetch-mode" in headers and not lone_mode
         ):
             # browsers (any page, also our own UI) never reach the local API; no CORS, no preflight
             return await _reject(send, 403, msg("security.api_browser"), path, "browser_request")
@@ -323,7 +340,8 @@ class LocalOnlyMiddleware:
                 if declared > limit:
                     return await _reject(send, 413, msg("security.too_large"), path, "too_large")
             else:
-                if limit and path.startswith(("/api/workspace/adapter", "/api/workspace/transform", MODEL_IMPORT_PREFIX)):
+                if limit and (path.startswith(("/api/workspace/adapter", "/api/workspace/transform", MODEL_IMPORT_PREFIX))
+                              or path == "/api/chat-import"):
                     return await _reject(send, 411, msg("security.bad_request"), path)
                 # without Content-Length (chunked): count along and buffer within the limit
                 body = await _read_limited(receive, limit)

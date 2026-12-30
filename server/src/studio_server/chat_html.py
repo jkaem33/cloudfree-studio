@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from . import i18n
+from .chat_sources import export_line
 from .export import answer_model, document_label, source_label
 from .i18n import msg
 from .markdown_html import esc, render
@@ -217,6 +218,8 @@ def _message(
     if docs:
         names = ", ".join(document_label(d, lang) for d in docs)
         out.append(f'<p class="note">{esc(msg("chathtml.document", lang, names=names))}</p>')
+    if chats := export_line(m, lang):
+        out.append(f'<p class="note">{esc(chats)}</p>')
     found = [p for p in m.get("wissen") or [] if isinstance(p, dict)]
     if found:
         sources = "; ".join(source_label(p, lang) for p in found)

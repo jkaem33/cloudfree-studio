@@ -47,6 +47,8 @@ beforeEach(async () => {
     const call = { path, method: init.method ?? 'GET', signal: init.signal,
       body: typeof init.body === 'string' ? JSON.parse(init.body) : {} } as Sent
     if (path === '/api/models') return Response.json({ models, active: { chat: 'alpha' }, jobs: [] })
+    if (path === '/api/agent') return Response.json({ runs: [], rounds_max: 6, steps_max: 60, kept: 20 })
+    if (path === '/api/agent/states') return Response.json({ states: [] })
     sent.push(call)
     const result = await answer(call)
     return result instanceof Response ? result : Response.json(result ?? [])
@@ -336,7 +338,7 @@ it('continues a cut file with the instruction and style it was started with', as
     .toEqual([['translate', 'kreativ', ''], ['translate', 'kreativ', 'half']])
 })
 
-it('compares Word and Excel files, and says plainly which files it takes', async () => {
+it('compares Word, Excel and PowerPoint files, and says plainly which files it takes', async () => {
   const pair = all('.text-tool').find(e => e.querySelector('.text-pair'))!
   const pick = async (n: number, file: File) => {
     const input = pair.querySelectorAll<HTMLInputElement>('input[type=file]')[n]
@@ -355,8 +357,11 @@ it('compares Word and Excel files, and says plainly which files it takes', async
   answer = () => ({ text: 'x', truncated: true })
   await pick(1, new File(['PK'], 'costs.xlsx'))
   expect(dialog().querySelector('[role=alert]')?.textContent).toContain('One text is too large')
+  await pick(1, new File(['PK\0\0'], 'slides.odp'))
+  expect(dialog().querySelector('[role=alert]')?.textContent).toContain('Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDFs and images')
+  answer = () => ({ text: '# Plan', truncated: false })
   await pick(1, new File(['PK\0\0'], 'slides.pptx'))
-  expect(dialog().querySelector('[role=alert]')?.textContent).toContain('Word (.docx), Excel (.xlsx), PDFs and images')
+  expect([sent.at(-1)!.path, text(1)]).toEqual(['/api/dokumente/text?name=slides.pptx', '# Plan'])
   await pick(1, new File(['plain'], 'notes.txt'))
   expect([text(1), dialog().querySelector('p[role=alert]')]).toEqual(['plain', null])
 })
@@ -388,7 +393,7 @@ it('changes a file only after the person accepted the proposal', async () => {
   expect(area.querySelectorAll('[role=tab]')).toHaveLength(2)
   answer = () => ({ text: '```js\nlet a = 2\n```', model: 'alpha' })
   const editor = () => area.querySelector<HTMLTextAreaElement>('.code-editor textarea')
-  await type(all<HTMLLabelElement>('label', 'What should')[0].querySelector('textarea')!, 'use 2')
+  await type(all<HTMLLabelElement>('label', 'What should the model')[0].querySelector('textarea')!, 'use 2')
   await click(all('.text-tool button', 'Propose')[0])
   expect(editor()).toBeNull()
   await click(all('.code-proposal button', 'Reject')[0])
@@ -403,7 +408,7 @@ it('never takes typed text back together with an accepted proposal', async () =>
   const editor = () => area.querySelector<HTMLTextAreaElement>('.code-editor textarea')!
   await openCode(area, 'let a = 1\n')
   answer = () => ({ text: 'let a = 2', model: 'alpha' })
-  await type(all<HTMLLabelElement>('label', 'What should')[0].querySelector('textarea')!, 'use 2')
+  await type(all<HTMLLabelElement>('label', 'What should the model')[0].querySelector('textarea')!, 'use 2')
   const accept = async () => {
     await click(all('.text-tool button', 'Propose')[0])
     await click(all('.code-proposal button', 'Accept')[0])
@@ -440,7 +445,7 @@ it('saves a file with the line ends it came with, also after typing', async () =
   expect(changed()).toBe(false)
   // the model works on the same text, and its proposal comes back with the same line ends
   answer = () => ({ text: 'dir\r\nend', model: 'alpha' })
-  await type(all<HTMLLabelElement>('label', 'What should')[0].querySelector('textarea')!, 'shorter')
+  await type(all<HTMLLabelElement>('label', 'What should the model')[0].querySelector('textarea')!, 'shorter')
   await click(all('.text-tool button', 'Propose')[0])
   await click(all('.code-proposal button', 'Accept')[0])
   expect(await store()).toBe('dir\r\nend')
@@ -611,12 +616,12 @@ it('shows how far a clip of the assistant is, and takes it when it is complete',
 })
 
 it('keeps what was typed over a new start of the page', async () => {
-  const texts: [string, string][] = [['Text or code', 'my notes'], ['Steps', 'one step'], ['What should', 'rename it']]
+  const texts: [string, string][] = [['Text or code', 'my notes'], ['Steps', 'one step'], ['What should the model', 'rename it']]
   const file = () => openCode(all('.text-tool', 'Open files')[0], 'let a = 1\n')
   await file()
   for (const [label, text] of texts) await type(field(label), text)
   await type(dialog().querySelector<HTMLInputElement>('input[aria-label="Workflow name"]')!, 'Week')
-  const compared = () => all('.text-tool').find(e => !e.textContent!.includes('Open files'))!.querySelectorAll('textarea')
+  const compared = () => all('.text-tool').find(e => e.querySelector('.text-pair'))!.querySelectorAll('textarea')
   await type(compared()[0], 'before'); await type(compared()[1], 'after')
   const graph = () => dialog().querySelector<HTMLTextAreaElement>('.flow-node textarea')!
   await type(graph(), 'my step')

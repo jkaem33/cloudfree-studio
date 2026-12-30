@@ -8,6 +8,7 @@ import { approx, hourStyle, parseDate } from '../lib/format'
 import { BETRIEB_EVENT, ErrorNote, IconButton, Spinner, copyText, cx, useCopyAllowed, useToastHost } from './ui'
 import { dateFormat, formatList, numberFormat, t, useT } from '../i18n'
 import { formatBytes } from '../lib/models'
+import { MoreButtons } from './MoreSection'
 
 type Tone = 'ok' | 'warn' | 'idle'
 
@@ -261,6 +262,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
 
         <div className="bt__body">
           {error && <ErrorNote onRetry={load}>{error}</ErrorNote>}
+          <MoreButtons onOpen={onClose} />
 
           {b && (
             <section className="bt-sec" aria-labelledby={`${titleId}-zustand`}>

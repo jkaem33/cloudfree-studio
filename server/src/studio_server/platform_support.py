@@ -156,8 +156,8 @@ LINUX_HOME_NAME = "cloudfree-studio"
 _LEGACY_MARKERS = ("data", "daten", "models", "modelle")
 
 
-def default_home() -> Path:
-    """STUDIO_HOME, else the default data folder of this operating system.
+def default_home(plain: bool = False) -> Path:
+    """STUDIO_HOME, else the default data folder of this operating system. `plain`: without STUDIO_HOME.
 
     1. `STUDIO_HOME` set and not empty: that folder.
     2. macOS: `~/Projekte/studio` (as since 1.0).
@@ -167,7 +167,7 @@ def default_home() -> Path:
        `${XDG_DATA_HOME:-~/.local/share}/cloudfree-studio`.
     `setup.sh`, `setup.ps1` and the desktop shell implement the same rule.
     """
-    explicit = os.environ.get("STUDIO_HOME")
+    explicit = "" if plain else os.environ.get("STUDIO_HOME")
     if explicit:
         return Path(explicit).expanduser()
     if IS_WINDOWS:
@@ -1711,6 +1711,18 @@ def kill_group(proc):
             proc.kill()
         else:
             os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def end_group(pid):
+    """What is left in the group of a child that has ended: `npx` goes, the program it started stays.
+
+    Windows: taskkill /T or the job object took it along."""
+    if IS_WINDOWS or not hasattr(os, "killpg"):
+        return
+    try:
+        os.killpg(pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
 

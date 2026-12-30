@@ -14,13 +14,18 @@ import { ChatView } from './components/ChatView'
 import { ImageMode } from './components/ImageMode'
 import { Viewer } from './components/Viewer'
 import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, ToastProvider, cx, useAnnounce, useMediaQuery, useNow, useToast } from './components/ui'
-import { CommandPalette, ShortcutsDialog, isTypingTarget, modalOpen } from './components/Controls'
+import { CommandPalette, ShortcutsDialog, modalOpen } from './components/Controls'
+import { pressed } from './lib/shortcuts'
 import { SettingsPage } from './components/Settings'
 import { OPEN_IMAGE_EVENT, StoryboardPage, useStoryboards } from './components/BigIdeas'
 import { NachtschichtPage } from './components/NightShift'
 import { ModelsPage } from './components/Models'
 import { Onboarding } from './components/Onboarding'
 import { PersistNotice } from './components/PersistNotice'
+import { MoreDialogs } from './components/MoreDialogs'
+import { BookmarksDialog } from './components/BookmarksDialog'
+import { ChatImport } from './components/ChatImport'
+import { useChatNotice } from './state/chatNotice'
 import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
 import { notifyMac, studioInBackground, useNotifyPrefs } from './lib/notify'
 import { t, useT } from './i18n'
@@ -33,6 +38,7 @@ export default function App() {
         <Shell />
         <AkkuDialog />
         <PersistNotice />
+        <MoreDialogs />
       </StudioProvider>
     </ToastProvider>
   )
@@ -178,6 +184,13 @@ function Shell() {
     if (window.location.pathname !== expected) navigate(expected, { replace: true })
   }, [route.mode, chats.activeId, navigate])
 
+  const showChat = (id: string) => {
+    chats.selectChat(id)
+    navigate(chatPath(id))
+    setDrawerOpen(false)
+  }
+  useChatNotice((id) => route.mode === 'chat' && (id === chats.activeId || id === chats.besideId), showChat)
+
   const switchMode = useCallback(
     (m: Mode, viaKeyboard = false) => {
       setInstantSwitch(viaKeyboard)
@@ -297,11 +310,10 @@ function Shell() {
     if (parseRoute(window.location.pathname).mode !== 'einstellungen') navigate(SETTINGS_PATH)
   }, [navigate])
 
-  // ⌘K palette · ⌘⇧O new chat · ⌘1 Chat · ⌘2 Image · ? shortcuts · Esc closes the drawer
+  // The shortcuts for everywhere (lib/shortcuts.ts); Esc closes the drawer
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const mod = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey
-      if (mod && e.key.toLowerCase() === 'k') {
+      if (pressed(e, 'app.palette')) {
         e.preventDefault()
         // ⌘K again closes it; above the viewer it opens too (the viewer is no confirm dialog)
         const palette = document.querySelector('dialog[open].palette')
@@ -315,7 +327,7 @@ function Shell() {
         setPaletteOpen(true)
         return
       }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
+      if (pressed(e, 'app.newChat')) {
         // always keep the key from the browser (Chrome: bookmark manager), even under a dialog
         e.preventDefault()
         // an open modal would stay in the top layer of the hidden pane and leave the app inert
@@ -323,23 +335,24 @@ function Shell() {
         newChat()
         return
       }
-      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented) {
-        if (isTypingTarget(e.target) || modalOpen()) return
+      if (pressed(e, 'app.keys') && !e.defaultPrevented) {
+        if (modalOpen()) return
         e.preventDefault()
         setKeysOpen(true)
         return
       }
-      if (mod && e.key === ',') {
+      if (pressed(e, 'app.settings')) {
         // always keep the key from the browser (Chrome: opens its settings), even under a dialog
         e.preventDefault()
         if (document.querySelector('dialog[open]')) return
         openSettingsPage()
         return
       }
-      if (mod && (e.key === '1' || e.key === '2')) {
+      const toChat = pressed(e, 'app.chat')
+      if (toChat || pressed(e, 'app.image')) {
         if (document.querySelector('dialog[open]')) return
         e.preventDefault()
-        switchMode(e.key === '1' ? 'chat' : 'bild', true)
+        switchMode(toChat ? 'chat' : 'bild', true)
         return
       }
       if (e.key === 'Escape' && drawerOpen) setDrawerOpen(false)
@@ -869,6 +882,8 @@ function Shell() {
         />
       )}
       {keysOpen && <ShortcutsDialog onClose={() => setKeysOpen(false)} />}
+      <BookmarksDialog onOpenChat={showChat} />
+      <ChatImport onOpenChat={showChat} />
       <Onboarding
         suppressed={modelsOpen}
         onFinish={() => {

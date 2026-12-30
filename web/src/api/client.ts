@@ -68,7 +68,7 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
   return res
 }
 
-async function json<T>(path: string, init?: RequestInit): Promise<T> {
+export async function json<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await request(path, init)
   if (res.status === 204) return undefined as T
   const text = await res.text()
@@ -119,9 +119,9 @@ export const api = {
   /** "Discard" for an edit that broke off. */
   discardEdit: (id: string) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ interrupted_edit: null }) }),
-  createChat: (personaId?: string | null, projektId?: string | null, temporary = false) =>
+  createChat: (personaId?: string | null, projektId?: string | null, temporary = false, manner?: string | null) =>
     json<Chat>('/api/chats', body({
-      ...(personaId ? { persona_id: personaId } : {}), ...(projektId ? { projekt_id: projektId } : {}), ...(temporary ? { temporary } : {}),
+      ...(personaId ? { persona_id: personaId } : {}), ...(projektId ? { projekt_id: projektId } : {}), ...(temporary ? { temporary } : {}), ...(manner ? { manner } : {}),
     })),
   /** "Keep this chat": a temporary chat is saved from now on. */
   keepChat: (id: string) => json<Chat>(`/api/chats/${encodeURIComponent(id)}/behalten`, { method: 'POST' }),
@@ -386,8 +386,8 @@ export function documentUrl(chatId: string | null, id: string): string {
   return `/api/${chatId ? `chats/${encodeURIComponent(chatId)}/` : ''}dokumente/${encodeURIComponent(id)}`
 }
 
-/** A chat, or one answer of it, as a Word or Excel file. */
-export function officeUrl(chatId: string, messageId: string | null, format: 'docx' | 'xlsx', lang: 'en' | 'de', part = ''): string {
+/** A chat, or one answer of it, as a Word, Excel or PowerPoint file. */
+export function officeUrl(chatId: string, messageId: string | null, format: 'docx' | 'xlsx' | 'pptx', lang: 'en' | 'de', part = ''): string {
   return `/api/chats/${encodeURIComponent(chatId)}${messageId ? `/messages/${encodeURIComponent(messageId)}` : ''}/office/${format}${part}?lang=${lang}`
 }
 

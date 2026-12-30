@@ -3,7 +3,7 @@ import { SettingsNav } from './SettingsNav'
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, ChevronDown, Menu } from 'lucide-react'
 import type { Settings, SettingsPatch } from '../api/types'
-import { glassOff, onTheme, setGlassOff, setTheme, themePreference, type Theme } from '../lib/theme'
+import { glassOff, onTheme, safeColors, setGlassOff, setSafeColors, setTheme, themePreference, type Theme } from '../lib/theme'
 import { api } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
 import { DEFAULT_STEPS, IMAGE_MODEL, SIZES, decimal, engineName, parseDate } from '../lib/format'
@@ -13,8 +13,14 @@ import { KnowledgeSection } from './Knowledge'
 import { PlatformSection, SdCppEngineSection } from './PlatformInfo'
 import { isMacUI } from '../lib/platform'
 import { BackupSection } from './BackupSection'
+import { ChatImportSection } from './ChatImportEntry'
 import { LocalApiSection } from './LocalApiSection'
+import { McpSection } from './McpSection'
 import { UpdateSection } from './UpdateSection'
+import { MoreSection } from './MoreSection'
+import { KeyboardSection } from './KeyboardSection'
+import { VoiceRow } from './VoiceRow'
+import { ChatNotifyRow, ChatViewRows } from './ChatViewSettings'
 import { openModelsPage } from '../state/models'
 import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useAnnounce, useToast } from './ui'
 import { adoptServerLang, dateFormat, getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
@@ -157,6 +163,7 @@ export function SettingsPage({
           </details>
           <LanguageSection />
           <AppearanceSection />
+          <KeyboardSection />
           <Section title={tr('models.settings.title')}>
             <ActionRow
               label={tr('models.settings.row')}
@@ -264,6 +271,15 @@ export function SettingsPage({
                   onChange={(v) => save('chatbilder', { bilder_im_chat: v })}
                   {...row('chatbilder')}
                 />
+                <ToggleRow
+                  label={tr('sources.settings.suggest')}
+                  hint={tr('sources.settings.suggestHint')}
+                  checked={s.suggest_notes ?? true}
+                  onChange={(v) => save('suggest_notes', { suggest_notes: v })}
+                  {...row('suggest_notes')}
+                />
+                <ChatViewRows settings={s} save={save} row={row} />
+                <VoiceRow />
                 <ActionRow
                   label={tr('shell.settings.chat.baseInstruction')}
                   hint={tr('shell.settings.chat.baseHint')}
@@ -292,8 +308,11 @@ export function SettingsPage({
             </>
           )}
           {/* these need the server, not the settings file: shown even if settings did not load */}
+          {connection !== 'offline' && <MoreSection save={save} row={row} />}
           {connection !== 'offline' && <BackupSection active={active} />}
+          {connection !== 'offline' && <ChatImportSection />}
           {connection !== 'offline' && <LocalApiSection active={active} blocked={status?.enterprise ? (status.protection?.mode === 'offline' ? 'offline' : 'enterprise') : undefined} />}
+          {connection !== 'offline' && <McpSection active={active} blocked={status?.enterprise ? (status.protection?.mode === 'offline' ? 'offline' : 'enterprise') : undefined} />}
           {status?.enterprise ? (
             <Section title={tr('shell.settings.about.title')}>
               <div className="set-row">
@@ -415,6 +434,7 @@ function AppearanceSection() {
   const tr = useT()
   const theme = useSyncExternalStore(onTheme, themePreference)
   const solid = useSyncExternalStore(onTheme, glassOff)
+  const colors = useSyncExternalStore(onTheme, safeColors)
   return (
     <Section title={tr('look.appearance.title')}>
       <SelectRow
@@ -425,6 +445,7 @@ function AppearanceSection() {
         onChange={(value) => setTheme(value as Theme)}
       />
       <ToggleRow label={tr('look.appearance.solid')} hint={tr('look.appearance.solidHint')} checked={solid} onChange={setGlassOff} />
+      <ToggleRow label={tr('appMore.colors.label')} hint={tr('appMore.colors.hint')} checked={colors} onChange={setSafeColors} />
     </Section>
   )
 }
@@ -476,7 +497,7 @@ export function RowState({ busy, saved, error }: { busy?: boolean; saved?: boole
   )
 }
 
-function ToggleRow({
+export function ToggleRow({
   label,
   hint,
   checked,
@@ -513,7 +534,7 @@ function ToggleRow({
   )
 }
 
-function SelectRow({
+export function SelectRow({
   label,
   hint,
   value,
@@ -568,7 +589,7 @@ function SelectRow({
   )
 }
 
-function ActionRow({ label, hint, action, onClick }: { label: string; hint: string; action: string; onClick: () => void }) {
+export function ActionRow({ label, hint, action, onClick }: { label: string; hint: string; action: string; onClick: () => void }) {
   const id = useId()
   return (
     <div className="set-row">
@@ -702,6 +723,7 @@ function NotifySection() {
           />
         </div>
       </div>
+      <ChatNotifyRow />
       <div className="set-row">
         <div className="set-row__text">
           <span className="set-row__label" id={`${titleId}-l`}>

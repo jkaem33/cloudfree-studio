@@ -1,0 +1,197 @@
+/* Skills from files, templates and how often a skill is used (Skills.tsx, SkillImport.tsx, SkillTemplates.tsx, SkillFromChat.tsx). */
+.si,
+.si-found {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.si-found {
+  margin-top: var(--s-2);
+}
+.si-hint,
+.si-same,
+.sk-usage,
+.sk-foot {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.si-head {
+  margin: 0;
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+.si-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+.si-source {
+  height: auto;
+  min-height: 20px;
+  max-width: 100%;
+  padding-block: 2px;
+  overflow-wrap: anywhere;
+}
+.si-when {
+  margin: 2px 0 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.si-problem {
+  margin: 4px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--err-ink);
+}
+.si-same {
+  margin-top: 4px;
+}
+.si-text {
+  margin-top: 6px;
+  font-size: var(--fs-sm);
+}
+.si-text summary,
+.st > summary {
+  width: fit-content;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.si-text pre {
+  max-height: 260px;
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-muted);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.si-exists {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--fs-sm);
+}
+.si-exists p {
+  margin: 0;
+}
+.si-exists .bt-check {
+  align-items: flex-start;
+  font-size: var(--fs-sm);
+}
+.si-exists input {
+  flex: none;
+  margin-top: 2px;
+}
+.si-fix {
+  margin-top: 8px;
+}
+.si-fix.btn--ghost {
+  margin-inline-start: -10px;
+}
+.st {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-3);
+}
+.st > summary {
+  font-weight: 600;
+  font-size: var(--fs-base);
+  color: var(--ink);
+}
+.st > .si-hint {
+  margin: var(--s-1) 0 var(--s-2);
+}
+.st-add {
+  flex: none;
+}
+/* added is a state to read, not a greyed-out button */
+.btn.st-add[aria-disabled='true'] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-2);
+  opacity: 1;
+  cursor: default;
+}
+
+/* the list: order, use, everything as a file */
+.sk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+.sk-order {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.sk-order .cs-select {
+  height: 34px;
+  font-size: var(--fs-sm);
+}
+.sk-usage {
+  margin: 2px 0 6px;
+}
+.sk-usage .cs-badge {
+  margin-inline-end: 6px;
+}
+.sk-foot .link-btn {
+  font-size: inherit;
+}
+
+/* a skill from a chat */
+.sfc-text {
+  max-height: 300px;
+  min-height: 120px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-side);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sfc-text .helper-card__status {
+  white-space: normal;
+}
+.sfc-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-muted);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+@media (max-width: 560px) {
+  /* three buttons beside it leave the text too little room */
+  .sk-row {
+    flex-wrap: wrap;
+  }
+  .sk-row .cs-row__main {
+    flex-basis: 100%;
+  }
+  .sk-row .cs-row__actions {
+    margin-inline-start: auto;
+  }
+}

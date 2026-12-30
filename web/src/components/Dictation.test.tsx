@@ -96,3 +96,57 @@ it('does not start a recording when the page was left while the browser asked fo
   act(() => root.unmount())
   host.remove()
 })
+
+/** A chip with its field; `press` clicks the button with this name. */
+async function chip(onDone?: (text: string) => void) {
+  const state = { text: '' }
+  const field = createRef<HTMLTextAreaElement>()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  await act(async () => root.render(<><textarea ref={field} /><DictateChip inputRef={field} onInsert={change => { state.text = change(state.text) }} onDone={onDone} /></>))
+  const press = (name: string) => act(async () => { host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!.click(); await new Promise(ok => setTimeout(ok, 20)) })
+  return { state, host, press, end: () => { act(() => root.unmount()); host.remove() } }
+}
+
+it('writes a long recording in parts, keeps what was understood and tries the rest again', async () => {
+  microphone()
+  let now = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const dictate = vi.spyOn(api, 'dictate')
+    .mockResolvedValueOnce({ text: 'First part.', leer: false, sekunden: 110, dauer: 55 } as never)
+    .mockRejectedValueOnce(Error('Not enough memory')) // while still speaking: tried again at the end
+    .mockRejectedValueOnce(Error('Not enough memory'))
+    .mockResolvedValue({ text: 'Second part.', leer: false } as never)
+  const done = vi.fn()
+  const { state, host, press, end } = await chip(done)
+  await press('Dictate')
+  now = 111_000
+  await wait(200)
+  expect(dictate).toHaveBeenCalledTimes(1)
+  now = 222_000
+  await wait(200)
+  await press('Stop dictation and insert')
+  expect(state.text).toBe('First part.')
+  expect(said).toHaveBeenCalledWith(expect.stringContaining('The beginning is in the text'), 'error')
+  expect(done).not.toHaveBeenCalled()
+  await press('Try again with the recording')
+  expect(state.text).toBe('First part. Second part. Second part.')
+  expect(host.querySelector('button[aria-label="Try again with the recording"]')).toBeNull()
+  end()
+})
+
+it('tells the parent when a dictation is complete, and nothing after a discard', async () => {
+  microphone()
+  const dictate = vi.spyOn(api, 'dictate').mockResolvedValue({ text: 'One two three', leer: false } as never)
+  const done = vi.fn()
+  const { state, host, press, end } = await chip(done)
+  await press('Dictate')
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+  expect(dictate).not.toHaveBeenCalled()
+  expect(host.querySelector('button[aria-label="Dictate"]')).not.toBeNull()
+  await press('Dictate')
+  await press('Stop dictation and insert')
+  expect(state.text).toBe('One two three')
+  expect(done).toHaveBeenCalledExactlyOnceWith('One two three')
+  end()
+})

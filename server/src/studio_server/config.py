@@ -84,6 +84,10 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "personas": ("personas.json", "personas.json"),
     "notes": ("notizen.json", "notes.json"),
     "skills": ("skills.json", "skills.json"),
+    # How often each skill was used (skills_api.py)
+    "skill_usage": ("skill-usage.json", "skill-usage.json"),
+    # What the last import of a package changed, for "Undo" (pack.py)
+    "pack_undo": ("pack-undo.json", "pack-undo.json"),
     # Model manager: accepted licenses, active chat model, verified files, paused downloads
     "model_state": ("modelle.json", "models.json"),
     # Local OpenAI-compatible API (local_api.py): on/off and the token (0600)
@@ -93,6 +97,10 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     # Unfinished layers of the image editor (layers.py)
     "layers": ("ebenen", "layers"),
     "schedules": ("schedules.json", "schedules.json"),
+    # Known files of the folders that schedules watch (schedule_files.py)
+    "schedule_files": ("schedule-files.json", "schedule-files.json"),
+    # Connected programs (connections.py) with their environment values (0600)
+    "connections": ("connections.json", "connections.json"),
     # Shared folders of the knowledge (the index next to it can be built again)
     "knowledge_folders": ("wissen/ordner.json", "knowledge/ordner.json"),
     "adapters": ("local-adapters.json", "local-adapters.json"),
@@ -108,6 +116,12 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "restored": ("wiederherstellung.json", "restore.json"),
     # Automatic backup: folder, rhythm and how the last ones went (backup_auto.py)
     "backup_auto": ("sicherung.json", "backup-auto.json"),
+    # Own manners of answering (answer_manners.py)
+    "manners": ("answer-manners.json", "answer-manners.json"),
+    # Chats with an answer nobody has looked at yet (chat_shelf.py)
+    "unseen": ("unseen.json", "unseen.json"),
+    # Runs of the folder agent, and copies of the files it changed (folder_agent.py, agent_states.py)
+    "agent": ("agent", "agent"),
 }
 # Files and folders inside media/ (medien/)
 MEDIA_NAMES: dict[str, tuple[str, str]] = {

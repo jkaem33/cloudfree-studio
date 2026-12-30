@@ -1,0 +1,322 @@
+"""Every write of the folder agent, and the way back to each earlier state.
+
+`write_all` is the only place that changes files outside Studio. Before it writes, it checks that each file is still
+the one the person saw, and keeps a copy. Together with the note about them that is a restore point:
+
+    data/agent/states/<time>.json   {id, at, folder, reason, files: [{path, before, after, kind, from}]}
+    data/agent/copies/<sha256>        the content of a file before a change
+
+"Back to before point n" takes, for every file changed in n or later, its content before the first of these changes.
+A file that somebody else changed in the meantime is shown as such and only replaced if the person says so.
+Going back is written the same way, so it is a restore point too. Removing a file means the Trash.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+from . import i18n, platform_support
+from .agent_files import Folder, Refused, decode, digest
+from .knowledge import _fold
+from .storage import now_iso, read_json, replace, write_json
+
+log = logging.getLogger("studio.agent")
+
+POINTS_MAX = 200
+COPIES_MAX_BYTES = 300_000_000
+# Larger files (films, archives) are only renamed or moved to the Trash: no copy
+COPY_MAX_BYTES = 20_000_000
+_ID = re.compile(r"\d{13}")
+_SHA = re.compile(r"[0-9a-f]{64}")
+
+i18n.register({
+    "agent.state.changed": {
+        "en": "{path} was changed by somebody else in the meantime. Nothing was written.",
+        "de": "{path} hat inzwischen jemand anders geändert. Es wurde nichts geschrieben."},
+    "agent.state.no_copy": {
+        "en": "No copy of {path} could be kept ({reason}), so nothing was written.",
+        "de": "Von {path} ließ sich keine Kopie aufheben ({reason}), deshalb wurde nichts geschrieben."},
+    "agent.state.gone": {"en": "This state is not there any more.", "de": "Diesen Stand gibt es nicht mehr."},
+    "agent.state.moved_on": {
+        "en": "The files changed since you looked at the differences. Look at them again.",
+        "de": "Die Dateien haben sich geändert, seit du die Unterschiede angesehen hast. Sieh sie dir noch einmal an."},
+    "agent.state.copy_lost": {
+        "en": "There is no copy of {path} here. If the agent deleted it, it is still in the Trash.",
+        "de": "Von {path} gibt es hier keine Kopie. Hat der Agent die Datei gelöscht, liegt sie noch im Papierkorb."},
+})
+
+
+@dataclass
+class Write:
+    """One file: `data` None moves it to the Trash. `expect` is the digest it must have now, None: it must not be there.
+    With `source` the file moves here from there, where it must have `expect_source`; then `data` None keeps its content."""
+
+    path: str
+    data: bytes | None
+    expect: str | None
+    source: str | None = None
+    expect_source: str | None = None
+
+
+class States:
+    def __init__(self, root: Path) -> None:
+        self.points_dir = root / "states"
+        self.copies_dir = root / "copies"
+        self._lock = threading.Lock()  # one write at a time, whichever window or run asks
+
+    # ---- Writing ----------------------------------------------------------------------------
+    def write_all(self, folder: Folder, writes: Sequence[Write], reason: dict[str, Any]) -> tuple[str | None, dict[str, Refused]]:
+        """(id of the restore point, what could not be written). The other files are written all the same."""
+        problems: dict[str, Refused] = {}
+        with self._lock:
+            folder.still_there()
+            files, todo = [], []
+            for write in writes:
+                try:
+                    rows = self._keep(folder, write)
+                except Refused as exc:
+                    problems[write.path] = exc
+                    continue
+                except OSError as exc:
+                    problems[write.path] = Refused("agent.state.no_copy", path=write.path, reason=exc.strerror or type(exc).__name__)
+                    continue
+                files += rows
+                todo.append((write, rows))
+            if not todo:
+                return None, problems
+            point = {"id": self._next(), "at": now_iso(), "folder": str(folder.root), "reason": reason, "files": files}
+            note = self.points_dir / f"{point['id']}.json"
+            try:
+                write_json(note, point, mode=0o600)
+            except OSError as exc:
+                return None, {**problems, **{w.path: Refused("agent.state.no_copy", path=w.path, reason=exc.strerror or "") for w, _ in todo}}
+            for write, rows in todo:
+                try:
+                    self._write(folder, write)
+                except Refused as exc:
+                    problems[write.path] = exc
+                except OSError as exc:
+                    log.warning("The agent could not write a file: %s", type(exc).__name__)
+                    problems[write.path] = Refused("agent.file.denied", path=write.path, reason=exc.strerror or type(exc).__name__)
+                else:
+                    continue
+                point["files"] = [row for row in point["files"] if row not in rows]
+            try:
+                if not point["files"]:
+                    note.unlink(missing_ok=True)
+                    return None, problems
+                if len(point["files"]) < len(files):
+                    write_json(note, point, mode=0o600)
+                self._prune()
+            except OSError:
+                log.exception("Old states of the agent could not be cleaned up")
+            return point["id"], problems
+
+    def _keep(self, folder: Folder, write: Write) -> list[dict[str, Any]]:
+        """Check that the files are as expected, and keep their content. The rows for the restore point."""
+        now = folder.sha(write.path)
+        if now != write.expect:
+            raise Refused("agent.state.changed" if write.expect or now is None else "agent.file.exists", path=write.path)
+        after = digest(write.data) if write.data is not None else write.expect_source if write.source is not None else None
+        kind = "remove" if after is None else "edit" if now else "create"
+        rows = [{"path": write.path, "before": self._copy(folder, write.path, now), "after": after, "kind": kind}]
+        if write.source is not None:
+            if folder.sha(write.source) != write.expect_source:
+                raise Refused("agent.state.changed", path=write.source)
+            rows[0] |= {"kind": "rename", "from": write.source}
+            before = write.expect_source if after == write.expect_source else self._copy(folder, write.source, write.expect_source)
+            rows.append({"path": write.source, "before": before, "after": None, "kind": "moved"})
+        return rows
+
+    def _copy(self, folder: Folder, rel: str, sha: str | None) -> str | None:
+        if sha is None:
+            return None
+        target = self.copies_dir / sha
+        if self._data(sha) is not None:
+            return sha
+        path = folder.path(rel)[1]
+        if path.stat().st_size > COPY_MAX_BYTES:
+            return sha
+        data = path.read_bytes()
+        if digest(data) != sha:
+            raise Refused("agent.state.changed", path=rel)
+        self.copies_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".copy-", suffix=".tmp", dir=self.copies_dir)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            replace(tmp, target)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        return sha
+
+    def _data(self, sha: str) -> bytes | None:
+        try:
+            data = (self.copies_dir / sha).read_bytes() if _SHA.fullmatch(sha) else b""
+        except OSError:
+            return None
+        return data if digest(data) == sha else None
+
+    @staticmethod
+    def _write(folder: Folder, write: Write) -> None:
+        if write.source is not None:
+            source, target = folder.path(write.source)[1], folder.path(write.path, new=True)[1]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if os.path.lexists(target):
+                raise Refused("agent.file.exists", path=write.path)
+            platform_support.rename(source, target)
+            if write.data is not None and digest(write.data) != write.expect_source:
+                folder.write(write.path, write.data)
+        elif write.data is None:
+            platform_support.move_to_trash(folder.path(write.path)[1])
+        else:
+            folder.write(write.path, write.data)
+
+    # ---- Points -----------------------------------------------------------------------------
+    def _ids(self) -> list[str]:
+        return sorted(p.stem for p in self.points_dir.glob("*.json") if _ID.fullmatch(p.stem)) if self.points_dir.is_dir() else []
+
+    def _next(self) -> str:
+        """The time in milliseconds, so that a number never comes back, not even after `drop_all`."""
+        return f"{max(int(time.time() * 1000), int((self._ids() or ['0'])[-1]) + 1):013d}"
+
+    def _point(self, pid: str) -> dict[str, Any] | None:
+        point = read_json(self.points_dir / f"{pid}.json") if _ID.fullmatch(pid) else None
+        ok = isinstance(point, dict) and isinstance(point.get("folder"), str) and isinstance(point.get("files"), list) and all(
+            isinstance(f, dict) and isinstance(f.get("path"), str) and all(
+                f.get(k) is None or isinstance(f[k], str) and _SHA.fullmatch(f[k]) for k in ("before", "after")) for f in point["files"])
+        return point if ok else None
+
+    def listing(self) -> list[dict[str, Any]]:
+        """Newest first."""
+        found = (self._point(pid) for pid in reversed(self._ids()))
+        return [{**p, "files": [{k: f[k] for k in ("path", "kind", "from") if k in f} for f in p["files"] if f.get("kind") != "moved"]}
+                for p in found if p]
+
+    def folder_of(self, pid: str) -> str:
+        point = self._point(pid)
+        if point is None:
+            raise Refused("agent.state.gone")
+        return point["folder"]
+
+    def _targets(self, folder: Folder, pid: str) -> list[dict[str, Any]]:
+        """What going back changes: [{path, now, target, changed}]. `changed`: not as the last write left it."""
+        if self._point(pid) is None:
+            raise Refused("agent.state.gone")
+        first: dict[str, str | None] = {}
+        last: dict[str, str | None] = {}
+        for other in self._ids():
+            point = self._point(other) if other >= pid else None
+            if point is None or _fold(point["folder"]) != _fold(folder.root):
+                continue
+            for f in point["files"]:
+                first.setdefault(f["path"], f["before"])
+                last[f["path"]] = f["after"]
+        rows = []
+        for path, target in first.items():
+            try:
+                now = folder.sha(path)
+            except Refused:  # a folder or a link has this name now
+                now = "?"
+            if now != target:
+                rows.append({"path": path, "now": now, "target": target, "changed": now != last[path]})
+        return rows
+
+    @staticmethod
+    def _names_back(rows: Iterable[dict[str, Any]]) -> dict[str, str]:
+        """{earlier name: name now} of renamed files. They move back, without a copy and an entry in the Trash."""
+        rows = list(rows)
+        spare: dict[str, list[str]] = {}
+        for row in rows:
+            if row["target"] is None:
+                spare.setdefault(row["now"], []).append(row["path"])
+        return {row["path"]: spare[row["target"]].pop() for row in rows
+                if row["now"] is None and row["target"] is not None and spare.get(row["target"])}
+
+    @staticmethod
+    def _mark(rows: Iterable[dict[str, Any]]) -> str:
+        return digest(repr([(r["path"], r["now"], r["target"]) for r in rows]).encode("utf-8", "surrogatepass"))
+
+    def preview(self, folder: Folder, pid: str) -> dict[str, Any]:
+        """The differences before going back. `mark` stands for exactly what is shown here."""
+        folder.still_there()
+        rows = self._targets(folder, pid)
+        files = []
+        back = self._names_back(rows)
+        for row in rows:
+            if row["path"] in back.values():
+                continue  # shown with the name it gets back
+            old = new = None
+            source = back.get(row["path"])
+            try:
+                old = folder.load(source or row["path"])[1].text if row["now"] or source else ""
+            except Refused:
+                pass  # no text any more: the page says so
+            if row["target"] is None:
+                new = ""
+            elif source:
+                new = old
+            elif (data := self._data(row["target"])) is not None:
+                try:
+                    new = decode(data, row["path"]).text
+                except Refused:
+                    pass
+            files.append({"path": row["path"], "before": old, "after": new, "changed": row["changed"], **({"from": source} if source else {}),
+                          "kind": "rename" if source else "create" if row["now"] is None else "remove" if row["target"] is None else "edit",
+                          "lost": not source and row["target"] is not None and self._data(row["target"]) is None})
+        return {"id": pid, "mark": self._mark(rows), "files": files}
+
+    def restore(self, folder: Folder, pid: str, mark: str, also: Sequence[str] = ()) -> tuple[str | None, dict[str, Refused]]:
+        """Go back to the state before the point. `also`: files that somebody else changed and that go back all the same."""
+        rows = self._targets(folder, pid)
+        if self._mark(rows) != mark:
+            raise Refused("agent.state.moved_on")
+        problems: dict[str, Refused] = {}
+        writes: dict[str, Write] = {}
+        rows = [row for row in rows if not row["changed"] or row["path"] in also]
+        back = self._names_back(rows)
+        for row in rows:
+            data = None if row["target"] is None else self._data(row["target"])
+            if row["path"] in back:
+                writes[row["path"]] = Write(row["path"], None, None, back[row["path"]], row["target"])
+            elif row["target"] is not None and data is None:
+                problems[row["path"]] = Refused("agent.state.copy_lost", path=row["path"])
+            elif row["path"] not in back.values():
+                writes[row["path"]] = Write(row["path"], data, row["now"])
+        at = (self._point(pid) or {}).get("at")
+        done, failed = self.write_all(folder, list(writes.values()), {"kind": "back", "to": at}) if writes else (None, {})
+        return done, {**problems, **failed}
+
+    def drop_all(self) -> None:
+        """The person deletes all kept copies. The files themselves stay as they are."""
+        with self._lock:
+            for path in [*self.points_dir.glob("*.json"), *self.copies_dir.glob("*")]:
+                path.unlink(missing_ok=True)
+
+    def _prune(self) -> None:
+        """The oldest points go first, then the copies nobody needs any more."""
+        ids = self._ids()
+        needs = {pid: {f["before"] for f in (self._point(pid) or {"files": []})["files"] if f["before"]} for pid in ids}
+        sizes = {p.name: p.stat().st_size for p in self.copies_dir.glob("*") if p.is_file()} if self.copies_dir.is_dir() else {}
+
+        def size() -> int:
+            return sum(sizes.get(sha, 0) for sha in set().union(*needs.values()))
+
+        while len(needs) > 1 and (len(needs) > POINTS_MAX or size() > COPIES_MAX_BYTES):
+            pid = min(needs)
+            del needs[pid]
+            (self.points_dir / f"{pid}.json").unlink(missing_ok=True)
+        used = set().union(*needs.values()) if needs else set()
+        for name in sizes.keys() - used:
+            (self.copies_dir / name).unlink(missing_ok=True)

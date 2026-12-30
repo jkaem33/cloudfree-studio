@@ -5855,6 +5855,8 @@ textarea {
 /* "Personas and notes" dialog */
 .cs-dialog {
   height: min(720px, calc(100dvh - 48px));
+  /* .bt takes this over: with more than the height the whole dialog would scroll, header and all */
+  max-height: min(720px, calc(100dvh - 48px));
 }
 .cs-tabs {
   flex: none;
@@ -8211,6 +8213,8 @@ textarea {
   gap: var(--s-3);
   padding: var(--s-4) var(--s-4) var(--s-5) var(--s-6);
 }
+.fp-dialog .ci-dialog__title { white-space: normal; }
+.fp-dialog .confirm__actions { margin-right: var(--s-2); }
 .fp-shortcuts {
   display: flex;
   flex-wrap: wrap;

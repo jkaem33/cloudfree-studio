@@ -4,8 +4,8 @@ The packaged apps for macOS, Windows and Linux have three modes. You choose one 
 
 | Mode | Where your data is | Network |
 | --- | --- | --- |
-| **Standard** | the normal Studio folder | only after a click: model search, model downloads, update check and update. The local API is off until you switch it on |
-| **Offline** | the same folder and the same models | none. No search, downloads, updates or local API |
+| **Standard** | the normal Studio folder | only after a click: model search, model downloads, update check and update. The local API and connections to other programs (MCP) are off until you switch them on; a connected program may use the network itself |
+| **Offline** | the same folder and the same models | none. No search, downloads, updates, local API or connected programs |
 | **Enterprise** | an encrypted volume of its own | none for the window and the models. A separate process may fetch files your IT approved; by default none |
 
 A new installation starts in Standard. Studio remembers the mode for your user account. If it cannot read the saved mode, it asks; it never falls back to a weaker mode by itself. Leaving Enterprise needs the approval of an administrator of the computer. The saved mode alone does not bind anybody: only a [machine policy](#machine-policy) does.
@@ -28,6 +28,7 @@ Inference is local in every mode. "Metadata" means what the other side sees besi
 | Model and engine downloads | server | models folder | you click Download | the hosts of the catalog, or huggingface.co for a model from the search: metadata | HTTPS, size and SHA-256 |
 | Update check, update | server | program folder | you click | github.com: metadata | HTTPS; an update shows its changes first |
 | Local API | server | token in the data folder | you switch it on | programs on this Mac that have the token | token, loopback only |
+| [Connections (MCP)](../SECURITY.md#connections-mcp) | a program you connected, with your rights | settings and keys in the data folder | you start it, or allow one of its tools in a chat | that program: what the card shows. Where it sends it on is up to the program | a click for each call, unless you turn that off for a tool |
 
 **Offline**
 
@@ -127,9 +128,10 @@ Models from the online search never run in Enterprise. Studio checks each model,
 | Chat, documents in a chat | yes | yes | yes |
 | Order an image, change, enlarge | yes | no | no |
 | Look at existing images | yes | yes | yes |
-| Knowledge folders (they lie outside the volume) | no | no | no |
+| Knowledge folders and the agent for a folder (they lie outside the volume) | no | no | no |
+| Run a page the model wrote, with its scripts | no | no | no |
 | Storyboard, night shift | yes | no | no |
-| Dictation | yes | no | no |
+| Dictation, talking with the chat model | yes | no | no |
 | Speech, singing and music tools | yes | no | no |
 | Video tools | yes | no | no |
 | Workflows, schedules, text recognition for images and scanned PDFs | no | no | no |
@@ -137,8 +139,10 @@ Models from the online search never run in Enterprise. Studio checks each model,
 | Save workspace content | yes | yes | yes |
 | Save one chat or one image as a file | yes | yes | yes |
 | Export everything as one archive | yes | yes | no |
+| Take over chats from other AI apps | yes | yes | no |
+| Pass on or import packages with personas, skills and settings | yes | yes | no |
 | Backup under Settings | no | no | no |
-| Online search, updates, local API | no | no | no |
+| Online search, updates, local API, connections (MCP) | no | no | no |
 
 In Enterprise, the app saves files only inside the encrypted volume; it refuses every other place and does not print. That is a rule of the app, not of macOS: while the volume is open, other programs of the same user can read and copy what is on it (see [below](#what-protects-you-and-what-does-not)). In Standard and Offline, you can save an export anywhere.
 
@@ -220,7 +224,7 @@ Studio starts no weaker mode by itself: if a lock cannot be made or checked, not
 - **Windows:** if `%ProgramData%\Cloudfree Studio` belongs to an ordinary user, Studio starts in no mode until an administrator removes that folder.
 - **Windows:** when you sign out, Windows ends Studio at once. A task of the system then ejects the drive. The test checks that this task is set up, not a real sign-out; to be sure, quit Studio before you sign out.
 - **Windows:** Studio opens a workspace, and so a backup of it, only under the Windows account that created it. On another computer this works with the same company account (domain or Entra ID), not with a new local account, even if it has the same name. An administrator can still unlock the file in Windows with its passphrase and copy the data.
-- **Windows:** in Offline, folders outside the Studio folder (for example added knowledge folders) cannot be read, and a link inside the Studio folder stops the start with a message.
+- **Windows:** in Offline, folders outside the Studio folder (for example added knowledge folders) cannot be read, so the agent for a folder has nothing to work with, and a link inside the Studio folder stops the start with a message.
 - **Windows:** whether a graphics card works inside the AppContainer is not known yet. If it does not, chat runs on the processor.
 - **Windows:** the names of files on the drive are encrypted too, but Windows may note names of opened files in its own lists.
 - **Linux:** on an X11 desktop, text selected in the window may be available to other programs by a middle click (the PRIMARY selection). Studio does not control this, also not in Enterprise.

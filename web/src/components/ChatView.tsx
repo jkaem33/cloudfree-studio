@@ -12,7 +12,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   ArrowDown,
   ArrowUp,
-  Bookmark,
   Brain,
   Check,
   ChevronRight,
@@ -42,34 +41,54 @@ import {
   Square,
   SquarePen,
   StepForward,
+  StickyNote,
   UserRound,
   WandSparkles,
   X,
 } from 'lucide-react'
-import { api } from '../api/client'
+import { ApiError, api } from '../api/client'
 import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile, Skill, ThinkingLevel } from '../api/types'
 import { BusyError, CHATS_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
 import { errorText, useStudio, type HelperState } from '../state/studio'
 import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
 import { approx, decimal, loadingText } from '../lib/format'
 import { chatModelName } from '../lib/models'
+import { askedFormat } from '../lib/madeFormat'
 import { ChatSettings, profileLabel, type SettingsTab } from './ChatSettings'
-import { ChipMenu, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, NoteSuggest, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
+import { ChipMenu, ContinuedFrom, ContinuedIn, LongChatNote, MenuButton, SummaryProgress, contextLevel, type MenuEntry } from './ChatExtras'
+import { ImportedFrom } from './ImportedFrom'
 import { Markdown } from './Markdown'
+import { SkillFromChat } from './SkillFromChat'
 import { ComposerDocs, DOC_ACCEPT, MessageDocs, useDocumentDrafts } from './ChatDocuments'
 import { DocumentPanel, type MadeFormat, type PanelView } from './DocumentPanel'
 import { ChatImageViewer, ComposerImages, IMAGE_ACCEPT, MessageImages, isImageFile, useImageDrafts } from './ChatImages'
 import { DictateChip } from './Dictation'
+import { TalkPanel } from './Talk'
+import { TalkChip, TalkIcon } from './VoiceChips'
+import { useTalk } from '../state/talk'
+import { sendsDictation } from '../lib/voicePrefs'
 import { FilePicker } from './FileField'
 import { KnowledgeChip, MessageSources, PassageDialog, sourceName, useKnowledgeToggle } from './Knowledge'
+import { ConnectionCalls, ConnectionsChip } from './ConnectionCalls'
+import { callOpen } from '../lib/connections'
 import type { ChatImage } from '../api/types'
 import { CHAT_FOCUS_EVENT, focusChatMessage, highlightTerms, type ChatFocus } from '../lib/chatSearch'
 import { ModelPill } from './ModelPill'
 import { ModelsButton } from './ModelsButton'
 import { ChatAuftraege } from './BigIdeas'
 import { ProjektTag, useActiveProjekt } from './Projects'
-import { useSlashMenu } from './SlashMenu'
-import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, PHONE_QUERY, Spinner, copyText, cx, modKey, useAnnounce, useMediaQuery, useCopyAllowed, useNow, useToast, useToastClearance } from './ui'
+import { slashQuery, useSlashMenu } from './SlashMenu'
+import { sourcesApi } from '../api/sources'
+import { RESEARCH_NOTE } from '../state/research'
+import { MessageChats } from './ChatSources'
+import { useComposerSources } from './ComposerSources'
+import { NoteCard } from './Notes'
+import { ProjectFoldersLine, moveKnowledge, useProjectKnowledge } from './ProjectFolders'
+import { ResearchCard } from './ResearchCard'
+import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, PHONE_QUERY, Spinner, copyText, cx, useAnnounce, useMediaQuery, useCopyAllowed, useNow, useToast, useToastClearance } from './ui'
+import { useNameWithKeys } from './ShortcutKeys'
+import { useChatSurface } from './useChatSurface'
+import { useFolded } from '../lib/chatView'
 import { promptLang } from '../lib/promptTools'
 import { t as translate, useT, type MessageKey } from '../i18n'
 import { ChatMeter } from './ChatMeter'
@@ -136,6 +155,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const modelName = chatModelName(status)
   const toast = useToast()
   const t = useT()
+  const named = useNameWithKeys()
   const [promptsOpen, setPromptsOpen] = useState(false)
   const compact = useMediaQuery(PHONE_QUERY)
   const coarse = useMediaQuery(COARSE_QUERY)
@@ -184,7 +204,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   /** "Knowledge": passages from your shared folders go with the question. */
   const [foldersForSearch, setFoldersForSearch] = useFolderChoice(activeId, active?.messages ?? NO_MESSAGES)
   const mayCopy = useCopyAllowed()
-  const [withKnowledge, setWithKnowledge] = useKnowledgeToggle()
+  const [knowledgeOn, setKnowledgeOn] = useKnowledgeToggle()
   const knowledge = status?.leerlauf?.wissen
   // Enterprise reads no folder outside its volume (the server refuses it): no switch for it either
   const knowledgeOffered = !!knowledge?.available && knowledge.folders > 0 && status?.protection?.mode !== 'enterprise'
@@ -197,6 +217,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const chooseSkill = useCallback((chat: string, next: Skill | null) => setChosen((all) => ({ ...all, [chat]: next })), [])
   /** The answer open as a document. */
   const [answerEdit, setAnswerEdit] = useState<{ chatId: string; id: string; content: string } | null>(null)
+  /** The chat a skill is being made from. */
+  const [skillFrom, setSkillFrom] = useState<string | null>(null)
   const [shownPassage, setShownPassage] = useState<KnowledgePassage | null>(null)
   // a gallery image for a new chat: into the composer, or (critique) straight to Qwen
   const handledIncoming = useRef(0)
@@ -295,6 +317,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   // the open chat's project (a new chat joins the active one): its context goes to Qwen
   const { list: projektList, projekt: activeProjekt } = useActiveProjekt()
   const chatProjekt = activeId ? (projektList?.find((p) => p.id === activeSummary?.projekt_id) ?? null) : activeProjekt
+  const [withKnowledge, setWithKnowledge] = useProjectKnowledge(chatProjekt, here, knowledgeOn, setKnowledgeOn)
+  /** The project says which folders are searched; there is nothing to choose then. */
+  const projectFolders = !!chatProjekt?.folders?.length
+  const refs = useComposerSources({
+    here, text, setText, input: inputRef, chatId: activeId, disabled: offline || slashQuery(text) != null, onFile: docs.addFromFolder,
+    knowledge: knowledge?.available && status?.protection?.mode !== 'enterprise' ? knowledge : null,
+  })
   const messages = active?.messages ?? NO_MESSAGES
   const meta = active?.meta
   const interrupted = streamingHere || remoteHere ? null : meta?.interrupted_edit
@@ -524,6 +553,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     moveDraft(from, to)
     docs.move(from, to)
     images.move(from, to)
+    refs.move(from, to)
+    moveKnowledge(from, to)
     setChosen(({ [from]: moving, ...rest }) => (moving ? { ...rest, [to]: moving } : rest))
     setHelperFor((chat) => (chat === from ? to : chat))
   }
@@ -545,8 +576,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     }
   }
 
-  const submit = async () => {
-    const msg = text.trim()
+  // a spoken conversation takes the place of the message field while it runs (Talk.tsx)
+  const { talking, start: startTalk, end: endTalk, follow: talkFollows } = useTalk(here, visible, useCallback(() => {
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }, []))
+  /** `said`: spoken, not typed; what stands in the field stays there. True once the answer is complete. */
+  const submit = async (said?: string) => {
+    const msg = (said ?? text).trim()
     const attached = docs.ready
     const pics = images.ready
     if ((!msg && attached.length === 0 && pics.length === 0) || docs.uploading || images.uploading || stream || offline || remoteHere)
@@ -565,17 +601,19 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       carryOver(home, chatDraft(id))
       home = chatDraft(id)
       late.follow(home)
+      talkFollows(home)
       moved((n) => n + 1)
     }
-    setText('')
+    if (said === undefined) setText('')
     chooseSkill(home, null)
     pinNext.current = true
     // the attachments move onto the message right away (not only once the answer is done)
     const sentImages = images.take()
     const sentDocs = docs.take()
+    const sentRefs = refs.take()
     let ok = false
     try {
-      ok = await chats.send(msg, { kind: 'message', documents: attached, images: pics, wissen: knowledgeOffered && withKnowledge, folders: foldersForSearch, chats: withChats, skill, created })
+      ok = await chats.send(msg, { kind: 'message', documents: attached, images: pics, wissen: knowledgeOffered && withKnowledge, folders: projectFolders ? undefined : foldersForSearch, chats: withChats, sources: refs.chosen, research: refs.research, skill, spoken: said !== undefined, created })
       if (!ok) putBack()
     } catch (err) {
       pinNext.current = false
@@ -586,7 +624,17 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       // not sent (error, or nothing went out): they come back to the composer
       sentImages(ok)
       sentDocs(ok)
+      sentRefs(ok, home)
     }
+    return ok
+  }
+  // "Send right after dictating": only in the chat where the dictation began
+  const submitLatest = useRef({ here, submit })
+  submitLatest.current = { here, submit }
+  const afterDictation = (words: string) => {
+    if (!sendsDictation(words)) return
+    // the text is in the field with the next drawing of the page
+    requestAnimationFrame(() => { if (submitLatest.current.here === here) void submitLatest.current.submit() })
   }
 
   // Stop works for every answer in this chat, also one that another window or a reload left running
@@ -723,14 +771,17 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       summary_of: meta?.summary_of ?? null,
     })
 
-  const saveNote = async (text: string) => {
+  /** `suggestion`: the id of a note the model suggested (Notes.tsx). */
+  const saveNote = async (text: string, projektId: string | null, suggestion?: string) => {
     try {
-      await api.addNote(text)
+      if (suggestion && activeId) await sourcesApi.decideNote(activeId, suggestion, { action: 'save', text, projekt_id: projektId })
+      else await sourcesApi.addNote(text, projektId)
     } catch (err) {
       throw new Error(errorText(err), { cause: err })
     }
-    if (noteFor) setDismissedNotes((d) => new Set(d).add(noteFor.key))
-    setNoteFor(null)
+    const done = suggestion ?? noteDraft?.key
+    if (done) setDismissedNotes((d) => new Set(d).add(done))
+    if (!suggestion) setNoteFor(null)
     toast(t('chat.view.noteSaved'), 'neutral', {
       label: t('chat.view.notes'),
       onClick: () => openSettings('notizen'),
@@ -780,7 +831,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const map = new Map<string, ChatDocument[]>()
     let last: ChatDocument[] = []
     for (const m of messages) {
-      if (m.role === 'user' && m.documents?.length) last = m.documents.filter((d) => d.kind === 'pdf')
+      if (m.role === 'user' && m.documents?.length) last = m.documents.filter((d) => d.kind === 'pdf' || d.kind === 'pptx')
       else if (m.role === 'assistant' && last.length) map.set(m.key, last)
     }
     return map
@@ -805,10 +856,32 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const draft = rememberDraft(q.content)
     return draft ? { key: q.key, text: draft } : null
   }, [messages])
-  const noteDraft = noteFor ?? (autoNote && !dismissedNotes.has(autoNote.key) ? autoNote : null)
+  // the model may suggest one itself; one card is enough, and what was refused does not come back in other words
+  const suggested = messages[messages.length - 1]?.note_suggestions
+  const suggestion = !noteFor && suggested?.find((s) => s.state === 'open' && !dismissedNotes.has(s.id))
+  const noteDraft = noteFor ?? (autoNote && !suggested?.length && !dismissedNotes.has(autoNote.key) ? autoNote : null)
+  const refuseNote = (id: string) => {
+    setDismissedNotes((d) => new Set(d).add(id))
+    // not reachable: it may come again
+    if (activeId) void sourcesApi.decideNote(activeId, id, { action: 'refuse' }).catch(() => {})
+  }
+  /** An earlier chat a question came with. It may be gone by now. */
+  const openSourceChat = async (id: string) => {
+    try {
+      await api.chat(id)
+      chats.selectChat(id)
+    } catch (err) {
+      toast(err instanceof ApiError && err.status === 404 ? t('sources.chats.gone') : errorText(err), 'error')
+    }
+  }
 
   const pinned = !!activeSummary?.pinned
   const temporaryHere = !!activeId && chats.temporary
+  /** Search, questions, a second chat, the view, the manner and what Studio says beside this chat. */
+  const surface = useChatSurface({
+    chats, visible, phone: compact, pane, scroller, input: inputRef, home: here, text, setText, busy: streamingHere || remoteHere,
+    panelOpen: !!panel, closePanel: () => setPanel(null), editManners: () => openSettings('manners'),
+  })
   const openMade = (format: MadeFormat, messageId: string | null = null) => {
     if (activeId) setPanel({ type: 'made', chatId: activeId, messageId, name: messageId ? t('chat.docs.answerFile', { title }) : title, format, ...opening() })
   }
@@ -838,6 +911,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         }
       },
     },
+    ...surface.menu,
     {
       key: 'md',
       separated: true,
@@ -846,9 +920,9 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       disabled: messages.length === 0,
       onSelect: () => downloadText(markdownFileName(title), exportMarkdown()),
     },
-    ...(['docx', 'xlsx'] as const).map(format => ({
+    ...(['docx', 'xlsx', 'pptx'] as const).map(format => ({
       key: format,
-      label: format === 'docx' ? 'Word (.docx)' : 'Excel (.xlsx)',
+      label: { docx: 'Word (.docx)', xlsx: 'Excel (.xlsx)', pptx: 'PowerPoint (.pptx)' }[format],
       icon: <FileText width={15} height={15} strokeWidth={1.75} aria-hidden />,
       disabled: messages.length === 0 || !activeId,
       onSelect: () => openMade(format),
@@ -888,6 +962,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       onSelect: () => void summarize(),
     },
     {
+      key: 'skill',
+      label: t('share.skills.fromChat'),
+      icon: <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />,
+      disabled: !activeId || !!active?.deleted || !messages.some((m) => m.role === 'assistant' && !m.pending) || !canResend,
+      onSelect: () => setSkillFrom(activeId),
+    },
+    {
       key: 'settings',
       label: t('chat.menu.settings'),
       icon: <UserRound width={15} height={15} strokeWidth={1.75} aria-hidden />,
@@ -912,6 +993,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     checked: chats.profile === p,
     onSelect: () => chats.setProfile(p),
   }))
+  const styleName = [profileLabel(chats.profile), surface.manner.name].filter(Boolean).join(' · ')
 
   const personaItems: MenuEntry[] = [
     {
@@ -942,6 +1024,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const togglePrompts = () => setPromptsOpen((shown) => !shown)
   const plusItems: MenuEntry[] = [
     { key: 'attach', label: attachLabel, hint: vision ? t('chatMore.plus.attachHintVision') : t('chatMore.plus.attachHint'), icon: <Paperclip {...icon} />, onSelect: () => filePicker.current?.click() },
+    ...refs.plus,
+    { key: 'talk', label: t('appMore.talk.start'), hint: t('appMore.talk.startHint'), icon: <TalkIcon {...icon} />, disabled: chatFull, onSelect: startTalk },
     { key: 'prompts', label: t('models.library.prompts'), icon: <BookOpen {...icon} />, onSelect: togglePrompts },
     { key: 'past', label: withChats ? t('chatTools.past.turnOff') : t('chatTools.past.turnOn'), hint: t('chatTools.past.hint'), icon: <History {...icon} />, onSelect: () => setWithChats(!withChats) },
     { key: 'skills', label: t('chatTools.skills.manage'), hint: t('chatTools.skills.manageHint'), icon: <SkillIcon {...icon} />, onSelect: () => openSettings('skills') },
@@ -953,8 +1037,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     disabled: offline,
     entries: [
       { key: 'attach', label: attachLabel, icon: <Paperclip {...icon} />, run: () => filePicker.current?.click() },
+      ...refs.slash,
+      ...(chatFull ? [] : [{ key: 'talk', label: t('appMore.talk.start'), hint: t('appMore.talk.startHint'), icon: <TalkIcon {...icon} />, run: startTalk }]),
       { key: 'thinking', label: thinks ? t('chatMore.slash.thinkingOff') : t('chatMore.slash.thinkingOn'), icon: <Brain {...icon} />, run: () => chats.setThinkingLevel(thinks ? 'off' : 'full') },
       ...profileItems.filter((p) => !p.checked).map((p) => ({ key: 'style-' + p.key, label: t('chat.composer.style', { style: String(p.label) }), icon: <SlidersHorizontal {...icon} />, run: p.onSelect })),
+      ...surface.commands,
       ...personaItems.filter((p) => p.key !== 'edit' && !p.checked).map((p) => ({ key: 'persona-' + p.key, label: t('chat.composer.persona', { name: String(p.label) }), icon: <UserRound {...icon} />, run: p.onSelect })),
       { key: 'prompts', label: t('models.library.prompts'), icon: <BookOpen {...icon} />, run: togglePrompts },
       { key: 'past', label: withChats ? t('chatTools.past.turnOff') : t('chatTools.past.turnOn'), icon: <History {...icon} />, run: () => setWithChats(!withChats) },
@@ -968,6 +1055,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     <main
       ref={pane}
       className={cx('pane chat', empty && 'chat--empty')}
+      data-view={surface.view}
       aria-label={t('chat.view.label')}
       hidden={!visible || undefined}
       onClickCapture={(e) => { clicked.current = (e.target as Element).closest('button') }}
@@ -1018,12 +1106,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             <MessageCircleDashed width={18} height={18} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
+        {surface.headerButton}
         <MenuButton label={t('chat.view.actions')} className="icon-btn" items={headerItems}>
           <Ellipsis width={18} height={18} strokeWidth={1.75} aria-hidden />
         </MenuButton>
-        <ModelPill stream={stream} compact={compact || !!panel} />
+        <ModelPill stream={stream} compact={compact || !!panel || surface.narrow} />
         {compact && (
-          <IconButton label={t('chat.view.newChatShortcut', { keys: `${modKey()}⇧O` })} onClick={onNewChat}>
+          <IconButton label={named('chat.view.newChatShortcut', 'app.newChat')} onClick={onNewChat}>
             <SquarePen width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
@@ -1050,6 +1139,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           {continuedFrom && meta?.summary && (
             <ContinuedFrom title={continuedFrom.title} summary={meta.summary} onOpen={() => chats.selectChat(continuedFrom.id)} />
           )}
+          {meta?.imported && <ImportedFrom {...meta.imported} />}
           {messages.map((m, i) => {
             if (m.role !== 'user') {
               const isLastMsg = !messages[i + 1]
@@ -1065,7 +1155,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     minHeight={tail?.key === m.key ? tail.px : undefined}
                     onUsePrompt={onUsePrompt}
                     onEdit={activeId && m.id && !m.pending && m.content && !active?.deleted ? () => setAnswerEdit({ chatId: activeId, id: m.id!, content: m.content }) : undefined}
-                    onOpenFile={activeId && m.id && !m.pending && m.content && !active?.deleted ? () => openMade('docx', m.id) : undefined}
+                    onOpenFile={activeId && m.id && !m.pending && m.content && !active?.deleted ? () => openMade(askedFormat(messages[i - 1]?.content), m.id) : undefined}
                     onBranch={activeId && m.id && !m.pending ? () => void branchFrom(m.id!) : undefined}
                     branching={branching}
                     onRegenerate={isLastMsg && !m.pending ? regenerate : undefined}
@@ -1075,17 +1165,24 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     onOpenPage={openPage}
                     sources={answerSources.get(m.key)}
                     onOpenSource={setShownPassage}
-                  />
-                  {noteDraft && isLastMsg && messages[i - 1]?.key === noteDraft.key && (
-                    <NoteSuggest
-                      initial={noteDraft.text}
-                      onSave={saveNote}
-                      onDismiss={() => {
-                        setDismissedNotes((d) => new Set(d).add(noteDraft.key))
-                        setNoteFor(null)
-                      }}
-                    />
-                  )}
+                    around={surface.answer(m, isLastMsg)}
+                  >
+                    {noteDraft && isLastMsg && messages[i - 1]?.key === noteDraft.key && (
+                      <NoteCard
+                        initial={noteDraft.text}
+                        projekt={chatProjekt}
+                        onSave={saveNote}
+                        onDismiss={() => {
+                          setDismissedNotes((d) => new Set(d).add(noteDraft.key))
+                          setNoteFor(null)
+                        }}
+                      />
+                    )}
+                    {suggestion && isLastMsg && !m.pending && (
+                      <NoteCard key={suggestion.id} suggested initial={suggestion.text} projekt={chatProjekt}
+                        onSave={(text, projektId) => saveNote(text, projektId, suggestion.id)} onDismiss={() => refuseNote(suggestion.id)} />
+                    )}
+                  </AssistantMessage>
                 </div>
               )
             }
@@ -1093,6 +1190,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             // no answer follows this question and none is on its way: the turn was lost
             const lost = next ? next.role === 'user' : !streamingHere && !remoteHere && !active?.remote
             const isEditing = !!m.id && editing?.id === m.id
+            /** Its answer is on the way. */
+            const answering = (streamingHere || remoteHere) && !messages[i + 2]
             return (
               <div key={m.key} className="msg-turn" data-msg-id={m.id}>
                 <h2 className="sr-only">{t('chat.view.you')}</h2>
@@ -1116,7 +1215,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                 {!!m.documents?.length && !isEditing && (
                   <MessageDocs docs={m.documents} onOpen={(d) => openPage(d, null)} />
                 )}
-                {m.wissen && !isEditing && <MessageSources passages={m.wissen} hint={m.wissen_hinweis} onOpen={setShownPassage} />}
+                {!!m.chat_sources?.length && !isEditing && <MessageChats chats={m.chat_sources} onOpen={(id) => void openSourceChat(id)} />}
+                {m.wissen && !isEditing && !(m.research?.state === 'running' && answering) && <MessageSources passages={m.wissen} hint={m.wissen_hinweis} onOpen={setShownPassage} />}
                 {m.skill && !isEditing && <SkillsUsed skills={[m.skill]} />}
                 <div className={cx('msg msg--user', isEditing && 'is-editing')} data-turn={m.key}>
                   {isEditing ? (
@@ -1141,9 +1241,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                   )}
                 </div>
                 {noteFor && noteFor.key === m.key && (next?.role !== 'assistant' || !!messages[i + 2]) && (
-                  <NoteSuggest initial={noteFor.text} onSave={saveNote} onDismiss={() => setNoteFor(null)} focus />
+                  <NoteCard initial={noteFor.text} projekt={chatProjekt} onSave={saveNote} onDismiss={() => setNoteFor(null)} focus />
                 )}
-                {lost && !isEditing && (
+                {m.research && !isEditing && (
+                  <ResearchCard research={m.research} live={answering} passages={m.wissen ?? []} onSource={setShownPassage}
+                    onWrite={!answering && !next?.content && !messages[i + 2] ? regenerate : undefined} disabled={!canResend} />
+                )}
+                {lost && !isEditing && !(m.research && !next) && (
                   <LostReply
                     disabled={!canResend}
                     hint={!next ? t('chat.view.lostHintLast') : t('chat.view.lostHintMiddle')}
@@ -1190,6 +1294,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           <LongChatNote ctx={meta.context} onSummarize={() => void summarize()} disabled={!canResend}
             memoryShort={status?.betrieb?.memory.pressure === 'kritisch'} />
         )}
+        {surface.above}
         {active?.deleted && (
           <div className="composer-error">
             <ErrorNote>{temporaryHere ? t('chatTools.temporary.gone') : t('chatMore.deletedElsewhere')}</ErrorNote>
@@ -1220,14 +1325,18 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             </p>
           )
         )}
+        {talking && <TalkPanel message={messages.at(-1)} busy={!!stream || remoteHere} onSend={async (said) => (await submit(said)) === true}
+          onStopAnswer={stop} onClose={endTalk} />}
         <form
+          hidden={talking || undefined}
           className={cx('composer', offline && 'is-disabled', dropping && 'is-dropping')}
           onSubmit={(e) => {
             e.preventDefault()
             submit()
           }}
         >
-          {knowledgeOffered && withKnowledge && <Collections value={foldersForSearch} change={setFoldersForSearch} disabled={streamingHere} shared={knowledge?.folders} />}
+          {knowledgeOffered && (withKnowledge || refs.research) && chatProjekt && projectFolders && <ProjectFoldersLine projekt={chatProjekt} shared={knowledge?.folders} />}
+          {knowledgeOffered && (withKnowledge || refs.research) && !projectFolders && <Collections value={foldersForSearch} change={setFoldersForSearch} disabled={streamingHere} shared={knowledge?.folders} />}
           {promptsOpen && <Prompts id="chat-prompts" text={text} insert={value => {
             setText(text ? text + '\n' + value : value)
             setPromptsOpen(false)
@@ -1236,12 +1345,14 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           {text !== redacted && <button className="btn btn--secondary btn--sm" type="button"
             onClick={()=>{setText(redacted);inputRef.current?.focus()}}>{t('models.workspace.redactDraft')}</button>}
           {slash.menu}
+          {refs.menu}
           <ComposerImages drafts={images.drafts} onRemove={images.remove} />
           <ComposerDocs drafts={docs.drafts} onOpen={(d) => openPage(d, null)} onReadScan={docs.readScan} onFocusLost={() => inputRef.current?.focus()} onRemove={(key) => {
             const gone = docs.drafts.find((d) => d.key === key)?.doc
             if (gone) setPanel((v) => (v?.type === 'document' && v.doc.id === gone.id ? null : v))
             docs.remove(key)
           }} />
+          {refs.chips}
           {skill && (
             <p className="skill-chosen">
               <SkillIcon width={14} height={14} strokeWidth={1.75} aria-hidden />
@@ -1287,8 +1398,9 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               attachFiles(files)
             }}
             {...slash.field}
+            {...refs.field}
             onKeyDown={(e) => {
-              if (slash.onKeyDown(e)) return
+              if (slash.onKeyDown(e) || refs.onKeyDown(e) || surface.onInputKey(e)) return
               // touch keyboards have no Shift+Return: there Return is a new line, the button sends
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (!coarse || e.metaKey || e.ctrlKey)) {
                 e.preventDefault()
@@ -1305,9 +1417,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               {helper.running && helper.target === 'chat' ? <Spinner size={14} /> : <Plus width={16} height={16} strokeWidth={1.75} aria-hidden />}
             </MenuButton>
             <FilePicker picker={filePicker} accept={vision ? `${DOC_ACCEPT},${IMAGE_ACCEPT}` : DOC_ACCEPT} multiple onFiles={attachFiles} />
-            {visible && <AutoRead message={messages.at(-1)} live={streamingHere} />}
-            <DictateChip inputRef={inputRef} onInsert={late.write} disabled={chatFull} label={t('chat.composer.dictate')} />
+            {visible && <AutoRead message={messages.at(-1)} live={streamingHere && !talking} />}
+            <DictateChip inputRef={inputRef} onInsert={late.write} onDone={afterDictation} keys="chat.dictate" disabled={chatFull} label={t('chat.composer.dictate')} />
+            <TalkChip onTalk={startTalk} disabled={offline || chatFull} />
             {knowledgeOffered && knowledge && <KnowledgeChip on={withKnowledge} onToggle={setWithKnowledge} status={knowledge} />}
+            <ConnectionsChip chatId={activeId} disabled={offline} />
             {withChats && (
               <button type="button" className="chip is-on" aria-pressed onClick={() => { setWithChats(false); inputRef.current?.focus() }} title={t('chatTools.past.turnOff')}>
                 <History width={15} height={15} strokeWidth={1.75} aria-hidden />
@@ -1325,9 +1439,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             />
             <ChipMenu
               icon={<SlidersHorizontal width={15} height={15} strokeWidth={1.75} aria-hidden />}
-              text={profileLabel(chats.profile)}
-              label={t('chat.composer.style', { style: profileLabel(chats.profile) })}
-              items={profileItems}
+              text={styleName}
+              label={t('chat.composer.style', { style: styleName })}
+              items={[{ key: 'style-title', label: t('chat.personas.style'), heading: true, onSelect: () => {} }, ...profileItems, ...surface.manner.items]}
+              on={!!surface.manner.name}
               className="chip--fold"
             />
             <ChipMenu
@@ -1402,6 +1517,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         onChoose={(doc) => setPanel((v) => (v?.type === 'document' ? { ...v, doc } : v))}
         onClose={() => setPanel(null)}
       />
+      {surface.overlay}
       <ChatImageViewer image={shownImage} onClose={() => setShownImage(null)} />
       <AnswerEditor
         answer={answerEdit?.content ?? null}
@@ -1410,6 +1526,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         }}
         onClose={() => setAnswerEdit(null)}
       />
+      <SkillFromChat chatId={skillFrom} onClose={() => setSkillFrom(null)} onSaved={() => void loadSkills()} />
       <PassageDialog
         passage={shownPassage}
         onClose={() => setShownPassage(null)}
@@ -1525,7 +1642,7 @@ function UserActions({ m, canEdit, onEdit, onRemember }: { m: UiMessage; canEdit
         <Pencil width={15} height={15} strokeWidth={1.75} aria-hidden />
       </button>
       <button type="button" className="msg__copy" onClick={onRemember} aria-label={t('chat.user.remember')} title={t('chat.user.remember')}>
-        <Bookmark width={15} height={15} strokeWidth={1.75} aria-hidden />
+        <StickyNote width={15} height={15} strokeWidth={1.75} aria-hidden />
       </button>
       {mayCopy && (
         <button
@@ -1710,6 +1827,8 @@ function AssistantMessage({
   onOpenPage,
   sources,
   onOpenSource,
+  around,
+  children,
 }: {
   m: UiMessage
   /** The open chat (job cards order proposed images in it). */
@@ -1738,6 +1857,10 @@ function AssistantMessage({
   /** Passages from your folders the question came with: "[W1]" in the text opens one. */
   sources?: KnowledgePassage[]
   onOpenSource?: (p: KnowledgePassage) => void
+  /** Bookmark and "What am I missing?" in the foot, notes and next questions below it. */
+  around?: { buttons: React.ReactNode; below: React.ReactNode } | null
+  /** The card for a note. Inside, because the room kept free below the newest question would hide it. */
+  children?: React.ReactNode
 }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
@@ -1782,7 +1905,7 @@ function AssistantMessage({
     },
     [t],
   )
-  const [showThinking, setShowThinking] = useState(false)
+  const [showThinking, setShowThinking] = useFolded()
   const phase = live ? stream?.phase : undefined
   const isThinking = phase === 'thinking'
   const startedAt = useRef(Date.now())
@@ -1824,6 +1947,7 @@ function AssistantMessage({
         </div>
       )
     }
+    if (phase === 'sending' && stream?.note === RESEARCH_NOTE) return null // ResearchCard
     if (phase === 'sending' && (stream?.note === KNOWLEDGE_NOTE || stream?.note === CHATS_NOTE))
       return (
         <div className="msg-status">
@@ -1866,7 +1990,7 @@ function AssistantMessage({
               type="button"
               className="think__toggle"
               aria-expanded={showThinking}
-              onClick={() => setShowThinking((v) => !v)}
+              onClick={() => setShowThinking(!showThinking)}
             >
               <ChevronRight width={14} height={14} aria-hidden className="think__chev" />
               {isThinking ? (
@@ -1884,7 +2008,8 @@ function AssistantMessage({
           </div>
         )}
         {!!m.skills?.length && <SkillsUsed skills={m.skills} />}
-        {statusLine}
+        <ConnectionCalls calls={m.calls?.filter((call) => !callOpen(call))} />
+        {!m.calls?.some(callOpen) && statusLine}
         {m.content && (
           <Markdown
             text={m.content}
@@ -1907,6 +2032,7 @@ function AssistantMessage({
         {m.auftraege && m.auftraege.length > 0 && (
           <ChatAuftraege auftraege={m.auftraege} chatId={chatId} messageId={m.id} zuViele={m.auftraege_zu_viele} />
         )}
+        <ConnectionCalls calls={m.calls?.filter(callOpen)} />
         {remotePending && m.content && (
           <div className="msg-status">
             <Spinner size={15} />
@@ -2005,8 +2131,11 @@ function AssistantMessage({
                 <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />
               </button>
             )}
+            {around?.buttons}
           </div>
         )}
+        {done && around?.below}
+        {children}
       </div>
     </div>
   )

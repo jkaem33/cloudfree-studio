@@ -21,6 +21,8 @@ export interface MenuEntry {
   /** Hairline above this item. */
   separated?: boolean
   hint?: ReactNode
+  /** Not an item: the name of the group that follows. */
+  heading?: boolean
 }
 
 /**
@@ -168,7 +170,9 @@ export function MenuButton({
           className={cx('pop menu menu--anchored', placement === 'up' ? 'menu--above' : 'menu--below', placement === 'up' && 'menu--up')}
           data-closing={closing || undefined}
         >
-          {items.map((it, i) => (
+          {items.map((it, i) => it.heading ? (
+            <div key={it.key} role="separator" aria-label={String(it.label)} className="menu__heading">{it.label}</div>
+          ) : (
             <button
               key={it.key}
               type="button"
@@ -393,12 +397,19 @@ export function NoteSuggest({
   onSave,
   onDismiss,
   focus = false,
+  title,
+  hint,
+  children,
 }: {
   initial: string
   onSave: (text: string) => Promise<void>
   onDismiss: () => void
   /** Opened by the user (bookmark): focus the field with the draft selected, ready to edit. */
   focus?: boolean
+  /** Instead of the usual words (Notes.tsx). */
+  title?: string
+  hint?: string
+  children?: ReactNode
 }) {
   const t = useT()
   const [text, setText] = useState(initial)
@@ -442,9 +453,10 @@ export function NoteSuggest({
       }}
     >
       <p className="note-suggest__title" id={`${id}-t`}>
-        {t('chat.note.title')}
+        {title ?? t('chat.note.title')}
       </p>
-      <p className="note-suggest__hint">{t('chat.note.hint')}</p>
+      <p className="note-suggest__hint">{hint ?? t('chat.note.hint')}</p>
+      {children}
       <div className="note-suggest__row">
         <input
           ref={inputRef}

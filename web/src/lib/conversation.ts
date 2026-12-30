@@ -61,12 +61,13 @@ async function listen(signal: AbortSignal) {
   }
 }
 
-function speak(text: string, voice: SpeechSynthesisVoice, signal: AbortSignal) {
+export function speak(text: string, voice: SpeechSynthesisVoice, signal: AbortSignal, rate = 1) {
   signal.throwIfAborted()
   return new Promise<void>((resolve, reject) => {
     const speech = new SpeechSynthesisUtterance(text)
     speech.voice = voice
     speech.lang = voice.lang
+    speech.rate = rate
     const cancel = () => { cleanup(); window.speechSynthesis.cancel(); resolve() }
     const timer = window.setTimeout(cancel, 120000)
     const cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel) }

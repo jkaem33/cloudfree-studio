@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ChatMeter } from './ChatMeter'
 import { UpdateSection } from './UpdateSection'
+import { variables } from './LocalApiPrograms'
 import { LocalApiSection, curlExample } from './LocalApiSection'
 import { setLang } from '../i18n'
 import type { ChatContextInfo, ChatMeterInfo, LocalApiView, UpdateView } from '../api/types'
@@ -320,9 +321,13 @@ function apiView(over: Partial<LocalApiView> = {}): LocalApiView {
     has_token: true,
     token_hint: 'cfs_…abcd',
     base_url: 'http://127.0.0.1:8790/v1',
+    anthropic_base_url: 'http://127.0.0.1:8790',
+    terminal: '/repo/studio',
+    shell: 'sh',
     model: 'qwen3.6-35b-a3b-4bit',
+    context_length: 65536,
     embeddings: false,
-    limits: { requests_per_minute: 60, max_body_bytes: 1048576, max_tokens: 8192, max_messages: 256, max_waiting: 2 },
+    limits: { requests_per_minute: 240, max_body_bytes: 4194304, max_tokens: 8192, max_messages: 2000, max_waiting: 4 },
     stats: { requests: 3, last_at: null, active: 0 },
     ...over,
   }
@@ -371,6 +376,25 @@ describe('LocalApiSection', () => {
     expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/local-api/token')).toHaveLength(1)
     // it was hidden, so the new one stays hidden too
     expect(host.textContent).not.toContain('cfs_new_token')
+  })
+
+  it('shows the terminal and coding agents their values, with the token only when it is shown', async () => {
+    routes['GET /api/local-api'] = () => ({ json: apiView() })
+    routes['GET /api/local-api/token'] = () => ({ json: { token: 'cfs_secret_token_abcd' } })
+    act(() => root.render(<LocalApiSection active />))
+    await settle()
+    const texts = () => [...host.querySelectorAll('.lapi__programs pre')].map((e) => e.textContent!)
+    expect(texts()[0]).toBe('/repo/studio "What is a haiku?"')
+    expect(texts()[1]).toContain("export ANTHROPIC_BASE_URL='http://127.0.0.1:8790'\nexport ANTHROPIC_AUTH_TOKEN='<token>'")
+    expect(host.querySelector('.lapi__programs dl')!.textContent).toContain('qwen3.6-35b-a3b-4bit')
+    click(button('Show'))
+    await settle()
+    expect(texts()[2]).toContain("export CFS_TOKEN='cfs_secret_token_abcd'")
+  })
+
+  it('writes variables for PowerShell', () => {
+    expect(variables('powershell', { A: "it's" })).toBe("$env:A = 'it''s'")
+    expect(variables('sh', { A: "it's" })).toBe("export A='it'\\''s'")
   })
 
   it('builds the curl example with the given address', () => {

@@ -58,6 +58,7 @@ from . import i18n, platform_support
 from .chat_template import Stopped, TemplateProcess
 from .config import clamp_idle_minutes
 from .i18n import msg
+from .prefix_cache import SHARED_SECONDS, SharedPrefix
 from .workbench import Holder, Workbench
 
 log = logging.getLogger(__name__)
@@ -194,6 +195,8 @@ class CacheUse:
     key: str | None = None
     append_user: str | None = None
     thinking: bool = False
+    # Local API: no chat. The prompt goes on from an earlier one that begins with the same tokens (prefix_cache.py)
+    prefix: bool = False
 
 
 class LLMBackend(Protocol):
@@ -241,6 +244,8 @@ class _Session:
     mark: _Mark | None = None
     # `read_ahead` was interrupted: these tokens are still to be read before `key` holds
     rest: list[int] = field(default_factory=list)
+    # Only for the local API (prefix_cache.py): several places the cache can go back to
+    marks: list[_Mark] = field(default_factory=list)
 
 
 IM_END = "<|im_end|>"
@@ -339,6 +344,8 @@ class MlxBackend:
         self.mode: str | None = None
         # Prompt cache, for one chat only (the one used last)
         self.session: _Session | None = None
+        # The conversation of an agent over the local API, beside the one of the chat
+        self.shared = SharedPrefix(self)
         self._vision: bool | None = None
         self._vision_only: bool | None = None
         # Applies the chat template of a model from outside the catalog (chat_template.py)
@@ -445,7 +452,7 @@ class MlxBackend:
         self.model = None
         self.processor = None
         self.mode = None
-        self.session = None
+        self.drop_cache()
         del model
         # The weights are released from here on; cleaning up is optional and must not
         # keep the state at "ready".
@@ -524,6 +531,16 @@ class MlxBackend:
 
     def drop_cache(self) -> None:
         self.session = None
+        self.shared.drop()
+
+    def drop_prefix(self) -> None:
+        """Free the held conversation of the local API; the one of the chat stays."""
+        if self.shared.session is None:
+            return
+        import mlx.core as mx
+
+        self.shared.drop()
+        mx.clear_cache()
 
     def forget(self, chat_id: str) -> None:
         """Drop the cache of a deleted chat."""
@@ -583,22 +600,45 @@ class MlxBackend:
 
     def _can_mark(self, session: _Session) -> bool:
         """Only caches whose earlier state is certain. Models from the search have their own chat template."""
-        if self.model_dir.name.startswith("hf-") or not isinstance(session.cache, list):
+        return not self.model_dir.name.startswith("hf-") and self.marks_allowed(session)
+
+    @staticmethod
+    def marks_allowed(session: _Session) -> bool:
+        if not isinstance(session.cache, list):
             return False
         from mlx_lm.models.cache import ArraysCache, KVCache
 
         return bool(session.cache) and all(type(c) in (KVCache, ArraysCache) for c in session.cache)
 
+    @staticmethod
+    def cuts_anywhere(session: _Session) -> bool:
+        """Only plain keys and values: such a cache can go back to any place, not only to a mark."""
+        from mlx_lm.models.cache import KVCache
+
+        return bool(session.cache) and all(type(c) is KVCache for c in session.cache)
+
+    @staticmethod
+    def mark_at(session: _Session, position: int) -> _Mark:
+        return _Mark("", position, [None] * len(session.cache))
+
+    def new_session(self) -> _Session:
+        from mlx_lm.models.cache import make_prompt_cache
+
+        return _Session("", make_prompt_cache(self.model), [])
+
     def _set_mark(self, session: _Session, key: str) -> None:
         session.mark = None
-        if not self._can_mark(session):
-            return
+        if self._can_mark(session):
+            session.mark = self.mark_here(session, key)
+
+    @staticmethod
+    def mark_here(session: _Session, key: str) -> _Mark:
         import mlx.core as mx
         from mlx_lm.models.cache import ArraysCache
 
         # Evaluated: otherwise the mark would hold on to the whole calculation before it
         mx.eval([c.state for c in session.cache])
-        session.mark = _Mark(
+        return _Mark(
             key, len(session.tokens), [list(c.cache) if type(c) is ArraysCache else None for c in session.cache]
         )
 
@@ -764,11 +804,21 @@ class MlxBackend:
         extra: dict[str, Any] = {"prompt_progress_callback": progress}
         session: _Session | None = None
         read = 0
+        shared = cache is not None and cache.prefix
+
+        def drop() -> None:
+            if shared:
+                self.shared.drop()
+            else:
+                self.session = None
+
         if cache is not None:
             try:
-                session, ids, read = self._open_session(prompt, cache, progress)
+                session, ids, read = (self.shared.open(prompt, progress) if shared
+                                      else self._open_session(prompt, cache, progress))
             except BaseException as exc:
-                self.session = None  # read in part: nobody knows what the cache holds
+                if not (shared and isinstance(exc, Stopped)):
+                    drop()  # read in part: nobody knows what the cache holds
                 if isinstance(exc, Stopped):
                     return
                 raise
@@ -805,13 +855,15 @@ class MlxBackend:
                 )
         except Stopped:
             # While reading, before the first token: the cache holds a part of the question
-            if session is not None:
+            if shared:
+                self.shared.stopped(session)
+            elif session is not None:
                 if session.mark is not None:
                     self._rewind(session, session.mark)
                 else:
                     self.session = None
         except Exception:
-            self.session = None  # nobody knows what the cache holds
+            drop()  # nobody knows what the cache holds
             raise
         finally:
             gen.close()
@@ -824,8 +876,9 @@ class MlxBackend:
 def _template_message(m: dict[str, Any]) -> dict[str, Any]:
     """Message for the chat template: role, content and (answer) tool calls."""
     out: dict[str, Any] = {"role": m["role"], "content": m["content"]}
-    if m.get("tool_calls") and m["role"] == "assistant":
-        out["tool_calls"] = m["tool_calls"]
+    if m["role"] == "assistant":
+        # `reasoning_content`: an agent sends its thinking back between two tool calls (local API)
+        out.update({k: m[k] for k in ("tool_calls", "reasoning_content") if m.get(k)})
     return out
 
 
@@ -994,6 +1047,7 @@ class LLMService:
         # can mistake the borrowed one for it.
         self._guest: tuple[str, LLMBackend] | None = None
         self._preloaded = False  # loaded by `preload`, and nobody has asked it anything yet
+        self._prefix_timer: asyncio.TimerHandle | None = None  # frees the conversation of the local API
         self._ahead: tuple[str, threading.Event] | None = None  # `read_ahead` runs: chat and its stop flag
 
     def _notify(self) -> None:
@@ -1243,6 +1297,8 @@ class LLMService:
 
     def resources_changed(self) -> None:
         """Now on battery, or memory became critical: a pause that already runs gets shorter, never longer."""
+        if self._prefix_timer is not None and self.resources.memory.get("pressure") == "kritisch":
+            self.drop_prefix()
         if self._timer is None or not self._idle_due():
             return
         loop = asyncio.get_running_loop()
@@ -1474,6 +1530,15 @@ class LLMService:
         if not self._closed:
             self._executor.submit(work)
 
+    def drop_prefix(self) -> None:
+        """Free the conversation the model holds for the local API (prefix_cache.py), after a running answer."""
+        if self._prefix_timer is not None:
+            self._prefix_timer.cancel()
+            self._prefix_timer = None
+        fn = getattr(self._live, "drop_prefix", None)
+        if fn is not None and self.state != "unloaded" and not self._closed:
+            self._executor.submit(fn)
+
     @property
     def reads_ahead(self) -> bool:
         """Can `read_ahead` do anything as the model is loaded now?"""
@@ -1509,12 +1574,14 @@ class LLMService:
         images: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
         level: str | None = None,
+        on_prompt: Callable[[str], str] | None = None,
     ) -> AsyncIterator[tuple[str, Any]]:
         """Yields ("thinking", text), ("token", text) and finally ("stats", dict).
 
         `prefix`: text appended to the rendered prompt before Qwen continues writing
         ("Continue" after a cut-off answer). There is no prompt cache then.
         `level`: how long the model may think; without it `thinking` means full.
+        `on_prompt`: sees the prompt behind the chat template; it may refuse it or add the start of the answer.
         """
         loop = asyncio.get_running_loop()
         started = time.monotonic()
@@ -1536,6 +1603,8 @@ class LLMService:
                              "seconds": round(time.monotonic() - started, 2), "finish_reason": "stopped",
                              "profile": profile or DEFAULT_PROFILE, "max_tokens": limit})
             return
+        if on_prompt is not None:
+            prompt = on_prompt(prompt)
         if prefix:
             prompt += prefix
             cache = None
@@ -1559,6 +1628,10 @@ class LLMService:
             opts["images"] = list(images)
         if cache is not None:
             opts["cache"] = cache
+            if cache.prefix:
+                if self._prefix_timer is not None:
+                    self._prefix_timer.cancel()
+                self._prefix_timer = loop.call_later(SHARED_SECONDS, self.drop_prefix)
         if getattr(backend, "accepts_stop", False):
             # The backend watches the stop flag itself (e.g. closes its HTTP stream),
             # so Stop works even while it is still reading a long prompt
@@ -1675,6 +1748,8 @@ class LLMService:
     def shutdown(self) -> None:
         self._closed = True
         self._cancel_timer()
+        if self._prefix_timer is not None:
+            self._prefix_timer.cancel()
         if self._auto_task is not None and not self._auto_task.done():
             self._auto_task.cancel()
         self.expire_warm()

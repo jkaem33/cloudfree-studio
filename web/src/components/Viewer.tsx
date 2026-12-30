@@ -2,6 +2,7 @@ import { LayerEditor } from './LayerEditor'
 import { clearView } from '../lib/underlap'
 import { revealTile } from '../lib/revealTile'
 import { keepPage } from '../lib/history'
+import { pressed, type ShortcutId } from '../lib/shortcuts'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, Grid2x2, ImageOff, Info, MessageSquare, PencilLine, ScanSearch, Star, Trash2, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react'
 import type { StudioImage } from '../api/types'
@@ -34,6 +35,10 @@ interface Props {
 
 const EASE = 'cubic-bezier(0.16, 1, 0.3, 1)'
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const VIEWER_KEYS = [
+  ['viewer.favorite', 'fav'], ['viewer.prompt', 'prompt'], ['viewer.actualSize', 'zoom'],
+  ['viewer.zoomIn', 'zoomIn'], ['viewer.zoomOut', 'zoomOut'], ['viewer.fit', 'fit'],
+] as const satisfies readonly (readonly [ShortcutId, string])[]
 
 /** Transform that maps the box `to` onto the box `from` (both in viewport coordinates). */
 function invert(from: DOMRect, to: DOMRect) {
@@ -284,7 +289,8 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+      const modified = e.metaKey || e.ctrlKey || e.altKey
+      if (e.defaultPrevented || (modified && !VIEWER_KEYS.some(([id]) => pressed(e, id)))) return
       if ((e.target as HTMLElement | null)?.closest?.('textarea, input, select, [role="slider"], [role="menu"]')) return
       if (document.querySelector('dialog[open].confirm')) return
       // The image editor lies above the viewer: its keys must not trash or leave the picture below.
@@ -300,18 +306,8 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
         }
         return
       }
-      const key = e.key.toLowerCase()
-      const simple: Partial<Record<string, keyof KeyActions>> = {
-        f: 'fav',
-        p: 'prompt',
-        z: 'zoom',
-        '+': 'zoomIn',
-        '=': 'zoomIn',
-        '-': 'zoomOut',
-        '0': 'fit',
-      }
-      const act = simple[key]
-      if (act && act !== 'pan') {
+      const act = VIEWER_KEYS.find(([id]) => pressed(e, id))?.[1]
+      if (act) {
         e.preventDefault()
         keyActions.current[act]()
         return

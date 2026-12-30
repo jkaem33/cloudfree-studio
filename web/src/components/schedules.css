@@ -1,0 +1,9 @@
+.schedule-days { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 8px; }
+.schedule-days legend { padding: 0 0 4px; }
+.schedule-note { color: var(--ink-3); font-size: var(--fs-sm); max-width: 68ch; }
+.schedule-folder { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.schedule-folder svg { flex: none; }
+.workspace .flow-draft { display: grid; gap: 8px; justify-items: start; }
+.workspace .flow-draft > * { margin: 0; }
+.workspace .flow-draft label { width: 100%; }
+.schedule-place { flex-basis: 100%; font-weight: 600; font-size: var(--fs-sm); }

@@ -91,6 +91,7 @@ export function ToolWindow({children,title,id,open,onDetached,reveal,run}:Props)
       const root=popup.document.documentElement
       root.lang=document.documentElement.lang
       root.dataset.theme=document.documentElement.dataset.theme||''
+      root.dataset.colors=document.documentElement.dataset.colors||''
       popup.document.title=title+' · Cloudfree Studio'
     }
     theme()

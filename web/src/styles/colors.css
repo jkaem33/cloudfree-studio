@@ -1,0 +1,17 @@
+/* With "Colors that are easier to tell apart" a status dot also has a shape: round is ready, a triangle waits,
+   a diamond is an error, a square is at work. Colours: tokens.css. */
+:root[data-colors="safe"] :is(.dot--warn, .dot--err, .mm-dot--busy) {
+  width: 10px;
+  height: 10px;
+  border-radius: 0;
+}
+:root[data-colors="safe"] .dot--warn {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+:root[data-colors="safe"] .dot--err {
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+:root[data-colors="safe"] .mm-dot--busy {
+  width: 8px;
+  height: 8px;
+}

@@ -209,6 +209,7 @@ export function SearchResults({
               <span className="hit__meta">
                 {chatDate(r.updated_at)}
                 {r.hit_count > 0 ? ` · ${t('chat.search.hits', { count: r.hit_count })}` : ''}
+                {r.archived ? ` · ${t('chatView.archive.badge')}` : ''}
               </span>
             </a>
             {r.hits.slice(0, 2).map((h, i) => (

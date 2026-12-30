@@ -28,7 +28,7 @@ export const chatMore = {
   plus: {
     label: 'Add',
     title: 'Attach a file, prompts and more. In the field, / opens the commands.',
-    attachHint: 'PDF, Word, Excel, text',
+    attachHint: 'PDF, Word, Excel, PowerPoint, text',
     attachHintVision: 'or drop it on the window',
     helperHint: 'idea to image prompt',
   },

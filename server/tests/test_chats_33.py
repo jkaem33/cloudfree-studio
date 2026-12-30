@@ -447,7 +447,8 @@ def test_an_image_call_that_was_not_offered_orders_nothing(client, fake_llm, tem
     Rounds(fake_llm, ["Gern. " + raw])
     cid = new_chat(client, temporary=temporary)
     events = send(client, cid, "Mal eine Katze")
-    assert [t["function"]["name"] for t in fake_llm.tools[-1]] == [skills.TOOL_NAME]
+    names = [t["function"]["name"] for t in fake_llm.tools[-1]]
+    assert skills.TOOL_NAME in names and chat_tool.TOOL_NAME not in names
     assert "werkzeug" not in [e for e, _ in events]
     assert client.get("/api/jobs").json() == []
     assert not client.get(f"/api/chats/{cid}").json()["messages"][-1].get("auftraege")

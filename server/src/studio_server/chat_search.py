@@ -28,7 +28,7 @@ from typing import Any
 
 from . import i18n
 from .chats import ID_RE, ChatStore, display_title
-from .documents import default_doc_name
+from .documents import PAGED, default_doc_name
 from .i18n import msg
 
 i18n.register({
@@ -177,6 +177,7 @@ class _Entry:
     title: str
     updated_at: str
     pinned: bool
+    archived: bool
     parts: list[_Part]
 
 
@@ -194,17 +195,18 @@ def _entry(chat: dict[str, Any]) -> _Entry:
             name = str(d.get("name") or default_doc_name())
             ref = {"id": d.get("id"), "name": name}
             parts.append(_Part("document", name, m.get("id"), role, {**ref, "page": None}))
-            pdf = d.get("kind") == "pdf"
+            paged = d.get("kind") in PAGED
             for p in d.get("pages") or []:
                 if isinstance(p, dict) and p.get("text"):
                     parts.append(
-                        _Part("document", str(p["text"]), m.get("id"), role, {**ref, "page": p.get("n") if pdf else None})
+                        _Part("document", str(p["text"]), m.get("id"), role, {**ref, "page": p.get("n") if paged else None})
                     )
     return _Entry(
         id=chat["id"],
         title=chat.get("title") or "",
         updated_at=chat.get("updated_at") or "",
         pinned=bool(chat.get("pinned")),
+        archived=bool(chat.get("archived_at")),
         parts=parts,
     )
 
@@ -447,6 +449,7 @@ class ChatSearch:
             "title": display_title(e.title),
             "updated_at": e.updated_at,
             "pinned": e.pinned,
+            "archived": e.archived,
             "title_marks": [[s, en] for s, en in spans(*fold(e.title), terms)],
             "hits": hits,
             "hit_count": len(matched),

@@ -127,4 +127,8 @@ describe('chatToMarkdown with documents', () => {
     ])
     expect(md).toContain('_Angehängt: Mietvertrag.pdf (6 Seiten)_\n\nWie hoch ist die Kaution?')
   })
+  it('names the earlier chats a question came with', () => {
+    const md = chatToMarkdown('Vertrag', [{ role: 'user', content: 'Und jetzt?', chat_sources: [{ title: 'Heizung' }, { title: 'Dach' }] }])
+    expect(md).toContain('_Frühere Chats als Quellen: Heizung; Dach_\n\nUnd jetzt?')
+  })
 })

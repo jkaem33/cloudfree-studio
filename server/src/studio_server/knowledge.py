@@ -4,7 +4,7 @@
   `daten/wissen/`), and only below your home folder. Studio's own data (`data/`, `media/`,
   `models/`, `engine/` and the legacy German names) always stays out, as do hidden folders
   and symbolic links.
-- PDF (text, no scans), Word, Excel, TXT and Markdown are read. As in the chat, they are read by a
+- PDF (text, no scans), Word, Excel, PowerPoint, TXT and Markdown are read. As in the chat, they are read by a
   separate process with a time limit (`dokumente.extract_isolated`).
 - The text is split into chunks of about `CHUNK_TARGET` characters (PDF with page, text
   with line) and turned into vectors with Qwen3-Embedding-0.6B: the GGUF Q8_0 on its own
@@ -45,6 +45,7 @@ from .documents import (
     EXTRACT_TIMEOUT,
     MAX_UPLOAD_BYTES as PDF_MAX_BYTES,
     OFFICE_EXTENSIONS,
+    PAGED,
     TEXT_EXTENSIONS,
     DocumentError,
     _decode_text,
@@ -501,6 +502,11 @@ def _rel_parts(path: Path, base: Path) -> tuple[str, ...]:
     return tuple(path.parts[len(base.parts):])
 
 
+def left_out(path: Path) -> bool:
+    """A file no search looks at. "~$Letter.docx": lock file of Word or Excel while the document is open."""
+    return _hidden(path.name) or path.name.startswith("~$") or _win_hidden(path)
+
+
 class Folders:
     """Shared folders (`ordner.json`, 0600). Only below `root` (your home folder)."""
 
@@ -575,6 +581,12 @@ class Folders:
             if _within(path, ex):
                 return True
         return False
+
+    def opens(self, path: Path) -> bool:
+        """Does Studio look into this folder inside a shared one? The index and the list behind @ ask here."""
+        name = path.name
+        return not (_hidden(name) or name in SKIP_DIRS or name.endswith((".app", ".photoslibrary", ".bundle"))
+                    or self.is_excluded(path) or _win_hidden(path))
 
     def _is_library(self, path: Path) -> bool:
         """Below ~/Library, but not in iCloud Drive (Studio may go there)."""
@@ -879,8 +891,8 @@ async def read_file(path: Path, kind: str) -> list[dict[str, Any]]:
     for page in doc.get("pages") or []:
         text = str(page.get("text") or "")
         if text.strip():
-            # Word and Excel files name no pages
-            chunks.extend(chunk_text(text, (int(page.get("n") or 0) or None) if kind == "pdf" else None))
+            # Word and Excel files name no pages; the page of a presentation is its slide
+            chunks.extend(chunk_text(text, (int(page.get("n") or 0) or None) if kind in PAGED else None))
     return chunks
 
 
@@ -1330,14 +1342,9 @@ class Wissen:
 
             for dirpath, dirnames, filenames in os.walk(base, followlinks=False, onerror=no_access):
                 d = Path(dirpath)
-                dirnames[:] = sorted(
-                    n for n in dirnames
-                    if not _hidden(n) and n not in SKIP_DIRS and not n.endswith((".app", ".photoslibrary", ".bundle"))
-                    and not self.folders.is_excluded(d / n) and not _win_hidden(d / n)
-                )
+                dirnames[:] = sorted(n for n in dirnames if self.folders.opens(d / n))
                 for name in sorted(filenames):
-                    # "~$Letter.docx": lock file of Word or Excel while the document is open
-                    if _hidden(name) or name.startswith("~$") or _win_hidden(d / name):
+                    if left_out(d / name):
                         continue
                     kind = SUFFIXES.get(os.path.splitext(name)[1].lower())
                     if kind is None:

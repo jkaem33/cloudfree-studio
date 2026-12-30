@@ -5,9 +5,14 @@ import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, Cha
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
-import { chatDraft, draftOf, forgetChatDrafts, keepOnPage, setDraft, TEMPORARY_DRAFT } from '../lib/drafts'
+import { chatDraft, forgetChatDrafts, hasDraft, keepOnPage, setDraft, TEMPORARY_DRAFT } from '../lib/drafts'
 import { storedProjekt } from '../lib/project'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
+import { chatViewApi } from '../api/chatView'
+import { useShelfNews } from './chatShelf'
+import { handOverConnections, withCall } from '../lib/connections'
+import type { ChatSource } from '../api/sources'
+import { RESEARCH_NOTE, parseResearch, researchStart, withResearch } from './research'
 
 export interface UiMessage extends ChatMessage {
   key: string
@@ -30,6 +35,9 @@ export interface ChatMeta {
   continued_in: { id: string; title: string } | null
   interrupted_edit: InterruptedEdit | null
   temporary: boolean
+  /** Manner of answering (Manners.tsx); null: the standard. */
+  manner?: string | null
+  imported?: Chat['imported']
 }
 
 export interface Conversation {
@@ -46,7 +54,7 @@ export interface Conversation {
 
 /** How a request to Qwen relates to the chat: a new message, a new answer, an edit, "Continue". */
 export type SendMode =
-  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Knowledge": passages from your folders */ wissen?: boolean; folders?: string[]; /** Look into earlier chats, whatever the question says */ chats?: boolean; /** Chosen by hand for this message */ skill?: { id: string; name: string } | null; /** The new chat for this message exists now. */ created?: (id: string) => void }
+  | { kind: 'message'; documents?: ChatDocument[]; images?: ChatImage[]; /** "Knowledge": passages from your folders */ wissen?: boolean; folders?: string[]; /** Look into earlier chats, whatever the question says */ chats?: boolean; /** Earlier chats chosen with @ */ sources?: ChatSource[]; /** Search the folders several times before the answer (research.ts) */ research?: boolean; /** Chosen by hand for this message */ skill?: { id: string; name: string } | null; /** Said in a spoken conversation: a short answer to listen to, without thinking first (lib/talk.ts) */ spoken?: boolean; /** The new chat for this message exists now. */ created?: (id: string) => void }
   | { kind: 'regenerate' }
   | { kind: 'edit'; messageId: string }
   | { kind: 'continue' }
@@ -176,7 +184,12 @@ function withIds(shown: UiMessage[], saved: ChatMessage[]): UiMessage[] {
   const unknown = saved.filter((m) => m.id && !known.has(m.id))
   return shown
     .toReversed()
-    .map((m) => (!m.id && unknown.at(-1)?.role === m.role ? { ...m, id: unknown.pop()!.id } : m))
+    .map((m) => {
+      if (m.id || unknown.at(-1)?.role !== m.role) return m
+      // which parts of an earlier chat fit is known only there
+      const { id, chat_sources } = unknown.pop()!
+      return chat_sources ? { ...m, id, chat_sources } : { ...m, id }
+    })
     .toReversed()
 }
 
@@ -200,6 +213,8 @@ function metaOf(chat: Chat): ChatMeta {
     continued_in: chat.continued_in ?? null,
     interrupted_edit: chat.interrupted_edit ?? null,
     temporary: !!chat.temporary,
+    manner: chat.manner ?? null,
+    imported: chat.imported ?? null,
   }
 }
 
@@ -260,6 +275,12 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const [draftPersona, setDraftPersona] = useState<string | null>(null)
   /** The next new chat is a temporary one. */
   const [draftTemporary, setDraftTemporary] = useState(false)
+  /** Manner of answering for the next new chat (null: the one from the settings). */
+  const [draftManner, setDraftManner] = useState<string | null>(null)
+  /** The chat shown beside the open one; it is followed live like the open one. */
+  const [besideId, setBesideId] = useState<string | null>(null)
+  const besideRef = useRef(besideId)
+  besideRef.current = besideId
   const [summary, setSummary] = useState<SummaryState | null>(null)
   const summaryAbort = useRef<AbortController | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -456,6 +477,13 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               case 'skill':
                 patchPending((m) => withSkill(m, ev.data))
                 break
+              case 'call':
+                batcher.flush()
+                patchPending((m) => withCall(m, ev.data))
+                break
+              case 'research':
+                patchConv(id, (c) => ({ ...c, messages: withResearch(c.messages, parseResearch(ev.data)) }))
+                break
               case 'thinking':
                 batcher.push('thinking', chunkText(ev.data))
                 break
@@ -466,7 +494,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                 ended = true
                 batcher.flush()
                 const info = parseDone(ev.data)
-                patchPending((m) => ({ ...m, pending: false, note: null, stats: info.stats, stopped: info.stopped, id: info.id ?? m.id, skills: info.skills ?? m.skills, auftraege: info.auftraege ?? m.auftraege, auftraege_zu_viele: info.zuViele ?? m.auftraege_zu_viele }))
+                patchPending((m) => ({ ...m, pending: false, note: null, stats: info.stats, stopped: info.stopped, id: info.id ?? m.id, skills: info.skills ?? m.skills, auftraege: info.auftraege ?? m.auftraege, auftraege_zu_viele: info.zuViele ?? m.auftraege_zu_viele, note_suggestions: info.notes ?? m.note_suggestions, calls: info.calls ?? m.calls }))
                 break
               }
               case 'error':
@@ -501,7 +529,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const attachRemote = useCallback(
     async (id: string) => {
       if (attachments.current.has(id) || streamRef.current?.chatId === id) return
-      if (id !== activeRef.current) schedulePoll(id, POLL_MS)
+      if (id !== activeRef.current && id !== besideRef.current) schedulePoll(id, POLL_MS)
       else if (!navigator.locks) await follow(id)
       else await navigator.locks.request(FOLLOW_LOCK, { ifAvailable: true }, (lock) => (lock ? follow(id) : schedulePoll(id, POLL_MS)))
     },
@@ -556,22 +584,30 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       setActiveId((cur) => {
         if (cur && list.some((c) => c.id === cur)) return cur
         if (keepNew.current) return null
-        return list[0]?.id ?? null
+        return list.find((c) => !c.archived)?.id ?? null
       })
     })
   }, [enabled, reloadChats])
 
-  // load active conversation on demand
+  // load active conversation on demand, and the one beside it
   useEffect(() => {
-    if (!enabled || !activeId) return
-    const c = conversations[activeId]
-    if (!c || (!c.loaded && !c.loading && !c.error)) loadConversation(activeId)
-  }, [enabled, activeId, conversations, loadConversation])
+    if (!enabled) return
+    for (const id of [activeId, besideId]) {
+      if (!id) continue
+      const c = conversations[id]
+      if (!c || (!c.loaded && !c.loading && !c.error)) loadConversation(id)
+    }
+  }, [enabled, activeId, besideId, conversations, loadConversation])
+  useEffect(() => {
+    if (!enabled || !besideId) return
+    if (remoteChats.current.has(besideId)) void syncRef.current(besideId) // from now on live
+    else catchUp(besideId)
+  }, [enabled, besideId, catchUp])
 
   const selectChat = useCallback((id: string) => rememberActive(id), [rememberActive])
   const newChat = useCallback(() => {
     // a message begun for a temporary chat is written nowhere: the new chat goes on with it
-    setDraftTemporary(['', 'files.documents.', 'files.images.'].some((kind) => draftOf(kind + TEMPORARY_DRAFT)))
+    setDraftTemporary(hasDraft(TEMPORARY_DRAFT))
     rememberActive(null)
   }, [rememberActive])
 
@@ -591,7 +627,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const images = mode.kind === 'message' ? (mode.images ?? []) : []
       const withKnowledge = mode.kind === 'message' && !!mode.wissen
       const withChats = mode.kind === 'message' && !!mode.chats
+      const research = mode.kind === 'message' && !!mode.research
+      const sources = mode.kind === 'message' ? (mode.sources ?? []) : []
       const skill = mode.kind === 'message' ? mode.skill : null
+      const spoken = mode.kind === 'message' && !!mode.spoken
+      const level: ThinkingLevel = spoken ? 'off' : thinkingLevel
       // documents (or images) without a question: ask for a summary (the server does the same)
       const content =
         text.trim() || (docs.length ? documentQuestion(docs.length) : images.length ? imageQuestion(images.length) : '')
@@ -602,7 +642,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (id && remoteChats.current.has(id)) throw new BusyError()
       const ctrl = new AbortController()
       abortRef.current = ctrl
-      const pendingStream: StreamState = { chatId: id ?? '', phase: 'sending', note: withKnowledge ? KNOWLEDGE_NOTE : withChats ? CHATS_NOTE : null, waitSeconds: null, waitAt: Date.now(), stopping: false }
+      const pendingStream: StreamState = { chatId: id ?? '', phase: 'sending', note: research ? RESEARCH_NOTE : withKnowledge ? KNOWLEDGE_NOTE : withChats ? CHATS_NOTE : null, waitSeconds: null, waitAt: Date.now(), stopping: false }
       streamRef.current = pendingStream
       setStream(pendingStream)
       setOutcome(null)
@@ -616,7 +656,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (!id) {
         try {
           // a new chat belongs to the active project (its context goes to Qwen)
-          const chat = await api.createChat(draftPersona, storedProjekt(), draftTemporary)
+          const chat = await api.createChat(draftPersona, storedProjekt(), draftTemporary, draftManner)
           id = chat.id
           if (chat.temporary) keepOnPage(chat.id, true)
           // the server titles the chat from the first message; mirror that right away
@@ -626,7 +666,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           ])
           setConversations((all) => ({ ...all, [chat.id]: { ...emptyConv(), loaded: true, meta: metaOf(chat) } }))
           setDraftPersona(null)
+          setDraftManner(null)
           setDraftTemporary(false)
+          await handOverConnections(chat.id)
           if (mode.kind === 'message') mode.created?.(chat.id)
           rememberActive(chat.id)
         } catch (err) {
@@ -650,12 +692,14 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         role: 'user',
         content,
         created_at: new Date().toISOString(),
-        thinking_requested: thinkingLevel !== 'off',
-        thinking_level: thinkingLevel,
+        thinking_requested: level !== 'off',
+        thinking_level: level,
         profile,
         ...(docs.length ? { documents: docs } : {}),
         ...(images.length ? { images } : {}),
-        ...(mode.kind === 'message' && withKnowledge ? { knowledge_folders: mode.folders } : {}),
+        ...(mode.kind === 'message' && (withKnowledge || research) ? { knowledge_folders: mode.folders } : {}),
+        ...(research ? { research: researchStart() } : {}),
+        ...(sources.length ? { chat_sources: sources } : {}),
         ...(skill ? { skill } : {}),
       }
       /** "Continue": the answer as it was, to put back if nothing new arrives. */
@@ -750,6 +794,15 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
             setStream((s) => (s && (s.note === KNOWLEDGE_NOTE || s.note === CHATS_NOTE) ? { ...s, note: null } : s))
             break
           }
+          case 'research': {
+            const found = parseResearch(ev.data)
+            const target = mode.kind === 'edit' ? mode.messageId : userMsg.key
+            patchConv(chatId, (c) => ({ ...c, messages: withResearch(c.messages, found, (m) => m.key === target || (!!m.id && m.id === target)) }))
+            // the card says what is going on; a wait or a load it was in is over
+            phaseNow = 'sending'
+            setStream((s) => s && { ...s, phase: 'sending', note: found?.state === 'running' ? RESEARCH_NOTE : null, waitSeconds: null })
+            break
+          }
           case 'waiting':
             phaseNow = 'waiting'
             setStream((s) => s && { ...s, phase: 'waiting', note: detailText(ev.data, t('chat.answer.waitImage')), waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() })
@@ -771,6 +824,10 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           case 'skill':
             // the model fetched one of the saved instructions and writes on with it
             patchAssistant((m) => withSkill(m, ev.data))
+            break
+          case 'call':
+            batcher.flush()
+            patchAssistant((m) => withCall(m, ev.data))
             break
           case 'thinking':
             if (thinkStart == null) thinkStart = Date.now()
@@ -803,6 +860,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                 skills: info.skills ?? m.skills,
                 auftraege: info.auftraege ?? m.auftraege,
                 auftraege_zu_viele: info.zuViele ?? m.auftraege_zu_viele,
+                note_suggestions: info.notes ?? m.note_suggestions,
+                calls: info.calls ?? m.calls,
               }))
             }
             patchConv(chatId, (c) => ({ ...c, meta: withDone(c.meta, info) }))
@@ -853,7 +912,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         try {
           // newer messages this page has not seen must not disappear with the ones it replaces
           const seen = { last_message_id: lastId(before) }
-          const think = { thinking: thinkingLevel !== 'off', thinking_level: thinkingLevel }
+          const think = { thinking: level !== 'off', thinking_level: level }
           const target =
             mode.kind === 'regenerate'
               ? ['regenerate', seen]
@@ -870,8 +929,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
                         ...(docs.length ? { documents: docs.map((d) => d.id) } : {}),
                         ...(images.length ? { images: images.map((im) => im.id) } : {}),
                         ...(withKnowledge ? { wissen: true, folders: mode.folders } : {}),
+                        ...(research ? { research: true, folders: mode.folders } : {}),
+                        ...(sources.length ? { chat_sources: sources.map((s) => s.id) } : {}),
                         ...(withChats ? { chats: true } : {}),
                         ...(skill ? { skill: skill.id } : {}),
+                        ...(spoken ? { spoken: true } : {}),
                       },
                     ]
           await postStream(`/api/chats/${encodeURIComponent(chatId)}/${target[0]}`, target[1], onEvent, ctrl.signal)
@@ -938,7 +1000,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (refused) throw refused
       return !(putBack && mode.kind === 'edit')
     },
-    [activeId, thinkingLevel, profile, draftPersona, draftTemporary, patchConv, rememberActive, reloadChats],
+    [activeId, thinkingLevel, profile, draftPersona, draftManner, draftTemporary, patchConv, rememberActive, reloadChats],
   )
 
   const stop = useCallback(async () => {
@@ -1011,6 +1073,26 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     },
     [activeId, patchConv],
   )
+
+  /** Manner of answering of the open chat (or of the next new chat). */
+  const setChatManner = useCallback(
+    async (manner: string) => {
+      const id = activeId
+      if (!id) return setDraftManner(manner)
+      const before = convRef.current[id]?.meta.manner ?? null
+      patchConv(id, (c) => ({ ...c, meta: { ...c.meta, manner } }))
+      try {
+        await chatViewApi.setManner(id, manner)
+      } catch (err) {
+        patchConv(id, (c) => ({ ...c, meta: { ...c.meta, manner: before } }))
+        throw err
+      }
+    },
+    [activeId, patchConv],
+  )
+
+  // unseen answers and the archive (chatShelf.ts)
+  useShelfNews(setChats, reloadChats)
 
   // over the status stream: an answer started or ended in some window. `missed`: the stream was
   // interrupted, so there may have been news
@@ -1189,7 +1271,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       clearPoll(id)
       const rest = chats.filter((c) => c.id !== id)
       setChats(rest)
-      if (activeId === id) rememberActive(rest[0]?.id ?? null)
+      if (activeId === id) rememberActive(rest.find((c) => !c.archived)?.id ?? null)
+      if (besideRef.current === id) setBesideId(null)
       setConversations((all) => {
         const next = { ...all }
         delete next[id]
@@ -1238,6 +1321,13 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     editAnswer,
     remove,
     retryConversation: loadConversation,
+    /** Manner of answering of the open chat; for a new chat null means: as in the settings. */
+    manner: activeId ? (conversations[activeId]?.meta.manner ?? 'standard') : draftManner,
+    setChatManner,
+    /** The chat beside the open one, only to read (ChatBeside.tsx). */
+    besideId,
+    beside: besideId ? (conversations[besideId] ?? null) : null,
+    setBeside: setBesideId,
   }
 }
 

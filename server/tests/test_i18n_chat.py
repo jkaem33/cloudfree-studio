@@ -107,7 +107,8 @@ def test_document_errors_in_both_languages(english):
         extract("setup.exe", b"MZ")
     assert err.value.status == 415 and err.value.key == "docs.unsupported"
     assert err.value.detail == (
-        "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), text, tables (CSV) and code. Other formats do not work."
+        "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text, tables (CSV) and code. "
+        "Other formats do not work."
     )
     with i18n.use_lang("de"), pytest.raises(DocumentError, match="Andere Formate gehen nicht"):
         extract("setup.exe", b"MZ")

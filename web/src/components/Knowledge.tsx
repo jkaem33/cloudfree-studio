@@ -5,6 +5,7 @@ import type { DescribeStatus, FolderListing, KnowledgeFolder, KnowledgeOverview,
 import { errorText, useStudio } from '../state/studio'
 import { chatDate, integer } from '../lib/format'
 import { passagePlace } from '../lib/knowledgeLinks'
+import { useFolded } from '../lib/chatView'
 import { featureReason, fixableOnModelsPage, isMacUI } from '../lib/platform'
 import { openModelsPage } from '../state/models'
 import { t as translate, useT } from '../i18n'
@@ -69,7 +70,7 @@ export function MessageSources({
   onOpen: (p: KnowledgePassage) => void
 }) {
   const t = useT()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useFolded()
   const listId = useId()
   if (!passages.length) {
     return (
@@ -585,16 +586,19 @@ function ProbeRow({ folders }: { folders: KnowledgeFolder[] }) {
 }
 
 /** Pick a folder inside your home folder: the server lists subfolders (names only). */
-function FolderPicker({
+export function FolderPicker({
   open,
   onClose,
   onAdded,
   shortcuts,
+  choose,
 }: {
   open: boolean
   onClose: () => void
-  onAdded: (f: KnowledgeFolder) => void
+  onAdded?: (f: KnowledgeFolder) => void
   shortcuts: { name: string; pfad: string }[]
+  /** For another use than the knowledge: the folder is only chosen here, not shared. */
+  choose?: { title: string; hint: string; action: (name: string) => string; onChosen: (folder: FolderListing) => void }
 }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
@@ -637,10 +641,11 @@ function FolderPicker({
 
   const add = async () => {
     if (!listing || adding) return
+    if (choose) return choose.onChosen(listing)
     setAdding(true)
     setError(null)
     try {
-      onAdded(await api.addKnowledgeFolder(listing.pfad))
+      onAdded?.(await api.addKnowledgeFolder(listing.pfad))
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -668,7 +673,7 @@ function FolderPicker({
       <div className="fp-dialog__box">
         <header className="ci-dialog__head">
           <h2 id={titleId} className="ci-dialog__title">
-            {t('chat.knowledge.pickerTitle')}
+            {choose?.title ?? t('chat.knowledge.pickerTitle')}
           </h2>
           <IconButton label={t('common.action.close')} onClick={onClose}>
             <X width={18} height={18} aria-hidden />
@@ -721,7 +726,7 @@ function FolderPicker({
             ? listing.eltern == null
               ? t('chat.knowledge.homeNotAllowed')
               : t('chat.knowledge.notAllowed')
-            : t('chat.knowledge.readsHint')}
+            : (choose?.hint ?? t('chat.knowledge.readsHint'))}
         </p>
         <div className="confirm__actions">
           <button type="button" className="btn btn--secondary" onClick={onClose}>
@@ -729,7 +734,7 @@ function FolderPicker({
           </button>
           <button type="button" className="btn btn--primary" onClick={() => void add()} disabled={!listing?.waehlbar || adding || loading}>
             {adding && <Spinner size={14} />}
-            {listing && listing.waehlbar ? t('chat.knowledge.shareNamed', { name: listing.name }) : t('chat.knowledge.shareThis')}
+            {choose ? choose.action(listing?.waehlbar ? listing.name : '') : listing && listing.waehlbar ? t('chat.knowledge.shareNamed', { name: listing.name }) : t('chat.knowledge.shareThis')}
           </button>
         </div>
       </div>

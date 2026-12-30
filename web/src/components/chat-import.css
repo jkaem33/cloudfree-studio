@@ -1,0 +1,147 @@
+/* "Take over chats" (ChatImport.tsx) and the line in a chat that came this way (ImportedFrom.tsx). */
+.ci.cs-dialog {
+  height: fit-content;
+  max-height: min(720px, calc(100dvh - 48px));
+}
+.ci-how {
+  margin: 0;
+  padding-inline-start: 1.2em;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.ci-found {
+  margin: 0;
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+.ci-found:focus,
+.ci-done:focus,
+.ci-work:focus {
+  outline: none;
+}
+.ci-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-muted);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+.ci-work {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-3);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.ci-work p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ci-work progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.ci-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.ci-bar .input {
+  flex: 1 1 200px;
+  height: 34px;
+  font-size: var(--fs-sm);
+}
+.ci-list > li {
+  border-bottom: 1px solid var(--line);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
+}
+.ci-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: 8px 4px;
+  cursor: pointer;
+}
+.ci-row:has(:disabled) {
+  cursor: default;
+}
+.ci-row input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+.ci-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ci-row__title {
+  font-size: var(--fs-base);
+  overflow-wrap: anywhere;
+}
+.ci-row:has(:disabled) .ci-row__title {
+  color: var(--ink-3);
+}
+.ci-row__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.ci-left {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.ci-left summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.ci-left ul {
+  margin: 4px 0 0;
+  padding-inline-start: 1.2em;
+  line-height: 1.6;
+}
+.ci-left__titles {
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+.ci-done {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  font-size: var(--fs-base);
+}
+.ci-done p {
+  margin: 0;
+}
+.ci-foot {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.imported-from {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 var(--s-4);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.imported-from svg {
+  flex: none;
+  align-self: center;
+}
+.chat-import-nav {
+  color: var(--ink-3);
+}

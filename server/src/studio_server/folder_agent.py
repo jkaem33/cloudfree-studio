@@ -1,0 +1,1265 @@
+"""An agent that works in one folder: it looks around, writes a plan, and proposes changes to text files.
+
+The person chooses the folder, the goal and the rights of each run:
+
+- "read": only list, search and read. The result is a report.
+- "ask" (default): every change waits as a proposal until the person accepts it.
+- "allow": changes are written at once, still with a restore point.
+
+The rights are checked here for every action (`_do`), not only written in the prompt. Whatever a file or the model
+says, there is nothing an action could start: no command, no program, no network, nothing outside the folder
+(agent_files.py). Every write keeps a copy first, removing means the Trash (agent_states.py).
+
+One answer of the chat model is one action (agent_protocol.py), asked for with `Assistant.start_api` like a workflow
+step: it waits for its turn, and there is never a second large model in memory. A run goes: plan (only looking), the
+person agrees, work, then a check in a fresh context whether the goal is reached. If not, it goes on, up to the
+number of rounds the person chose and `STEPS_MAX` steps.
+
+    data/agent/runs/<id>/run.json        what the page shows: goal, plan, tasks, steps, changes
+                        /history.json    the conversation with the model, to go on later
+                        /change-<n>.json the texts of a proposal
+
+The page reads a run once and then follows numbered events (`assistant.Run`), also after a reload.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import difflib
+import logging
+import re
+import secrets
+import shutil
+import time
+from pathlib import Path
+from typing import Any, Iterable, Literal
+
+from fastapi import FastAPI, HTTPException, Query, Response
+from pydantic import BaseModel, Field
+from sse_starlette import EventSourceResponse
+
+from . import i18n, local_api
+from .agent_files import NEW_FILE, READ_LINE_MAX, Folder, Refused, secret_name
+from .agent_protocol import (
+    CHANGE,
+    CHECK_PROMPT,
+    LOOK,
+    Action,
+    Watch,
+    parse,
+    parse_verdict,
+    plan_text,
+    system_prompt,
+    tasks_in,
+    tasks_of,
+)
+from .agent_states import States, Write
+from .assistant import Run
+from .documents import estimate_tokens, text_tokens
+from .i18n import msg
+from .knowledge import WissenError
+from .llm import CacheUse
+from .prefix_cache import MIN_TOKENS as CACHE_FROM
+from .storage import now_iso, read_json, write_json
+from .text_edits import EditError, apply_blocks, leave_out, lines_of
+
+log = logging.getLogger("studio.agent")
+
+RUNS_KEPT = 20
+STEPS_MAX = 60  # each time the person starts the agent or lets it go on
+PLAN_STEPS_MAX = 15
+ROUNDS_MAX = 6
+TRIES = 3  # answers in a row that are no action
+SAME_MAX = 3  # the same action in a row
+ANSWER_TOKENS = 4096
+CONTINUES = 3  # a long new file goes on this often after the length limit
+CONTEXT_TOKENS = 20_000  # more makes every step slow, and small models lose the thread
+READ_LINES = 300
+READ_CHARS = 12_000
+OVERVIEW = 120
+RESULT_KEPT = 6000
+CHECK_CHARS = 16_000
+WHOLE_CHARS = 30_000  # up to here a file may also come back as a whole
+SKIPPED_MAX = 80
+LIVE_SECONDS = 1.0
+RUNNING = ("planning", "working", "checking")
+_ID = re.compile(r"[0-9a-f]{12}")
+
+i18n.register({
+    "agent.step.list": {"en": "{n} entries", "de": "{n} Einträge"},
+    "agent.step.search": {"en": "{n} places in {files} files", "de": "{n} Stellen in {files} Dateien"},
+    "agent.step.search_early": {
+        "en": "{n} places in {files} files; there may be more", "de": "{n} Stellen in {files} Dateien; es kann noch mehr geben"},
+    "agent.step.read": {"en": "Lines {a} to {b} of {n}", "de": "Zeilen {a} bis {b} von {n}"},
+    "agent.step.empty": {"en": "The file is empty", "de": "Die Datei ist leer"},
+    "agent.step.proposed": {"en": "Proposed", "de": "Vorgeschlagen"},
+    "agent.step.written": {"en": "Written", "de": "Geschrieben"},
+    "agent.step.same": {"en": "Nothing to change", "de": "Nichts zu ändern"},
+    "agent.step.tasks": {"en": "{n} tasks", "de": "{n} Aufgaben"},
+    "agent.step.plan": {"en": "Plan with {n} tasks", "de": "Plan mit {n} Aufgaben"},
+    "agent.step.finish": {"en": "The agent is done", "de": "Der Agent ist fertig"},
+    "agent.step.unclear": {
+        "en": "The answer was not usable, the agent asks again", "de": "Die Antwort war nicht brauchbar, der Agent fragt noch einmal"},
+    "agent.step.no_fit": {
+        "en": "The change did not fit the file, the agent tries again",
+        "de": "Die Änderung passte nicht zur Datei, der Agent versucht es noch einmal"},
+    "agent.step.repeated": {"en": "The same step again, left out", "de": "Noch einmal derselbe Schritt, ausgelassen"},
+    "agent.step.reached": {"en": "Goal reached", "de": "Ziel erreicht"},
+    "agent.step.not_reached": {"en": "Goal not reached yet", "de": "Ziel noch nicht erreicht"},
+    "agent.step.check_unclear": {"en": "The check gave no clear answer", "de": "Die Prüfung gab keine klare Antwort"},
+    "agent.file.exists_now": {
+        "en": "{path} already exists. Read it, then use \"edit\".", "de": "{path} gibt es schon. Der Agent muss sie erst lesen."},
+    "agent.file.on_the_way": {
+        "en": "You already proposed to delete or move {path}.", "de": "Für {path} ist schon Löschen oder Verschieben vorgeschlagen."},
+    "agent.file.no_text": {"en": "{path} is not a text file.", "de": "{path} ist keine Textdatei."},
+    "agent.run.rounds": {
+        "en": "The agent used all {n} rounds. You can let it go on.", "de": "Der Agent hat alle {n} Durchgänge gebraucht. Du kannst ihn weiterarbeiten lassen."},
+    "agent.run.limit": {
+        "en": "The agent stopped after {n} steps. You can let it go on.",
+        "de": "Der Agent hat nach {n} Schritten aufgehört. Du kannst ihn weiterarbeiten lassen."},
+    "agent.run.stuck": {
+        "en": "The agent repeated the same step again and again.", "de": "Der Agent hat immer wieder denselben Schritt gemacht."},
+    "agent.run.unclear": {
+        "en": "The model did not answer in the form the agent needs. A larger chat model manages this better.",
+        "de": "Das Modell hat nicht in der Form geantwortet, die der Agent braucht. Ein größeres Chatmodell kann das besser."},
+    "agent.run.no_plan": {
+        "en": "The model wrote no plan. Try again, or start without a plan.",
+        "de": "Das Modell hat keinen Plan geschrieben. Versuch es noch einmal oder starte ohne Plan."},
+    "agent.run.not_checked": {
+        "en": "Whether the goal is reached could not be checked. Look at the result yourself.",
+        "de": "Ob das Ziel erreicht ist, ließ sich nicht prüfen. Sieh dir das Ergebnis selbst an."},
+    "agent.run.interrupted": {"en": "Studio was closed during this run.", "de": "Studio wurde während dieses Laufs beendet."},
+    "agent.run.failed": {"en": "Something went wrong: {reason}", "de": "Etwas ist schiefgegangen: {reason}"},
+    "agent.run.one": {
+        "en": "The agent is already working. Wait until it is done, or stop it.",
+        "de": "Der Agent arbeitet schon. Warte, bis er fertig ist, oder stopp ihn."},
+    "agent.run.gone": {"en": "This run is not there any more.", "de": "Diesen Lauf gibt es nicht mehr."},
+    "agent.run.changed": {
+        "en": "This proposal changed in the meantime. Look at it again.",
+        "de": "Dieser Vorschlag hat sich inzwischen geändert. Sieh ihn dir noch einmal an."},
+    "agent.run.no_plan_now": {"en": "There is no plan to decide about.", "de": "Es gibt gerade keinen Plan zu entscheiden."},
+    "agent.run.say_what": {"en": "Write what the agent should do.", "de": "Schreib, was der Agent tun soll."},
+    "agent.run.plan_open": {"en": "Decide about the plan first.", "de": "Entscheide zuerst über den Plan."},
+    "agent.run.waiting": {"en": "Waiting for another answer", "de": "Wartet auf eine andere Antwort"},
+    "agent.run.while_working": {
+        "en": "Wait until the agent is done, or stop it.", "de": "Warte, bis der Agent fertig ist, oder stopp ihn."},
+})
+
+Rights = Literal["read", "ask", "allow"]
+
+
+class Stopped(Exception):
+    """The person stopped the run."""
+
+
+class Broken(Exception):
+    """The run cannot go on. `args`: key and values of the reason."""
+
+
+def _localized(note: Any) -> str | None:
+    """A stored [key, values] in the language of now."""
+    if not note:
+        return None
+    if isinstance(note, str):
+        return note
+    return msg(note[0], **note[1])
+
+
+def _refused(exc: Refused) -> list[Any]:
+    return [exc.key, exc.values]
+
+
+def counts(before: str, after: str) -> tuple[int, int]:
+    """Lines added and removed."""
+    old, new = lines_of(before.removesuffix("\n")), lines_of(after.removesuffix("\n"))
+    start = 0
+    while start < min(len(old), len(new)) and old[start] == new[start]:
+        start += 1
+    end = 0
+    while end < min(len(old), len(new)) - start and old[-1 - end] == new[-1 - end]:
+        end += 1
+    old, new = old[start:len(old) - end], new[start:len(new) - end]
+    if not old or not new or len(old) * len(new) > 4_000_000:
+        return len(new), len(old)
+    same = sum(m.size for m in difflib.SequenceMatcher(None, old, new, False).get_matching_blocks())
+    return len(new) - same, len(old) - same
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit].rstrip() + "\n…"
+
+
+def _size(n: int) -> str:
+    return f"{n} B" if n < 1000 else f"{n / 1000:.0f} KB" if n < 1_000_000 else f"{n / 1_000_000:.1f} MB"
+
+
+class Job:
+    """One run: its data, the conversation with the model, and the events for the page."""
+
+    def __init__(self, root: Path, data: dict[str, Any], history: list[dict[str, str]] | None = None) -> None:
+        self.root = root
+        self.data = data
+        self.history = history or []
+        self.log: Run | None = None
+        self.task: asyncio.Task | None = None
+        self.answer: Run | None = None  # the answer the model writes right now
+        self.stopping = False
+        self.closing = False
+        self.lock = asyncio.Lock()  # an action of the agent and a decision of the person never at the same time
+        self._live = (0.0, "")
+
+    # ---- Disk -------------------------------------------------------------------------------
+    def save(self) -> None:
+        write_json(self.root / "run.json", self.data, mode=0o600)
+
+    def save_history(self) -> None:
+        write_json(self.root / "history.json", self.history, mode=0o600)
+
+    def texts(self, change: dict[str, Any]) -> dict[str, str | None]:
+        found = read_json(self.root / f"change-{change['id']}.json")
+        return found if isinstance(found, dict) else {"before": None, "after": None}
+
+    # ---- Events -----------------------------------------------------------------------------
+    def emit(self, event: str, data: dict[str, Any]) -> None:
+        if self.log is not None:
+            self.log.emit(event, data)
+
+    def live(self, phase: str, **values: Any) -> None:
+        """What happens right now, at most once a second."""
+        now = time.monotonic()
+        if phase != self._live[1] or now - self._live[0] >= LIVE_SECONDS:
+            self._live = now, phase
+            self.emit("live", {"phase": phase, **values})
+
+    # ---- Changes ----------------------------------------------------------------------------
+    @property
+    def open(self) -> list[dict[str, Any]]:
+        return [c for c in self.data["changes"] if c["state"] == "proposed"]
+
+    def at(self, path: str) -> dict[str, Any] | None:
+        """The open proposal that puts something at `path`."""
+        return next((c for c in self.open if c["target"] == path), None)
+
+    def leaves(self, path: str) -> bool:
+        return any(c["source"] == path and c["target"] != path for c in self.open)
+
+    def overlay(self) -> dict[str, str | None]:
+        """Contents as if every open proposal were accepted. None: nothing (more) to read there."""
+        found: dict[str, str | None] = {}
+        for change in self.open:
+            if change["source"] != change["target"] and change["source"]:
+                found[change["source"]] = None
+            if change["target"]:
+                found[change["target"]] = self.texts(change)["after"]
+        return found
+
+    def skip(self, path: str, why: str) -> None:
+        rows = self.data["skipped"]
+        if len(rows) < SKIPPED_MAX and not any(r["path"] == path for r in rows):
+            rows.append({"path": path, "why": why})
+
+    # ---- Conversation -----------------------------------------------------------------------
+    def say(self, text: str) -> None:
+        """A message to the model. Roles alternate, so it joins one that has no answer yet."""
+        if self.history and self.history[-1]["role"] == "user":
+            self.history[-1]["content"] += "\n\n" + text
+        else:
+            self.history.append({"role": "user", "content": text})
+
+    def heard(self, notes: Iterable[str], wish: bool = False) -> None:
+        """What the person decided or (`wish`) wants; the model reads it with the next result."""
+        self.data["wishes" if wish else "notes"] += list(notes)
+
+    def take_notes(self) -> str:
+        notes = [*self.data["notes"], *self.data["wishes"]]
+        self.data |= {"notes": [], "wishes": []}
+        return "".join(f"[{n}]\n" for n in notes) + ("\n" if notes else "")
+
+    def condense(self, limit: int) -> None:
+        """Shorten the older part of the conversation. In one go and well below the limit, because the part of the
+        prompt before the first change does not have to be read again."""
+        sizes = [text_tokens(m["content"]) + 16 for m in self.history]
+        if sum(sizes) <= limit:
+            return
+        goal = int(limit * 0.6)
+        for keep, short in ((6, 500), (2, 300)):
+            for n in range(2, len(self.history) - keep):
+                if sum(sizes) <= goal:
+                    return
+                text = self.history[n]["content"]
+                if len(text) > short:
+                    self.history[n]["content"] = text[:short].rstrip() + "\n… (shortened, look again if you need it)"
+                    sizes[n] = text_tokens(self.history[n]["content"]) + 16
+        while sum(sizes) > goal and len(self.history) > 8:
+            del self.history[2:4], sizes[2:4]
+
+
+class FolderAgent:
+    def __init__(self, studio: Any) -> None:
+        self.studio = studio
+        self.root = studio.settings.data_path("agent")
+        self.states = States(self.root)
+        self._jobs: dict[str, Job] | None = None
+
+    # ---- Runs -------------------------------------------------------------------------------
+    @property
+    def jobs(self) -> dict[str, Job]:
+        """All kept runs, read on first use. One that was at work when Studio ended is stopped."""
+        if self._jobs is None:
+            self._jobs = {}
+            for path in sorted((self.root / "runs").glob("*/run.json")):
+                data = read_json(path)
+                if not (_ID.fullmatch(path.parent.name) and self._usable(data, path.parent.name)):
+                    log.warning("A run of the agent is not readable and stays out")
+                    continue
+                if data["status"] in RUNNING:
+                    data |= {"status": "stopped", "reason": ["agent.run.interrupted", {}]}
+                self._jobs[data["id"]] = Job(path.parent, data)
+        return self._jobs
+
+    @staticmethod
+    def _usable(data: Any, run_id: str) -> bool:
+        return (isinstance(data, dict) and data.get("id") == run_id and data.get("rights") in ("read", "ask", "allow")
+                and all(isinstance(data.get(k), str) for k in ("goal", "folder", "status", "created", "plan"))
+                and all(isinstance(data.get(k), list) and all(isinstance(row, dict) for row in data[k])
+                        for k in ("steps", "changes", "tasks", "skipped"))
+                and all(isinstance(data.get(k), list) for k in ("notes", "wishes", "seen"))
+                and all(isinstance(data.get(k), int) for k in ("round", "rounds_max", "budget", "tokens", "read_tokens")))
+
+    @property
+    def working(self) -> Job | None:
+        return next((job for job in self.jobs.values() if job.task is not None and not job.task.done()), None)
+
+    def job(self, run_id: str) -> Job:
+        found = self.jobs.get(run_id)
+        if found is None:
+            raise HTTPException(404, msg("agent.run.gone"))
+        return found
+
+    def _folder(self, job: Job) -> Folder:
+        return Folder(Path(job.data["folder"]), self.studio.wissen.folders)
+
+    async def start(self, body: "Start") -> Job:
+        self._free()
+        folders = self.studio.wissen.folders
+        root = await asyncio.to_thread(folders.check, body.folder)
+        folder = Folder(root, folders)
+        if folder._own(root):
+            raise HTTPException(422, Refused("agent.file.studio", path=folders.display(root)).text())
+        self._model_there()
+        self._free()  # the checks above gave another window time to start one
+        run_id = secrets.token_hex(6)
+        job = Job(self.root / "runs" / run_id, {
+            "id": run_id, "created": now_iso(), "ended": None, "goal": body.goal.strip(), "folder": str(root), "rights": body.rights,
+            "plan_first": body.plan_first, "rounds_max": body.rounds, "round": 1, "status": "planning" if body.plan_first else "working",
+            "plan": "", "tasks": [], "steps": [], "budget": STEPS_MAX, "tokens": 0, "read_tokens": 0, "changes": [], "report": None,
+            "check": None, "reason": None, "skipped": [], "notes": [], "wishes": [], "seen": [],
+        })
+        self.jobs[run_id] = job
+        self._prune()
+        job.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._go(job, self._begin(job))
+        return job
+
+    def _free(self) -> None:
+        if self.working is not None:
+            raise HTTPException(409, msg("agent.run.one"))
+
+    def _model_there(self) -> None:
+        try:
+            self.studio.local_api.check_model([], 16)
+        except local_api.ApiError as exc:
+            raise HTTPException(exc.status, exc.message) from None
+
+    def _prune(self) -> None:
+        """Only the last runs stay; one with open proposals goes later than one without."""
+        rows = sorted((j for j in self.jobs.values() if j.task is None or j.task.done()),
+                      key=lambda j: (bool(j.open) or j.data["status"] == "plan", j.data["created"]))
+        for job in rows[:max(0, len(self.jobs) - RUNS_KEPT)]:
+            self.remove(job)
+
+    def remove(self, job: Job) -> None:
+        shutil.rmtree(job.root, ignore_errors=True)
+        self.jobs.pop(job.data["id"], None)
+
+    def _go(self, job: Job, work: Any) -> None:
+        job.stopping = False
+        job.log = Run(kind="agent")
+        job.data["ended"] = None
+        job.data["reason"] = None
+        job.save()
+        job.task = asyncio.create_task(self._guard(job, work), name="studio-agent")
+        self._tell(job)
+
+    def _tell(self, job: Job, ended: bool = False) -> None:
+        """`ended`: the agent rests from now on, which is worth a notice."""
+        self.studio.bus.publish("agent", {"id": job.data["id"], "status": job.data["status"], "ended": ended})
+
+    async def _guard(self, job: Job, work: Any) -> None:
+        """Whatever happens in a run ends as a state the person can read."""
+        data = job.data
+        try:
+            await work
+        except Stopped:
+            data["status"] = "stopped"
+        except asyncio.CancelledError:
+            data |= {"status": "stopped", "reason": ["agent.run.interrupted", {}]}
+            if not job.closing:
+                raise
+        except Broken as exc:
+            data |= {"status": "failed", "reason": [exc.args[0], exc.args[1]]}
+        except (local_api.ApiError, WissenError) as exc:
+            data |= {"status": "failed", "reason": exc.message if isinstance(exc, local_api.ApiError) else str(exc.detail)}
+        except Refused as exc:
+            data |= {"status": "failed", "reason": _refused(exc)}
+        except Exception as exc:  # noqa: BLE001
+            log.exception("A run of the agent failed")
+            data |= {"status": "failed", "reason": ["agent.run.failed", {"reason": type(exc).__name__}]}
+        finally:
+            data["ended"] = now_iso()
+            try:
+                job.save()
+                job.save_history()
+            except OSError:
+                log.exception("A run of the agent could not be saved")
+            self._state(job)
+            if job.log is not None:
+                job.log.close()
+            self._tell(job, ended=True)
+
+    async def shutdown(self) -> None:
+        job = self.working if self._jobs is not None else None
+        if job is not None and job.task is not None:
+            job.closing = True
+            job.task.cancel()
+            await asyncio.wait({job.task}, timeout=5)
+
+    def stop(self, job: Job) -> None:
+        if job.task is not None and not job.task.done():
+            job.stopping = True
+            if job.answer is not None:
+                job.answer.request_stop()
+
+    # ---- The loop ---------------------------------------------------------------------------
+    async def _begin(self, job: Job) -> None:
+        folder = self._folder(job)
+        around = await asyncio.to_thread(self._overview, job, folder)
+        data = job.data
+        look_first = data["plan_first"] and not data["plan"]
+        text = f"Goal:\n{data['goal']}\n\nThe folder is called \"{folder.root.name}\". In it:\n{around}"
+        if look_first:
+            text += ("\n\nFirst make a plan. Look around with \"list\", \"search\" and \"read\" as far as you need it, change nothing, "
+                     "then answer with \"plan\". The person reads the plan and decides about it.")
+        elif data["rights"] != "read":
+            text += "\n\nStart now. If it takes several steps, begin with \"tasks\"."
+        else:
+            text += "\n\nStart now."
+        job.history = [{"role": "system", "content": system_prompt(data["rights"])}, {"role": "user", "content": text}]
+        await (self._plan(job) if look_first else self._work(job))
+
+    async def _plan(self, job: Job) -> None:
+        job.data["status"] = "planning"
+        self._state(job)
+        last = len(job.data["steps"]) + PLAN_STEPS_MAX
+        while len(job.data["steps"]) < last:
+            if len(job.data["steps"]) == last - 2:
+                job.say("Answer with \"plan\" now.")
+            action = await self._turn(job, (*LOOK, "plan"), "plan")
+            if action is not None and action.do == "plan":
+                job.data["status"] = "plan"
+                return
+        raise Broken("agent.run.no_plan", {})
+
+    async def _work(self, job: Job) -> None:
+        data = job.data
+        while True:
+            data["status"] = "working"
+            self._state(job)
+            ended = await self._steps(job)
+            data["status"] = "checking"
+            self._state(job)
+            verdict = await self._check(job)
+            reached = verdict[0] if verdict else None
+            data["check"] = {"reached": reached, "reason": verdict[1] if verdict else msg("agent.run.not_checked"), "round": data["round"]}
+            if reached:
+                for task in data["tasks"]:
+                    task["state"] = "done"
+            elif ended == "limit":
+                data["reason"] = ["agent.run.limit", {"n": STEPS_MAX}]
+            elif reached is False and data["round"] < data["rounds_max"]:
+                data["round"] += 1
+                job.say(f"A check found that the goal is not reached yet: {verdict[1]}\nGo on with what is missing, then \"finish\" again. "
+                        "If it cannot be done, say so in the report.")
+                continue
+            elif reached is False:
+                data["reason"] = ["agent.run.stuck", {}] if ended == "stuck" else ["agent.run.rounds", {"n": data["rounds_max"]}]
+            data["status"] = "done"
+            return
+
+    async def _steps(self, job: Job) -> str:
+        data = job.data
+        allowed = (*LOOK, *(CHANGE if data["rights"] != "read" else ()), "tasks", "finish")
+        last, again, told = "", 0, False
+        while len(data["steps"]) < data["budget"]:
+            if data["budget"] - len(data["steps"]) <= 3 and not told:
+                told = True
+                job.say("Only a few steps are left. Finish with a report about what is done and what is missing.")
+            action = await self._turn(job, allowed, "work", last if again else "")
+            if action is None:
+                again += 1
+                if again >= SAME_MAX:
+                    return "stuck"
+                continue
+            again = again + 1 if action.same_as == last else 1
+            last = action.same_as
+            if action.do == "finish":
+                if not data["wishes"]:
+                    return "finish"
+                job.say(job.take_notes() + "Go on with that, then \"finish\" again.")  # written while the model wrote its report
+        return "limit"
+
+    async def _turn(self, job: Job, allowed: Iterable[str], phase: str, last: str = "") -> Action | None:
+        """One action: ask the model, carry it out, write down the result. None: it was the same as `last`."""
+        job.condense(self._room()[1])
+        tries: list[dict[str, str]] = []
+        for _ in range(TRIES):
+            began = time.monotonic()
+            answer, tokens = await self._ask(job, [*job.history, *tries], Watch())
+            try:
+                action = parse(answer)
+                if action.do not in allowed:
+                    raise EditError(f"\"{action.do}\" is not possible now. Possible are: {', '.join(allowed)}.")
+            except EditError as exc:
+                self._step(job, phase, "unclear", "", False, ["agent.step.unclear", {}], f"{answer}\n\n{exc}", began, tokens)
+                tries += [{"role": "assistant", "content": _cut(answer, 1500) or "…"},
+                          {"role": "user", "content": f"This cannot be used. {exc}\nAnswer with exactly one JSON action."}]
+                continue
+            break
+        else:
+            raise Broken("agent.run.unclear", {})
+        repeated = bool(last) and action.same_as == last
+        async with job.lock:
+            if job.stopping:
+                raise Stopped
+            if repeated:
+                ok, note, seen = False, ["agent.step.repeated", {}], "You did exactly this before, and the result is the same. Do something else, or \"finish\"."
+            else:
+                self._task(job, action)
+                ok, note, seen = await self._do(job, action)
+            job.history.append({"role": "assistant", "content": answer.strip()})
+            if action.do not in ("plan", "finish"):
+                job.say(job.take_notes() + seen)
+            target = action.path
+            if action.do == "search":
+                target = str(action.args.get("text") or action.args.get("query") or action.args.get("pattern"))
+            elif action.do == "rename":
+                target += " → " + str(action.args.get("to") or action.args.get("new_path"))
+            self._step(job, phase, action.do, target, ok, note, seen, began, tokens)
+            job.save_history()
+        return None if repeated else action
+
+    def _step(self, job: Job, phase: str, tool: str, target: str, ok: bool, note: list[Any], result: str, began: float, tokens: int) -> None:
+        steps = job.data["steps"]
+        steps.append({"n": len(steps) + 1, "phase": phase, "tool": tool, "target": _cut(target, 300), "ok": ok, "note": note,
+                      "result": _cut(result, RESULT_KEPT), "seconds": round(time.monotonic() - began, 1), "tokens": tokens, "at": now_iso()})
+        job.save()
+        job.emit("step", self._step_view(steps[-1]))
+        self._state(job)
+
+    def _task(self, job: Job, action: Action) -> None:
+        """The task list follows the number the model gives; without one the first open task is the one in progress."""
+        tasks = job.data["tasks"]
+        try:
+            now = int(action.args.get("task") or 0)
+        except (TypeError, ValueError):
+            now = 0
+        if not tasks or action.do in ("plan", "tasks"):
+            return
+        if 1 <= now <= len(tasks):
+            for n, task in enumerate(tasks, 1):
+                if n == now:
+                    task["state"] = "doing"
+                elif task["state"] == "doing":
+                    task["state"] = "done" if n < now else "open"
+        elif not any(task["state"] == "doing" for task in tasks):
+            first = next((task for task in tasks if task["state"] == "open"), None)
+            if first is not None and action.do != "finish":
+                first["state"] = "doing"
+
+    def _room(self) -> tuple[int, int]:
+        """(tokens for an answer, tokens for the conversation)"""
+        limit = self.studio.llm.context_limit
+        answer = min(ANSWER_TOKENS, limit // 4)
+        return answer, min(CONTEXT_TOKENS, limit - answer - 64)
+
+    async def _ask(self, job: Job, messages: list[dict[str, str]], watch: Watch | None = None) -> tuple[str, int]:
+        """An answer of the chat model and its tokens. It waits for its turn like every other answer."""
+        service, text, total = self.studio.local_api, "", 0
+        need = estimate_tokens(sum(len(m["content"]) for m in messages))
+        for _ in range(1 + CONTINUES):
+            room = service.check_model([*messages, {"role": "assistant", "content": text}], self._room()[0], flexible=True)
+            while True:
+                if job.stopping:
+                    raise Stopped
+                try:
+                    service.slot()
+                    break
+                except local_api.ApiError:
+                    job.live("waiting", reason=msg("agent.run.waiting"))
+                    await asyncio.sleep(1)
+            service.active += 1
+            run = job.answer = self.studio.assistant.start_api(
+                messages, False, room, "praezise", kind="workflow", prefix=text,
+                **({"cache": CacheUse("", prefix=True)} if need >= CACHE_FROM and not text else {}))
+            complete, stats, written = False, {}, 0
+            try:
+                async for _seq, event, info in run.follow():
+                    if event == "token" and not complete:
+                        text += info["text"]
+                        written += 1
+                        if watch is not None and watch.feed(info["text"]):
+                            complete = True
+                            run.request_stop()
+                        doing = (watch.action or {}) if watch else {}
+                        job.live("writing", tokens=total + written, tool=doing.get("do"), target=str(doing.get("path") or "")[:300])
+                    elif event == "waiting":
+                        job.live("waiting", reason=info.get("reason"))
+                    elif event == "loading":
+                        job.live("loading", model=info.get("model"))
+                    elif event == "error":
+                        raise local_api._run_error(info)
+                    elif event == "done":
+                        stats = info.get("stats") or {}
+            finally:
+                if not run.finished:
+                    run.request_stop()
+                job.answer = None
+                service.active -= 1
+                self.studio.publish_status()
+            total += int(stats.get("tokens") or written)
+            job.data["tokens"] += int(stats.get("tokens") or written)
+            job.data["read_tokens"] += int(stats.get("prompt_tokens") or 0)
+            if complete:
+                break
+            if job.stopping or stats.get("finish_reason") == "stopped":
+                raise Stopped
+            if stats.get("finish_reason") != "length":
+                break
+        return text, total
+
+    async def _check(self, job: Job) -> tuple[bool, str] | None:
+        """In a fresh context, so that the model does not only agree with itself."""
+        data = job.data
+        began = time.monotonic()
+        parts = [f"Goal:\n{data['goal']}"]
+        if data["plan"]:
+            parts.append(f"Plan:\n{_cut(data['plan'], 3000)}")
+        if data["rights"] != "read":
+            parts.append("Changes:\n" + await asyncio.to_thread(self._changes_text, job))
+        looked = [f"{s['tool']} {s['target']}".strip() for s in data["steps"] if s["tool"] in LOOK and s["ok"]]
+        if looked:
+            parts.append("What the assistant looked at:\n" + _cut("\n".join(dict.fromkeys(looked)), 2000))
+        parts.append(f"Report:\n{_cut(data['report'] or '(none)', 6000)}")
+        messages = [{"role": "system", "content": CHECK_PROMPT}, {"role": "user", "content": "\n\n".join(parts)}]
+        room, total, verdict, answer = self._room()[1], 0, None, ""
+        while estimate_tokens(len(messages[1]["content"]) + len(CHECK_PROMPT)) + 64 > room:
+            messages[1]["content"] = messages[1]["content"][:len(messages[1]["content"]) * 3 // 4] + "\n… (shortened)"
+        for _ in range(2):
+            answer, tokens = await self._ask(job, messages)
+            total += tokens
+            verdict = parse_verdict(answer)
+            if verdict is not None:
+                break
+        key = "agent.step.check_unclear" if verdict is None else "agent.step.reached" if verdict[0] else "agent.step.not_reached"
+        self._step(job, "check", "check", "", verdict is not None, [key, {}], verdict[1] if verdict else answer, began, total)
+        return verdict
+
+    def _changes_text(self, job: Job) -> str:
+        rows, left = [], CHECK_CHARS
+        for change in job.data["changes"]:
+            name = change["source"] or change["target"]
+            head = {"create": f"New file {name}", "delete": f"{name} goes to the Trash", "edit": f"Changed: {name}",
+                    "rename": f"{name} is now {change['target']}"}[change["kind"]]
+            head += {"rejected": " (the person rejected this)", "stale": " (not written: the file had changed)"}.get(change["state"], "")
+            texts = job.texts(change)
+            body = ""
+            if change["kind"] != "delete" and change["state"] != "rejected" and texts["after"] is not None and left > 200:
+                body = texts["after"] if change["kind"] == "create" else "\n".join(
+                    list(difflib.unified_diff(lines_of(texts["before"] or ""), lines_of(texts["after"]), lineterm=""))[2:])
+                body = "\n" + _cut(body, max(200, min(left, 6000)))
+                left -= len(body)
+            rows.append(head + body)
+        return "\n\n".join(rows) or "(none)"
+
+    # ---- Actions ----------------------------------------------------------------------------
+    async def _do(self, job: Job, action: Action) -> tuple[bool, list[Any], str]:
+        """(worked, note for the person, result for the model). Only here an action does something."""
+        data = job.data
+        if action.do in CHANGE and data["rights"] == "read":
+            raise PermissionError(action.do)  # `_turn` lets no such action through; this is the last lock
+        folder = self._folder(job)
+        try:
+            if action.do == "plan":
+                data["tasks"] = [{"title": t, "state": "open"} for t in tasks_in(action.args)]
+                data["plan"] = plan_text([t["title"] for t in data["tasks"]], str(action.args.get("note") or "")[:2000])
+                return True, ["agent.step.plan", {"n": len(data["tasks"])}], data["plan"]
+            if action.do == "tasks":
+                known = {t["title"].casefold(): t["state"] for t in data["tasks"]}
+                data["tasks"] = [{"title": t, "state": known.get(t.casefold(), "open")} for t in tasks_in(action.args)]
+                self._task(job, Action("list"))
+                return True, ["agent.step.tasks", {"n": len(data["tasks"])}], "The task list is set. Go on with the first task."
+            if action.do == "finish":
+                args = action.args
+                data["report"] = str(args.get("report") or args.get("text") or args.get("message") or "").strip()[:20_000]
+                return True, ["agent.step.finish", {}], data["report"]
+            if action.do in LOOK:
+                return await asyncio.to_thread(getattr(self, "_" + action.do), job, folder, action)
+            change = await asyncio.to_thread(self._propose, job, folder, action)
+            if change is None:
+                return True, ["agent.step.same", {}], "The file is already like this. Nothing changed."
+            if data["rights"] == "allow":
+                problem = (await self._write(job, [(change, None)], "allow")).get(change["id"])
+                if problem is not None:
+                    data["changes"].remove(change)
+                    raise problem
+                return True, ["agent.step.written", {}], "Written." + self._where(change)
+            return True, ["agent.step.proposed", {}], "Proposed. Go on as if it were done." + self._where(change)
+        except Refused as exc:
+            if exc.key in ("agent.file.secret", "agent.file.binary", "agent.file.too_big", "agent.file.cloud"):
+                job.skip(str(exc.values["path"]), exc.key)
+            return False, _refused(exc), f"Error: {exc}"
+        except EditError as exc:
+            return False, ["agent.step.no_fit", {}], f"Error, nothing was changed. {exc}"
+
+    @staticmethod
+    def _where(change: dict[str, Any]) -> str:
+        return "" if change["kind"] in ("delete", "rename") else f" {change['added']} lines new, {change['removed']} lines gone."
+
+    def _overview(self, job: Job, folder: Folder) -> str:
+        folder.still_there()
+        rows, more = [], False
+        for name, _path, is_dir, size in folder.walk(depth=3, note=job.skip):
+            if len(rows) >= OVERVIEW:
+                more = True
+                break
+            rows.append(name + "/" if is_dir else f"{name} ({_size(size)})")
+        return "\n".join(rows) + ("\n… and more. Use \"list\" or \"search\"." if more else "") if rows else "(it is empty)"
+
+    def _list(self, job: Job, folder: Folder, action: Action) -> tuple[bool, list[Any], str]:
+        overlay, left_out = job.overlay(), []
+
+        def note(path: str, why: str) -> None:
+            job.skip(path, why)
+            left_out.append(path.rsplit("/", 1)[-1])
+
+        start, _ = folder.path(action.path)
+        rows, n = [], 0
+        for name, _path, is_dir, size in folder.walk(start, depth=1, note=note):
+            n += 1
+            if overlay.get(name, "") is None and not is_dir:
+                rows.append(f"{name} (you proposed to delete or move it)")
+            elif name in overlay:
+                overlay.pop(name)
+                rows.append(f"{name} (with your changes)")
+            else:
+                rows.append(name + "/" if is_dir else f"{name} ({_size(size)})")
+            if len(rows) >= 250:
+                rows.append("… and more")
+                break
+        prefix = start + "/" if start else ""
+        rows += [f"{name} (new, proposed by you)" for name, text in overlay.items() if name.startswith(prefix) and self._created(job, name)]
+        if left_out:
+            rows.append(f"Closed for you: {', '.join(left_out[:20])}")
+        return True, ["agent.step.list", {"n": n}], "\n".join(rows) or "(empty)"
+
+    @staticmethod
+    def _created(job: Job, name: str) -> bool:
+        change = job.at(name)
+        return change is not None and change["source"] != name
+
+    def _search(self, job: Job, folder: Folder, action: Action) -> tuple[bool, list[Any], str]:
+        text = str(action.args.get("text") or action.args.get("query") or action.args.get("pattern"))
+        hits, files, early = folder.search(text, action.path, job.overlay(), job.skip)
+        rows, last = [], None
+        for path, line, found in hits:
+            if path != last:
+                rows.append(path)
+                last = path
+            rows.append(f"  {line}: {found}")
+        more = "\n… there may be more. Search for something rarer or in one folder." if early else ""
+        return True, ["agent.step.search_early" if early else "agent.step.search", {"n": len(hits), "files": files}], (
+            "\n".join(rows) + more if rows else f"Nothing found for \"{text[:200]}\"." + more)
+
+    def _read(self, job: Job, folder: Folder, action: Action) -> tuple[bool, list[Any], str]:
+        path, text, _ = self._current(job, folder, action.path)
+        if path not in job.data["seen"]:
+            job.data["seen"].append(path)
+        lines = lines_of(text)
+        if lines and not lines[-1]:
+            lines.pop()  # the line end of the last line
+        if not lines:
+            return True, ["agent.step.empty", {}], f"{path} is empty."
+
+        def number(*names: str) -> int | None:
+            for name in names:
+                try:
+                    return int(action.args[name])
+                except (KeyError, TypeError, ValueError):
+                    pass
+            return None
+
+        first = min(max(1, number("from", "start", "offset", "start_line") or 1), len(lines))
+        last = min(len(lines), max(first, number("to", "end", "end_line") or first + READ_LINES - 1), first + READ_LINES - 1)
+        shown, size = [], 0
+        for line in lines[first - 1:last]:
+            line = line if len(line) <= READ_LINE_MAX else line[:READ_LINE_MAX] + " … (long line, cut here)"
+            if shown and size + len(line) > min(READ_CHARS, self._room()[1]):
+                break
+            shown.append(line)
+            size += len(line) + 1
+        last = first + len(shown) - 1
+        more = f"\n\n({len(lines) - last} more lines: read on from {last + 1})" if last < len(lines) else ""
+        return True, ["agent.step.read", {"a": first, "b": last, "n": len(lines)}], (
+            f"{path}, lines {first} to {last} of {len(lines)}:\n" + "\n".join(shown) + more)
+
+    @staticmethod
+    def _current(job: Job, folder: Folder, raw: str) -> tuple[str, str, Any]:
+        """(path, text, file on the disk) with the open proposals of the agent. The file is None for a proposed text."""
+        rel, _ = folder.path(raw, new=True)
+        change = job.at(rel)
+        if change is not None:
+            text = job.texts(change)["after"]
+            if text is None:
+                raise Refused("agent.file.no_text", path=rel)
+            return rel, text, None
+        if job.leaves(rel):
+            raise Refused("agent.file.on_the_way", path=rel)
+        rel, file = folder.load(raw)
+        return rel, file.text, file
+
+    # ---- Proposals --------------------------------------------------------------------------
+    def _propose(self, job: Job, folder: Folder, action: Action) -> dict[str, Any] | None:
+        """A new proposal, or the changed open one for the same file. None if there is nothing to change."""
+        if action.do == "edit":
+            rel, text, file = self._current(job, folder, action.path)
+            after = apply_blocks(text, action.blocks)
+            return self._edited(job, folder, rel, file, after)
+        if action.do == "create":
+            rel, path = folder.path(action.path, new=True)
+            if secret_name(path.name):
+                raise Refused("agent.file.secret", path=rel)
+            change = job.at(rel)
+            if change is None and path.exists() and not job.leaves(rel):
+                # a model that writes the whole file again; only if it knows what it replaces
+                text, file = self._current(job, folder, rel)[1:]
+                if rel not in job.data["seen"] or len(text) > WHOLE_CHARS:
+                    raise Refused("agent.file.exists_now", path=rel)
+                return self._edited(job, folder, rel, file, action.content or "")
+            if change is not None:
+                return self._edited(job, folder, rel, None, action.content or "")
+            if job.leaves(rel):
+                raise Refused("agent.file.on_the_way", path=rel)
+            return self._stage(job, None, None, rel, "", action.content or "", None)
+        rel, path = folder.path(action.path, new=True)
+        change = job.at(rel)
+        if change is None:
+            if job.leaves(rel):
+                raise Refused("agent.file.on_the_way", path=rel)
+            rel, path = folder.path(action.path)
+            if secret_name(path.name):
+                raise Refused("agent.file.secret", path=rel)
+            sha = folder.sha(rel)
+            try:
+                before = after = folder.read(rel, path).text
+            except Refused as exc:
+                if exc.key not in ("agent.file.binary", "agent.file.too_big"):
+                    raise
+                before = after = None  # a picture or a film can be renamed and thrown away too
+            source = rel
+        else:
+            texts = job.texts(change)
+            before, after, source, sha = texts["before"], texts["after"], change["source"], change["sha"]
+        if action.do == "delete":
+            return self._stage(job, change, source, None, before, None if before is None else "", sha)
+        new, target = folder.path(action.args.get("to") or action.args.get("new_path"), new=True)
+        if target.is_dir():
+            new, target = folder.path(f"{new}/{rel.rsplit('/', 1)[-1]}", new=True)
+        if secret_name(target.name):
+            raise Refused("agent.file.secret", path=new)
+        if new != rel and (job.at(new) is not None or target.exists() and new != source):
+            raise Refused("agent.file.exists", path=new)
+        return self._stage(job, change, source, new, before, after, sha)
+
+    def _edited(self, job: Job, folder: Folder, rel: str, file: Any, after: str) -> dict[str, Any] | None:
+        change = job.at(rel)
+        if change is not None:
+            before = job.texts(change)["before"] or ""
+            if change["source"] is not None:
+                folder.load(change["source"])[1].encode(after, rel)  # are all characters possible there?
+            return self._stage(job, change, change["source"], rel, before, after, change["sha"])
+        file.encode(after, rel)
+        return self._stage(job, None, rel, rel, file.text, after, file.sha)
+
+    @staticmethod
+    def _stage(job: Job, change: dict[str, Any] | None, source: str | None, target: str | None, before: str | None,
+               after: str | None, sha: str | None) -> dict[str, Any] | None:
+        rows = job.data["changes"]
+        if source == target and before == after:  # also: a new file that is not wanted any more
+            if change is not None:
+                rows.remove(change)
+                (job.root / f"change-{change['id']}.json").unlink(missing_ok=True)
+            return None
+        if change is not None and after == job.texts(change)["after"] and change["target"] == target:
+            return None
+        new = change is None
+        if change is None:
+            change = {"id": max((c["id"] for c in rows), default=0) + 1, "rev": 0}
+        added, removed = (0, 0) if before is None or after is None else counts(before, after)
+        write_json(job.root / f"change-{change['id']}.json", {"before": before, "after": after}, mode=0o600)
+        change |= {
+            "rev": change["rev"] + 1, "source": source, "target": target, "sha": sha, "state": "proposed", "added": added, "removed": removed,
+            "kind": "create" if source is None else "delete" if target is None else "edit" if source == target else "rename",
+            "binary": before is None, "error": None, "point": None, "partial": False, "at": now_iso()}
+        if new:
+            rows.append(change)  # last: this runs in a thread, and a page may read the list right now
+        return change
+
+    async def _write(self, job: Job, picks: list[tuple[dict[str, Any], str | None]], kind: str) -> dict[int, Refused]:
+        """Write proposals to the disk, together one restore point. The text of a pick replaces the proposed one."""
+        folder = self._folder(job)
+        reason = {"kind": kind, "run": job.data["id"], "goal": _cut(job.data["goal"], 200)}
+        point, problems, texts = await asyncio.to_thread(self._write_now, job, folder, picks, reason)
+        for change, _ in picks:
+            problem = problems.get(change["id"])
+            if problem is None:
+                before, after = texts[change["id"]]
+                change |= {"state": "written" if kind == "allow" else "accepted", "point": point, "error": None}
+                if before is not None and after is not None:
+                    change["added"], change["removed"] = counts(before, after)
+            else:
+                change |= {"state": "stale", "error": _refused(problem)}
+        return problems
+
+    def _write_now(self, job: Job, folder: Folder, picks: list[tuple[dict[str, Any], str | None]], reason: dict[str, Any]):
+        writes, problems, texts = {}, {}, {}
+        for change, chosen in picks:
+            before, after = (job.texts(change)[k] for k in ("before", "after"))
+            after = after if chosen is None else chosen
+            source, target, sha = change["source"], change["target"], change["sha"]
+            texts[change["id"]] = before, after
+            try:
+                if target is None:
+                    writes[change["id"]] = Write(source, None, sha)
+                elif source is None:
+                    writes[change["id"]] = Write(target, NEW_FILE.encode(after or "", target), None)
+                else:
+                    data = None
+                    if after != before:
+                        file = folder.load(source)[1]
+                        if file.sha != sha:
+                            raise Refused("agent.state.changed", path=source)
+                        data = file.encode(after or "", target)
+                    writes[change["id"]] = Write(target, data, sha) if source == target else Write(target, data, None, source, sha)
+            except Refused as exc:
+                problems[change["id"]] = exc
+            else:
+                if chosen is not None:
+                    write_json(job.root / f"change-{change['id']}.json", {"before": before, "after": after}, mode=0o600)
+        point, failed = self.states.write_all(folder, list(writes.values()), reason) if writes else (None, {})
+        for number, write in writes.items():
+            if write.path in failed:
+                problems[number] = failed[write.path]
+        return point, problems, texts
+
+    async def decide(self, job: Job, body: "Decision") -> None:
+        """The person accepts or rejects proposals. `rev` is the version they looked at."""
+        async with job.lock:
+            changes = {c["id"]: c for c in job.data["changes"]}
+            picks: list[tuple[dict[str, Any], str | None]] = []
+            for pick in body.changes:
+                change = changes.get(pick.id)
+                if change is None or change["rev"] != pick.rev or change["state"] not in ("proposed", *(() if body.accept else ("stale",))):
+                    raise HTTPException(409, msg("agent.run.changed"))
+                chosen = None
+                if body.accept and pick.leave_out:
+                    texts = job.texts(change)
+                    if texts["before"] is None or texts["after"] is None:
+                        raise HTTPException(409, msg("agent.run.changed"))
+                    try:
+                        chosen = leave_out(texts["before"], texts["after"], pick.leave_out)
+                    except ValueError:
+                        raise HTTPException(409, msg("agent.run.changed")) from None
+                picks.append((change, chosen))
+            if not body.accept:
+                for change, _ in picks:
+                    change["state"] = "rejected"
+                job.heard([f"The person rejected your proposal for {c['source'] or c['target']}. The file is unchanged." for c, _ in picks])
+            else:
+                problems = await self._write(job, picks, "accept")
+                for change, chosen in picks:
+                    name = change["target"] or change["source"]
+                    if change["id"] in problems:
+                        job.heard([f"Your proposal for {name} was not written: {problems[change['id']]} Read the file again."])
+                    elif chosen is not None:
+                        change["partial"] = True
+                        job.heard([f"The person accepted only some places of your proposal for {name}. Read the file again before you change it."])
+                    else:
+                        job.heard([f"The person accepted your proposal for {name}."])
+            job.save()
+            self._state(job)
+        self._tell(job)
+
+    # ---- The person goes on -----------------------------------------------------------------
+    def plan(self, job: Job, body: "PlanAnswer") -> None:
+        if job.data["status"] != "plan":
+            raise HTTPException(409, msg("agent.run.no_plan_now"))
+        if body.action == "discard":
+            # without its plan the run makes a new one if the person lets it go on
+            job.data |= {"status": "stopped", "ended": now_iso(), "plan": "", "tasks": []}
+            job.save()
+            self._tell(job)
+            return
+        self._free()
+        self._model_there()
+        self._load_history(job)
+        text = (body.text or "").strip() or job.data["plan"]
+        changed = text != job.data["plan"]
+        job.data["plan"] = text
+        job.data["tasks"] = [{"title": t, "state": "open"} for t in tasks_of(text)]
+        job.data["budget"] = len(job.data["steps"]) + STEPS_MAX
+        job.say(("The person changed the plan. Now it is:\n" + text if changed else "The person agrees to the plan.")
+                + "\n\nCarry it out now, one action per answer.")
+        job.data["status"] = "working"
+        self._go(job, self._work(job))
+
+    def go_on(self, job: Job, body: "GoOn") -> None:
+        """Comments on proposals, or another wish. A run that is at work reads them with its next result."""
+        text = body.text.strip()
+        rows = [self._comment(job, c) for c in body.comments]
+        running = job.task is not None and not job.task.done()
+        if job.data["status"] == "plan":
+            raise HTTPException(409, msg("agent.run.plan_open"))
+        if running and not (text or rows):
+            raise HTTPException(422, msg("agent.run.say_what"))
+        said = []
+        if rows:
+            said.append("The person commented on your proposals. Change them accordingly with \"edit\":\n" + "\n".join(rows))
+        if text:
+            said.append(f"The person says: {text}")
+        if not running:
+            self._free()
+            self._model_there()
+        if text:
+            job.data["goal"] = _cut(f"{job.data['goal']}\n\n{text}", 12_000)
+        if running:
+            job.heard(said, wish=True)
+            job.save()
+            self._state(job)
+            return
+        self._load_history(job)
+        look_first = job.data["plan_first"] and not job.data["plan"]
+        job.say(job.take_notes() + ("\n\n".join(said) or "Go on with the goal.")
+                + ("\n\nLook around as far as you need it, then answer with \"plan\"." if look_first else
+                   "\n\nWhen it is done, \"finish\" with a new report."))
+        job.data |= {"status": "planning" if look_first else "working", "round": 1, "check": None,
+                     "budget": len(job.data["steps"]) + STEPS_MAX}
+        if job.history[0]["role"] != "system":
+            self._go(job, self._begin(job))  # the conversation is not readable any more: from the start
+        else:
+            self._go(job, self._plan(job) if look_first else self._work(job))
+
+    def _comment(self, job: Job, comment: "Comment") -> str:
+        change = next((c for c in job.data["changes"] if c["id"] == comment.change), None)
+        if change is None:
+            raise HTTPException(409, msg("agent.run.changed"))
+        lines = lines_of(job.texts(change)["after" if comment.side == "new" else "before"] or "")
+        shown = lines[comment.line - 1].strip()[:200] if 0 < comment.line <= len(lines) else ""
+        name = change["target"] or change["source"]
+        where = f"line {comment.line}" + ("" if comment.side == "new" else " of the old text")
+        return f"- {name}, {where} (\"{shown}\"): {' '.join(comment.text.split())}"
+
+    @staticmethod
+    def _load_history(job: Job) -> None:
+        if job.history:
+            return
+        rows = read_json(job.root / "history.json")
+        ok = isinstance(rows, list) and all(
+            isinstance(m, dict) and m.get("role") in ("system", "user", "assistant") and isinstance(m.get("content"), str) for m in rows)
+        job.history = rows if ok else []
+
+    # ---- Views ------------------------------------------------------------------------------
+    @staticmethod
+    def _step_view(step: dict[str, Any]) -> dict[str, Any]:
+        return {**step, "note": _localized(step["note"])}
+
+    def head(self, job: Job) -> dict[str, Any]:
+        """A run without its steps: for the list and for every change of state."""
+        data = job.data
+        view = {k: v for k, v in data.items() if k not in ("steps", "notes", "wishes", "seen", "budget")}
+        return {
+            **view, "folder_shown": self.studio.wissen.folders.display(Path(data["folder"])),
+            "folder_name": Path(data["folder"]).name, "reason": _localized(data["reason"]), "steps_n": len(data["steps"]),
+            "active": job.task is not None and not job.task.done(), "waiting_wishes": len(data["wishes"]),
+            "skipped": [{"path": s["path"], "why": s["why"].rsplit(".", 1)[-1]} for s in data["skipped"]],
+            "changes": [{**{k: v for k, v in c.items() if k != "sha"}, "error": _localized(c["error"])} for c in data["changes"]],
+        }
+
+    def _state(self, job: Job) -> None:
+        job.emit("state", self.head(job))
+
+    def view(self, job: Job) -> dict[str, Any]:
+        """`stream` and `seq`: from there the events go on."""
+        live = job.log is not None and not job.log.closed
+        return {**self.head(job), "steps": [self._step_view(s) for s in job.data["steps"]],
+                "stream": job.log.id if live else None, "seq": job.log.last_seq if live else 0}
+
+    def listing(self) -> list[dict[str, Any]]:
+        keys = ("id", "created", "ended", "goal", "status", "rights", "folder", "folder_shown", "folder_name", "active", "steps_n")
+        rows = sorted(self.jobs.values(), key=lambda j: j.data["created"], reverse=True)
+        return [{**{k: head[k] for k in keys}, "open": len(job.open), "reached": (head["check"] or {}).get("reached")}
+                for job in rows for head in [self.head(job)]]
+
+
+class Start(BaseModel):
+    folder: str = Field(min_length=1, max_length=4096)
+    goal: str = Field(min_length=1, max_length=6000, pattern=r"\S")
+    rights: Rights = "ask"
+    plan_first: bool = True
+    rounds: int = Field(default=3, ge=1, le=ROUNDS_MAX)
+
+
+class PlanAnswer(BaseModel):
+    action: Literal["start", "discard"]
+    text: str | None = Field(default=None, max_length=8000)
+
+
+class Pick(BaseModel):
+    id: int
+    rev: int
+    # places of the difference the person does not want: [from, to, new from, new to], lines counted from 0
+    leave_out: list[tuple[int, int, int, int]] = Field(default_factory=list, max_length=5000)
+
+
+class Decision(BaseModel):
+    accept: bool
+    changes: list[Pick] = Field(min_length=1, max_length=500)
+
+
+class Comment(BaseModel):
+    change: int
+    line: int = Field(ge=1)
+    side: Literal["new", "old"] = "new"
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class GoOn(BaseModel):
+    text: str = Field(default="", max_length=6000)
+    comments: list[Comment] = Field(default_factory=list, max_length=50)
+
+
+class Back(BaseModel):
+    mark: str = Field(max_length=100)
+    also: list[str] = Field(default_factory=list, max_length=500)
+
+
+def register(app: FastAPI, studio: Any) -> FolderAgent:
+    agent = FolderAgent(studio)
+    runs = "/api/agent/runs"
+
+    @app.get("/api/agent")
+    async def agent_runs():
+        return {"runs": agent.listing(), "rounds_max": ROUNDS_MAX, "steps_max": STEPS_MAX, "kept": RUNS_KEPT}
+
+    @app.post(runs, status_code=201)
+    async def agent_start(body: Start):
+        return agent.view(await agent.start(body))
+
+    @app.get(runs + "/{run_id}")
+    async def agent_run(run_id: str):
+        return agent.view(agent.job(run_id))
+
+    @app.delete(runs + "/{run_id}", status_code=204)
+    async def agent_delete(run_id: str):
+        job = agent.job(run_id)
+        if job is agent.working:
+            raise HTTPException(409, msg("agent.run.while_working"))
+        async with job.lock:
+            await asyncio.to_thread(agent.remove, job)
+        studio.bus.publish("agent", {"id": run_id, "status": "deleted"})
+        return Response(status_code=204)
+
+    @app.get(runs + "/{run_id}/events")
+    async def agent_events(run_id: str, stream: str = Query(max_length=40), after: int = Query(default=0, ge=0)):
+        job = agent.job(run_id)
+        if job.log is None or job.log.id != stream:
+            raise HTTPException(404, msg("agent.run.gone"))
+        return EventSourceResponse(studio.assistant.stream(job.log, stop_on_disconnect=False, after=after), ping=15,
+                                   headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.post(runs + "/{run_id}/plan")
+    async def agent_plan(run_id: str, body: PlanAnswer):
+        job = agent.job(run_id)
+        agent.plan(job, body)
+        return agent.view(job)
+
+    @app.post(runs + "/{run_id}/stop")
+    async def agent_stop(run_id: str):
+        job = agent.job(run_id)
+        agent.stop(job)
+        return agent.view(job)
+
+    @app.post(runs + "/{run_id}/continue")
+    async def agent_continue(run_id: str, body: GoOn):
+        job = agent.job(run_id)
+        async with job.lock:
+            agent.go_on(job, body)
+        return agent.view(job)
+
+    @app.get(runs + "/{run_id}/changes/{change_id}")
+    async def agent_change(run_id: str, change_id: int):
+        job = agent.job(run_id)
+        change = next((c for c in job.data["changes"] if c["id"] == change_id), None)
+        if change is None:
+            raise HTTPException(404, msg("agent.run.changed"))
+        return {"id": change_id, "rev": change["rev"], **job.texts(change)}
+
+    @app.post(runs + "/{run_id}/decide")
+    async def agent_decide(run_id: str, body: Decision):
+        job = agent.job(run_id)
+        await agent.decide(job, body)
+        return agent.view(job)
+
+    def folder_of(point: str) -> Folder:
+        root = Path(agent.states.folder_of(point))
+        return Folder(root, studio.wissen.folders)
+
+    def shown(problems: dict[str, Refused]) -> dict[str, str]:
+        return {path: problem.text() for path, problem in problems.items()}
+
+    @app.get("/api/agent/states")
+    async def agent_states():
+        rows = await asyncio.to_thread(agent.states.listing)
+        display = studio.wissen.folders.display
+        return {"states": [{**row, "folder_shown": display(Path(row["folder"]))} for row in rows]}
+
+    @app.get("/api/agent/states/{point}")
+    async def agent_state(point: str):
+        try:
+            return await asyncio.to_thread(lambda: agent.states.preview(folder_of(point), point))
+        except Refused as exc:
+            raise HTTPException(404, exc.text()) from None
+
+    @app.post("/api/agent/states/{point}/restore")
+    async def agent_restore(point: str, body: Back):
+        try:
+            done, problems = await asyncio.to_thread(lambda: agent.states.restore(folder_of(point), point, body.mark, body.also))
+        except Refused as exc:
+            raise HTTPException(409, exc.text()) from None
+        return {"id": done, "problems": shown(problems)}
+
+    @app.delete("/api/agent/states", status_code=204)
+    async def agent_drop_states():
+        await asyncio.to_thread(agent.states.drop_all)
+        return Response(status_code=204)
+
+    return agent

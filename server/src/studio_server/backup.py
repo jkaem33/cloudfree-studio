@@ -49,7 +49,7 @@ log = logging.getLogger("studio.backup")
 # What version 1 (Studio 3.0 builds) saved; only these parts are touched when one is restored
 PARTS_V1 = ("chats", "documents", "chat_images", "templates", "characters", "storyboards", "projects",
             "system_prompt", "personas", "notes", "settings", "timing", "schedules")
-PARTS = (*PARTS_V1, "skills", "workspace", "layers", "night_shift", "jobs", "knowledge_folders", "adapters", "hub_models", "model_state")
+PARTS = (*PARTS_V1, "skills", "workspace", "layers", "night_shift", "jobs", "knowledge_folders", "adapters", "hub_models", "model_state", "manners")
 IMAGES = "images"  # the one part in the media folder
 EXCLUDED = {
     "chats_trash": "trash", "projects_trash": "trash",
@@ -60,6 +60,12 @@ EXCLUDED = {
     "knowledge": "index, built again from the shared folders", "idle": "built again when idle",
     "render_cache": "unfinished work", "films": "on the way to the window", "broken": "damaged files", "restored": "note about a restore",
     "backup_auto": "about this computer's drives",
+    "unseen": "about the windows of this computer",
+    "skill_usage": "about this computer",
+    "pack_undo": "undo of the last import",
+    "agent": "about folders of this computer, with copies of files that lie outside Studio",
+    "schedule_files": "about folders of this computer",
+    "connections": "programs of this computer, with their secret values",
 }
 MANIFEST = "cloudfree-backup.json"
 MANIFEST_BYTES = 100 * 1024 * 1024  # more than half a million files
@@ -601,7 +607,8 @@ def _adapt(settings: Settings, folder: Callable[[str], Path]) -> None:
     rows = read_json(path)
     if isinstance(rows, list):
         # The person switches each of them on again
-        write_json(path, [{**row, "enabled": False} if isinstance(row, dict) else row for row in rows], mode=0o600)
+        write_json(path, [{**{k: v for k, v in row.items() if k not in ("manual", "by_hand")}, "enabled": False}
+                          if isinstance(row, dict) else row for row in rows], mode=0o600)
     path = folder("jobs")
     data = read_json(path)
     shifts = [read_json(file) for file in folder("night_shift").glob("ns-*.json")]

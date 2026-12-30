@@ -1,0 +1,168 @@
+"""Restore points: every write of the agent has a way back, and nothing is lost on the way."""
+
+import json
+
+import pytest
+
+from studio_server import agent_states
+from studio_server.agent_files import Folder, Refused, digest
+from studio_server.agent_states import States, Write
+from studio_server.knowledge import Folders
+
+
+@pytest.fixture
+def trash(tmp_path, monkeypatch):
+    monkeypatch.setenv("STUDIO_TRASH_DIR", str(tmp_path / "Trash"))
+    (tmp_path / "Trash").mkdir()
+    return tmp_path / "Trash"
+
+
+@pytest.fixture
+def folder(tmp_path, trash):
+    (tmp_path / "home" / "Work").mkdir(parents=True)
+    folders = Folders(tmp_path / "ordner.json", tmp_path / "home", [])
+    return Folder(folders.check(str(tmp_path / "home" / "Work")), folders)
+
+
+@pytest.fixture
+def states(tmp_path):
+    return States(tmp_path / "agent")
+
+
+def write(states, folder, path, text, **more):
+    data = None if text is None else text.encode()
+    point, problems = states.write_all(folder, [Write(path, data, folder.sha(path), **more)], {"kind": "accept"})
+    assert problems == {}
+    return point
+
+
+def go_back(states, folder, point, also=()):
+    mark = states.preview(folder, point)["mark"]
+    done, problems = states.restore(folder, point, mark, also)
+    assert problems == {}
+    return done
+
+
+def content(folder):
+    return {p.relative_to(folder.root).as_posix(): p.read_text() for p in sorted(folder.root.rglob("*")) if p.is_file()}
+
+
+def test_back_to_every_state(states, folder, trash):
+    (folder.root / "a.txt").write_text("one")
+    first = write(states, folder, "a.txt", "two")
+    write(states, folder, "sub/new.txt", "new")
+    third = write(states, folder, "a.txt", "three")
+    write(states, folder, "a.txt", None)
+    assert content(folder) == {"sub/new.txt": "new"} and [p.read_text() for p in trash.iterdir()] == ["three"]
+    assert [(p["files"][0]["path"], p["files"][0]["kind"]) for p in states.listing()] == [
+        ("a.txt", "remove"), ("a.txt", "edit"), ("sub/new.txt", "create"), ("a.txt", "edit")]
+
+    seen = states.preview(folder, third)
+    assert [(f["path"], f["before"], f["after"], f["kind"], f["changed"], f["lost"]) for f in seen["files"]] == [
+        ("a.txt", "", "two", "create", False, False)]
+    back = go_back(states, folder, third)
+    assert content(folder) == {"a.txt": "two", "sub/new.txt": "new"}
+    go_back(states, folder, first)
+    assert content(folder) == {"a.txt": "one"} and len(list(trash.iterdir())) == 2
+    # going back is itself a state one can go back to
+    assert states.listing()[0]["reason"]["kind"] == "back"
+    go_back(states, folder, back)
+    assert content(folder) == {"sub/new.txt": "new"}
+
+
+def test_a_renamed_file_gets_its_name_back(states, folder, trash):
+    (folder.root / "old.jpg").write_bytes(b"\xff\xd8\x00picture")
+    (folder.root / "text.txt").write_text("text")
+    sha = folder.sha("old.jpg")
+    point, problems = states.write_all(folder, [Write("pics/new.jpg", None, None, "old.jpg", sha)], {})
+    assert not problems and not (folder.root / "old.jpg").exists() and folder.sha("pics/new.jpg") == sha
+    assert states.listing()[0]["files"] == [{"path": "pics/new.jpg", "kind": "rename", "from": "old.jpg"}]
+    assert not list(states.copies_dir.glob("*"))  # nothing to copy
+    assert states.preview(folder, point)["files"] == [
+        {"path": "old.jpg", "before": None, "after": None, "changed": False, "from": "pics/new.jpg", "kind": "rename", "lost": False}]
+    go_back(states, folder, point)
+    assert folder.sha("old.jpg") == sha and folder.sha("pics/new.jpg") is None and not list(trash.iterdir())
+
+    # renamed and changed at once
+    point, _ = states.write_all(folder, [Write("b.txt", b"other", None, "text.txt", digest(b"text"))], {})
+    assert (folder.root / "b.txt").read_text() == "other"
+    go_back(states, folder, point)
+    assert (folder.root / "text.txt").read_text() == "text" and not (folder.root / "b.txt").exists()
+
+
+def test_a_file_somebody_else_changed(states, folder):
+    (folder.root / "a.txt").write_text("one")
+    (folder.root / "b.txt").write_text("b")
+    old = folder.sha("a.txt")
+    (folder.root / "a.txt").write_text("mine")
+    point, problems = states.write_all(folder, [Write("a.txt", b"agent", old), Write("b.txt", b"B", folder.sha("b.txt"))], {})
+    assert problems["a.txt"].key == "agent.state.changed" and content(folder) == {"a.txt": "mine", "b.txt": "B"}
+    assert [f["path"] for f in states.listing()[0]["files"]] == ["b.txt"]
+    (folder.root / "new.txt").write_text("already there")
+    assert states.write_all(folder, [Write("new.txt", b"x", None)], {})[1]["new.txt"].key == "agent.file.exists"
+
+    (folder.root / "b.txt").write_text("mine too")
+    assert [f["changed"] for f in states.preview(folder, point)["files"]] == [True]
+    assert go_back(states, folder, point) is None and content(folder)["b.txt"] == "mine too"
+    go_back(states, folder, point, also=["b.txt"])
+    assert content(folder)["b.txt"] == "b"
+
+
+def test_going_back_only_to_what_was_shown(states, folder):
+    (folder.root / "a.txt").write_text("one")
+    point = write(states, folder, "a.txt", "two")
+    mark = states.preview(folder, point)["mark"]
+    (folder.root / "a.txt").write_text("later")
+    with pytest.raises(Refused) as error:
+        states.restore(folder, point, mark)
+    assert error.value.key == "agent.state.moved_on"
+
+
+def test_no_copy_no_write(states, folder, monkeypatch):
+    (folder.root / "a.txt").write_text("one")
+
+    def full(*_args, **_kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(agent_states, "replace", full)
+    point, problems = states.write_all(folder, [Write("a.txt", b"two", folder.sha("a.txt"))], {})
+    assert point is None and problems["a.txt"].key == "agent.state.no_copy" and content(folder) == {"a.txt": "one"}
+
+
+def test_old_points_go(states, folder, monkeypatch):
+    monkeypatch.setattr(agent_states, "POINTS_MAX", 3)
+    (folder.root / "a.txt").write_text("0")
+    for n in range(1, 6):
+        write(states, folder, "a.txt", str(n))
+    assert len(states.listing()) == 3
+    assert sorted(p.read_text() for p in states.copies_dir.iterdir()) == ["2", "3", "4"]
+    monkeypatch.setattr(agent_states, "COPIES_MAX_BYTES", 10)
+    write(states, folder, "a.txt", "x" * 20)
+    write(states, folder, "a.txt", "y")
+    assert len(states.listing()) == 1  # the newest stays, even if it is too large
+    states.drop_all()
+    assert states.listing() == [] and content(folder) == {"a.txt": "y"} and not list(states.copies_dir.iterdir())
+
+
+def test_a_large_file_has_no_copy(states, folder, trash, monkeypatch):
+    monkeypatch.setattr(agent_states, "COPY_MAX_BYTES", 3)
+    (folder.root / "film.txt").write_text("long film")
+    point = write(states, folder, "film.txt", None)
+    assert [p.read_text() for p in trash.iterdir()] == ["long film"]
+    seen = states.preview(folder, point)
+    assert seen["files"][0]["lost"] is True
+    assert states.restore(folder, point, seen["mark"])[1]["film.txt"].key == "agent.state.copy_lost"
+
+
+def test_a_damaged_note_or_copy_does_no_harm(states, folder):
+    (folder.root / "a.txt").write_text("one")
+    point = write(states, folder, "a.txt", "two")
+    states.points_dir.joinpath("1234567890123.json").write_text("{broken")
+    states.points_dir.joinpath("1234567890124.json").write_text(json.dumps({"folder": 3, "files": []}))
+    assert len(states.listing()) == 1
+    next(states.copies_dir.iterdir()).write_text("other")
+    seen = states.preview(folder, point)
+    assert seen["files"][0]["lost"] is True and content(folder) == {"a.txt": "two"}
+    for bad in ("../x", "1", "9999999999999"):
+        with pytest.raises(Refused):
+            states.preview(folder, bad)

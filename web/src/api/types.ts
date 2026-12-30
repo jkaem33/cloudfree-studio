@@ -2,6 +2,8 @@
 // Optional fields are ones SPEC.md does not pin down; the UI tolerates their absence.
 
 import type { ModelsStatus } from './models'
+import type { ChatSource, NoteSuggestion, ResearchState } from './sources'
+import type { ConnectionCall } from '../lib/connections'
 
 export type LlmState = 'unloaded' | 'loading' | 'ready' | 'generating'
 export type Workbench = 'frei' | 'text' | 'bild'
@@ -336,6 +338,8 @@ export interface Status {
   version?: string
   /** Local OpenAI-compatible API (2.1): on or off, running /v1 completions. */
   local_api?: { enabled: boolean; active: number }
+  /** Programs connected over MCP: how many, and the names of those that run. */
+  connections?: { enabled: boolean; servers: number; running: string[] }
   /** State of an update being applied (2.1). Cheap, never touches the network. */
   update?: { apply: UpdateApplyState; locked?: boolean }
 }
@@ -390,6 +394,10 @@ export interface ChatSummary {
   projekt_id?: string | null
   /** Only in the server's memory: gone when Studio ends, unless the person keeps it. */
   temporary?: boolean
+  /** Put away: listed under "Archived" at the end of the chat list, still found by the search. */
+  archived?: boolean
+  /** An answer ended while nobody looked at this chat. */
+  unseen?: boolean
 }
 /** A deleted chat; `key` names it in the trash. */
 export interface DeletedChat extends ChatSummary {
@@ -413,7 +421,7 @@ export interface Skill {
 export interface ChatDocument {
   id: string
   name: string
-  kind: 'pdf' | 'docx' | 'xlsx' | 'txt' | 'md'
+  kind: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'txt' | 'md'
   /** The uploaded file is still there and can be shown as it is. Older documents have only their text. */
   original?: boolean
   /** A Word file too large to show: only its text was kept. */
@@ -509,6 +517,7 @@ export interface SearchResult {
   title: string
   updated_at: string
   pinned: boolean
+  archived?: boolean
   title_marks: [number, number][]
   hits: SearchHit[]
   hit_count: number
@@ -569,6 +578,8 @@ export interface Persona {
 export interface Note {
   id: string
   text: string
+  /** Only for the chats of this project; missing or null: for every chat. */
+  projekt_id?: string | null
   created_at?: string
   updated_at?: string
 }
@@ -617,12 +628,22 @@ export interface ChatMessage {
   skill?: { id: string; name: string } | null
   /** Answer: skills the model fetched for it. */
   skills?: { id: string; name: string }[]
+  /** Answer: what it asked connected programs, with the results. */
+  calls?: ConnectionCall[]
   /** Folders that question searched (missing with `wissen`: all of them). */
   knowledge_folders?: string[]
+  /** Own message: earlier chats that went along as sources (api/sources.ts). */
+  chat_sources?: ChatSource[]
+  /** Own message: what the research in the folders found before the answer. */
+  research?: ResearchState | null
+  /** Answer: a note the model suggests; nothing is saved without a click. */
+  note_suggestions?: NoteSuggestion[]
   /** Answer: images Qwen ordered with the tool "bild_erzeugen" (job cards in the chat). */
   auftraege?: ChatAuftrag[]
   /** Qwen asked for more images than Studio orders per answer; this many were dropped. */
   auftraege_zu_viele?: number
+  /** Answer: when the person bookmarked it. */
+  bookmarked_at?: string | null
 }
 
 /** An image Qwen ordered in the chat. Live state comes from the job; this is what the chat stored. */
@@ -747,6 +768,10 @@ export interface Chat extends ChatSummary {
   continued_in?: { id: string; title: string } | null
   interrupted_edit?: InterruptedEdit | null
   title_source?: 'ki' | null
+  /** Manner of answering: 'short', 'explain', 'learn' or the id of an own one; without it "Standard". */
+  manner?: string | null
+  /** Taken over from another app (ChatImport.tsx). */
+  imported?: { from: 'chatgpt' | 'claude' | 'studio' | 'file'; at: string } | null
 }
 
 export interface StudioImage {
@@ -998,6 +1023,16 @@ export interface Settings {
   wissen_indizieren: boolean
   /** Qwen may order images in the chat (tool "bild_erzeugen"). */
   bilder_im_chat: boolean
+  /** The chat model may suggest notes (tool "suggest_note"). */
+  suggest_notes?: boolean
+  /** Beside a chat (chat_hints.py): next questions, "where we stood", "What am I missing?" after longer answers. */
+  chat_follow_ups?: boolean
+  chat_recap?: boolean
+  chat_check?: boolean
+  /** "Your Studio in numbers" may be counted and shown (usage.py). */
+  usage_overview?: boolean
+  /** Manner of answering of a new chat; null = "Standard". */
+  answer_manner?: string | null
   /** Studio-wide UI language (also read by the Mac app). Absent on servers that do not know it yet. */
   language?: 'en' | 'de'
   auswahl: {
@@ -1021,7 +1056,7 @@ export interface Settings {
 }
 
 export type SettingsPatch = Partial<
-  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren' | 'bilder_im_chat' | 'language'>
+  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren' | 'bilder_im_chat' | 'suggest_notes' | 'language' | 'chat_follow_ups' | 'chat_recap' | 'chat_check' | 'answer_manner' | 'usage_overview'>
 >
 
 /* ---------- Projects: chats, images and a style bundled; the context goes to Qwen ---------- */
@@ -1033,13 +1068,17 @@ export interface Projekt {
   kontext: string
   /** Image style in English, added to every image prompt of the project. */
   stil: string
+  /** Shared folders a question in this project searches; missing or empty: as chosen in the chat. */
+  folders?: string[]
+  /** Knowledge is on in the chats of this project from the start. */
+  knowledge?: boolean
   created_at: string
   updated_at: string
   chats: number
   bilder: number
 }
 
-export type ProjektInput = Pick<Projekt, 'name' | 'kontext' | 'stil'>
+export type ProjektInput = Pick<Projekt, 'name' | 'kontext' | 'stil' | 'folders' | 'knowledge'>
 
 /* ---------- Night shift: many images overnight, Qwen rates, the best are picked ---------- */
 
@@ -1216,8 +1255,14 @@ export interface LocalApiView {
   /** "cfs_…abcd": enough to recognise the token, never the token itself. */
   token_hint: string | null
   base_url: string
+  /** The address for programs that speak the Anthropic form, without "/v1". */
+  anthropic_base_url: string
+  /** The command that asks from a terminal on this computer, and the shell it is written for. */
+  terminal: string
+  shell: 'sh' | 'powershell'
   /** The active chat model the API answers with; null without one. */
   model: string | null
+  context_length: number
   embeddings: boolean
   limits: {
     requests_per_minute: number

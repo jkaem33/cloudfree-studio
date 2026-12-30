@@ -94,15 +94,6 @@
 .skill-when {
   min-height: 0;
 }
-.skill-examples {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-2);
-  margin-top: var(--s-4);
-  font-size: var(--fs-sm);
-  color: var(--ink-3);
-}
 
 /* An answer as a document */
 .answer-editor {

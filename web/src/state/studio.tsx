@@ -710,6 +710,12 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       const d = parse(e)
       if (d) window.dispatchEvent(new CustomEvent(RECOGNITION_EVENT, { detail: d }))
     })
+    es.addEventListener('schedule', (e) => {
+      window.dispatchEvent(new CustomEvent('studio:schedule', { detail: parse(e) }))
+    })
+    es.addEventListener('agent', (e) => {
+      window.dispatchEvent(new CustomEvent('studio:agent-run', { detail: parse(e) }))
+    })
     es.addEventListener('chat', (e) => {
       const d = parse(e)
       if (d) window.dispatchEvent(new CustomEvent(CHAT_EVENT, { detail: d }))

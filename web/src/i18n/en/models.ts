@@ -499,7 +499,7 @@ export const models = {
     memory: "Free memory before and after",
     agent: "Local agent",
     goal: "What the agent should do",
-    agentHint: "An agent works out the steps to your goal itself: it can count, search and write with your input, in up to five rounds. Images and exports wait for your OK.",
+    agentHint: "An agent works out the steps to your goal itself: it can count, search and write with your input. At the end it checks whether the goal is reached, and goes on if not. Images and exports wait for your OK.",
     agentError: "The model did not keep to the agent’s rules. Try another model or say more clearly what it should do.",
     approveExport: "Review and save as TXT",
     approveImage: "Create an image with this prompt · 1216 × 896",

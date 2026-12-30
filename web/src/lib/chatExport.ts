@@ -17,12 +17,15 @@ export interface ExportMessage {
   documents?: { name: string; kind: string; pages_total: number | null }[]
   /** Only the names: the images themselves stay in data/chat-images (legacy: daten/chatbilder). */
   images?: { name: string }[]
+  /** Earlier chats chosen with @. */
+  chat_sources?: { title: string }[]
   /** Passages from your folders ([W1] … in the answer). */
   wissen?: { n: number; rel: string; seite?: number | null; zeile?: number | null }[]
 }
 
 /** "Lease.pdf (12 pages)" (German "Mietvertrag.pdf (12 Seiten)"), like the server's export. */
 function docLabel(d: { name: string; kind: string; pages_total: number | null }): string {
+  if (d.kind === 'pptx' && d.pages_total) return `${d.name} (${t('share.slides.count', { count: d.pages_total })})`
   return d.kind === 'pdf' && d.pages_total ? t('shell.export.pages', { name: d.name, count: d.pages_total }) : d.name
 }
 
@@ -57,6 +60,7 @@ export function chatToMarkdown(title: string, messages: ExportMessage[], meta: E
     if (m.documents?.length) lines.push(`_${t('shell.export.attached', { list: m.documents.map(docLabel).join(', ') })}_`, '')
     if (m.images?.length)
       lines.push(`_${t('shell.export.images', { count: m.images.length, list: m.images.map((im) => im.name).join(', ') })}_`, '')
+    if (m.chat_sources?.length) lines.push(`_${t('sources.export.chats', { list: m.chat_sources.map((c) => c.title).join('; ') })}_`, '')
     if (m.wissen?.length)
       lines.push(
         `_${t('shell.export.sources', { list: m.wissen.map((p) => `W${p.n} ${p.rel}${passagePlace(p) ? `, ${passagePlace(p)}` : ''}`).join('; ') })}_`,

@@ -14,16 +14,18 @@ export interface NotifyPrefs {
   fertig: boolean
   /** Progress in the tab title ("62 % · B-0004"). */
   titel: boolean
+  /** System notification when a chat answer is ready and its chat is not in sight. */
+  chat: boolean
 }
 
-const DEFAULTS: NotifyPrefs = { fertig: false, titel: true }
+const DEFAULTS: NotifyPrefs = { fertig: false, titel: true, chat: false }
 
 export function loadNotifyPrefs(): NotifyPrefs {
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return DEFAULTS
     const d = JSON.parse(raw) as Partial<NotifyPrefs>
-    return { fertig: d.fertig === true, titel: d.titel !== false }
+    return { fertig: d.fertig === true, titel: d.titel !== false, chat: d.chat === true }
   } catch {
     return DEFAULTS
   }
@@ -80,8 +82,26 @@ export function studioInBackground(): boolean {
  * Show a Mac notification when allowed and wanted. Returns the notification (or null).
  * `onOpen` runs when it is clicked: Studio comes to the front first.
  */
-export function notifyMac(title: string, body: string, opts: { tag: string; icon?: string; onOpen?: () => void }) {
-  if (!loadNotifyPrefs().fertig || notifyPermission() !== 'granted') return null
+export function notifyMac(title: string, body: string, opts: NotifyOptions) {
+  return loadNotifyPrefs().fertig ? show(title, body, opts) : null
+}
+
+/** The same for an answer in the chat, with its own switch. */
+export function notifyChat(title: string, body: string, opts: NotifyOptions) {
+  return loadNotifyPrefs().chat ? show(title, body, opts) : null
+}
+
+/** The same for a schedule: each one has its own switch, which the server keeps. */
+export const notifySchedule = (title: string, body: string, opts: NotifyOptions) => show(title, body, opts)
+
+interface NotifyOptions {
+  tag: string
+  icon?: string
+  onOpen?: () => void
+}
+
+function show(title: string, body: string, opts: NotifyOptions) {
+  if (notifyPermission() !== 'granted') return null
   try {
     const n = new Notification(title, { body, tag: opts.tag, icon: opts.icon, silent: false })
     n.onclick = () => {

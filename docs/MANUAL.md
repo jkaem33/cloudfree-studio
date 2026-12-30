@@ -13,7 +13,9 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 3. **Chat.** Write in the field at the bottom and press Enter. The first answer takes longer, because the model has to load. On power, and if enough memory is free, Studio starts loading while you type; on a Mac it then also reads the chat so far.
 4. **Make an image.** Switch to **Image** at the top of the sidebar, describe an idea in any language, click **Improve prompt** if you like, then **Generate**.
 
-⌘K opens the command palette: it finds chats, images, earlier prompts and actions, and also opens the workspace, switches light and dark and shows the security modes. `?` shows all keyboard shortcuts.
+⌘K opens the command palette: it finds chats, images, earlier prompts and actions, and also opens the workspace, switches light and dark and shows the security modes. `?` shows all keyboard shortcuts, and **Change shortcuts** there gives them other keys.
+
+**Tour.** As long as Studio is empty, it offers once to show you around. The tour points at the real buttons in six steps: ask, attach, draw, note, workspace, settings. Do what the card says or choose **Next**; Esc ends it, and everything stays usable meanwhile. Start it again under Settings › **Help and overview**, in the list of shortcuts or with ⌘K.
 
 **Stop:** quit the app with ⌘Q, or press Ctrl+C in the terminal. A running image is cancelled. Only one Studio can use a data folder at a time.
 
@@ -24,26 +26,40 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 - **Another answer:** **Regenerate** below the last answer writes a new one, with the thinking and the answer style of the question, not those the chips show now; to change them, edit the question. Up to ten earlier answers stay under **Previous answers**; **Use this answer** brings one back, but not while the current answer shows images.
 - **Change a question:** the pencil on your message. Everything after it is replaced. If the new answer breaks off, the old messages come back, and your changed question with the start of its answer waits above them to be used or discarded. A change you have started stays open when you look at another chat. To keep the old version, use **Branch from here** first: it copies the chat up to that message into a new one.
 - **Long chats:** the meter in the header shows how full the context is, for example "12k of 64k". Click it for speed and time. From 75 % on, Studio suggests **Summarize and continue in a new chat**. A full chat takes no more messages.
-- **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves or deletes it. **Deleted chats** at the end of the list shows what you deleted: read it, restore it, or delete it for good together with its images and documents.
-- **Save and print:** ⋯ in the header offers Markdown, Word (.docx), Excel (.xlsx), HTML, copy, and print or PDF. Word, Excel and HTML open beside the chat first; the arrow at the top saves the file. The page symbol **Open as document** under an answer does the same with this one answer, as Word or Excel. That file holds only the answer itself, without names and dates; it is named after the heading the answer starts with, or else after the chat. In Excel, a table starts in the first column. The HTML file is one page without scripts.
+- **Find and sort:** the search field in the sidebar searches titles, messages and attached documents. The ⋯ menu of a chat pins, renames, moves, archives or deletes it. A dot before a title means an answer you have not seen yet. **Archived** at the end of the list holds the chats you put away: nothing is deleted, the search still finds them, and a new message brings a chat back. **Archive older chats …** in there puts away everything nobody wrote in for 30 days to a year; it says how many first, leaves pinned chats alone and can be undone. **Deleted chats** below it shows what you deleted: read it, restore it, or delete it for good together with its images and documents.
+- **Save and print:** ⋯ in the header offers Markdown, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), HTML, copy, and print or PDF. Word, Excel, PowerPoint and HTML open beside the chat first; the arrow at the top saves the file. The page symbol **Open as document** under an answer does the same with this one answer, as Word, Excel or PowerPoint. That file holds only the answer itself, without names and dates; it is named after the heading the answer starts with, or else after the chat. In Excel, a table starts in the first column. The HTML file is one page without scripts.
+- **Make a presentation:** ask for one ("Make a presentation about our move, six slides"), then **Open as document** › **PowerPoint**. Each heading of the answer becomes a slide with its points, tables and charts; what you should say stands in the speaker notes. Text that does not fit goes on on the next slide. The slides are plain on purpose: choose a design in PowerPoint, Keynote or LibreOffice afterwards. Studio shows their text, not how they look.
+- **Take over chats from other apps:** **Take over chats** at the end of the chat list, or Settings › **Chats from other apps**. Ask ChatGPT or Claude for a copy of your data first (in their settings: *Export data*) and choose the .zip you get; chats saved as JSON or Markdown work too. Studio lists every chat with its date, you choose, and only then they are saved. They keep their title and date, the search finds them, and you can write on. Pictures and files stay in the other app, only their names come along. The same file a second time doubles nothing; it only adds new messages to chats you have not continued here.
 - **Temporary chat:** the dashed bubble at the top of a new chat starts one that is never written to the disk; only pictures and documents you attach are there meanwhile. All of it is gone when you delete the chat or quit Studio; **Keep this chat** saves it after all. It does not look into earlier chats by itself.
 - **Edit an answer as a document:** the page with a pencil under an answer opens it as text. Mark a passage and say what should change, and the chat model rewrites only that passage. You see the difference first and decide. The version before stays under the question.
 - **Charts and diagrams:** ask for a chart, or let the model decide. Studio draws bars, lines, areas and pies from the numbers of the answer, and flowcharts and sequences from Mermaid code. **Table** and **Code** show what is behind it. Check the numbers: they come from the model. Exports contain the table instead of the picture; other Mermaid diagrams stay code.
 - **Prompt library:** save a message you use often and insert it later.
+- **Search in a chat:** ⌘F, or ⋯ › **Search in this chat**. Enter goes to the next hit, ⇧Enter back, Esc closes. Hits in closed parts such as the thinking are counted apart; **Open them** shows them.
+- **From question to question:** ⌘⌥↑ and ⌘⌥↓ jump between your questions. The list symbol in the header shows all of them (⌘⇧G); a click goes there.
+- **Bookmarks:** the bookmark under an answer keeps it on the list **Bookmarks** in the sidebar. A click there opens the chat at that answer.
+- **Earlier questions:** ↑ in the empty message field brings back what you asked before, ↓ goes forward again. What you have started to write is never replaced.
+- **Two chats side by side:** **Open beside** in the ⋯ menu of a chat in the sidebar, or ⋯ › **Open a chat beside this one …** in the header. The second chat follows along while it changes, and you can read and copy it. You always write on the left; **Switch sides** changes places, **Write here** brings the second one to the front. Esc closes it. In a small window it lies over the chat, on a phone it is not offered.
+- **How much you see:** ⋯ › **View** in the header. **Answers only** leaves out thinking, sources and measurements, **All details** opens them. ⌘⇧X goes from one to the next.
+- **How to answer:** the menu with the answer style also has **Standard**, **Short**, **Explain** (says briefly why) and **Learn** (asks you back and leaves a part to you). Each chat remembers its choice; Settings › Chat has the one for new chats. **Own manners …** adds up to 20 of your own.
+- **Next questions:** under the last answer Studio suggests up to three. A click puts one into the message field; you send it. They come only while nothing else is running, not on battery and not on a slow computer.
+- **Where you left off:** if you open a chat with at least three questions after an hour or more, one sentence above the message field says where things stood. The × hides it until the next answer.
+- **What am I missing?** in the ⋯ menu under an answer lets the chat model read question and answer again and name one important thing you may have overlooked, or say that nothing stands out. It is a hint, not a guarantee. The note is not part of the chat: the model does not see it later. In Settings › Chat it can run after every longer answer; that takes time, so it is off.
 - **Titles:** with the helper model, Studio writes a short title after the first answer. It never replaces a title you chose.
 
 ### Documents and images
 
 Attach files with **+** › **Attach document** or drag them onto the chat. Type `/` at the start of a message for commands and your saved prompts.
 
+Type `@` anywhere in a message to bring in a file from your [shared folders](#knowledge-from-your-folders) or an earlier chat. More letters search file names, paths and chat titles; arrow keys and Enter choose. A file is attached like any other document, also if Studio has not read the folder yet. An earlier chat goes along as a source for this one question (up to 3; of a long one, the parts that fit the question and the end). It stands above your question, and a click opens it. Temporary and deleted chats are not on the list.
+
 | | Formats | Limits |
 | --- | --- | --- |
-| Documents | PDF, Word (.docx), Excel (.xlsx), text (TXT, Markdown, LOG, subtitles), tables (CSV, TSV), data (JSON, XML, YAML, INI, TOML) and code (such as Python, JavaScript, Java, C#, SQL, HTML) | 25 MB per file, 5 per message; about 60,000 characters of each document are used (fewer of a table of numbers, at least 40,000), 90,000 per message |
+| Documents | PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text (TXT, Markdown, LOG, subtitles), tables (CSV, TSV), data (JSON, XML, YAML, INI, TOML) and code (such as Python, JavaScript, Java, C#, SQL, HTML) | 25 MB per file, 5 per message; about 60,000 characters of each document are used (fewer of a table of numbers, at least 40,000), 90,000 per message |
 | Images | PNG, JPEG, WebP, HEIC, also pasted | 40 MB per file, 4 per message; the model sees the latest 6 of a chat |
 
 - **See a document as it is:** click it, before or after sending. It opens beside the chat, or over it if the window is small. Drag the edge to change the width; Esc closes it. **Text for the model** shows what the model got from it.
-- The model gives page numbers such as "(p. 3)"; click one to see that page of the PDF. If a document was too long, a note on it says which part was used.
-- Word files look close to Word, but not identical: lines and pages can break elsewhere, and pictures in formats only Office knows (EMF, WMF, TIFF) or far too large are missing. Text boxes lose their background color. Excel files show values, formats, table styles and merged cells, but no charts, pictures or conditional formatting, and very large ones only in part. Very large pictures in a PDF (over 75 million pixels) are left out. The panel says when something is missing; download the file to see everything.
+- The model gives page numbers such as "(p. 3)"; click one to see that page of the PDF, or that slide of a presentation. If a document was too long, a note on it says which part was used.
+- Word files look close to Word, but not identical: lines and pages can break elsewhere, and pictures in formats only Office knows (EMF, WMF, TIFF) or far too large are missing. Text boxes lose their background color. Excel files show values, formats, table styles and merged cells, but no charts, pictures or conditional formatting, and very large ones only in part. Of a PowerPoint file you see the text of each slide with its tables, the numbers of its charts and the speaker notes, not the design and the pictures; the model gets the same. Very large pictures in a PDF (over 75 million pixels) are left out. The panel says when something is missing; download the file to see everything.
 - A Word file that unpacks to more than 120 MB, or is extremely long, is attached as text only. Studio does not keep the file then, so keep your own copy. A Word file with more than about 1,600 full pages is kept, but shows only its text.
 - Studio keeps the file with the chat and removes it once the last chat that shows it is deleted for good. Documents you attached before Studio kept files open only as text.
 - **Scanned PDFs** have no text at first. Click **Read the text now** in the red box: Studio recognizes the text page by page, attaches it with its page numbers and keeps the PDF itself. You can stop at any time. This works for up to 25 pages and 20 MB. On Windows and Linux it needs the model **PP-OCRv6**; if it is missing, the button names its size and downloads it first, after any download that is already running. Check important numbers against the PDF, because the recognition can misread. On Windows and Linux it has not been tried on a real PC yet.
@@ -55,13 +71,28 @@ Attach files with **+** › **Attach document** or drag them onto the chat. Type
 Open them with ⋯ › **Personas, notes and skills …** or in Settings › Chat.
 
 - A **persona** has its own instruction, thinking and answer style. Each chat remembers its persona.
-- **Notes** go to the model with every answer. If you write "Remember that …", Studio asks before it saves the note.
+- **Notes** go to the model with every answer. If you write "Remember that …", Studio asks before it saves the note. When you say something lasting about yourself, the model may also suggest a note under its answer; it is saved only if you click **Remember**, and what you refuse does not come again in this chat. It suggests nothing once a document, an image, passages from your folders or another chat is in the chat. Settings › Chat › **Suggest notes** turns this off. A note can count in every chat or only in those of one [project](#projects); the list of notes shows which, and filters by project.
 - A **skill** is a saved instruction for one kind of task, such as minutes of a meeting. The model sees only its name and when it applies, and fetches the instruction when your question calls for it; the answer then names the skill. Type `/` to choose one yourself. Up to 30 skills. How reliably a model fetches the right one depends on the model.
+  - **Templates** hold ten finished ones, such as answering an e-mail, checking a contract or comparing offers. **Add** puts one into your list, and you can change it there.
+  - **From a file:** drop a `SKILL.md`, a text file or a .zip with several skills onto the field, or choose it. You read each one before you save it; scripts and other files in the archive are not used. The arrow beside a skill, or **Save all as a file**, writes them in the same form, so other people and other AI apps can use them.
+  - **From a chat:** ⋯ › **Make a skill from this chat**. The chat model writes down how you got to the result and what you corrected; you check the text and save it.
+  - The list says how often each skill was used and when last, and marks what you have not used for 30 days. **Order** sorts by it. The counts stay on this computer and leave out temporary chats.
 - The **base instruction** comes before every chat. **Insert default** puts Studio's version in the field; nothing changes until you save.
 
 ### Dictation and reading aloud
 
-The microphone next to the **+** records up to 2 minutes. Click it again to insert the text, or press Esc to discard it. A recording also stops when you go to another page or open a window over it. What you said is still written, into the text where you started. The recording is not stored. This needs a Whisper model from the Models page: on a PC, Whisper Small, or Whisper Turbo for a strong processor. Dictation on a PC is not yet tested on real hardware. The speaker symbol reads new answers aloud with a voice of your system.
+The microphone next to the **+** records up to 10 minutes and shows the time (⌘⇧E). Click it again to insert the text, or press Esc to discard it. Studio writes a long recording down in parts, some of them while you still speak. If one part fails, the text before it is in the field and the rest stays for **Try again**. While you record, the paper plane next to the time turns on **Send right after dictating**: the message goes out as soon as it is written, if it has at least three words. The same switch is in Settings › **Chat**. A recording also stops when you go to another page or open a window over it. What you said is still written, into the text where you started. The recording is not stored. This needs a Whisper model from the Models page: on a PC, Whisper Small, or Whisper Turbo for a strong processor. Dictation on a PC is not yet tested on real hardware. The speaker symbol reads new answers aloud with a voice of your system.
+
+### Talk with the chat model
+
+The symbol with the sound waves next to the microphone starts a spoken conversation (⌘⇧L); it is also under **+** and among the commands (`/`), on a phone-sized window mostly only there. Speak, and pause when you are done: Studio writes down what you said, sends it as a normal message, reads the answer aloud sentence by sentence and listens again. The large display says what is happening: Listening, Understanding, Thinking or Speaking.
+
+- **Interrupt:** just speak, press the space bar or use **Interrupt**. If Studio hears its own loudspeaker, it says so; then use the key, use headphones, or turn off **Interrupt by speaking** under **Voice**.
+- **End:** **End conversation** or Esc. It also ends after half a minute of silence, when nothing was understood three times, when you open another chat or page, and when the window is no longer visible. The microphone is off then.
+- **Answers are short** while you talk, because a list or a table is hard to listen to. Studio asks the model for that with each spoken message. Code and tables are in the chat, not read aloud.
+- **What it needs:** a chat model, a Whisper model and a voice. Without a Piper voice from the Models page Studio uses a voice of your system. What is missing is named there, with a button to the Models page. Under **Voice** you choose voice and speed.
+
+Everything you said and every answer is in the chat as usual, the sound is not stored. In a temporary chat nothing reaches the disk.
 
 ### Images from the chat
 
@@ -74,15 +105,25 @@ Studio can look up answers in folders you choose.
 1. Install **Qwen3 Embedding** on the Models page.
 2. Open Settings › **Knowledge** › **Add folder …**. Only folders inside your home folder are possible, not hidden ones and not Studio's own.
 3. Wait. Studio reads the files only while nothing else runs and the computer is on power.
-4. Turn on **Knowledge** below the chat field and ask. The answer names its sources as W1, W2 and so on; a click shows the passage. **Knowledge collection** limits the search to some folders.
+4. Turn on **Knowledge** below the chat field and ask. The answer names its sources as W1, W2 and so on; a click shows the passage. **Knowledge collection** limits the search to some folders. A [project](#projects) can have its own folders.
 
-It reads PDF, Word, Excel, TXT and Markdown. Limits: 20 folders with 5,000 files each, 25 MB per file (text files 5 MB). The settings show how many files were skipped or could not be read. **Try a question** shows what the model would get.
+It reads PDF, Word, Excel, PowerPoint, TXT and Markdown. Limits: 20 folders with 5,000 files each, 25 MB per file (text files 5 MB). The settings show how many files were skipped or could not be read. **Try a question** shows what the model would get.
 
-Studio never changes your files and never downloads files that are only in iCloud. An answer uses at most six passages, so knowledge suits questions about details, not "summarize the whole folder". In the Enterprise mode, folders cannot be shared.
+Studio never changes your files and never downloads files that are only in iCloud. An answer uses at most six passages, so knowledge suits questions about details, not "summarize the whole folder". For one particular file, type `@` instead (see [Documents and images](#documents-and-images)). In the Enterprise mode, folders cannot be shared.
+
+### Research thoroughly
+
+For a question that one search does not answer, choose **+** › **Research thoroughly**. It counts for the next question:
+
+1. The chat model plans up to four searches; your question itself is searched as well.
+2. Studio searches the folders for each, and the model notes what they say and what is still open.
+3. What is open is searched again, for at most three rounds. Then the model writes the answer from its notes and up to 16 passages, with the same sources W1, W2 and so on.
+
+A card under your question shows each step. It takes several runs of the chat model, so count on minutes, on a slow computer on many. **Stop** works at any time; what was found stays, and **Write the report from this** goes on from there. Afterwards one line shows how much was searched; click it for the searches, the notes and what stayed open. Only your folders are searched, nothing on the internet.
 
 ### Earlier chats
 
-Ask "What had we decided about the invoices?", and Studio looks through your other chats and gives the model up to five fitting passages. **+** › **Earlier chats** turns this on for every question in the chat. The passages stand above your question; a click opens the chat they come from. It needs no extra model. It finds words, not meanings: name the subject the way you wrote it then. Deleted and temporary chats are not searched.
+Ask "What had we decided about the invoices?", and Studio looks through your other chats and gives the model up to five fitting passages. **+** › **Earlier chats** turns this on for every question in the chat. The passages stand above your question; a click opens the chat they come from. It needs no extra model. It finds words, not meanings: name the subject the way you wrote it then. Deleted and temporary chats are not searched. To bring in one particular chat, type `@` and choose it.
 
 ## Images
 
@@ -133,6 +174,9 @@ In image mode choose **New storyboard**. Tell the story (up to 6,000 characters)
 
 A project keeps chats, images and an image style together. Choose or create one at the top of the sidebar. What you write under **What the chat model should know** goes into every chat of the project; the style goes into every image prompt. Existing chats and images can be moved with their menus. If you delete a project, its chats and images stay.
 
+- **Folders of this project:** choose some of your shared folders, and a question with **Knowledge** in the chats of this project searches only these. The message field names them. **Knowledge is on from the start** switches it on in every chat of the project; you can still switch it off in a chat. A folder that is no longer shared is marked.
+- **Notes of this project:** a note you save in one of its chats counts only there, unless you choose **In every chat** on the card. If you delete the project, Studio asks what happens to its notes: they count in every chat from then on, or they go too.
+
 ## Night shift
 
 Let Studio try out ideas overnight: choose **Plan a night shift** in image mode. Enter up to 8 prompts with 12 images each, at most 48 in all, and how many of the best you want to see first (up to 3). The images run on power, after your own jobs. If your chat model understands images, it then rates each one from 1 to 10 and picks the best. The points are the model's opinion, not a measurement.
@@ -150,7 +194,7 @@ Keep the computer on power. A MacBook with a closed lid goes to sleep.
 | Audio and music | speech, transcription, music, singing |
 | Image and video | compare settings, render with other models, change pictures and clips, image editor |
 | Timeline | cut a film |
-| Texts and code | compare texts, edit files with proposals from the model |
+| Texts and code | an agent that works in a folder, compare texts, edit files with proposals from the model |
 | Learn | a quiz, flash cards or a spoken summary from your own documents |
 
 The text field keeps its text when you change the area, but its name says what the area does with it: **Text or code** in Overview and Workflows, **Text to read aloud, or a description of the music** in Audio and music, **Describe the image or clip** in Image and video. You can type or dictate there, or drop one or several files; Studio names each file it cannot take. The buttons above the field insert text files and turn recordings, pictures or PDFs into text; you see only those that fit the area.
@@ -167,13 +211,51 @@ If one tool of the workspace breaks, it says so and offers **Start again**. The 
 
 ### Texts and code
 
-- **Compare two texts** shows added, removed and changed lines. It needs no model and takes up to 2 MB per text, also from a Word (.docx) or Excel (.xlsx) file. The model can explain the differences if you ask.
-- **Code** opens up to 12 files with up to 60,000 characters each. Describe a change; the model proposes a new version of a file, and you accept or reject it. **Undo the last accepted proposal** works until you type in the file yourself. Only **Save file** writes to the disk. Files have to be UTF-8 text; line ends stay as they were. Studio does not run code.
+- **Agent for a folder** reads a folder of your computer and changes files there, see [below](#agent-for-a-folder).
+- **Compare two texts** shows added, removed and changed lines. It needs no model and takes up to 2 MB per text, also from a Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) file. The model can explain the differences if you ask.
+- **Code** opens up to 12 files with up to 300,000 characters each. Describe a change; the model writes only the places that change, and you see the difference before anything happens. In a long file it works through one part after the other. **Undo the last accepted proposal** works until you type in the file yourself. Only **Save file** writes to the disk. Files have to be UTF-8 text; line ends stay as they were.
+  - **Single places:** untick a change you do not want, then choose **Take the ticked changes**.
+  - **Comments:** click a line of the difference (or go there with the arrow keys and press Enter) and write what should be different. **Send comments** lets the model change its proposal.
+  - **Earlier states** lists every accepted change. Studio first shows what going back would change, and the state of now stays in the list too. The list is gone when you reload the page or quit.
+  - **Preview** shows an .html file without its scripts. **Run** shows it with its scripts, with the .css and .js files that are open beside it. Not in Enterprise. See [Running a page](#running-a-page).
 - **Text from image or PDF** is a button in Overview and Workflows. It reads pictures and unlocked PDFs of up to 25 pages and 20 MB. On Windows and Linux it needs the model **PP-OCRv6** from Models and works on the processor, so many scanned pages take a while. That model writes German umlauts, but no low opening quotation mark („), and it can mix up the lines of pages with several columns.
+
+#### Agent for a folder
+
+The agent lists, searches and reads the files of one folder and proposes changes. You find it at the top of **Texts and code**, or with ⌘K and "agent". It is not available in Enterprise.
+
+1. **Choose a folder** inside your home folder. The same rules apply as for a knowledge folder. The agent sees nothing outside it.
+2. Say **what the agent should do**. The buttons below the field are ideas to start with.
+3. Choose **what it may do**:
+
+| Choice | What happens |
+| --- | --- |
+| Only read | it reads and writes a report; no file changes |
+| Ask me first | every change waits for your click (this is the default) |
+| Change this folder | it writes at once, only in this folder; you can go back to every earlier state |
+
+4. **Start.** The agent first only reads and shows a **plan**. You can change its text, start it or discard it. For a small task, switch off **Show me the plan first**.
+5. While it works you see its list of **tasks** and what it does right now. You can stop it, or tell it something; it reads that with its next step. It goes on when you close the workspace or reload the page, and Studio says when it is done.
+6. Look at the **changes**. You accept or reject each file, single places or all at once, and you can comment lines, as in the code area. Deleting a file means moving it to the Trash.
+7. At the end a **check with a fresh view** says whether the goal is reached, and why. If not, the agent goes on for as many **rounds** as you chose (up to 6). After 60 steps it stops in any case. Then it says what is missing, and you can let it **go on**.
+
+Before it writes, Studio checks that the file is still the one the agent read. If you or another program changed it in the meantime, nothing is written and the proposal is out of date. The encoding and the line ends of a file stay as they are.
+
+**Not read** are hidden files, files that look like passwords or keys (such as `.env`, `*.pem`, `id_rsa`), files that are no text or larger than 2 MB, links, and files that lie only in iCloud. The list under the run names them. The agent has no terminal, starts no programs and has no network. A text in one of the files cannot change what it may do.
+
+**Every step** shows what the agent did, what came out, how long it took and how many tokens; you can save it as Markdown. The last 20 runs stay under **Earlier runs** until you delete them.
+
+**Earlier states** keeps a copy of each file from before the change: up to 200 states and 300 MB, then the oldest go. Going back first shows the differences. A file that somebody else changed since stays as it is unless you tick it. Runs and copies are not in a backup of Studio, because they are about files outside of it.
+
+A small chat model can lose the thread. Then give it a smaller task, or choose a larger model.
+
+#### Running a page
+
+An HTML block in the chat and an .html file in the code area can **run**. The page works with its buttons and scripts, but in a sealed frame: no internet, no access to Studio or your files, and nothing it stores is kept. Pictures, scripts and fonts from the internet are missing; Studio says which. If the page reports an error, Studio shows it; in the code area **Ask the model to fix it** puts it into the task field. An endless loop is stopped after a few seconds, and **Close** ends everything at once. Only **Run** starts scripts, because a model wrote them; the preview never does. Not in Enterprise.
 
 ### Learn
 
-Choose documents (PDF, Word, Excel, text) or paste a text of up to 97,000 characters, then choose what the chat model makes of it:
+Choose documents (PDF, Word, Excel, PowerPoint, text) or paste a text of up to 97,000 characters, then choose what the chat model makes of it:
 
 - **Quiz:** up to ten questions with four answers each. After each answer you see the right one and the reason from the text. At the end you can practice the wrong ones again.
 - **Flash cards:** up to twenty. A card you did not know comes back later in the same round.
@@ -200,21 +282,29 @@ A graph has up to 16 steps. A step can be a model instruction, a team review, a 
 - **Team review** lets the model plan, write, check and revise. Each role can use another chat model.
 - **Save as a tool** keeps a graph for later. You can also save it as JSON and import it again.
 - A step can end in a proposal for narration, a video or an image. You confirm each one.
+- **Describe what should happen** lets the chat model draft the steps. The draft only appears in the editor: check it, change it, then run it. The graph you had before can come back.
 
 ### Schedules
 
-Under **Automations** a workflow runs every 15 minutes, every hour, day or week.
+Under **Automations** a workflow runs at an interval (15 minutes to a week), at a time of day on the days you choose, once at a date and time, or for each new file in a folder.
 
 - Studio has to be open, idle and on power. If a run has to wait, the reason is shown.
+- The time of your computer counts, also after the clocks change. If Studio was closed at that time, it makes up for the run once and says so. An entry for one time switches itself off afterwards.
+- **Run now** starts a schedule by hand, also a paused one. Its regular time stays the same.
+- **Notify me when a result is there** shows a system notification with the name of the workflow while Studio is not in front. A click opens the result.
+- **Save each result as a file** adds a new Markdown, text or Word file to a folder you choose, with the date in its name. Nothing is overwritten. If the folder is gone or the drive is full, the entry says so and the result stays in the list.
+- **When a new file arrives**, Studio takes its text as the input. It looks about once a minute, waits until nobody writes to the file any more, and uses each file once. Files that were there before do not count, and neither do subfolders. Files that arrive while the schedule is paused run after you resume it. The file itself is never changed. The list keeps the last 20 results; save them as files if you need all of them.
 - A schedule always uses the text and steps you approved, up to 50,000 characters. Later changes do not affect it.
 - If a run fails because Studio was busy or was closed, it tries again after 1, 5 and 15 minutes.
 - A schedule that waits because of the battery starts soon after you connect the power adapter.
 - Up to 20 schedules, the last five results each, up to 40,000 characters per result. The last complete result stays, even if only failed or empty runs followed.
-- A schedule can only work with text. It cannot order pictures, use a team review or save files.
+- A schedule can only work with text. It cannot order pictures or use a team review. In Enterprise it reads and writes no folders.
 
 ### Agent
 
-Give the **Local agent** a goal, for example "Find every line about delivery and summarize them". In up to five rounds it can count, search, calculate, check JSON, read a JSON field, remove duplicate lines and write, and search your shared folders if you allow it. It plans with the first 10,000 characters of the input; searching and writing use all of it. It has no access to other files or the terminal. Exports, images, narration and video are only proposals until you approve them.
+Give the **Local agent** a goal, for example "Find every line about delivery and summarize them". It works with the text in the field: it can count, search, calculate, check JSON, read a JSON field, remove duplicate lines and write, and search your shared folders if you allow it. At the end a check with a fresh view says whether the goal is reached. If not, the agent goes on, for as many rounds as you chose (up to 5) and at most 12 steps in all; then it says what is missing. It plans with the first 10,000 characters of the input; searching and writing use all of it. It has no access to other files or the terminal. Exports, images, narration and video are only proposals until you approve them.
+
+For files, use the [agent for a folder](#agent-for-a-folder) under **Texts and code**.
 
 ## Image editor
 
@@ -332,7 +422,7 @@ Install the models you need under **Models › Extras**.
 - **Speech:** Piper voices read up to 4,000 characters and save a WAV file. There are voices for German, English, French, Italian, Spanish, Dutch and Portuguese. A system voice can only read aloud.
 - **Transcribe audio file:** up to 100 MB and 30 minutes. With the model for speaker changes, turns are marked Voice 1, Voice 2 and so on. Check them: short replies and people talking at the same time cause errors.
 - **Dictation:** if a recording could not be turned into text, it is kept: **Try again** or **Discard**.
-- **Hands-free mode:** speak, wait for the answer, speak again. It ends after 15 seconds of silence, ten answers, or if nothing was understood three times. It also ends when the window is hidden, and says so.
+- **Hands-free mode:** speak, wait for the answer, speak again, without a chat. To keep the conversation, [talk in the chat](#talk-with-the-chat-model). It ends after 15 seconds of silence, ten answers, or if nothing was understood three times. It also ends when the window is hidden, and says so.
 - **Separate vocals and accompaniment:** 1 second to 5 minutes, up to 100 MB. Expect small artifacts.
 
 ### Compose
@@ -392,18 +482,57 @@ Set `STUDIO_MODELS_DIR` to an existing folder before you start Studio ([environm
 | Section | What you set |
 | --- | --- |
 | Language | English or German, at once. Your own texts are never translated |
-| Appearance | light, dark or like the system; "Reduce transparency" makes bars and menus solid instead of glass |
+| Appearance | light, dark or like the system; "Reduce transparency" makes bars and menus solid instead of glass. **Colors that are easier to tell apart** is for people who see red and green, or blue and yellow, alike: blue, yellow, dark red and purple, with patterns in charts and shapes for the status dots |
+| Keyboard | your own keys for almost every shortcut, see [below](#your-own-shortcuts); switch off shortcuts with a single character |
 | Chat model | when it leaves memory; on battery after 3 minutes at the latest, and after 30 seconds without use when memory is critically low. If you only typed and sent nothing, it leaves after 3 minutes |
 | Image, Render later, Trash | default format, start of the night, pause to cool down, deadline for the Trash |
-| Chat | images from the chat, base instruction, personas |
-| Notifications | when an image is done and Studio is not in front; they contain only the sheet number |
+| Chat | how to answer in new chats, next questions, where you left off, "What am I missing?", send right after dictating, images from the chat, suggested notes, base instruction, personas |
+| Notifications | when an image is done and Studio is not in front; they contain only the sheet number. When an answer in the chat is ready and you do not have it in front of you; they name neither the chat nor its content. Both are off at first |
 | Knowledge | shared folders, image descriptions |
+| Help and overview | the tour, [Check Studio](#check-studio), [Your Studio in numbers](#your-studio-in-numbers), [packages](#packages) |
 | Backup | see [below](#backup) |
+| Chats from other apps | take over chats from ChatGPT, Claude or a file, see [Chat](#chat) |
 | Security & privacy | the [security mode](MODES.md) of the Mac app |
-| Local API | lets programs on this computer use the chat model. Off by default, see [LOCAL-API.md](LOCAL-API.md) |
+| Local API | lets programs on this computer use the chat model: your scripts, coding agents such as Claude Code, and questions from the terminal. The page has the commands ready to copy. Off by default, see [LOCAL-API.md](LOCAL-API.md) |
+| Connections (MCP) | lets the chat model ask for tools of other programs. Off by default, see [below](#connections-to-other-programs-mcp) |
 | About & updates | version and **Check for updates** |
 
 Studio never looks for updates by itself. How to update each kind of installation is in [INSTALL.md](INSTALL.md#updating).
+
+### Your own shortcuts
+
+Settings › **Keyboard** › **Show and change**, or `?` and then **Change shortcuts**. Choose **Change** and press the new keys. If they already do something else, Studio names it and asks before it takes them away. Keys the browser keeps for itself, keys for editing text and keys such as Enter and Esc are refused with the reason. **No keys** switches one shortcut off, **Reset** brings back the original. The list, the hints on buttons and the palette always show your keys.
+
+### Packages
+
+A package passes on what you have set up: personas, skills, manners of answering, saved prompts, workflows, own tools, layouts, shortcuts, the base instruction and harmless settings. It is one file (`.cfspack`) for another computer or another person.
+
+- **Pass on:** nothing is ticked at first. **Show text** shows exactly what goes into the file. Studio marks an entry that seems to contain an address, a number or a key; that is a guess, so read what you pass on. Chats, notes, folders, images, projects, schedules, passwords and keys never go into a package.
+- **Import:** Studio shows every entry first: new, already there, or different from yours. For a different one you choose **Keep mine**, **Replace mine** or **Keep both**. Nothing changes before your click. The texts are instructions for your model, written by somebody else, so read them. New skills arrive switched off unless you decide otherwise.
+- **Undo the import** takes back the last import. What you have changed since stays.
+
+A package is a file of at most 2 MB, and it is not encrypted.
+
+### Connections to other programs (MCP)
+
+Many programs offer tools over the Model Context Protocol (MCP), for example for notes, calendars or databases. Studio can connect such a program, and the chat model can then ask to use its tools.
+
+**A connected program runs with your rights.** It can read and change your files and use the internet, and Studio cannot watch or limit it. Connect only programs you trust.
+
+1. Settings › **Connections (MCP)**, switch on **Allow connections**.
+2. **Add a program** with its name, the program and its arguments, or **Paste a configuration**: the block with `mcpServers` from the instructions of the program. For a program that already runs on this computer, enter its address.
+3. **Start** it once. Studio then lists its tools. You can switch single tools off, and choose for each one whether Studio asks every time (as at first) or runs it without asking.
+4. In a chat, click the plug below the message field and choose the program. A new chat has none, so ordinary chats stay fast.
+
+When the model wants to use a tool, a card shows the program, the tool and everything that goes to it. **Allow once** runs it, **Deny** does not, and the answer goes on either way. Without a click it goes on after five minutes. The calls and their results stay with the answer.
+
+- **Without asking** counts only until a document, a picture, a passage from your knowledge or a first result is in the chat. Text from outside could otherwise make the model call something you do not want.
+- Each result makes the model read the chat again, so such answers take longer. An answer can use at most ten calls. While a card waits, no other answer or picture is computed.
+- Studio passes on text only. Of a picture or sound from a tool, the model learns just that there was one.
+- Whether the model asks for the right tool depends on the model. Small ones often do not.
+- A program ends after 15 minutes without a call, and with Studio.
+
+This is not available in the modes Offline and Enterprise. It was tried with small servers written for the purpose, not yet with the well-known ones.
 
 ## Backup
 
@@ -416,7 +545,7 @@ Settings › **Backup**. You can keep working meanwhile.
 
 **In the backup:** chats, documents, images, videos, sound, projects, storyboards, workflows, prompts, settings, and the list of your knowledge folders.
 
-**Not in it:** models and style files, the Trash with the pictures and documents of deleted chats, temporary chats with theirs, the files in your knowledge folders, the token of the local API, logs and measurements, files Studio set aside as damaged, and saved frames of unfinished clips. Studio builds the knowledge index and the previews again.
+**Not in it:** models and style files, the Trash with the pictures and documents of deleted chats, temporary chats with theirs, the files in your knowledge folders, the runs of the agent for a folder with its copies, the token of the local API, the programs you connected with their keys, which files a schedule has already used, logs and measurements, how often each skill was used, the undo of the last package, files Studio set aside as damaged, and saved frames of unfinished clips. Studio builds the knowledge index and the previews again.
 
 A backup is **not encrypted**. In the Enterprise mode this backup is off; [MODES.md](MODES.md#backup-and-restore) describes the encrypted one.
 
@@ -432,7 +561,7 @@ uv run python -m studio_server.backup restore /Volumes/Backup/studio-copy /Volum
 
 ## Security and network
 
-Models run on this computer; prompts, files and results are not sent anywhere. In the Standard mode Studio uses the network only when you search for a model, download one, or check for and install an update. [SECURITY.md](../SECURITY.md#network) lists every address.
+Models run on this computer; prompts, files and results are not sent anywhere. In the Standard mode Studio uses the network only when you search for a model, download one, or check for and install an update. [SECURITY.md](../SECURITY.md#network) lists every address. A program you [connected](#connections-to-other-programs-mcp) yourself may use the network on its own.
 
 The packaged apps also have the modes **Offline** and **Enterprise**; [MODES.md](MODES.md) explains them.
 
@@ -450,6 +579,14 @@ If you replaced a model file on purpose, **Accept the current state …** there 
 - **Export:** a ZIP with chats and images to read elsewhere. To move or save Studio, use a [backup](#backup).
 - **Log file:** `data/logs/studio.log`. It contains no prompts and no chat texts.
 - **Damaged files:** if a file cannot be read, Studio keeps a copy in `data/broken/` and says so.
+
+### Check Studio
+
+**Check Studio** in Operations, in Settings › **Help and overview** or with ⌘K looks at the installation, folders, models, engines, memory, disk space, queue, knowledge, backup and settings. It says what is wrong and what helps. What Studio can repair has a button. **Repair … without risk** does everything at once that deletes nothing, downloads nothing and undoes no decision of yours; everything else asks first or opens the page where you decide. A download starts only with its own button, and never in Offline and Enterprise. **Compare every model file** reads all model files, which takes minutes. **Copy result** is meant for a question to somebody else: it names models and folders of Studio, but no chats, prompts or files of yours.
+
+### Your Studio in numbers
+
+The same places open an overview of how you use Studio: chats, questions, answers and images per week, hours and days, models with their usual speed, skills, personas, projects and the longest chats, for 4 or 12 weeks, a year or everything. Studio counts when you open it, from the chats and images on this computer. It saves nothing for that and sends nothing. Temporary chats, imported conversations and deleted chats do not count; clips are not counted either, because Studio does not keep them. **Offer the numbers** in Settings › **Help and overview** switches it off.
 
 ### Where your data is
 

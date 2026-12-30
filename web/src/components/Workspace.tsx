@@ -16,6 +16,7 @@ import { Collections } from './Collections'
 import { decodeAudio, separateMusic, speechBlob, transcribe, turns as detectTurns } from '../lib/audioTools'
 import { estimateTurns } from '../lib/speakers'
 import { Automations } from './Automations'
+import { SHOW_RESULT_EVENT, useScheduleNotices } from '../lib/schedules'
 import { Creative, ToTimeline } from './Creative'
 import { agent, OBSERVED_CHARS, PLAN_CHARS, type Plan } from '../lib/agent'
 import { runStep, withPassages, type StepRequest } from '../lib/step'
@@ -25,6 +26,8 @@ import { WorkResults, type Card } from './WorkResults'
 import { CompareTexts } from './CompareTexts'
 import { LearnArea } from './LearnArea'
 import { CodeArea } from './CodeArea'
+import { FolderAgent, useAgentNotices, wantAgent } from './FolderAgent'
+import { OPEN_AGENT_EVENT } from '../api/agent'
 import { FileField } from './FileField'
 import { DiffView } from './DiffView'
 import { ModelsButton } from './ModelsButton'
@@ -36,6 +39,8 @@ import { useLocalVoice } from './Speech'
 import { DictateChip } from './Dictation'
 import { LayerEditor } from './LayerEditor'
 import { keepPage } from '../lib/history'
+import { pressed } from '../lib/shortcuts'
+import { useShortcutText } from './ShortcutKeys'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { PanelsTopLeft, X } from 'lucide-react'
@@ -71,6 +76,7 @@ function savedFacts(): Record<string, string> {
 
 export function Workspace() {
   const t = useT()
+  const keyText = useShortcutText()
   const toast = useToast()
   const { status } = useStudio()
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -196,6 +202,20 @@ export function Workspace() {
     window.addEventListener('studio:workspace', launch)
     return () => {window.removeEventListener('studio:workspace', launch);window.removeEventListener('studio:clip',cut)}
   }, [])
+  useEffect(() => {
+    // a notice about the result of a schedule was clicked: the list in this area shows it (Automations.tsx)
+    const result = () => { window.dispatchEvent(new CustomEvent('studio:workspace')); setTab('workflowTab') }
+    window.addEventListener(SHOW_RESULT_EVENT, result)
+    return () => window.removeEventListener(SHOW_RESULT_EVENT, result)
+  }, [])
+  useScheduleNotices()
+  useEffect(() => {
+    // before the panel's own listener: it reads there what is wanted (FolderAgent.tsx)
+    const folder = (event: Event) => { wantAgent((event as CustomEvent<string | undefined>).detail); window.dispatchEvent(new CustomEvent('studio:workspace')); setTab('textTab') }
+    window.addEventListener(OPEN_AGENT_EVENT, folder, true)
+    return () => window.removeEventListener(OPEN_AGENT_EVENT, folder, true)
+  }, [])
+  useAgentNotices()
   const [goal, setGoal] = useDraft('work.goal')
   const [proposal, setProposal] = useState<Plan>()
   const [produced,deliver] = useState<Blob>()
@@ -271,6 +291,7 @@ export function Workspace() {
     } finally { setTalking(false) }
   }
 
+  const [agentRounds, setAgentRounds] = useState(3)
   async function plan(signal: AbortSignal, model?: Model) {
     setResults([])
     setProposal(undefined)
@@ -287,10 +308,19 @@ export function Workspace() {
       setResults(old => [...old, { model: '', label, text: done.text, task: item.value,
         note: shortened ? t('work.agent.shortened', { chars: formatNumber(OBSERVED_CHARS) }) : undefined,
         truncated: !!done.cut, step: done.cut?.step }])
-    }, t('models.workspace.agentError'), knowledge, foldersForSearch, [share ? memory : '',...shared.map(key=>key+' — '+facts[key])].filter(Boolean).join('\n').slice(0,8000), model?.id)
+    }, t('models.workspace.agentError'), { knowledge, folders: foldersForSearch, model: model?.id, rounds: agentRounds,
+      memory: [share ? memory : '',...shared.map(key=>key+' — '+facts[key])].filter(Boolean).join('\n').slice(0,8000),
+      checked: (round, verdict, answer) => {
+        if (!verdict) setProgress(t('agent.text.checking', { n: round, total: agentRounds }))
+        // an answer that was not enough stays to be read, with the reason
+        else setResults(old => [...old, { model: '', label: t('agent.text.round', { n: round }),
+          text: answer!.text, note: t('agent.text.again', { reason: verdict.reason }) }])
+      } })
     signal.throwIfAborted()
-    if (['draft','export','video','speech'].includes(result.action)) setProposal(result)
-    else setResults(old => [...old, { text: result.value, model: '', label: t('models.workspace.agent'), truncated: !!result.cut, step: result.cut?.step }])
+    const note = result.check && (result.check.reached === null ? t('agent.text.unsure')
+      : t(result.check.reached ? 'agent.text.reached' : 'agent.text.missing', { reason: result.check.reason })).trim()
+    if (['draft','export','video','speech'].includes(result.action)) { setProposal(result); if (note) setNotice(note) }
+    else setResults(old => [...old, { text: result.value, model: '', label: t('models.workspace.agent'), note, truncated: !!result.cut, step: result.cut?.step }])
   }
 
   async function perform(task: (signal: AbortSignal) => Promise<void>, result = false) {
@@ -407,11 +437,11 @@ export function Workspace() {
       method: 'POST', signal, body: file, headers: { 'Content-Type': 'application/octet-stream' },
     })).json()).text
   }
-  /** A document for the comparison: text as it is, Word and Excel through the server's reader,
+  /** A document for the comparison: text as it is, Word, Excel and PowerPoint through the server's reader,
    *  images and PDFs through text recognition. */
   async function readText(file: File) {
     setError('')
-    if (/\.(docx|xlsx)$/i.test(file.name)) {
+    if (/\.(docx|xlsx|pptx)$/i.test(file.name)) {
       const { text, truncated } = await api.documentText(file)
       if (truncated) throw Error(t('work.texts.tooLarge'))
       return text
@@ -558,7 +588,7 @@ export function Workspace() {
   }
 
   return <>
-    <button className="sys sys--button sys--nav" onClick={() => { setOpen(true); dialog.current?.showModal() }}>
+    <button className="sys sys--button sys--nav" data-tour="workspace" onClick={() => { setOpen(true); dialog.current?.showModal() }}>
       <PanelsTopLeft size={16} aria-hidden /><span>{t('models.workspace.title')}</span>
     </button>
     {/* Outside the sidebar: a modal inside its hidden (collapsed) slot would be invisible and still block the page */}
@@ -579,7 +609,7 @@ export function Workspace() {
         keepPage(event)
         // the app's shortcuts rest behind this window; only Undo of a notice also works in here
         if (!((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z')) event.stopPropagation()
-        if(event.key==='F1'){
+        if(pressed(event,'workspace.guide')){
           event.preventDefault()
           const help=dialog.current?.querySelector<HTMLDetailsElement>('.workspace-manual')
           if(help){help.open=true;help.querySelector('input')?.focus()}
@@ -609,7 +639,7 @@ export function Workspace() {
       </div>
       <div className="workspace-help">
       <details className="workspace-manual">
-        <summary>{t('models.workspace.manualTitle')} · F1</summary>
+        <summary>{[t('models.workspace.manualTitle'), keyText('workspace.guide')].filter(Boolean).join(' · ')}</summary>
         <input type="search" aria-label={t('models.workspace.guideSearch')} value={help} onChange={e=>searchGuide(e.target.value)} placeholder={t('models.workspace.guideSearch')}/>
         {[tab,...tabs.filter(k=>k!==tab)].map(key=>{
           const sections={
@@ -617,7 +647,7 @@ export function Workspace() {
             soundTab:['arrangeHint','songHelp','tickHelp','hybrid','lyricHelp'],visualTab:['helpLayers','paintHint','guidedHint','mlxFilm','wanClips','lipHelp','srHelp','temporalHint','restoreHint'],
             timeline:['timelineHelp','keyHelp'],textTab:['compareHint','codeHint'],learnTab:['learnHelp']
           } as const
-          const text=sections[key].map(id=>t(`models.workspace.${id}`))
+          const text=[...(key==='textTab'?[t('agent.folder.help')]:[]),...sections[key].map(id=>t(`models.workspace.${id}`))]
           if(![t(`models.workspace.${key}`),...text].join(' ').toLowerCase().includes(help.trim().toLowerCase()))return null
           return <details key={key} open={!!help||tab===key}>
             <summary>{t(`models.workspace.${key}`)}</summary>
@@ -661,6 +691,7 @@ export function Workspace() {
       </div>
       <div hidden={tab!=='textTab'}>
         {toolsReady && <>
+          <Crash tool={t('agent.folder.title')}><FolderAgent enterprise={status?.protection?.mode==='enterprise'} blocked={noSteps ?? noChat} canInstall={canInstall}/></Crash>
           <Crash tool={t('work.texts.title')}><CompareTexts source={source} busy={busy} blocked={noSteps} read={readText} fail={e=>setError(errorText(e))}
             explain={text=>void perform(signal=>{setResults([]);return runSteps(signal,text,[t('work.texts.explainPrompt')],picked)},true)}/></Crash>
           <Crash tool={t('work.code.title')}><CodeArea busy={busy} blocked={noSteps} model={picked?.id} perform={perform} progress={setProgress}/></Crash>
@@ -953,6 +984,11 @@ export function Workspace() {
             <textarea rows={3} disabled={busy} maxLength={4000} value={goal}
               aria-label={t('models.workspace.goal')} placeholder={t('models.workspace.goal')}
               onChange={event => { setGoal(event.target.value); setProposal(undefined) }} />
+            <div className="library-tools agent-option">
+              <label>{t('agent.folder.rounds')} <select value={agentRounds} disabled={busy} aria-describedby="agent-rounds" onChange={e=>setAgentRounds(Number(e.target.value))}>
+                {[1,2,3,4,5].map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+              <p id="agent-rounds">{t('agent.folder.roundsHint')}</p>
+            </div>
             <button className="btn btn--secondary" disabled={busy || !!noSteps || !goal.trim() || source.length > 100000}
               onClick={() => void perform(signal => run(signal, true), true)}>{t('models.workspace.runAgent')}</button>
           </details>

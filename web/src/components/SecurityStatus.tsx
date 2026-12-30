@@ -234,6 +234,7 @@ export function SecurityStatus() {
                     </p>
                   )}
                   {downloading && <p className="sec-check__detail">{tr('shell.security.downloadActive')}</p>}
+                  {!!status?.connections?.running.length && <p className="sec-check__detail">{tr('connect.mcp.watch', { names: status.connections.running.join(', ') })}</p>}
                   {net.state === 'verkehr' && (
                     <ul className="sec-check__files" aria-label={tr('shell.security.findings')}>
                       {[...(net.render?.findings ?? []), ...(net.chat?.findings ?? [])].map((f, i) => (

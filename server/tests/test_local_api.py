@@ -71,8 +71,9 @@ def test_off_by_default_and_absent(app, settings):
         view = u.get("/api/local-api").json()
         assert view["enabled"] is False and view["has_token"] is False and view["token_hint"] is None
         assert view["base_url"] == "http://127.0.0.1:8790/v1" and view["embeddings"] is False
-        assert view["limits"] == {"requests_per_minute": 60, "max_body_bytes": 1048576, "max_tokens": 8192,
-                                  "max_messages": 256, "max_waiting": 2}
+        assert view["anthropic_base_url"] == "http://127.0.0.1:8790" and view["context_length"] == 65536
+        assert view["limits"] == {"requests_per_minute": 240, "max_body_bytes": 4 * 1048576, "max_tokens": 8192,
+                                  "max_messages": 2000, "max_waiting": 4}
         assert view["stats"] == {"requests": 0, "last_at": None, "active": 0}
         assert u.get("/api/status").json()["local_api"] == {"enabled": False, "active": 0}
         assert u.get("/api/local-api/token").status_code == 404
@@ -277,7 +278,7 @@ def test_switched_off_and_ignored_fields_are_accepted(on):
     ({"messages": [{"role": "tool", "content": "x"}]}, "invalid_request"),
     ({"messages": [{"role": "user", "content": 5}]}, "invalid_request"),
     ({"messages": [{"role": "system", "content": "only system"}]}, "invalid_request"),
-    ({"messages": [{"role": "user", "content": "x"}] * 257}, "invalid_request"),
+    ({"messages": [{"role": "user", "content": "x"}] * 2001}, "invalid_request"),
     (chat_body(stream="yes"), "invalid_request"),
     (chat_body(temperature="hot"), "invalid_request"),
     (chat_body(max_tokens=0), "invalid_request"),
@@ -355,7 +356,7 @@ def test_failed_authentications_lock_the_api(on, app):
 
 def test_body_size_limit(on):
     u, p, auth = on
-    big = chat_body(messages=[{"role": "user", "content": "x" * (1024 * 1024)}])
+    big = chat_body(messages=[{"role": "user", "content": "x" * (4 * 1024 * 1024)}])
     r = p.post("/v1/chat/completions", headers=auth, json=big)
     assert r.status_code == 413 and r.json()["error"]["code"] == "too_large"
 
@@ -366,20 +367,20 @@ def test_waits_for_an_image_job_and_limits_waiting_requests(on, app, fake_llm, f
     fake_engine.configure(hold_at=1)
     u.post("/api/jobs", json={"prompt": "a fox", "preset": "entwurf", "width": 1216, "height": 896})
     wait_for(lambda: fake_engine.holding)
-    results: list = [None] * 3
+    results: list = [None] * 5
 
     def call(i):
         results[i] = p.post("/v1/chat/completions", headers=auth, json=chat_body(stream=i == 0))
         if i == 0:
             results[i] = (results[i].status_code, results[i].text)
 
-    threads = [threading.Thread(target=call, args=(i,)) for i in range(3)]
+    threads = [threading.Thread(target=call, args=(i,)) for i in range(5)]
     for t in threads:
         t.start()
-    wait_for(lambda: u.get("/api/status").json()["local_api"]["active"] == 3)
-    # 1 running + 2 waiting: the fourth is refused
+    wait_for(lambda: u.get("/api/status").json()["local_api"]["active"] == 5)
+    # 1 running + 4 waiting: the sixth is refused
     r = p.post("/v1/chat/completions", headers=auth, json=chat_body())
-    assert r.status_code == 429 and "two are waiting" in r.json()["error"]["message"]
+    assert r.status_code == 429 and "4 are waiting" in r.json()["error"]["message"]
     # the idle work sees the waiting answers as "Qwen is answering"
     assert app.state.studio.assistant.api_runs
     fake_engine.release()

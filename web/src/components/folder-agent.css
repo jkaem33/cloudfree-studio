@@ -1,0 +1,80 @@
+/* The agent for a folder, and the earlier states of files (also in the code area) */
+.agent-badge {display:inline-flex;align-items:center;gap:6px;min-height:24px;max-width:100%;padding:2px 10px;border:1px solid var(--line);border-radius:var(--r-pill);background:var(--bg-muted);color:var(--ink-2);font-size:var(--fs-sm);overflow-wrap:anywhere}
+.agent-badge svg {flex:none}
+.agent-badge[data-tone=ok] {background:var(--ok-soft);color:var(--ok-ink);border-color:transparent}
+.agent-badge[data-tone=wait] {background:var(--wait-soft);color:var(--wait-ink);border-color:var(--wait-line)}
+.agent-badge[data-tone=err] {background:var(--err-soft);color:var(--err-ink);border-color:transparent}
+.agent-option {display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
+.workspace .agent-option p {margin:0;font-size:var(--fs-sm)}
+
+/* what the agent may do: three choices side by side, each with its consequence */
+.agent-rights {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px;margin:0;padding:0;border:0}
+.agent-rights legend {margin-bottom:6px;padding:0;font-size:var(--fs-sm);color:var(--ink-2)}
+.workspace .agent-rights > label {align-items:flex-start;margin:0;padding:12px;border:1px solid var(--line-control);border-radius:var(--r-md);cursor:pointer}
+.agent-rights > label[data-on] {border-color:var(--accent-ink);background:var(--accent-soft)}
+.agent-rights input {flex:none;margin-top:3px}
+.agent-rights strong {display:block;margin-bottom:2px;color:var(--ink)}
+.agent-rights span span {color:var(--ink-2);line-height:1.45}
+
+/* one run */
+.agent-run h4 {font-size:var(--fs-lg);font-weight:600;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow:auto}
+.agent-run h5 {margin:20px 0 0;font-size:var(--fs-base);font-weight:600}
+.workspace .agent-run__head {display:block}
+.agent-run__now {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg-inset)}
+.agent-run__now[data-active] {border-color:var(--accent-ink)}
+.agent-run__now > div {min-width:0}
+.workspace .agent-run__status {display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0;color:var(--ink)}
+.workspace .agent-run__live {margin:2px 0 0;font-size:var(--fs-sm);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.workspace .agent-run__why {color:var(--ink)}
+.agent-run__now > .btn {flex:none;display:inline-flex;align-items:center;gap:6px}
+.agent-plan {padding:14px;border:1px solid var(--accent-ink);border-radius:var(--r-md)}
+.agent-tasks {display:grid;gap:6px;margin:8px 0 0;padding:0;list-style:none}
+.agent-tasks li {display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:start;overflow-wrap:anywhere}
+.agent-tasks svg {margin-top:3px;color:var(--ink-3)}
+.agent-tasks [data-state=doing] svg {color:var(--accent-ink)}
+.agent-tasks [data-state=done] svg {color:var(--ok-ink)}
+.agent-tasks [data-state=doing] > span:first-of-type {font-weight:600}
+.agent-tasks__state {font-size:var(--fs-sm);color:var(--ink-3)}
+.agent-report {padding:4px 14px 10px;border-inline-start:3px solid var(--line-control);overflow-wrap:anywhere}
+
+.agent-changes {display:grid;gap:8px;margin-top:10px}
+.workspace .agent-change {margin:0;border:1px solid var(--line);border-radius:var(--r-md)}
+.agent-change[data-state=proposed] {border-color:var(--wait-line)}
+.workspace .agent-change > summary {display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:44px;padding:8px 14px 8px 34px}
+.agent-change > summary svg {flex:none;color:var(--ink-2)}
+.agent-change__name {flex:1 1 180px;min-width:0;font:600 13px/1.5 var(--font-mono);overflow-wrap:anywhere}
+.agent-change__kind {font-weight:400;font-size:var(--fs-sm);color:var(--ink-3)}
+.agent-change__lines {font:600 13px/1.5 var(--font-mono);font-variant-numeric:tabular-nums}
+.agent-change__lines .is-in {color:var(--ok-ink)}
+.agent-change__lines .is-out {color:var(--err-ink)}
+.agent-change__body {padding:0 14px 4px}
+.workspace .agent-change__body > * {margin-top:0}
+.agent-wish {margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
+.workspace .agent-wish > * + * {margin-top:8px}
+.workspace .agent-wish textarea, .workspace .folder-agent label > textarea {font-family:inherit}
+.workspace .agent-text {white-space:pre-wrap;color:var(--ink);overflow-wrap:anywhere}
+.agent-skipped {margin:4px 0 0;padding-inline-start:20px;font-size:var(--fs-sm);color:var(--ink-2);overflow-wrap:anywhere}
+.agent-log > .btn {display:inline-flex;align-items:center;gap:6px}
+.agent-log ol {margin:12px 0 0;padding:0;list-style:none;counter-reset:step}
+.agent-log ol > li {position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding:8px 0 8px 34px;border-top:1px solid var(--line);font-size:var(--fs-sm);counter-increment:step}
+.agent-log ol > li::before {content:counter(step);position:absolute;inset-inline-start:0;top:8px;width:26px;text-align:end;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.agent-log__what {color:var(--ink);overflow-wrap:anywhere}
+.agent-log__meta {color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.agent-log__note {grid-column:1/-1;color:var(--ink-2);overflow-wrap:anywhere}
+.agent-log [data-ok=false] .agent-log__note {color:var(--err-ink)}
+.agent-log li > details {grid-column:1/-1;min-width:0}
+.workspace .agent-log li > details {margin:0}
+.workspace .agent-log li summary {padding-block:4px;font-weight:400;color:var(--ink-3)}
+.workspace .agent-log pre {max-height:320px;overflow:auto;margin:4px 0;font-size:12.5px}
+
+.agent-runs ul, .states__list {margin:8px 0 0;padding:0;list-style:none}
+.agent-runs li, .states__list > li {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+:is(.agent-runs__what, .states__what) {flex:1 1 240px;min-width:0;display:grid;gap:2px;overflow-wrap:anywhere}
+:is(.agent-runs__what, .states__what) strong {font-weight:550;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+:is(.agent-runs__what, .states__what) > span {font-size:var(--fs-sm);color:var(--ink-3)}
+.agent-runs .btn, .states > .btn {display:inline-flex;align-items:center;gap:6px}
+.states__look {flex:1 1 100%;min-width:0}
+.states__look h4 {margin:12px 0 0;font:600 13px/1.5 var(--font-mono);overflow-wrap:anywhere}
+.workspace .states__look section > * + * {margin-top:6px}
+@media (max-width: 520px) {.agent-run__now {flex-direction:column;align-items:stretch}}
+.workspace .states__said {color:var(--ink)}

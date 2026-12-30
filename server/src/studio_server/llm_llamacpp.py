@@ -1078,6 +1078,8 @@ def _template_message(m: dict[str, Any], marker: str | None) -> dict[str, Any]:
         out["tool_calls"] = calls
     if m.get("role") == "tool" and m.get("tool_call_id"):
         out["tool_call_id"] = m["tool_call_id"]
+    if m.get("role") == "assistant" and m.get("reasoning_content"):
+        out["reasoning_content"] = m["reasoning_content"]
     return out
 
 

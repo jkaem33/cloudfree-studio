@@ -103,7 +103,7 @@ export const platform = {
     openModels: 'Open Models',
   },
   knowledge: {
-    indexHint: 'Cloudfree Studio reads PDF, Word (.docx), Excel (.xlsx), TXT and Markdown in the folders below. With “Knowledge” in the chat, the chat model gets the matching passages and cites them as sources. It only works in idle time and on power; nothing leaves this computer.',
+    indexHint: 'Cloudfree Studio reads PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), TXT and Markdown in the folders below. With “Knowledge” in the chat, the chat model gets the matching passages and cites them as sources. It only works in idle time and on power; nothing leaves this computer.',
   },
   dictation: {
     chipLabel: 'Dictation (not available)',

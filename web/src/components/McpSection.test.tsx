@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { plain, setDraftConnections, handOverConnections, withCall, type Connection, type ConnectionCall, type ConnectionsView } from '../lib/connections'
+import { ConnectionCalls, ConnectionsChip } from './ConnectionCalls'
+import { McpSection } from './McpSection'
+
+const studio = vi.hoisted(() => ({ status: { connections: { enabled: true, servers: 1, running: [] as string[] } } as object }))
+vi.mock('../state/studio', async (original) => ({ ...(await original<object>()), useStudio: () => studio }))
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+let host: HTMLElement
+let root: Root
+let view: ConnectionsView
+let answers: Record<string, (body: Record<string, unknown>) => unknown>
+const calls: [string, unknown][] = []
+
+const server = (part: Partial<Connection> = {}): Connection => ({
+  id: 'a1', name: 'Files', kind: 'stdio', command: 'npx', args: ['-y', 'server files'], url: '', env: ['API_KEY'], headers: [], state: 'stopped', error: null, output: [], tokens: 120, seen_at: 'x',
+  tools: [{ name: 'read_file', title: 'Read', description: 'Reads a file', enabled: true, allow: false, changed: true, tokens: 120, arguments: ['path'] }], ...part })
+const button = (text: string) => Array.from(host.querySelectorAll('button')).find((b) => (b.getAttribute('aria-label') ?? b.textContent) === text)!
+const press = (text: string) => act(async () => button(text).click())
+const type = (label: string, value: string) => act(async () => {
+  const id = Array.from(host.querySelectorAll('label')).find((l) => l.textContent === label)?.htmlFor
+  const field = (id ? document.getElementById(id) : host.querySelector(`[aria-label="${label}"]`)) as HTMLInputElement
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value)
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+})
+const submit = () => act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+
+beforeEach(() => {
+  view = { available: true, enabled: true, servers: [server()], limits: { servers: 20, calls: 10, ask_seconds: 300, call_seconds: 120, idle_seconds: 900 } }
+  calls.length = 0
+  answers = {}
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+    const key = `${init.method ?? 'GET'} ${url}`
+    const body = init.body ? JSON.parse(String(init.body)) : undefined
+    if (key !== 'GET /api/connections') calls.push([key, body])
+    return Response.json(answers[key]?.(body) ?? view)
+  })
+  // jsdom knows no modal dialogs
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true }
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false }
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.unstubAllGlobals()
+})
+const show = (node: React.ReactNode) => act(async () => root.render(node))
+
+it('is switched on only after the warning was confirmed', async () => {
+  view = { ...view, enabled: false, servers: [] }
+  await show(<McpSection active />)
+  expect(host.textContent).toContain('runs with your rights')
+  await act(async () => host.querySelector<HTMLButtonElement>('[role=switch]')!.click())
+  expect(calls).toEqual([])
+  answers['PATCH /api/connections'] = () => ({ ...view, enabled: true })
+  await press('Allow')
+  expect(calls).toEqual([['PATCH /api/connections', { enabled: true }]])
+  expect(host.textContent).toContain('No program is connected yet.')
+})
+
+it('shows what runs, and never the values', async () => {
+  await show(<McpSection active />)
+  expect(host.querySelector('.conn__what')!.textContent).toBe('npx -y "server files"')
+  expect(host.textContent).toContain('Set values: API_KEY')
+  expect(host.textContent).toContain('New or changed')
+  answers['POST /api/connections/servers/a1/start'] = () => ({ ...view, servers: [server({ state: 'failed', error: 'It ended.', output: ['no module\u202e'] })] })
+  await press('Start')
+  expect(host.textContent).toContain('It ended.')
+  expect(host.textContent).toContain('no module\\u202e')
+})
+
+it('asks every time unless the person says otherwise', async () => {
+  await show(<McpSection active />)
+  const select = host.querySelector<HTMLSelectElement>('.conn__allow')!
+  expect(select.value).toBe('ask')
+  await act(async () => { select.value = 'allow'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  expect(calls).toEqual([['PATCH /api/connections/servers/a1/tool', { name: 'read_file', allow: true }]])
+})
+
+it('adds a program, and keeps a stored value it never saw', async () => {
+  await show(<McpSection active />)
+  await press('Change Files')
+  await type('Arguments', '-y\n\n other ')
+  await submit()
+  expect(calls[0]).toEqual(['PUT /api/connections/servers/a1', { name: 'Files', kind: 'stdio', command: 'npx', args: ['-y', 'other'], url: '', env: { API_KEY: null }, headers: {} }])
+  expect(host.querySelector('form')).toBeNull()
+  await press('Add a program')
+  await type('Name', 'Notes')
+  await act(async () => host.querySelectorAll<HTMLInputElement>('[type=radio]')[1].click())
+  await type('Address', 'http://127.0.0.1:3000/mcp')
+  await press('Add a value')
+  await type('Name', 'Notes')
+  await submit()
+  expect(calls[1]).toEqual(['POST /api/connections/servers', { name: 'Notes', kind: 'http', command: '', args: [], url: 'http://127.0.0.1:3000/mcp', env: {}, headers: {} }])
+})
+
+it('says which part of a pasted configuration does not work', async () => {
+  await show(<McpSection active />)
+  await press('Paste a configuration')
+  await type('Configuration (JSON)', '{"mcpServers": {}}')
+  answers['POST /api/connections/import'] = () => ({ added: [], refused: [{ name: 'far', why: 'Only here.' }], view })
+  await submit()
+  expect(host.querySelector('form')!.textContent).toContain('far: Only here.')
+})
+
+it('is not there in Offline and Enterprise', async () => {
+  await show(<McpSection active blocked="offline" />)
+  expect(host.textContent).toContain('Not available in the Offline mode')
+  expect(host.querySelector('button')).toBeNull()
+})
+
+const call = (part: Partial<ConnectionCall> = {}): ConnectionCall => ({ id: 'c1', server_name: 'Files', tool: 'read_file', arguments: { path: '/etc/\u202ehosts', deep: { a: 1 } }, state: 'waiting', chat_id: 'chat1', ...part })
+
+it('shows everything that goes to the program before the click', async () => {
+  await show(<ConnectionCalls calls={[call()]} />)
+  expect(host.querySelector('h3')!.textContent).toBe('“Files” should run read_file')
+  expect(Array.from(host.querySelectorAll('pre')).map((p) => p.textContent)).toEqual(['/etc/\\u202ehosts', '{\n  "a": 1\n}'])
+  expect(calls).toEqual([])
+  await press('Deny')
+  expect(calls).toEqual([['POST /api/chats/chat1/calls/c1', { allow: false }]])
+  expect(button('Allow once').disabled).toBe(true)
+  await show(<ConnectionCalls calls={[call({ state: 'done', result: 'The text', seconds: 1.2, unasked: true })]} />)
+  expect(host.querySelector('summary')!.textContent).toBe('Files · read_file done · 1.2 s')
+  expect(host.querySelector('details')!.textContent).toContain('The text')
+  expect(host.querySelector('details')!.textContent).toContain('without asking')
+})
+
+it('collects the calls of an answer', () => {
+  const first = withCall<{ calls?: ConnectionCall[] }>({}, call())
+  expect(withCall(first, call({ state: 'done' })).calls!.map((c) => c.state)).toEqual(['done'])
+  expect(withCall(first, call({ id: 'c2' })).calls).toHaveLength(2)
+  expect(withCall(first, null)).toBe(first)
+  expect(plain('a\tb\nc\u200b')).toBe('a\tb\nc\\u200b')
+})
+
+it('lets each chat choose, none at first, also before its first message', async () => {
+  answers['GET /api/chats/chat1/connections'] = () => ({ servers: [{ id: 'a1', name: 'Files', on: false, tools: 1, seen: true }] })
+  answers['PUT /api/chats/chat1/connections'] = () => ({ servers: [{ id: 'a1', name: 'Files', on: true, tools: 1, seen: true }] })
+  await show(<ConnectionsChip chatId="chat1" />)
+  await press('Programs this chat may ask: none')
+  await act(async () => host.querySelector<HTMLButtonElement>('[role=menuitemcheckbox]')!.click())
+  expect(calls.at(-1)).toEqual(['PUT /api/chats/chat1/connections', { servers: ['a1'] }])
+  expect(host.querySelector('.chip')!.getAttribute('aria-label')).toBe('Programs this chat may ask: Files')
+  await show(<ConnectionsChip key="new" chatId={null} />)
+  await press('Programs this chat may ask: none')
+  await act(async () => host.querySelector<HTMLButtonElement>('[role=menuitemcheckbox]')!.click())
+  await handOverConnections('chat2')
+  expect(calls.at(-1)).toEqual(['PUT /api/chats/chat2/connections', { servers: ['a1'] }])
+  const before = calls.length
+  await handOverConnections('chat3')
+  expect(calls).toHaveLength(before)
+  setDraftConnections([])
+})

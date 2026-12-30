@@ -2,7 +2,8 @@ import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } fro
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ThemedToken } from 'shiki/core'
-import { ChartNoAxesColumn, Check, ChevronDown, Code, Copy, Eye, FileText, ImagePlus, Table2 } from 'lucide-react'
+import { ChartNoAxesColumn, Check, ChevronDown, Code, Copy, Eye, FileText, ImagePlus, Play, Table2 } from 'lucide-react'
+import { HtmlRun } from './HtmlRun'
 import { Spinner, copyText, cx, useAnnounce, useCopyAllowed } from './ui'
 import { t as translate, useLang, useT } from '../i18n'
 import { splitMarkdownBlocks } from '../lib/markdownBlocks'
@@ -72,7 +73,7 @@ export function previewDocument(code: string): string {
  * Where copying is off, the frame is inert: the page's own script against copying does not run in there, and a
  * style of the answer could make its text selectable again. An inert frame cannot scroll, so the box around it does.
  */
-function HtmlPreview({ code }: { code: string }) {
+export function HtmlPreview({ code }: { code: string }) {
   const t = useT()
   const mayCopy = useCopyAllowed()
   const srcDoc = useMemo(() => previewDocument(code), [code])
@@ -117,6 +118,7 @@ function CodeBlock({
   const announce = useAnnounce()
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState(false)
+  const [running, setRunning] = useState(false)
   const bodyId = useId()
   const child = Array.isArray(children) ? children[0] : children
   const className =
@@ -136,6 +138,8 @@ function CodeBlock({
   const scroll = useSideScroll<HTMLPreElement>(t('chat.md.code'), `${preview} ${!!lines}`)
   const canPreview =
     !live && !!lang && (PREVIEW_LANGS.has(lang.toLowerCase()) || (lang.toLowerCase() === 'xml' && /<svg[\s>]/i.test(code)))
+  // with its scripts only after a click, and not in Enterprise (where copying is off too)
+  const canRun = canPreview && mayCopy && /^x?html?$/i.test(lang ?? '')
 
   if (drawn && (drawing || live) && view !== 'code') {
     const chart = drawing?.kind === 'chart' ? drawing.chart : null
@@ -173,7 +177,7 @@ function CodeBlock({
 
   return (
     <div
-      className={cx('md-code', prose && 'md-code--text', folded && !preview && 'is-folded')}
+      className={cx('md-code', prose && 'md-code--text', folded && !preview && !running && 'is-folded')}
       style={folded ? ({ '--fold-lines': COLLAPSED_LINES } as React.CSSProperties) : undefined}
     >
       <div className="md-code__bar">
@@ -197,10 +201,16 @@ function CodeBlock({
               className="md-code__btn"
               aria-pressed={preview}
               title={preview ? t('chat.md.previewOnTitle') : t('chat.md.previewOffTitle')}
-              onClick={() => setPreview((p) => !p)}
+              onClick={() => { setPreview((p) => !p); setRunning(false) }}
             >
               <Eye width={14} height={14} strokeWidth={1.75} aria-hidden />
               {t('chat.md.preview')}
+            </button>
+          )}
+          {canRun && (
+            <button type="button" className="md-code__btn" aria-pressed={running} title={t('agent.run.startTitle')} onClick={() => setRunning((r) => !r)}>
+              <Play width={14} height={14} strokeWidth={1.75} aria-hidden />
+              {t('agent.run.start')}
             </button>
           )}
           {mayCopy && (
@@ -222,7 +232,9 @@ function CodeBlock({
           )}
         </span>
       </div>
-      {preview && canPreview ? (
+      {running && canRun ? (
+        <HtmlRun code={code} onStop={() => setRunning(false)} />
+      ) : preview && canPreview ? (
         <HtmlPreview code={code} />
       ) : (
         <>

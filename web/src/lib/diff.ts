@@ -110,3 +110,23 @@ export function countDiff(rows: Row[]): DiffCount {
   const count = (kind: Row['kind']) => rows.filter(row => row.kind === kind).length
   return { added: count('added'), removed: count('removed'), changed: count('changed') }
 }
+
+/** The changed places, one for each run of differences: [from, to, new from, new to], lines counted from 0, the end is not part of it. */
+export function placesOf(rows: Row[]): [number, number, number, number][] {
+  const places: [number, number, number, number][] = []
+  let left = 0, right = 0, open = false
+  for (const row of rows) {
+    if (row.kind === 'same') {
+      left = row.left
+      right = row.right
+      open = false
+      continue
+    }
+    if (!open) places.push([left, left, right, right])
+    open = true
+    const place = places.at(-1)!
+    if (row.kind !== 'added') place[1] = left = row.left
+    if (row.kind !== 'removed') place[3] = right = row.right
+  }
+  return places
+}

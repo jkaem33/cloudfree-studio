@@ -75,8 +75,10 @@ class Archive:
         self.left -= len(data)
         return data
 
-    def parse(self, name: str, start: Callable, end: Callable | None = None, chars: Callable | None = None) -> None:
-        """Walk through one XML part; names come without their namespace. A missing part is empty."""
+    def parse(self, name: str, start: Callable, end: Callable | None = None, chars: Callable | None = None,
+              full: bool = False) -> None:
+        """Walk through one XML part; names come without their namespace, with `full` the attributes keep it
+        ("namespace name"). A missing part is empty."""
         if name not in self.names:
             return
 
@@ -99,7 +101,7 @@ class Archive:
                 end(tag.rpartition(" ")[2])
 
         def attributes(attrs: dict[str, str]) -> dict[str, str]:
-            return {key.rpartition(" ")[2]: value for key, value in attrs.items()}
+            return attrs if full else {key.rpartition(" ")[2]: value for key, value in attrs.items()}
 
         parser = expat.ParserCreate(namespace_separator=" ")
         parser.buffer_text = True

@@ -1,0 +1,22 @@
+/* Deciding about a proposal inside the difference: DiffView with `review` */
+.diff__how {margin:8px 0 0;color:var(--ink-3);font-size:13px}
+.diff tr[data-row] {position:relative}
+/* number and sign stand beside the text, so that a long line wraps under its own beginning */
+.diff tr[data-row] > td {position:relative;height:calc(1.55em + 2px);padding-inline-start:5.8em}
+.diff tr[data-row] .diff__no {position:absolute;inset-inline-start:0}
+.diff tr[data-row] .diff__sign {position:absolute;inset-inline-start:4.2em}
+@container (max-width: 559px) {
+  .diff tr[data-row] > td {height:auto;min-height:calc(1.55em + 2px);padding-inline-start:4.6em}
+  .diff tr[data-row] .diff__sign {inset-inline-start:3em}
+}
+.diff__add {position:absolute;inset-block-start:0;inset-inline-end:2px;display:grid;place-items:center;width:24px;height:21px;padding:0;border:1px solid var(--line-control);border-radius:var(--r-sm);background:var(--bg-raised);color:var(--ink-2);cursor:pointer;opacity:0}
+.diff tr:is(:hover, :focus-within, :focus) .diff__add {opacity:1}
+.diff__add:hover {color:var(--accent-ink);border-color:var(--accent-ink)}
+.diff .diff__place td {padding:6px 12px;background:var(--bg-muted);font-family:var(--font-sans);border-block:1px solid var(--line)}
+.workspace .diff__place label, .diff__place label {display:inline-flex;outline-offset:2px;align-items:center;gap:8px;min-height:24px;cursor:pointer}
+.diff .diff__left td {background:var(--bg-muted);color:var(--ink-3)}
+.diff .diff__comment td {padding:8px 12px;background:var(--accent-soft);font-family:var(--font-sans);white-space:normal}
+.diff__comment p {margin:0 0 4px;color:var(--ink);white-space:pre-wrap}
+.workspace .diff__comment textarea, .diff__comment textarea {width:100%;box-sizing:border-box;margin:0;font-family:var(--font-sans)}
+.diff .diff__comment .library-tools {margin-block:6px 0}
+@media (hover:none) {.diff__add {opacity:1}}

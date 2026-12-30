@@ -6,6 +6,8 @@
 import { parseEventId } from '../api/sse'
 import { t } from '../i18n'
 import type { ChatAuftrag, ChatContextInfo, ChatMeterInfo, MessageStats } from '../api/types'
+import type { NoteSuggestion } from '../api/sources'
+import type { ConnectionCall } from '../lib/connections'
 import { parseContext, parseMeter } from '../lib/meter'
 
 // ---- numbered events (resume with ?after=n) --------------------------------------------
@@ -144,6 +146,10 @@ export interface DoneInfo {
   zuViele: number | null
   /** Skills the model fetched for the answer. */
   skills: { id: string; name: string }[] | null
+  /** A note the model suggests with the answer. */
+  notes: NoteSuggestion[] | null
+  /** What it asked connected programs. */
+  calls: ConnectionCall[] | null
   /** The chat's context after this answer (2.1 servers); null = not sent. */
   context: ChatContextInfo | null
   /** The chat's meter after this answer (2.1 servers); null = not sent. */
@@ -162,6 +168,8 @@ export function parseDone(data: unknown, stopping = false): DoneInfo {
     id,
     auftraege: Array.isArray(saved.auftraege) ? (saved.auftraege as ChatAuftrag[]) : null,
     skills: Array.isArray(saved.skills) ? (saved.skills as { id: string; name: string }[]) : null,
+    notes: Array.isArray(saved.note_suggestions) ? (saved.note_suggestions as NoteSuggestion[]) : null,
+    calls: Array.isArray(saved.calls) ? (saved.calls as ConnectionCall[]) : null,
     zuViele: typeof saved.auftraege_zu_viele === 'number' && saved.auftraege_zu_viele > 0 ? saved.auftraege_zu_viele : null,
     context: parseContext(d.context),
     meter: parseMeter(d.meter),

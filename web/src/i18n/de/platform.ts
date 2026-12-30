@@ -99,7 +99,7 @@ export const platform: Shape<typeof en> = {
     openModels: 'Modelle öffnen',
   },
   knowledge: {
-    indexHint: 'Cloudfree Studio liest PDF, Word (.docx), Excel (.xlsx), TXT und Markdown in den Ordnern unten. Mit „Wissen“ im Chat bekommt das Chatmodell die passenden Stellen und nennt sie als Quelle. Gerechnet wird nur im Leerlauf und am Netzteil; nichts verlässt diesen Computer.',
+    indexHint: 'Cloudfree Studio liest PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), TXT und Markdown in den Ordnern unten. Mit „Wissen“ im Chat bekommt das Chatmodell die passenden Stellen und nennt sie als Quelle. Gerechnet wird nur im Leerlauf und am Netzteil; nichts verlässt diesen Computer.',
   },
   dictation: {
     chipLabel: 'Diktieren (nicht verfügbar)',

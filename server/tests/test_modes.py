@@ -946,13 +946,18 @@ PROFILES = {"open": {}, "none": {"tools": []}, "high": {"profile": "high"}}
 TABLE = [
     ("Order an image, change, enlarge", ["/api/jobs", "/api/images/a/aendern", "/api/images/a/hochskalieren"], "yes no no"),
     ("Storyboard, night shift", ["/api/storyboards", "/api/nachtschicht"], "yes no no"),
-    ("Dictation", ["/api/diktat"], "yes no no"),
+    ("Dictation, talking with the chat model", ["/api/diktat", "/api/workspace/audio/tts"], "yes no no"),
     ("Speech, singing and music tools", ["/api/workspace/audio/speech"], "yes no no"),
     ("Workflows, schedules, text recognition for images and scanned PDFs", ["/api/workspace/step", "/api/workspace/schedules", "/api/workspace/vision/x"], "no no no"),
-    ("Knowledge folders (they lie outside the volume)", ["/api/wissen/ordner", "/api/wissen/neu-indizieren"], "no no no"),
+    ("Knowledge folders and the agent for a folder (they lie outside the volume)",
+     ["/api/wissen/ordner", "/api/wissen/neu-indizieren", "/api/agent", "/api/agent/runs", "/api/agent/states/a/restore"], "no no no"),
+    ("Run a page the model wrote, with its scripts", ["/api/preview/page"], "no no no"),
     ("Save workspace content", ["/api/workspace/state"], "yes yes yes"),
+    ("Take over chats from other AI apps", ["/api/chat-import", "/api/chat-import/a"], "yes yes no"),
+    ("Pass on or import packages with personas, skills and settings", ["/api/pack", "/api/pack/read", "/api/pack/apply"], "yes yes no"),
     ("Backup under Settings", ["/api/backup/create"], "no no no"),
-    ("Online search, updates, local API", ["/api/models/hub/search", "/api/update/check", "/v1/models"], "no no no"),
+    ("Online search, updates, local API, connections (MCP)",
+     ["/api/models/hub/search", "/api/update/check", "/v1/models", "/api/connections", "/api/connections/servers/a/start", "/api/chats/a/calls/b"], "no no no"),
 ]
 
 

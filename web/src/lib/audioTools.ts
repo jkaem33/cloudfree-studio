@@ -44,7 +44,11 @@ export async function turns(data: Float32Array, count: number, signal: AbortSign
 }
 
 export async function playSpeech(text: string, voice: string, speed: number, signal: AbortSignal) {
-  const blob = await speechBlob(text, voice, speed, signal)
+  await playBlob(await speechBlob(text, voice, speed, signal), signal)
+}
+
+/** Plays a finished recording to its end; the signal stops it. */
+export async function playBlob(blob: Blob, signal: AbortSignal) {
   signal.throwIfAborted()
   const url = URL.createObjectURL(blob)
   const audio = new Audio(url)

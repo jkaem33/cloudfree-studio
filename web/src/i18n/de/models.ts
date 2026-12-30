@@ -499,7 +499,7 @@ export const models: Shape<typeof en> = {
     memory: "Freier Arbeitsspeicher vorher und nachher",
     agent: "Lokaler Agent",
     goal: "Was der Agent tun soll",
-    agentHint: "Ein Agent überlegt sich die Schritte zu deinem Ziel selbst: Er zählt, sucht und schreibt mit deiner Eingabe, in bis zu fünf Runden. Bilder und Exporte warten auf dein OK.",
+    agentHint: "Ein Agent überlegt sich die Schritte zu deinem Ziel selbst: Er zählt, sucht und schreibt mit deiner Eingabe. Am Ende prüft er, ob das Ziel erreicht ist, und macht weiter, wenn nicht. Bilder und Exporte warten auf dein OK.",
     agentError: "Das Modell hat sich nicht an die Regeln des Agenten gehalten. Versuch ein anderes Modell oder sag genauer, was es tun soll.",
     approveExport: "Text prüfen und als TXT speichern",
     approveImage: "Bild mit diesem Prompt erzeugen · 1216 × 896",

@@ -45,7 +45,7 @@ import { FailedTile, QueueBlock, RunningTile } from './Jobs'
 import { FigurenChip, FigurenDialog, GallerySearch, PhotoChip, TrashView, VorlageCard, usePhotoUpload, variantLabel } from './ImageExtras'
 import { SelectionBar, TileMenu, useBulkActions, type MenuTarget } from './GalleryTools'
 import { ProjektTag, useActiveProjekt } from './Projects'
-import { isTypingTarget } from './Controls'
+import { isTypingTarget, pressed } from '../lib/shortcuts'
 import { DictateChip } from './Dictation'
 import { useDock } from '../lib/underlap'
 import { nextSelection } from '../lib/palette'
@@ -176,7 +176,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTypingTarget(e.target) || document.querySelector('dialog[open]')) return
       // ⌘A works any time in the gallery (not only once something is selected)
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+      if (pressed(e, 'image.selectAll')) {
         if (!order.current.length) return
         e.preventDefault()
         setSelected(new Set(order.current))
