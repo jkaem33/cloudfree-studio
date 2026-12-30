@@ -307,7 +307,7 @@ describe('a second chat beside the first', () => {
 describe('the manner of answering', () => {
   it('is chosen in the style menu and kept with the chat', async () => {
     await open()
-    await item('Choose how answers are written', 'For my boss')
+    await item('Choose how answers are written: Answer style', 'For my boss')
     expect(asked('PATCH', '/api/chats/c1')[0].body).toEqual({ manner: 'm1' })
     expect(button('Answer style: For my boss')).toBeDefined()
   })

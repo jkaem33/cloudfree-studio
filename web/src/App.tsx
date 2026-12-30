@@ -769,10 +769,12 @@ function Shell() {
       {!settingsOpen && !modelsOpen && !storyboardOpen && !nachtschichtOpen && !behindDrawer && (
         <a
           className="skip-link"
-          href={`#${INPUT_OF[mode]}`}
+          href={`#${mode === 'video' ? 'video-main' : INPUT_OF[mode]}`}
           onClick={(e) => {
             e.preventDefault()
-            document.getElementById(INPUT_OF[mode])?.focus()
+            // the video page has no text field for a film from pictures, without a model and in its trash
+            const to = document.getElementById(INPUT_OF[mode]) ?? document.querySelector<HTMLElement>('.video-dock:not([hidden]) button:not(:disabled)') ?? document.getElementById('video-main')
+            to?.focus()
           }}
         >
           {tr('shell.app.skipToInput')}

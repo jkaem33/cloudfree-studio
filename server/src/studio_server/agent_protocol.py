@@ -30,7 +30,7 @@ _ALIASES = {
 _DECODER = json.JSONDecoder(strict=False)
 _HALF = re.compile(r"\\u[dD][89a-fA-F]")
 _COMMA = re.compile(r",(\s*[}\]])")
-_ITEM = re.compile(r"\s*(?:[-*•]|\d{1,2}[.)])\s+(?:\[[ xX]?\]\s*)?(.*\S)\s*")
+_ITEM = re.compile(r"(?:[-*•]|\d{1,2}[.)])\s(?:\s*\[[ xX]?\])?(.*)")
 
 _ACTIONS = {
     "list": '{"do":"list","path":""}\nThe files and folders in a folder. "" is the chosen folder itself.',
@@ -195,7 +195,7 @@ def tasks_in(args: dict[str, Any], body: str = "") -> list[str]:
 def tasks_of(text: str) -> list[str]:
     """The tasks of a plan the person may have changed: its list items, else its lines."""
     lines = text.split("\n")
-    return _clean([m[1] for line in lines if (m := _ITEM.fullmatch(line))]) or _clean(lines)
+    return _clean([m[1] for line in lines if (m := _ITEM.fullmatch(line.strip()))]) or _clean(lines)
 
 
 def _clean(titles: list[str]) -> list[str]:

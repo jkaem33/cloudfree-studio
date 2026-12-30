@@ -1189,7 +1189,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             type="button"
             className={cx('chip temporary-switch', chats.temporary && 'is-on')}
             title={chats.temporary ? t('chatTools.temporary.on') : t('chatTools.temporary.off')}
-            aria-label={t('chatTools.temporary.label')}
+            aria-label={t('chatTools.temporary.group')}
             aria-pressed={chats.temporary}
             onClick={switchTemporary}
           >

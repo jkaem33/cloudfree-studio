@@ -302,8 +302,10 @@ export function ChipMenu({
   disabled?: boolean
   className?: string
 }) {
+  // the name holds the words on the chip, so that "click Answer style" works by voice
+  const name = label.toLowerCase().includes(text.toLowerCase()) ? label : `${label}: ${text}`
   return (
-    <MenuButton label={label} title={label} className={cx('chip chip--menu', on && 'is-on', className)} items={items} placement="up" disabled={disabled}>
+    <MenuButton label={name} title={label} className={cx('chip chip--menu', on && 'is-on', className)} items={items} placement="up" disabled={disabled}>
       {icon}
       <span className={cx('chip-label', tight && 'chip-label--roomy')}>{text}</span>
       {tight && <span className="chip-label chip-label--tight">{tight}</span>}

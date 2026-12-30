@@ -109,7 +109,7 @@ i18n.register({
     "research.failed": {"en": "The research broke off: {error}", "de": "Die Recherche ist abgebrochen: {error}"},
 })
 
-_SOURCE_RE = re.compile(r"\[\s*(W\s?\d+(?:\s*[,;/]\s*W?\s?\d+)*)\s*\]")
+_SOURCE_RE = re.compile(r"\[\s*(W\s?\d+(?:\s*[,;/]\s*(?:W\s?)?\d+)*)\s*\]")
 _NOTES_RE = re.compile(r"(?im)^[\s*#_]*(?:NOTES|NOTIZEN)[\s*_]*:[\s*_]*")
 _OPEN_RE = re.compile(r"(?im)^[\s*#_]*(?:OPEN|OFFEN)[\s*_]*:[\s*_]*")
 _BULLET_RE = re.compile(r"^\s*(?:[-*•–]|\d{1,2}[.)])\s*")

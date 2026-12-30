@@ -96,10 +96,10 @@ export function runDocument(code: string, others: OtherFile[] = [], running = tr
   const note = (address: string) => { if (!/^(?:data|blob|#)/i.test(address) && !missing.includes(address)) missing.push(address) }
 
   // scripts and styles apart from the rest: "a<base" in a script is no element
-  const parts = code.split(/(<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>)/i)
+  const parts = code.split(/(<script\b[^>]*>[\s\S]*?<\/script(?=[\s/>])[^>]*>|<style\b[^>]*>[\s\S]*?<\/style(?=[\s/>])[^>]*>)/i)
   const body = parts.map((part, n) => {
     if (n % 2) {
-      const [, attrs, text] = /^<script\b([^>]*)>([\s\S]*?)<\/script\s*>$/i.exec(part) ?? []
+      const [, attrs, text] = /^<script\b([^>]*)>([\s\S]*?)<\/script(?=[\s/>])[^>]*>$/i.exec(part) ?? []
       if (attrs === undefined || !isScript(attr(attrs, 'type'))) return part
       const src = attr(attrs, 'src')
       const file = find(src)

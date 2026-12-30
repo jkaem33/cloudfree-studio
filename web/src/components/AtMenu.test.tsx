@@ -38,7 +38,7 @@ const field = () => host.querySelector('textarea')!
 async function type(value: string) {
   const caret = value.includes('|') ? value.indexOf('|') : value.length
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), value.replace('|', ''))
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), value.replaceAll('|', ''))
     field().setSelectionRange(caret, caret)
     field().dispatchEvent(new Event('input', { bubbles: true }))
   })

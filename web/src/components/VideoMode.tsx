@@ -66,7 +66,7 @@ export function VideoMode({ active, videoId, onOpen, showMenuButton, onOpenDrawe
   const count = shelf === 'trash' ? trash : shown.length
 
   return (
-    <main className={cx('pane images videos', firstRun && 'images--empty')} aria-label={t('video.title')} hidden={!active || undefined}>
+    <main id="video-main" tabIndex={-1} className={cx('pane images videos', firstRun && 'images--empty')} aria-label={t('video.title')} hidden={!active || undefined}>
       <header className="pane-head">
         {showMenuButton && (
           <IconButton label={t('common.a11y.openSidebar')} onClick={onOpenDrawer} className="pane-head__menu" aria-expanded={drawerOpen} aria-controls="sidebar">
