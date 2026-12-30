@@ -106,7 +106,7 @@ export const video: Shape<typeof en> = {
     unknown: 'Der erste Clip zeigt, wie lange dein Computer braucht. Du kannst währenddessen weiterarbeiten.',
     german: 'Videomodelle verstehen Englisch am besten: „Verbessern“ übersetzt deine Worte.',
   },
-  make: { clip: 'Video erstellen', film: 'Film erstellen', short: 'Erstellen' },
+  make: { clip: 'Video erstellen', film: 'Film erstellen' },
   dictate: 'Beschreibung diktieren',
   film: {
     pictures: 'Bilder des Films, der Reihe nach',
@@ -222,7 +222,6 @@ export const video: Shape<typeof en> = {
     pictures: 'Bilder',
     file: 'Datei',
     first: 'Fing mit einem Bild an',
-    kind: { clip: 'Clip', film: 'Film aus Bildern', file: 'Eigenes Video' },
   },
   keep: { button: 'In Videos behalten', done: 'Der Film ist jetzt bei deinen Videos.', title: 'Mein Film' },
   palette: { open: 'Zu deinen Videos', openWords: 'videos liste alle ansehen', filmSub: 'Geht ohne Modell', filmWords: 'diashow film aus bildern fotos musik' },

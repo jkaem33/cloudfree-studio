@@ -1,3 +1,4 @@
+import { KeepVideo } from './KeepVideo'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useDraft } from '../lib/drafts'
 import { compareNative, resetNative, timeRender } from '../lib/imageTiming'
@@ -417,6 +418,7 @@ export function RenderModels({ busy, perform, shown, progress = () => {} }: {
         {output.type === 'video/mp4' ? <video controls src={output.url} aria-label={output.label} /> : <img alt={output.label} src={output.url} />}
         <div className="library-tools">
           <a className="btn btn--secondary btn--sm" href={output.url} onClick={() => keep(output.url)} download={output.type === 'video/mp4' ? 'Studio.mp4' : 'Studio-' + (index + 1) + '.png'}>{t('models.workspace.download')}</a>
+          {output.type === 'video/mp4' && <KeepVideo film={output.blob} onKept={() => keep(output.url)} />}
           {output.type === 'video/mp4' && <ToTimeline blob={output.blob} disabled={busy} onAdd={() => keep(output.url)} />}
           {output.type === 'video/mp4' && fromPicture && <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={e => {
             const v = e.currentTarget.parentElement!.previousElementSibling as HTMLVideoElement

@@ -1,3 +1,4 @@
+import { KeepVideo } from './KeepVideo'
 import {ArrowUpRight} from 'lucide-react'
 import {useCallback,useEffect,useMemo,useRef,useState, useEffectEvent} from 'react'
 import {formatNumber,useT} from '../i18n'
@@ -394,7 +395,10 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
       {active && result && <div className="tool-result">
         <p role="status">{result.ext==='wav'?'':t('creative.timeline.ready')}</p>
         {result.ext==='wav'?<audio controls src={result.url}/>:<video className="timeline-view" controls src={result.url}/>}
-        <a className="btn btn--secondary btn--sm" href={result.url} download={'Studio.'+result.ext} onClick={()=>setOut(old=>old && {...old,kept:true})}>{t('models.workspace.download')} · {result.ext.toUpperCase()}</a></div>}
+        <div className="library-tools">
+          {result.ext!=='wav' && <KeepVideo key={result.url} film={result.url} onKept={()=>setOut(old=>old && {...old,kept:true})}/>}
+          <a className="btn btn--secondary btn--sm" href={result.url} download={'Studio.'+result.ext} onClick={()=>setOut(old=>old && {...old,kept:true})}>{t('models.workspace.download')} · {result.ext.toUpperCase()}</a>
+        </div></div>}
     </div>
 
     <fieldset className="tool-form" disabled={busy}>

@@ -1,0 +1,209 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { Video, VideoList } from '../api/videos'
+import { setLang } from '../i18n'
+import { VIDEO_EVENT, loadVideos, showShelf } from '../state/videos'
+import { filmSeconds, guessClip, sizeFor } from '../lib/videoDraft'
+import { VideoMode, type VideoModeProps } from './VideoMode'
+import { VideoNav } from './VideoNav'
+import { ToastProvider } from './ui'
+
+/* ---------- a page and what a person finds on it ---------- */
+const ROLES = { button: 'button', heading: 'h1, h2, h3', radio: '[role=radio]', progressbar: '[role=progressbar]', dialog: 'dialog' }
+const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim()
+const says = (text: string, wanted: string | RegExp) => (typeof wanted === 'string' ? text === wanted : wanted.test(text))
+const nameOf = (el: Element) => clean(el.getAttribute('aria-label') ?? el.textContent)
+let roots: { root: Root; box: HTMLElement }[] = []
+
+function render(node: ReactNode) {
+  const box = document.body.appendChild(document.createElement('div')), root = createRoot(box)
+  roots.push({ root, box })
+  act(() => root.render(node))
+  return { rerender: (next: ReactNode) => act(() => root.render(next)) }
+}
+const all = (role: keyof typeof ROLES, name?: string | RegExp, within: ParentNode = document) =>
+  [...within.querySelectorAll(ROLES[role])].filter((el) => !name || says(nameOf(el), name)) as HTMLElement[]
+const get = (role: keyof typeof ROLES, name?: string | RegExp, within?: ParentNode) => {
+  const [first] = all(role, name, within)
+  if (!first) throw new Error(`no ${role} ${name}: ${clean(document.body.textContent)}`)
+  return first
+}
+const shows = (text: string) => [...document.querySelectorAll('body *')].some((el) => clean(el.textContent) === text)
+const field = (label: string, within: ParentNode = document) => {
+  const by = [...within.querySelectorAll('label')].find((l) => clean(l.textContent) === label)
+  const el = (by && document.getElementById(by.htmlFor)) ?? within.querySelector(`[aria-label="${label}"]`)
+  if (!el) throw new Error('no field ' + label)
+  return el as HTMLInputElement
+}
+const click = (el: HTMLElement) => act(async () => { el.click() })
+const write = (el: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+})
+const until = (test: () => boolean) => act(async () => { await vi.waitFor(() => { if (!test()) throw new Error('not yet: ' + clean(document.body.textContent)) }) })
+
+const video = (over: Partial<Video> = {}): Video => ({
+  id: 'a'.repeat(16), state: 'done', kind: 'clip', title: 'Waves', prompt: 'Waves at the beach', created_at: '2026-12-30T01:00:00Z', started_at: null, finished_at: '2026-12-30T01:05:00Z',
+  model: 'wan', model_name: 'Wan', size: '832x512', width: 832, height: 512, duration: 2, length: 2, parts: 1, seed: 7, strength: 0.65, seconds: 100, percent: null, expected: null, hold: null,
+  error: null, note: null, favorite: false, deleted_at: null, url: '/api/videos/a/file', poster: '/api/videos/a/poster', type: 'video/mp4', start: false, pictures: 0, bytes: 1000, start_url: null, film: null, ...over,
+})
+const WAN = { id: 'wan', name: 'Wan', text_only: false, lengths: [1, 2, 4] }
+let list: VideoList, calls: { path: string; method: string; body: unknown }[], answers: Record<string, unknown>
+
+vi.mock('./Dictation', () => ({ DictateChip: () => null }))
+vi.mock('../state/studio', async (original) => ({ ...(await original<typeof import('../state/studio')>()), useStudio: () => ({ status: null, connection: 'online' }) }))
+
+beforeEach(() => {
+  setLang('en')
+  localStorage.clear()
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  Element.prototype.scrollTo = () => {}
+  list = { videos: [], models: [WAN], blocked: null, trash: 0 }
+  calls = []
+  answers = {}
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const path = String(url), method = init.method ?? 'GET'
+    calls.push({ path, method, body: typeof init.body === 'string' ? JSON.parse(init.body) : init.body })
+    const known = answers[`${method} ${path}`]
+    const answer = known ?? (path === '/api/videos' && method === 'GET' ? list : path.startsWith('/api/images') ? { images: [], next_cursor: null } : path === '/api/models' ? { models: [], active: {} } : {})
+    return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+  showShelf('all')
+})
+afterEach(() => {
+  for (const { root, box } of roots) { act(() => root.unmount()); box.remove() }
+  roots = []
+  vi.unstubAllGlobals()
+})
+
+const page = async (over: Partial<VideoModeProps> = {}) => {
+  await act(() => loadVideos())
+  const props: VideoModeProps = { active: true, videoId: null, onOpen: vi.fn(), showMenuButton: false, onOpenDrawer: vi.fn(), drawerOpen: false, focus: 0, start: null, ...over }
+  const view = render(<ToastProvider><VideoMode {...props} /></ToastProvider>)
+  await act(() => loadVideos())
+  return { props, again: (more: Partial<VideoModeProps>) => view.rerender(<ToastProvider><VideoMode {...props} {...more} /></ToastProvider>) }
+}
+const sent = (path: string, method = 'POST') => calls.filter((c) => c.path === path && c.method === method).map((c) => c.body)
+
+it('orders a clip from a sentence and shows it at once', async () => {
+  await page()
+  expect(all('heading', 'What should move?')).toHaveLength(1)
+  const go = get('button', /Create video/) as HTMLButtonElement
+  expect(go.disabled).toBe(true)
+  await click(get('button', 'Waves in the evening light'))
+  const words = field('Describe the clip')
+  expect(words.value).toContain('sandy beach')
+  await write(words, 'A kite above the dunes')
+  answers['POST /api/videos'] = video({ id: 'b'.repeat(16), state: 'waiting', title: 'A kite above the dunes', url: null, poster: null })
+  await act(async () => { words.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })) })
+  await until(() => shows('Waits for its turn'))
+  expect(sent('/api/videos')).toEqual([{ prompt: 'A kite above the dunes', model: 'wan', size: '832x512', length: 2 }])
+  // the words stay: the next version is often only a small change
+  expect(words.value).toBe('A kite above the dunes')
+})
+
+it('begins with a picture and takes over its shape', async () => {
+  const { again } = await page()
+  again({ start: { seq: 1, start: { image: { id: 'pic', url: '/pic.png', width: 600, height: 900 } } } })
+  await until(() => shows('The clip begins with this picture.'))
+  await write(field('Describe the clip'), 'The trees move')
+  answers['POST /api/videos'] = video({ id: 'c'.repeat(16), state: 'waiting', url: null })
+  await click(get('button', /Create video/))
+  await until(() => sent('/api/videos').length === 1)
+  expect(sent('/api/videos')[0]).toMatchObject({ image_id: 'pic', size: '512x832', strength: 0.65 })
+})
+
+it('says what is missing without a video model and offers the way that works', async () => {
+  list.models = []
+  await page()
+  await until(() => all('heading', 'Clips need a video model').length > 0)
+  expect(document.getElementById('video-prompt')).toBeNull()
+  await click(get('button', /Make a film from pictures/))
+  expect(all('heading', 'Turn pictures into a film')).toHaveLength(1)
+})
+
+it('puts the pictures of a film in order and orders it', async () => {
+  const { again } = await page()
+  again({ start: { seq: 2, start: { film: [{ id: 'one', url: '/1.png' }, { id: 'two', url: '/2.png' }, { id: 'three', url: '/3.png' }] } } })
+  await until(() => shows('3 pictures, 10 s'))
+  await click(get('button', 'Move picture 3 to the left'))
+  await click(get('button', 'Remove picture 1'))
+  await click(get('button', 'Soft transitions'))
+  await write(field('Name of the film'), 'Summer')
+  answers['POST /api/videos/film'] = video({ id: 'd'.repeat(16), kind: 'film', state: 'waiting', url: null })
+  await click(get('button', /Create film/))
+  expect(sent('/api/videos/film')).toEqual([{ images: ['three', 'two'], size: '1920x1080', seconds: 4, motion: true, fade: false, title: 'Summer' }])
+  await until(() => shows('Choose pictures or drop them here'))
+})
+
+it('follows the server: progress, then the finished video', async () => {
+  list.videos = [video({ state: 'running', percent: 40, url: null, poster: null, started_at: new Date().toISOString() })]
+  await page()
+  expect(get('progressbar').getAttribute('aria-valuenow')).toBe('40')
+  answers[`POST /api/videos/${'a'.repeat(16)}/stop`] = video({ state: 'stopped', url: null })
+  await click(get('button', 'Stop'))
+  await until(() => shows('Stopped'))
+  act(() => { window.dispatchEvent(new CustomEvent(VIDEO_EVENT, { detail: video() })) })
+  expect(all('button', 'Play “Waves”, 0:02')).toHaveLength(1)
+})
+
+it('says why a video did not work and tries again', async () => {
+  list.videos = [video({ state: 'failed', error: 'Not enough memory.', url: null })]
+  await page()
+  expect(shows('Not enough memory.')).toBe(true)
+  answers[`POST /api/videos/${'a'.repeat(16)}/again`] = video({ id: 'e'.repeat(16), state: 'waiting', url: null })
+  await click(get('button', 'Try again'))
+  await until(() => shows('Waits for its turn'))
+  expect(shows('Not enough memory.')).toBe(false)
+})
+
+it('plays a video, renames it and leads on from it', async () => {
+  list.videos = [video(), video({ id: 'f'.repeat(16), title: 'Second', created_at: '2026-12-30T00:00:00Z' })]
+  const onOpen = vi.fn()
+  await page({ videoId: 'a'.repeat(16), onOpen })
+  const player = get('dialog', 'Video 1 of 2')
+  await click(get('button', 'Next video', player))
+  expect(onOpen).toHaveBeenLastCalledWith('f'.repeat(16), true)
+  answers[`PATCH /api/videos/${'a'.repeat(16)}`] = video({ title: 'The sea' })
+  const name = field('Name of the video', player)
+  await write(name, 'The sea')
+  await act(async () => { name.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+  expect(sent(`/api/videos/${'a'.repeat(16)}`, 'PATCH')).toEqual([{ title: 'The sea' }])
+  const next = vi.fn()
+  window.addEventListener('studio:new-video', next, { once: true })
+  await click(get('button', 'Continue this video', player))
+  expect((next.mock.calls[0][0] as CustomEvent).detail.video.id).toBe('a'.repeat(16))
+})
+
+it('keeps deleted videos in a trash of its own', async () => {
+  list = { videos: [video()], models: [WAN], blocked: null, trash: 1 }
+  answers['GET /api/videos?trash=1'] = { videos: [video({ id: '1'.repeat(16), title: 'Old one', deleted_at: '2026-12-30T00:00:00Z' })] }
+  await page()
+  render(<ToastProvider><VideoNav openId={null} aside={false} onNew={vi.fn()} onOpen={vi.fn()} /></ToastProvider>)
+  await click(get('button', /^Trash/))
+  await until(() => shows('Old one'))
+  answers[`POST /api/videos/${'1'.repeat(16)}/restore`] = video({ id: '1'.repeat(16), title: 'Old one' })
+  await click(get('button', 'Restore'))
+  await until(() => shows('The trash is empty'))
+})
+
+it('says it when the policy does not allow videos', async () => {
+  list = { videos: [], models: [], blocked: 'Not allowed here.', trash: 0 }
+  await page()
+  expect(shows('Not allowed here.')).toBe(true)
+  expect(all('radio')).toEqual([])
+})
+
+it('guesses times and shapes', () => {
+  expect(sizeFor(1200, 800)).toBe('832x512')
+  expect(sizeFor(800, 1200)).toBe('512x832')
+  expect(sizeFor(1000, 1000)).toBe('512x512')
+  expect(filmSeconds(3, 4, true)).toBeCloseTo(10.4)
+  expect(filmSeconds(3, 4, false)).toBe(12)
+  expect(guessClip([video()], 'wan', '832x512', 4)).toBeCloseTo(200)
+  expect(guessClip([video()], 'other', '832x512', 4)).toBeNull()
+})

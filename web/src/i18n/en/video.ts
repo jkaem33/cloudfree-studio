@@ -104,7 +104,7 @@ export const video = {
     unknown: 'The first clip shows how long your computer needs. You can go on working meanwhile.',
     german: 'Video models understand English best: “Improve” translates your words.',
   },
-  make: { clip: 'Create video', film: 'Create film', short: 'Create' },
+  make: { clip: 'Create video', film: 'Create film' },
   dictate: 'Dictate the description',
   film: {
     pictures: 'Pictures of the film, in order',
@@ -220,7 +220,6 @@ export const video = {
     pictures: 'Pictures',
     file: 'File',
     first: 'Began with a picture',
-    kind: { clip: 'Clip', film: 'Film from pictures', file: 'Own video' },
   },
   keep: { button: 'Keep in Videos', done: 'The film is in your videos now.', title: 'My film' },
   palette: { open: 'Go to your videos', openWords: 'videos list all watch', filmSub: 'Works without a model', filmWords: 'slideshow film from pictures photos music' },

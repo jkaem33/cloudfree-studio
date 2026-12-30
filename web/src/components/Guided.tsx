@@ -1,3 +1,4 @@
+import { KeepVideo } from './KeepVideo'
 import {useEffect, useEffectEvent, useRef, useState} from 'react'
 import {request} from '../api/client'
 import type {Model} from '../api/models'
@@ -357,6 +358,7 @@ export function Guided({models,selected,busy,perform,progress:report=()=>{}}:Pro
       {output.sheet && <p>{t('creative.gallery.saved',{sheet:output.sheet})}</p>}
       <div className="library-tools">
         <a className="btn btn--secondary btn--sm" href={output.url} onClick={()=>mark(output.url,{saved:true})} download={'Studio.'+output.blob.type.split('/')[1]}>{t('models.workspace.download')} · {output.blob.type.split('/')[1].toUpperCase()}</a>
+        {output.blob.type.startsWith('video/') && <KeepVideo key={output.url} film={output.blob} onKept={()=>mark(output.url,{saved:true})}/>}
         {output.blob.type.startsWith('video/')?<ToTimeline blob={output.blob} disabled={busy} onAdd={()=>mark(output.url,{saved:true})}/>
           :<LayerEditor key={output.url} blob={output.blob} applyLimit={LIMIT} onApply={open} disabled={busy} onDirty={layers=>mark(output.url,{layers})}/>}
       </div>
