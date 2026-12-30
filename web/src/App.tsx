@@ -28,6 +28,7 @@ import { MoreDialogs } from './components/MoreDialogs'
 import { BookmarksDialog } from './components/BookmarksDialog'
 import { ChatImport } from './components/ChatImport'
 import { useChatNotice } from './state/chatNotice'
+import { useVideoNotice } from './state/videoNotice'
 import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
 import { notifyMac, studioInBackground, useNotifyPrefs } from './lib/notify'
 import { t, useT } from './i18n'
@@ -199,6 +200,11 @@ function Shell() {
     navigate(chatPath(id))
     setDrawerOpen(false)
   }
+  const openVideo = useCallback((id: string | null, replace?: boolean) => {
+    setDrawerOpen(false)
+    navigate(videoPath(id), { replace })
+  }, [navigate])
+  useVideoNotice(() => mode === 'video' && !settingsOpen && !modelsOpen && document.visibilityState === 'visible', openVideo)
   useChatNotice((id) => route.mode === 'chat' && (id === chats.activeId || id === chats.besideId), showChat)
 
   const switchMode = useCallback(
@@ -818,10 +824,7 @@ function Shell() {
           onNewImage={newImage}
           onNewVideo={newVideo}
           videoId={route.mode === 'video' ? route.videoId : null}
-          onOpenVideo={(id) => {
-            setDrawerOpen(false)
-            navigate(videoPath(id))
-          }}
+          onOpenVideo={openVideo}
           storyboardOpen={storyboardOpen}
           storyboardId={storyboardId}
           onOpenStoryboard={openStoryboard}
@@ -873,7 +876,7 @@ function Shell() {
         <VideoMode
           active={mode === 'video' && !settingsOpen && !modelsOpen}
           videoId={route.mode === 'video' ? route.videoId : null}
-          onOpen={(id, replace) => navigate(videoPath(id), { replace })}
+          onOpen={openVideo}
           showMenuButton={drawerMode}
           onOpenDrawer={openDrawer}
           drawerOpen={drawerOpen}

@@ -274,6 +274,27 @@ def test_film_from_pictures_needs_no_model(client, monkeypatch):
     assert client.post(videos.ENDPOINT + "/film", json={"images": shots * 30, "seconds": 30}).status_code == 422
 
 
+def test_a_video_is_the_template_for_the_next_one(area):
+    token = area.post(videos.ENDPOINT + "/picture", content=picture((10, 200, 10))).json()["picture"]
+    first = area.post(videos.ENDPOINT, json={"prompt": "A meadow", "length": 2, "picture": token}).json()
+    first = one(area, first["id"], "done")
+    began = area.get(first["start_url"])
+    assert began.status_code == 200 and began.headers["content-type"] == "image/png"
+    second = area.post(videos.ENDPOINT, json={"prompt": "A meadow in the wind", "length": 2, "start_of": first["id"]}).json()
+    assert area.get(one(area, second["id"], "done")["start_url"]).content == began.content
+
+    film = area.post(videos.ENDPOINT + "/film", json={"images": ["upload:" + token], "seconds": 2, "motion": False, "size": "1080x1080"}).json()
+    film = one(area, film["id"], "done")
+    recipe = film["film"]
+    assert recipe["seconds"] == 2 and not recipe["motion"] and not recipe["music"]
+    assert recipe["images"][0]["id"] == f"own:{film['id']}:0" and area.get(recipe["images"][0]["url"]).status_code == 200
+    longer = area.post(videos.ENDPOINT + "/film", json={"images": [recipe["images"][0]["id"]] * 2, "seconds": 2, "size": "1080x1080"}).json()
+    assert one(area, longer["id"], "done")["pictures"] == 2
+    for wrong in ("own:../../x:0", f"own:{film['id']}:7", "upload:nothing"):
+        assert area.post(videos.ENDPOINT + "/film", json={"images": [wrong], "seconds": 2}).status_code == 404
+    assert area.post(videos.ENDPOINT + "/film", json={"images": ["upload:" + token], "seconds": 2, "music_of": film["id"]}).status_code == 404
+
+
 def test_a_cut_film_joins_the_list(client, tmp_path):
     path = tmp_path / "cut.mp4"
     clip(path, 48, size=(320, 180))

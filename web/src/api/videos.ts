@@ -20,6 +20,8 @@ export interface Video {
   height: number
   /** Length of the video in seconds. */
   duration: number
+  /** Ordered length of a clip in seconds. */
+  length: number | null
   parts: number
   seed: number | null
   strength: number | null
@@ -40,6 +42,10 @@ export interface Video {
   start: boolean
   pictures: number
   bytes: number | null
+  /** The picture a clip began with. */
+  start_url: string | null
+  /** What a film was made from; null while it is being made. */
+  film: { images: { id: string; url: string }[]; seconds: number; motion: boolean; fade: boolean; music: boolean } | null
 }
 
 export interface VideoModel {
@@ -56,6 +62,8 @@ export interface VideoList {
   models: VideoModel[]
   /** Not allowed or not possible on this computer: the reason in one sentence. */
   blocked: string | null
+  /** How many lie in the trash. */
+  trash: number
 }
 
 export interface ClipIn {
@@ -65,13 +73,16 @@ export interface ClipIn {
   length: number
   seed?: number
   strength?: number
-  /** The first picture: a file (base64), a picture of the gallery or the last frame of a video. */
-  image?: string
+  /** The first picture: an uploaded one (its token), a picture of the gallery or the last frame of a video. */
+  picture?: string
   image_id?: string
   from_video?: string
+  /** The same first picture as this video. */
+  start_of?: string
 }
 
 export interface FilmIn {
+  /** Ids of the gallery, `upload:<token>`, or ids from `Video.film`. */
   images: string[]
   size: string
   seconds: number
@@ -80,12 +91,15 @@ export interface FilmIn {
   title?: string
   /** Token of an uploaded song. */
   music?: string
+  /** The song of this earlier film. */
+  music_of?: string
 }
 
 const json = (method: string, body?: unknown): RequestInit => ({
   method,
   ...(body !== undefined && { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }),
 })
+const raw = (body: Blob): RequestInit => ({ method: 'POST', body, headers: { 'Content-Type': 'application/octet-stream' } })
 const read = async <T,>(answer: Promise<Response>) => (await answer).json() as Promise<T>
 const at = (id: string, more = '') => `/api/videos/${encodeURIComponent(id)}${more}`
 
@@ -94,10 +108,11 @@ export const videosApi = {
   trash: () => read<{ videos: Video[] }>(request('/api/videos?trash=1')),
   clip: (body: ClipIn) => read<Video>(request('/api/videos', json('POST', body))),
   film: (body: FilmIn) => read<Video>(request('/api/videos/film', json('POST', body))),
-  music: (file: File) => read<{ music: string; seconds: number }>(request('/api/videos/music', { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } })),
+  /** A picture from the computer: checked and kept until the order is placed. */
+  picture: (file: Blob) => read<{ picture: string; width: number; height: number }>(request('/api/videos/picture', raw(file))),
+  music: (file: Blob) => read<{ music: string; seconds: number }>(request('/api/videos/music', raw(file))),
   /** Keeps a finished film of the workspace (cut, reworked) in the video area. */
-  keep: (file: Blob, title: string) =>
-    read<Video>(request('/api/videos/file?' + new URLSearchParams({ title }), { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } })),
+  keep: (file: Blob, title: string) => read<Video>(request('/api/videos/file?' + new URLSearchParams({ title }), raw(file))),
   again: (id: string) => read<Video>(request(at(id, '/again'), json('POST', {}))),
   stop: (id: string) => read<Video>(request(at(id, '/stop'), json('POST', {}))),
   change: (id: string, body: { title?: string; favorite?: boolean }) => read<Video>(request(at(id), json('PATCH', body))),

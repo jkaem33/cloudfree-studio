@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ArrowUp, Check, ChevronDown, Clock, Dices, Ellipsis, Grid2x2, History, ImageOff, ImagePlus, Menu, Palette, Plus, RectangleHorizontal, RectangleVertical, RotateCcw, Square, Star, UserRound, WandSparkles, X } from 'lucide-react'
 import type { Job, StudioImage } from '../api/types'
 import { request, imageThumbUrl } from '../api/client'
+import { useFoldingBar } from '../lib/foldingBar'
 import { RenderDeclined, errorText, useStudio, type TrackedJob } from '../state/studio'
 import type { StreamState } from '../state/chats'
 import {
@@ -1133,38 +1134,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   useDock(wrapRef)
   useToastClearance(wrapRef, active, firstRun)
   const barRef = useRef<HTMLDivElement>(null)
-  // The bar is one row as long as it can be. When its controls would overflow (phone, split
-  // view, 200 % zoom) it folds step by step (`data-tight`: times, chip labels, ⌘↵); still too
-  // wide, it wraps (`data-wrap`, not observed: no loop). Nothing ever sits outside the composer.
-  useLayoutEffect(() => {
-    const bar = barRef.current
-    if (!bar) return
-    const check = () => {
-      const was = bar.hasAttribute('data-tight')
-      // measure the unfolded row (synchronous: no paint in between)
-      bar.removeAttribute('data-wrap')
-      if (was) bar.removeAttribute('data-tight')
-      const tight = bar.scrollWidth > bar.clientWidth + 1
-      if (tight) bar.setAttribute('data-tight', '')
-      if (tight && bar.scrollWidth > bar.clientWidth + 1) bar.setAttribute('data-wrap', '')
-    }
-    check()
-    // next frame, not inside the observer: wrapping changes the bar's height (ResizeObserver loop)
-    let frame = 0
-    const resize = new ResizeObserver(() => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(check)
-    })
-    resize.observe(bar)
-    // chips change (recording pill, seed summary, helper running): measure again
-    const mutate = new MutationObserver(check)
-    mutate.observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] })
-    return () => {
-      cancelAnimationFrame(frame)
-      resize.disconnect()
-      mutate.disconnect()
-    }
-  }, [])
+  useFoldingBar(barRef)
   const draftHelper = helper.target === 'draft'
   const helperRunning = draftHelper && helper.running
   // one helper run at a time: the chat's run must not be cut off from here

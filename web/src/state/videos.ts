@@ -16,6 +16,8 @@ export interface VideoStart {
   image?: { id: string; url: string; width: number; height: number }
   /** Goes on from the last frame of this video. */
   video?: Video
+  /** Takes over what this video was made from, to change it. */
+  like?: Video
   /** Pictures of the gallery for a film. */
   film?: { id: string; url: string }[]
   /** Only opens this way of making a video. */
@@ -24,15 +26,20 @@ export interface VideoStart {
 
 export const newVideo = (start?: VideoStart) => window.dispatchEvent(new CustomEvent(VIDEO_NEW_EVENT, { detail: start }))
 
+/** What the page shows: everything, the favorites or the trash. */
+export type VideoShelf = 'all' | 'favorites' | 'trash'
+
 export interface VideosState {
   loaded: boolean
   failed: boolean
   videos: Video[]
   models: VideoModel[]
   blocked: string | null
+  trash: number
+  shelf: VideoShelf
 }
 
-let state: VideosState = { loaded: false, failed: false, videos: [], models: [], blocked: null }
+let state: VideosState = { loaded: false, failed: false, videos: [], models: [], blocked: null, trash: 0, shelf: 'all' }
 const listeners = new Set<() => void>()
 let loading: Promise<void> | null = null
 
@@ -48,7 +55,7 @@ export function loadVideos(): Promise<void> {
     .list()
     .then((r) => {
       if (!Array.isArray(r?.videos)) return
-      set({ loaded: true, failed: false, videos: [...r.videos].sort(newest), models: r.models ?? [], blocked: r.blocked ?? null })
+      set({ loaded: true, failed: false, videos: [...r.videos].sort(newest), models: r.models ?? [], blocked: r.blocked ?? null, trash: r.trash ?? 0 })
     })
     .catch(() => set({ failed: true }))
     .finally(() => { loading = null })
@@ -62,14 +69,27 @@ export function putVideo(video: Video) {
 }
 
 export const dropVideo = (id: string) => set({ videos: state.videos.filter((v) => v.id !== id) })
+export const showShelf = (shelf: VideoShelf) => { if (state.shelf !== shelf) set({ shelf }) }
+
+/** Told when an order of this window or another one is through: `was` is the video before the change. */
+type Watcher = (video: Video, was: Video) => void
+const watchers = new Set<Watcher>()
+export function watchVideos(watcher: Watcher) {
+  watchers.add(watcher)
+  return () => { watchers.delete(watcher) }
+}
 
 if (typeof window !== 'undefined')
   window.addEventListener(VIDEO_EVENT, (e) => {
     if (!listeners.size) return
     const d = (e as CustomEvent<(Partial<Video> & { gone?: boolean }) | null>).detail
-    if (d?.gone && d.id) dropVideo(d.id)
-    else if (d?.id && d.state) putVideo(d as Video)
-    else void loadVideos()
+    // the number in the trash changes with it, and only the server knows it
+    if (d?.gone && d.id) { dropVideo(d.id); void loadVideos() }
+    else if (d?.id && d.state) {
+      const was = state.videos.find((v) => v.id === d.id)
+      putVideo(d as Video)
+      if (was) for (const watcher of watchers) watcher(d as Video, was)
+    } else void loadVideos()
   })
 
 function subscribe(listener: () => void) {

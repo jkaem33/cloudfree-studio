@@ -45,6 +45,7 @@ export function MenuButton({
   title,
   disabled,
   multi,
+  float,
 }: {
   label: string
   className: string
@@ -55,6 +56,8 @@ export function MenuButton({
   disabled?: boolean
   /** Checked items are independent switches (menuitemcheckbox), not one choice of many. */
   multi?: boolean
+  /** In the browser's top layer: for a trigger inside a list that scrolls and would cut the menu off. */
+  float?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const { mounted, closing } = usePresence(open, 120)
@@ -145,19 +148,24 @@ export function MenuButton({
         list[next]?.focus()
       }
     }
+    // a floating menu does not move along with its trigger
+    const onScroll = (e: Event) => { if (e.target instanceof Node && e.target.contains(trigger.current)) setOpen(false) }
     document.addEventListener('pointerdown', onDown)
     document.addEventListener('keydown', onKey, true)
+    if (float) document.addEventListener('scroll', onScroll, true)
     return () => {
       document.removeEventListener('pointerdown', onDown)
       document.removeEventListener('keydown', onKey, true)
+      document.removeEventListener('scroll', onScroll, true)
     }
-  }, [open, multi])
+  }, [open, multi, float])
 
   // keep the menu inside the window: choose its side, shift it sideways, cap its height to the room there
   useLayoutEffect(() => {
     const el = menu.current
     const t = trigger.current
     if (!mounted || !el || !t) return
+    if (float && !el.matches(':popover-open')) el.showPopover?.()
     el.style.translate = ''
     el.style.maxHeight = ''
     const pad = 8
@@ -173,13 +181,18 @@ export function MenuButton({
       setSide(next)
       return
     }
+    if (float) {
+      el.style.right = `${Math.max(pad, window.innerWidth - tr.right)}px`
+      el.style.top = side === 'up' ? '' : `${tr.bottom + 4}px`
+      el.style.bottom = side === 'up' ? `${window.innerHeight - tr.top + 4}px` : ''
+    }
     const r = el.getBoundingClientRect()
     let dx = 0
     if (r.right > window.innerWidth - pad) dx = window.innerWidth - pad - r.right
     if (r.left + dx < pad) dx = pad - r.left
     if (dx) el.style.translate = `${Math.round(dx)}px 0`
     el.style.maxHeight = `${Math.max(120, Math.floor(side === 'up' ? above : below))}px`
-  }, [mounted, placement, side, page])
+  }, [mounted, placement, side, page, float])
 
   return (
     <div className="menu-anchor" ref={wrap}>
@@ -209,7 +222,8 @@ export function MenuButton({
           id={menuId}
           role="menu"
           aria-label={label}
-          className={cx('pop menu menu--anchored', side === 'up' ? 'menu--above menu--up' : 'menu--below', placement === 'up' && 'menu--start')}
+          popover={float ? 'manual' : undefined}
+          className={cx('pop menu', float ? cx('menu--float menu--roomy', side === 'up' && 'menu--up') : cx('menu--anchored', side === 'up' ? 'menu--above menu--up' : 'menu--below', placement === 'up' && 'menu--start'))}
           data-closing={closing || undefined}
         >
           {items.map((it, i) => it.heading ? (

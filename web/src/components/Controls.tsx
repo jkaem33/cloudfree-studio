@@ -45,6 +45,7 @@ import type { Mode } from './Sidebar'
 import { openModelsPage } from '../state/models'
 import { moreCommands } from './moreCommands'
 import { startCommands } from './startCommands'
+import { videoCommands } from './videoCommands'
 import { workspaceCommands } from './workspaceCommands'
 import { openMore } from '../state/more'
 import { agentCommands } from './agentCommands'
@@ -254,6 +255,7 @@ export function CommandPalette(props: PaletteProps) {
         run: props.onNewImage,
       },
       ...startCommands(status),
+      ...videoCommands(status, () => props.onMode('video')),
       {
         id: 'qwen-entladen',
         group: 'aktionen',

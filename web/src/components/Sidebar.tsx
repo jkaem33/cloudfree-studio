@@ -93,7 +93,8 @@ export function Sidebar(props: Props) {
           )}
         </div>
         {showSwitch && <ModeSwitch mode={mode} onMode={onMode} instant={instantSwitch} aside={settingsOpen} />}
-        <ProjektSwitch />
+        {/* videos belong to no project: a choice without effect would only confuse */}
+        {mode !== 'video' && <ProjektSwitch />}
       </div>
       {mode === 'chat' ? <ChatNav {...props} /> : mode === 'video' ? (
         <VideoNav openId={settingsOpen ? null : props.videoId} aside={!!settingsOpen} onNew={props.onNewVideo} onOpen={props.onOpenVideo} />
@@ -145,9 +146,9 @@ export function ModeSwitch({
         onMode(m)
       }}
     >
-      {icon}
+      {/* a number of running jobs takes the place of the icon: beside it, three words do not fit */}
+      {extra ?? icon}
       <span>{label}</span>
-      {extra}
     </a>
   )
   return (

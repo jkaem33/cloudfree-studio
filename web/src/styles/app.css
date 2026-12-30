@@ -698,6 +698,13 @@ textarea {
   margin: 0;
   overflow: visible;
 }
+.menu--roomy {
+  width: max-content;
+  min-width: 216px;
+  max-width: min(360px, calc(100vw - 16px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .menu--up {
   transform-origin: bottom right;
   animation-name: pop-up;

@@ -47,6 +47,7 @@ for _path, _bytes in ((ENDPOINT + "/picture", PICTURE_BYTES), (ENDPOINT + "/musi
 WAITING, RUNNING, DONE, FAILED, STOPPED = "waiting", "running", "done", "failed", "stopped"
 WORKING = (WAITING, RUNNING)
 _ID = re.compile(r"[0-9a-f]{16}")
+_PICTURE = re.compile(r"upload:([0-9a-f]{16})|own:([0-9a-f]{16}):(\d{1,3})")
 _FILMS = {".mp4": "video/mp4", ".webm": "video/webm"}
 # Wanted seconds -> (parts, frames of a part). A model that takes a first picture goes on from its own last frame.
 LENGTHS = {1: (1, 33), 2: (1, 49), 4: (2, 49), 6: (3, 49), 10: (5, 49)}
@@ -99,14 +100,15 @@ class ClipIn(BaseModel):
     length: int = Field(default=2, ge=1, le=10)
     seed: int | None = Field(default=None, ge=0, le=4294967295)
     strength: float = Field(default=0.65, ge=0.1, le=0.9)
-    # The first picture: uploaded (its token), a picture of the gallery, or the last frame of a video
+    # The first picture: uploaded (its token), a picture of the gallery, the last frame of a video, or what another video began with
     picture: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
     image_id: str | None = Field(default=None, max_length=200)
     from_video: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
+    start_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
 
 
 class FilmIn(BaseModel):
-    # ids of the gallery, or "upload:<token>"
+    # ids of the gallery, "upload:<token>", or "own:<video>:<number>" for an uploaded picture of an earlier film
     images: list[str] = Field(min_length=1, max_length=picture_film.MAX_PICTURES)
     size: Literal["1920x1080", "1080x1920", "1080x1080"] = "1920x1080"
     seconds: float = Field(default=4, ge=1.5, le=30)
@@ -114,6 +116,7 @@ class FilmIn(BaseModel):
     fade: bool = True
     title: str = Field(default="", max_length=120)
     music: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
+    music_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")  # the song of an earlier film
 
 
 class VideoPatch(BaseModel):
@@ -240,7 +243,27 @@ class Videos:
             "url": base + "/file" if path else None, "poster": base + "/poster" if poster else None,
             "type": _FILMS.get(row.get("suffix") or "") if path else None, "start": bool(row.get("start")),
             "pictures": len(row.get("images") or ()), "length": row.get("length"), "bytes": path.stat().st_size if path else None,
+            "start_url": base + "/start" if row.get("start") else None,
+            "film": self.recipe(row, base) if row["kind"] == "film" and row["state"] not in WORKING else None,
         }
+
+    def recipe(self, row: dict[str, Any], base: str) -> dict[str, Any]:
+        """What a film was made from, to change it and make it again. Pictures that are gone are left out."""
+        images = []
+        for image in row.get("images") or ():
+            if image.startswith("own:"):
+                number = image.split(".")[1]
+                images.append({"id": f"own:{row['id']}:{number}", "url": f"{base}/picture/{number}"})
+            elif meta := self.studio.images.get(image):
+                images.append({"id": image, "url": meta.get("thumb_url") or meta.get("url")})
+        return {"images": images, "seconds": row.get("each"), "motion": bool(row.get("motion")), "fade": bool(row.get("fade")), "music": bool(row.get("music"))}
+
+    def part(self, video_id: str, suffix: str) -> Path:
+        """A picture or the song a video was made from."""
+        path = self.path(self.get(video_id), suffix)
+        if not path.is_file() or path.is_symlink():
+            raise HTTPException(404, msg("videos.picture_gone"))
+        return path
 
     def expected(self, row: dict[str, Any]) -> int | None:
         """How long it takes: what the engine says, or what the videos made here before took."""
@@ -308,7 +331,7 @@ class Videos:
             raise HTTPException(409, msg("videos.no_model"))
         if not body.prompt.strip():
             raise HTTPException(422, msg("videos.idea_empty"))
-        begins = body.picture or body.image_id or body.from_video
+        begins = body.picture or body.image_id or body.from_video or body.start_of
         if begins and model["text_only"]:
             raise HTTPException(422, msg("videos.no_start"))
         if body.length not in model["lengths"]:
@@ -320,7 +343,7 @@ class Videos:
 
         def begin() -> None:
             source = (self.upload(body.picture) if body.picture else self.gallery(body.image_id) if body.image_id
-                      else self.film(self.get(body.from_video or "")))
+                      else self.part(body.start_of, ".start.png") if body.start_of else self.film(self.get(body.from_video or "")))
             if source is None:
                 raise HTTPException(404, msg("videos.gone"))
             image = picture_film.last_frame(source) if body.from_video else image_tools.read_photo(source, 2048)
@@ -352,19 +375,20 @@ class Videos:
         def collect() -> None:
             uploads = {}
             for image in body.images:
-                if image.startswith("upload:"):
-                    token = image.removeprefix("upload:")
-                    if token not in uploads:
-                        if not _ID.fullmatch(token):
+                if image.startswith(("upload:", "own:")):
+                    if image not in uploads:
+                        known = _PICTURE.fullmatch(image)
+                        if not known:
                             raise HTTPException(404, msg("videos.picture_gone"))
-                        uploads[token] = f".{len(uploads)}.picture"
-                        shutil.copyfile(self.upload(token), self.path(row, uploads[token]))
-                    row["images"].append("own:" + uploads[token])
+                        source = self.upload(known[1]) if known[1] else self.part(known[2], f".{known[3]}.picture")
+                        uploads[image] = f".{len(uploads)}.picture"
+                        shutil.copyfile(source, self.path(row, uploads[image]))
+                    row["images"].append("own:" + uploads[image])
                 else:
                     self.gallery(image)
                     row["images"].append(image)
-            if body.music:
-                shutil.copyfile(self.upload(body.music), self.path(row, ".music"))
+            if body.music or body.music_of:
+                shutil.copyfile(self.upload(body.music) if body.music else self.part(body.music_of or "", ".music"), self.path(row, ".music"))
                 row["music"] = True
         try:
             await asyncio.to_thread(self._readable, collect)
@@ -832,6 +856,15 @@ def register(app: Any, studio: Any) -> Videos:
         if not path.is_file() or path.is_symlink():
             raise HTTPException(404, msg("videos.gone"))
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})
+
+    @app.get(ENDPOINT + "/{video_id}/start")
+    async def film_start(video_id: str):
+        return FileResponse(videos.part(video_id, ".start.png"), media_type="image/png", headers={"Cache-Control": "private, no-cache"})
+
+    @app.get(ENDPOINT + "/{video_id}/picture/{number}")
+    async def film_picture(video_id: str, number: int):
+        path = videos.part(video_id, f".{number}.picture")
+        return FileResponse(path, media_type="image/png" if path.read_bytes()[:4] == b"\x89PNG" else "image/jpeg", headers={"Cache-Control": "private, no-cache"})
 
     @app.post(ENDPOINT + "/{video_id}/again", status_code=201)
     async def again(video_id: str):
