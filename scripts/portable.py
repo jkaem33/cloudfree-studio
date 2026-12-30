@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from importlib.metadata import distributions
 from pathlib import Path
 
@@ -219,10 +221,26 @@ def package(out):
         stage.rename(out)
 
 
+@contextmanager
+def run_home(parent):
+    """A folder for one run. On Windows a killed program can hold the folder it ran in for a moment after it has ended."""
+    home = tempfile.mkdtemp(dir=parent)
+    try:
+        yield home
+    finally:
+        for left in range(59, -1, -1):
+            try:
+                shutil.rmtree(home)
+                break
+            except OSError:
+                if not left:
+                    raise
+                time.sleep(.5)
+
+
 def smoke(out):
-    import time
     import urllib.request
-    with tempfile.TemporaryDirectory(dir=out.parent) as home:
+    with run_home(out.parent) as home:
         cmd = (["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(out / "start.ps1")]
                if WINDOWS else ["/bin/bash", str(out / "start.sh")])
         # The list of engine files lies in the user's folder, outside STUDIO_HOME: never write to the one of the person.

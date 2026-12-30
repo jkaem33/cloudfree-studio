@@ -46,6 +46,26 @@ def test_the_package_names_the_macos_it_needs(tmp_path):
     assert module["macos_version"](tmp_path) == "15.2"
 
 
+def test_the_smoke_test_waits_until_its_folder_is_free(tmp_path, monkeypatch):
+    run_home = runpy.run_path(str(ROOT / "scripts/portable.py"))["run_home"]
+    held, waited, remove = [1, 1], [], shutil.rmtree
+
+    def rmtree(path):
+        if held:
+            held.pop()
+            raise PermissionError(32, "used by another process")
+        remove(path)
+
+    monkeypatch.setitem(run_home.__wrapped__.__globals__, "shutil", type("S", (), {"rmtree": staticmethod(rmtree)}))
+    monkeypatch.setitem(run_home.__wrapped__.__globals__, "time", type("T", (), {"sleep": staticmethod(waited.append)}))
+    with run_home(tmp_path) as home:
+        Path(home, "x").write_text("x")
+    assert len(waited) == 2 and not list(tmp_path.iterdir())
+    held[:] = [1] * 60
+    with pytest.raises(PermissionError), run_home(tmp_path):
+        pass
+
+
 @mac
 def test_free_space_in_the_encrypted_volume(monkeypatch, tmp_path):
     """The volume may grow to 160 GB, but only as far as the Mac has room."""
