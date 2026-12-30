@@ -231,7 +231,7 @@ claude
 
 - **What was tried:** Claude Code 2.1.358 on Linux with a stand-in for the model: one question, a tool call, its result and the streamed answer. **No real local model was used**, so nothing is known about how good or fast the work is. Other versions can need something Studio does not have.
 - The first request had about 12,000 tokens with 12 tools. With more tools it is more.
-- Claude Code assumes a context of its own models. When the conversation no longer fits, Studio answers `prompt is too long`. Start a new session then, or shorten it with `/compact` before that.
+- Claude Code assumes a context of its own models. When the conversation no longer fits, Studio answers `prompt is too long` with both numbers, also in a stream. Start a new session then, or shorten it with `/compact` before that.
 - With `ANTHROPIC_BASE_URL` set, the questions and your code go to Studio. What else the program sends to Anthropic is decided by the program; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` is its own switch for less of it.
 - Tools that run at Anthropic (web search, for example), pictures and PDF files do not work here.
 

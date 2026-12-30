@@ -162,6 +162,49 @@ def test_a_model_that_never_plans(client, work, fake_llm):
     assert not (work / "n.txt").exists()
 
 
+def test_the_same_look_again_before_a_plan(client, work, fake_llm):
+    """Not only right after it: two looks in turn are the same trouble."""
+    read, look = '{"do":"read","path":"a.txt"}', '{"do":"list","path":""}'
+    run = ended(client, start(client, work, fake_llm, [read, look, read, look, '{"do":"plan","tasks":["Eins"]}'], plan_first=True))
+    assert run["status"] == "plan" and [s["ok"] for s in run["steps"]] == [True, True, False, False, True]
+    said = fake_llm.messages[3][-1]["content"]
+    assert "You have the result" in said and '"plan"' in said and "zwei" not in said and "finish" not in said
+    assert "ausgelassen" in run["steps"][2]["note"]
+
+
+def test_only_the_same_look_and_never_a_plan(client, work, fake_llm):
+    run = ended(client, start(client, work, fake_llm, ['{"do":"read","path":"a.txt"}'] * 20, plan_first=True))
+    assert run["status"] == "failed" and "keinen Plan" in run["reason"] and len(run["steps"]) == 1 + folder_agent.NOT_NOW_MAX
+
+
+def test_a_shortened_look_may_be_repeated(client, work, fake_llm, monkeypatch):
+    """The conversation itself says "look again if you need it"."""
+    monkeypatch.setattr(folder_agent.FolderAgent, "_room", lambda _self: (0, 3000))
+    for name in "bcde":
+        (work / f"{name}.txt").write_text(f"{name} word " * 900)
+    reads = [json.dumps({"do": "read", "path": f"{name}.txt"}) for name in "bcdeb"]
+    run = ended(client, start(client, work, fake_llm, [*reads, '{"do":"plan","tasks":["Eins"]}'], plan_first=True))
+    assert run["status"] == "plan" and [s["ok"] for s in run["steps"]] == [True] * 6
+
+
+def test_the_hint_to_plan_is_never_skipped(client, work, fake_llm, monkeypatch):
+    """The last steps go to answers that are no action, in one turn."""
+    monkeypatch.setattr(folder_agent, "PLAN_STEPS_MAX", 4)
+    plan = '{"do":"plan","tasks":["Eins"]}'
+    answers = ['{"do":"list"}', "Gerne!", "Gleich!", '{"do":"read","path":"a.txt"}', plan]
+    run = ended(client, start(client, work, fake_llm, answers, plan_first=True))
+    assert run["status"] == "plan" and tools(run) == ["list", "unclear", "unclear", "read", "plan"]
+    assert "Answer with \\\"plan\\\" now." in json.dumps(fake_llm.messages[4])
+
+
+def test_a_plan_with_its_tasks_behind_the_json(client, work, fake_llm):
+    run = ended(client, start(client, work, fake_llm, [
+        '{"do":"plan","note":"wichtig"}\n1. Eins\n2. Zwei', '{"do":"plan","tasks":["Eins","Zwei"],"note":"wichtig"}'], plan_first=True))
+    assert run["status"] == "plan" and run["plan"] == "1. Eins\n2. Zwei\n\nwichtig" and tools(run) == ["unclear", "plan"]
+    said = fake_llm.messages[1][-1]["content"]
+    assert "inside the JSON" in said and '{"do":"plan","tasks":["first task","second task"]' in said
+
+
 def test_goes_on_until_the_goal_is_reached(client, work, fake_llm):
     run_id = start(client, work, fake_llm, [
         finish("Schon gut."), '{"reached": false, "reason": "Die Notiz fehlt."}',
@@ -315,6 +358,42 @@ def test_only_the_spelling_of_a_name(client, work, fake_llm, ignores_case, right
     assert [p.name for p in work.iterdir() if p.suffix == ".txt"] == ["a.txt"] and (work / "a.txt").read_text() == "eins\nzwei\ndrei\n"
 
 
+def test_search_under_the_proposed_spelling(client, work, fake_llm, ignores_case):
+    run = ended(client, start(client, work, fake_llm, [
+        '{"do":"rename","path":"a.txt","to":"A.txt"}', '{"do":"search","text":"zwei","path":"A.txt"}', edit("A.txt", "zwei", "2"),
+        '{"do":"search","text":"2","path":"a.txt"}', '{"do":"search","text":"2"}', finish(), OK]))
+    assert [run["steps"][n]["result"] for n in (1, 3, 4)] == ["A.txt\n  2: zwei", "A.txt\n  2: 2", "A.txt\n  2: 2"]
+
+
+@pytest.mark.parametrize("to", ["SUB/b.txt", "SUB"])
+def test_a_folder_is_not_renamed_by_a_file_in_it(client, work, fake_llm, ignores_case, to):
+    (work / "sub" / "b.txt").write_text("b")
+    run = ended(client, start(client, work, fake_llm, [f'{{"do":"rename","path":"sub/b.txt","to":"{to}"}}', finish(), OK]))
+    assert not run["steps"][0]["ok"] and "sub: only files can be renamed or moved here, not folders" in run["steps"][0]["result"]
+    assert "nicht bei Ordnern" in run["steps"][0]["note"] and run["changes"] == []
+
+
+def test_renaming_a_folder(client, work, fake_llm):
+    run = ended(client, start(client, work, fake_llm, ['{"do":"rename","path":"sub","to":"Sub"}', finish(), OK]))
+    assert "sub: only files can be renamed or moved here" in run["steps"][0]["result"] and run["changes"] == []
+
+
+def test_a_folder_that_only_a_proposal_makes(client, work, fake_llm):
+    (work / "p.jpg").write_bytes(b"\xff\xd8\x00")
+    run = ended(client, start(client, work, fake_llm, [
+        create("neu/a.txt", "Hallo"), '{"do":"list","path":"neu"}', '{"do":"search","text":"hallo","path":"neu"}',
+        '{"do":"search","text":"zwei","path":"neu"}', '{"do":"rename","path":"a.txt","to":"neu/"}',
+        '{"do":"rename","path":"p.jpg","to":"neu/tief/p.jpg"}', '{"do":"list","path":"neu/tief"}', '{"do":"search","text":"x","path":"neu/tief"}',
+        '{"do":"list","path":"ne"}', '{"do":"search","text":"x","path":"ne"}', finish(), OK]))
+    results = [s["result"] for s in run["steps"]]
+    assert results[1] == "neu/a.txt (new, proposed by you)" and run["steps"][1]["note"] == "1 Einträge"
+    assert results[2] == "neu/a.txt\n  1: Hallo" and results[3].startswith("Nothing found")
+    assert "neu/a.txt already exists" in results[4]  # into the folder, not a file called "neu"
+    assert results[6] == "neu/tief/p.jpg (new, proposed by you)" and results[7].startswith("Nothing found")
+    assert results[8] == results[9] == "Error: There is no ne."
+    assert not (work / "neu").exists()
+
+
 def test_a_file_changed_by_somebody_else_stays(client, work, fake_llm):
     run = ended(client, start(client, work, fake_llm, [edit("a.txt", "zwei", "2"), create("n.txt", "x"), finish(), OK]))
     (work / "a.txt").write_text("meins")
@@ -439,6 +518,22 @@ def test_step_limit(client, work, fake_llm, monkeypatch):
     run = ended(client, start(client, work, fake_llm, answers, rounds=6))
     assert tools(run) == ["search"] * 4 + ["check"] and "4 Schritten" in run["reason"] and run["check"]["reached"] is False
     assert "Only a few steps are left" in json.dumps(fake_llm.messages[3])
+
+
+def test_the_hint_to_finish_is_never_skipped(client, work, fake_llm, monkeypatch):
+    monkeypatch.setattr(folder_agent, "STEPS_MAX", 6)
+    not_now = '{"do":"plan","tasks":["x"]}'
+    answers = ['{"do":"list"}', '{"do":"read","path":"a.txt"}', not_now, "Gerne!", "Gleich!", '{"do":"search","text":"1"}', finish("Halb fertig."), OK]
+    run = ended(client, start(client, work, fake_llm, answers))
+    assert tools(run) == ["list", "read", "unclear", "unclear", "unclear", "search", "finish", "check"] and run["report"] == "Halb fertig."
+    assert "Only a few steps are left" in json.dumps(fake_llm.messages[6])
+
+
+def test_no_more_steps_than_agreed_in_another_round(client, work, fake_llm, monkeypatch):
+    monkeypatch.setattr(folder_agent, "STEPS_MAX", 3)
+    no = '{"reached": false, "reason": "Es fehlt etwas."}'
+    run = ended(client, start(client, work, fake_llm, ['{"do":"list"}', '{"do":"read","path":"a.txt"}', finish(), no, no], rounds=6))
+    assert tools(run) == ["list", "read", "finish", "check", "check"] and "3 Schritten" in run["reason"]
 
 
 def test_long_answers_go_on(client, work, fake_llm):
@@ -617,7 +712,8 @@ def test_changes_as_fields():
 
 
 @pytest.mark.parametrize("answer", ["", "{}", "{", '{"do":"run"}', '{"do":"read"}', '{"do":"edit","path":"a"}', '{"do":"create","path":"a"}',
-                                    '{"do":"rename","path":"a"}', '{"do":"search"}', '{"do":"finish"}', '{"do":"tasks"}'])
+                                    '{"do":"rename","path":"a"}', '{"do":"search"}', '{"do":"finish"}', '{"do":"tasks"}',
+                                    '{"do":"plan"}\n- a\n- b', '- a\n{"do":"tasks","tasks":[""]}\n- b', '{"do":"finish"} All done.'])
 def test_what_is_no_action(answer):
     with pytest.raises(EditError):
         parse(answer)

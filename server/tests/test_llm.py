@@ -40,6 +40,23 @@ def test_think_parser_plain_text_and_lookalikes():
     assert collect(p, ["a < b", " und <thin", "g>"]) == [("token", "a < b und <thing>")]
 
 
+@pytest.mark.parametrize("size", [1, 2, 3, 7, 1000])
+@pytest.mark.parametrize(("text", "thinking", "thought", "answer"), [
+    ("`<think>` opens the thinking and `</think>` ends it.", False, "", "`<think>` opens the thinking and `</think>` ends it."),
+    ("Hm\n</think>\n\nIt ends with </think>, not <think>.</think>", True, "Hm\n", "It ends with </think>, not <think>.</think>"),
+    (" \n<think>Hm</think>\n\nx = '<think>a</think>'", False, "Hm", "x = '<think>a</think>'"),
+    ("a <thi", False, "", "a <thi"),
+])
+def test_marks_behind_the_beginning_of_an_answer_are_text(size, text, thinking, thought, answer):
+    got = dict(collect(ThinkParser(thinking), [text[i:i + size] for i in range(0, len(text), size)]))
+    assert got.get("thinking", "") == thought and got["token"].lstrip() == answer
+
+
+def test_an_answer_that_goes_on_does_not_begin_to_think():
+    assert collect(ThinkParser(lstrip=False), ["<think>", " is a mark"]) == [("token", "<think> is a mark")]
+    assert collect(ThinkParser(thinking=True, lstrip=False), ["so</think>\n\nJa"]) == [("thinking", "so"), ("token", "Ja")]
+
+
 def test_starts_in_thinking():
     assert starts_in_thinking("<|im_start|>assistant\n<think>\n")
     assert not starts_in_thinking("<|im_start|>assistant\n<think>\n\n</think>\n\n")

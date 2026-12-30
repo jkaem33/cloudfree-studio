@@ -60,7 +60,7 @@ from .config import clamp_idle_minutes
 from .i18n import msg
 from .prefix_cache import SHARED_SECONDS, SharedPrefix
 from .tokenizer_check import check_tokenizer
-from .visible_text import Marks
+from .visible_text import Changed, Marks, Written
 from .workbench import Holder, Workbench
 
 log = logging.getLogger(__name__)
@@ -220,6 +220,7 @@ class LLMBackend(Protocol):
     `accepts_stop` (True: `stream(..., stop=threading.Event)` aborts promptly),
     `limits_thinking()` (True: `stream(..., thinking_budget=n)` ends the thinking after n tokens),
     `as_text(text)` (the marks of the chat template in it as ordinary text; `render_prompt` does that by itself),
+    `changed` (what both changed since `render_prompt` began; the answer gets it back),
     `alive()` (False: the backend died while loaded, e.g. a crashed subprocess),
     `close()` (stop everything on server shutdown) and `pids()` (child processes).
     """
@@ -253,10 +254,13 @@ class _Session:
 
 
 class ContextFull(RuntimeError):
-    """The prompt has more tokens than the context. Raised before any of it is read: what the cache holds stays right."""
+    """The prompt has more tokens than the context. Raised before any of it is read: what the cache holds stays right.
 
-    def __init__(self) -> None:
+    `tokens`: (tokens it has, tokens there are). Whoever counted may have stopped at the limit."""
+
+    def __init__(self, tokens: int, limit: int) -> None:
         super().__init__(msg("llm.llama.context_full"))
+        self.tokens = max(tokens, limit + 1), limit
 
 
 IM_END = "<|im_end|>"
@@ -483,7 +487,7 @@ class MlxBackend:
         if not self.render_stops:
             self._ensure_tokenizer()
         marks = self._own_marks()
-        messages, tools = marks.messages(messages), marks.within(tools)
+        messages, tools = marks.messages(messages, tools), marks.within(tools)
         if self.render_stops:
             return self._template_process(self.mode or "text").render(messages, enable_thinking, tools, stop)
         if self.mode == "vision" and self.model is not None and self.processor is not None:
@@ -521,11 +525,15 @@ class MlxBackend:
     def as_text(self, text: str) -> str:
         return self._own_marks().text(text)
 
+    @property
+    def changed(self) -> Changed:
+        return self._own_marks().changed
+
     @staticmethod
     def room(tokens: int) -> int:
         """Tokens left for the answer behind a prompt of this length, as in llama.cpp: a long chat gets a shorter answer."""
         if tokens >= CONTEXT_LIMIT:
-            raise ContextFull
+            raise ContextFull(tokens, CONTEXT_LIMIT)
         return CONTEXT_LIMIT - tokens
 
     def limits_thinking(self) -> bool:
@@ -964,13 +972,17 @@ def flat_images(messages: list[dict[str, Any]]) -> list[str]:
 
 
 class ThinkParser:
-    """Separates `<think>...</think>` from the answer text, also across chunk boundaries."""
+    """Separates `<think>...</think>` from the answer text, also across chunk boundaries.
+
+    Thinking comes before the answer. Once there is more of it than white space, both marks are text: an answer may
+    explain them, and a file may hold them."""
 
     OPEN = "<think>"
     CLOSE = "</think>"
 
     def __init__(self, thinking: bool = False, lstrip: bool = True) -> None:
         self.thinking = thinking
+        self._answered = not thinking and not lstrip
         self._buf = ""
         # drop leading line breaks at the start of a section (not on "Continue" mid-text)
         self._lstrip = lstrip
@@ -985,6 +997,7 @@ class ThinkParser:
             if not text:
                 return
             self._lstrip = False
+        self._answered = self._answered or not self.thinking and bool(text.strip())
         if out and out[-1][0] == self.kind:
             out[-1] = (self.kind, out[-1][1] + text)
         else:
@@ -996,6 +1009,11 @@ class ThinkParser:
         while True:
             tag = self.CLOSE if self.thinking else self.OPEN
             idx = self._buf.find(tag)
+            if self._answered or not self.thinking and self._buf[:max(idx, 0)].strip():
+                ready, self._buf = self._buf, ""
+                if ready:
+                    self._emit(out, ready)
+                return out
             if idx != -1:
                 if idx:
                     self._emit(out, self._buf[:idx])
@@ -1621,6 +1639,7 @@ class LLMService:
         tools: list[dict[str, Any]] | None = None,
         level: str | None = None,
         on_prompt: Callable[[str], str] | None = None,
+        tool_filter: Any = None,
     ) -> AsyncIterator[tuple[str, Any]]:
         """Yields ("thinking", text), ("token", text) and finally ("stats", dict).
 
@@ -1628,6 +1647,13 @@ class LLMService:
         ("Continue" after a cut-off answer). There is no prompt cache then.
         `level`: how long the model may think; without it `thinking` means full.
         `on_prompt`: sees the prompt behind the chat template; it may refuse it or add the start of the answer.
+        `tool_filter` keeps tool calls out of the text (`chat_tool.ToolCallFilter`, `api_tools.ToolFilter`); a "token"
+        is then empty while it holds text back.
+
+        Marks of the chat template in the messages reach the model changed (`visible_text.Marks`). The answer and the
+        arguments of its calls get them back here, for everybody who asks the model. That comes last: a mark that the
+        model copied from somebody's text must not begin a thinking or a call. The thinking keeps the changed ones,
+        because `</think>` is where whoever joins it with the answer looks for its end.
         """
         loop = asyncio.get_running_loop()
         started = time.monotonic()
@@ -1639,8 +1665,12 @@ class LLMService:
         extra: dict[str, Any] = {"tools": tools} if tools and not images else {}
         if getattr(backend, "render_stops", False):
             extra["stop"] = stop
+
+        def render() -> tuple[str, Changed]:
+            return backend.render_prompt(messages, thinking, **extra), getattr(backend, "changed", None) or Changed()
+
         try:
-            prompt = await self._run(lambda: backend.render_prompt(messages, thinking, **extra))
+            prompt, changed = await self._run(render)
         except asyncio.CancelledError:
             stop.set()  # nobody waits for the template any more
             raise
@@ -1671,6 +1701,7 @@ class LLMService:
                 unlimited = True
                 limit = max_tokens if max_tokens is not None else max_tokens_for("full")
         parser = ThinkParser(thinking=in_thinking, lstrip=not prefix)
+        back = changed.back()
         queue: asyncio.Queue = asyncio.Queue()
         opts: dict[str, Any] = {"sampling": sampling_for(profile, thinking)}
         if images:
@@ -1739,6 +1770,11 @@ class LLMService:
                 think_end = time.monotonic()
             return ev
 
+        def shown(kind: str, text: str) -> tuple[str, str]:
+            if kind == "token":
+                text = back.feed(text if tool_filter is None else tool_filter.feed(text))
+            return kind, text
+
         first_at: float | None = None  # first token (for diagnostics: time to first token)
         try:
             while True:
@@ -1750,13 +1786,18 @@ class LLMService:
                     if stop.is_set():
                         continue  # after Stop emit nothing more, only wait for the thread to end
                     for ev in parser.feed(item.text):
-                        yield track(ev)
+                        yield shown(*track(ev))
                 elif kind == "error":
                     raise item
                 else:
                     break
             for ev in parser.flush():
-                yield track(ev)
+                yield shown(*track(ev))
+            rest = back.feed(tool_filter.flush() if tool_filter is not None else "") + back.flush()
+            if rest:
+                yield "token", rest
+            if tool_filter is not None:
+                tool_filter.raw = Written.of(tool_filter.raw, back)
             seconds = time.monotonic() - started
             finish = "stopped" if stop.is_set() else ((last.finish_reason if last else None) or "stop")
             if self.on_output and last and last.tokens > 0 and not stop.is_set():

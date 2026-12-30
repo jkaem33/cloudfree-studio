@@ -75,11 +75,12 @@ from .llm import (
     TOOL_CALL,
     CacheUse,
     Chunk,
+    ContextFull,
     ThinkParser,
     sampling_for,
     unplanned_tools,
 )
-from .visible_text import Marks
+from .visible_text import Changed, Marks
 
 log = logging.getLogger("studio.llamacpp")
 
@@ -930,6 +931,10 @@ class LlamaCppBackend:
     def as_text(self, text: str) -> str:
         return self._own_marks().text(text)
 
+    @property
+    def changed(self) -> Changed:
+        return self._own_marks().changed
+
     def render_prompt(
         self, messages: list[dict[str, Any]], enable_thinking: bool, tools: list[dict[str, Any]] | None = None
     ) -> str:
@@ -937,7 +942,7 @@ class LlamaCppBackend:
         marks = self._own_marks()
         marker = MEDIA_MARKER if self._loaded_mmproj else None
         body: dict[str, Any] = {
-            "messages": [_template_message(m, marker) for m in marks.messages(messages)],
+            "messages": [_template_message(m, marker) for m in marks.messages(messages, tools)],
             "add_generation_prompt": True,
             "chat_template_kwargs": {"enable_thinking": bool(enable_thinking)},
         }
@@ -1064,7 +1069,7 @@ class LlamaCppBackend:
                 finished = False
                 for data in _sse_events(resp.iter_bytes()):
                     if "error" in data and not data.get("content"):
-                        raise RuntimeError(_error_text(data["error"]))
+                        raise _error(data["error"])
                     text = str(data.get("content") or "")
                     final = bool(data.get("stop"))
                     if ids is not None:
@@ -1205,14 +1210,13 @@ def _sse_events(blocks: Iterable[bytes]) -> Iterator[dict[str, Any]]:
             yield data
 
 
-def _error_text(err: Any) -> str:
-    if isinstance(err, dict):
-        inner = err.get("error", err)
-        if isinstance(inner, dict):
-            if inner.get("type") == "exceed_context_size_error":
-                return msg("llm.llama.context_full")
-            return msg("llm.llama.error", detail=str(inner.get("message") or inner)[:400])
-    return msg("llm.llama.error", detail=str(err)[:400])
+def _error(err: Any) -> RuntimeError:
+    inner = err.get("error", err) if isinstance(err, dict) else err
+    if isinstance(inner, dict):
+        if inner.get("type") == "exceed_context_size_error":
+            return ContextFull(int(inner.get("n_prompt_tokens") or 0), int(inner.get("n_ctx") or CONTEXT_LIMIT))
+        inner = inner.get("message") or inner
+    return RuntimeError(msg("llm.llama.error", detail=str(inner)[:400]))
 
 
 def _raise_for(r: httpx.Response) -> None:
@@ -1222,4 +1226,4 @@ def _raise_for(r: httpx.Response) -> None:
         data = r.json()
     except ValueError:
         data = {"message": r.text[:400] or f"HTTP {r.status_code}"}
-    raise RuntimeError(_error_text(data if isinstance(data, dict) and "error" in data else {"error": data}))
+    raise _error(data if isinstance(data, dict) and "error" in data else {"error": data})

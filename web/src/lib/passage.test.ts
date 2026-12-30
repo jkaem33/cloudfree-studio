@@ -59,7 +59,8 @@ describe.each([['en', en.editor], ['de', de.editor]] as const)('what the model i
   it('keeps the facts, the language and the form, and gives only the text back', () => {
     has(editor.prompt, ['{wish}', '{wish}'], ['Every name, number and date', 'Jeder Name, jede Zahl und jedes Datum'],
       ['Add nothing the passage does not say', 'Füg nichts hinzu, was nicht in der Stelle steht'], ['should get longer', 'Soll sie länger werden'],
-      ['Keep the language, the paragraphs, the lists', 'Behalte die Sprache, die Absätze, die Listen'], ['only if there was one before', 'nur da, wenn vorher schon einer da war'],
+      ['Keep the language, the paragraphs, the lists', 'Behalte die Sprache, die Absätze, die Listen'], ['greeting and the closing of a letter stay', 'Anrede und Gruß eines Briefs bleiben stehen'],
+      ['where there were none, add none', 'wo keine waren, kommt keine dazu'],
       ['Answer with the new passage only', 'Antworte nur mit der neuen Stelle'])
     // the wish comes before the rules, and a long wish still fits into one step (4,000 characters)
     expect(editor.prompt.indexOf('{wish}')).toBeLessThan(editor.prompt.indexOf('\n- '))

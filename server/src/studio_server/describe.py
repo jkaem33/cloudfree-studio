@@ -114,18 +114,20 @@ LABELS = frozenset("""
 """.split())
 # These can also be true of a picture ("tag" is German for day). They only go when the model repeated the whole list.
 KINDS = frozenset("person personen mensch menschen tier tiere licht text people persons animal animals light tag".split())
+# "Personen: keine": there is nothing of the kind in the picture
+NOTHING = frozenset("kein keine keiner keines nichts niemand none nothing nobody n/a".split())
 
 
-def _clean_tag(raw: Any) -> str | None:
+def _clean_tags(raw: Any) -> list[str]:
+    """The keywords in one entry: usually one, behind the name of a category a list ("Farben: rot, blau")."""
     if not isinstance(raw, str):
-        return None
+        return []
+    entries = [raw]
     name, colon, rest = raw.replace("#", " ").partition(":")
     if colon and name.strip(" \"'„“”«»*").lower() in LABELS | KINDS:
-        raw = rest if rest.strip(" *") else name
-    t = " ".join(raw.replace("#", " ").split()).strip(" .,;:!?\"'„“”«»*").lower()
-    if not t or len(t) > TAG_MAX_CHARS:
-        return None
-    return t
+        entries = re.split(r"[,;]", rest) if rest.strip(" *") else [name]
+    cleaned = (" ".join(entry.replace("#", " ").split()).strip(" .,;:!?\"'„“”«»*").lower() for entry in entries)
+    return [t for t in cleaned if t and len(t) <= TAG_MAX_CHARS and t not in NOTHING]
 
 
 def _clean_description(raw: Any) -> str | None:
@@ -172,7 +174,7 @@ def parse_description(text: str) -> tuple[str, list[str]] | None:
         return None
     if isinstance(tags_raw, str):
         tags_raw = re.split(r"[,;]", tags_raw)
-    found = [tag for tag in map(_clean_tag, tags_raw if isinstance(tags_raw, list) else []) if tag]
+    found = [tag for entry in (tags_raw if isinstance(tags_raw, list) else []) for tag in _clean_tags(entry)]
     names = LABELS | KINDS if len(LABELS.intersection(found)) > 1 else LABELS
     return desc, list(dict.fromkeys(tag for tag in found if tag not in names))[:TAGS_MAX]
 

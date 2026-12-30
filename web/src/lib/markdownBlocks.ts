@@ -87,6 +87,8 @@ const WORD = `0123456789+-.${LETTERS}${LETTERS.toUpperCase()}`, MARKS = '*_~[]',
 const codes = (signs: string): ReadonlySet<Code> => new Set([...signs].map((one) => one.charCodeAt(0)))
 const IN_WORD = codes(`${WORD}_`), ANY_SIGN = codes(MARKS + SIGNS)
 const endsLine = (code: Code) => code === null || code < -2
+/** Marks of a chat template: an answer about them means them as words, and HTML is not shown. */
+const TEMPLATE_MARK = /^<\/?(?:think|tools|function|parameter)>/
 
 /**
  * remark plugin: limits that are counted while the parser reads, so nothing can stand for it as something else than what
@@ -196,7 +198,7 @@ export function remarkLimits(this: { data(): object }) {
   return (tree: Node, file: { value: unknown }) => {
     let cells = 0
     nodes(tree, (node) => {
-      if (node.type === 'words') node.type = 'text'
+      if (node.type === 'words' || (node.type === 'html' && TEMPLATE_MARK.test(node.value ?? ''))) node.type = 'text'
       // short rows are filled up: a few characters can be millions of cells
       if (node.type === 'table' && (cells += (node.align?.length ?? 0) * (node.children?.length ?? 0)) > CELLS_MAX) {
         node.type = 'code'

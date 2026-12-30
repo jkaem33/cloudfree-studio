@@ -3,8 +3,9 @@
 `write_all` is the only place that changes files outside Studio. Before it writes, it checks that each file is still
 the one the person saw, and keeps a copy. Together with the note about them that is a restore point:
 
-    data/agent/states/<time>.json   {id, at, folder, reason, files: [{path, before, after, kind, from}]}
+    data/agent/states/<time>.json   {id, at, folder, reason, files: [{path, before, after, kind, from, traits}]}
     data/agent/copies/<sha256>        the content of a file before a change
+    data/agent/traits/<name>          its rights, tags and date of creation: an empty file that has them (macOS, Linux)
 
 "Back to before point n" takes, for every file changed in n or later, its content before the first of these changes.
 A file that somebody else changed in the meantime is shown as such and only replaced if the person says so.
@@ -13,9 +14,12 @@ Going back is written the same way, so it is a restore point too. Removing a fil
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
+import secrets
+import stat
 import tempfile
 import threading
 import time
@@ -23,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Collection, Iterable, Sequence
 
-from . import i18n
+from . import i18n, platform_support
 from .agent_files import Folder, Refused, decode, digest
 from .knowledge import _fold
 from .storage import now_iso, read_json, replace, write_json
@@ -36,6 +40,7 @@ COPIES_MAX_BYTES = 300_000_000
 COPY_MAX_BYTES = 20_000_000
 _ID = re.compile(r"\d{13}")
 _SHA = re.compile(r"[0-9a-f]{64}")
+_TRAITS = re.compile(r"\.[0-9a-f]{16}")
 
 i18n.register({
     "agent.state.changed": {
@@ -57,19 +62,22 @@ i18n.register({
 @dataclass
 class Write:
     """One file: `data` None moves it to the Trash. `expect` is the digest it must have now, None: it must not be there.
-    With `source` the file moves here from there, where it must have `expect_source`; then `data` None keeps its content."""
+    With `source` the file moves here from there, where it must have `expect_source`; then `data` None keeps its content.
+    `traits`: an earlier state comes back, and this was kept of its rights and tags ("": nothing)."""
 
     path: str
     data: bytes | None
     expect: str | None
     source: str | None = None
     expect_source: str | None = None
+    traits: str | None = None
 
 
 class States:
     def __init__(self, root: Path) -> None:
         self.points_dir = root / "states"
         self.copies_dir = root / "copies"
+        self.traits_dir = root / "traits"
         self._lock = threading.Lock()  # one write at a time, whichever window or run asks
 
     # ---- Writing ----------------------------------------------------------------------------
@@ -140,11 +148,12 @@ class States:
         now = write.expect
         after = digest(write.data) if write.data is not None else write.expect_source if write.source is not None else None
         kind = "remove" if after is None else "edit" if now else "create"
-        rows = [{"path": write.path, "before": self._copy(folder, write.path, now), "after": after, "kind": kind}]
+        rows = [{"path": write.path, "before": self._copy(folder, write.path, now), "after": after, "kind": kind,
+                 "traits": self._traits(folder, write.path) if now else None}]
         if write.source is not None:
             rows[0] |= {"kind": "rename", "from": write.source}
             before = write.expect_source if after == write.expect_source else self._copy(folder, write.source, write.expect_source)
-            rows.append({"path": write.source, "before": before, "after": None, "kind": "moved"})
+            rows.append({"path": write.source, "before": before, "after": None, "kind": "moved", "traits": self._traits(folder, write.source)})
         return rows
 
     def _copy(self, folder: Folder, rel: str, sha: str | None) -> str | None:
@@ -172,6 +181,31 @@ class States:
             raise
         return sha
 
+    def _traits(self, folder: Folder, rel: str) -> str | None:
+        """Keep what belongs to a file besides its text, for the case that it has to be made again. Not at the copy: files
+        with the same text share that. None: not possible here, then the file comes back readable only for the person."""
+        if platform_support.IS_WINDOWS:
+            return None
+        kept = self.traits_dir / f".{secrets.token_hex(8)}"  # hidden: a Mac would find it by the tag of the file
+        try:
+            self.traits_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with folder.open(folder.path(rel)[0]) as old, open(kept, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as new:
+                platform_support.keep_traits(old.fileno(), new.fileno())
+                before, now = (stat.S_IMODE(os.fstat(f.fileno()).st_mode) for f in (old, new))
+            if not now & ~before:
+                return kept.name  # else: a drive without rights, where every file looks open to everybody
+        except OSError as exc:
+            log.warning("The rights and tags of a file could not be kept: %s", type(exc).__name__)
+        with contextlib.suppress(OSError):
+            kept.unlink(missing_ok=True)
+        return None
+
+    def _drop_traits(self, needed: Collection[str] = ()) -> None:
+        for path in self.traits_dir.glob("*"):
+            if path.name not in needed:
+                with contextlib.suppress(OSError):  # the access list can forbid it. There is no text in there
+                    path.unlink(missing_ok=True)
+
     def _data(self, sha: str) -> bytes | None:
         try:
             data = (self.copies_dir / sha).read_bytes() if _SHA.fullmatch(sha) else b""
@@ -181,21 +215,22 @@ class States:
 
     def _write(self, folder: Folder, write: Write) -> None:
         old, sha = (write.path, write.expect) if write.source is None else (write.source, write.expect_source)
+        like = None if write.traits is None else self.traits_dir / (write.traits or "none")  # there is no "none"
         if write.data is not None and sha not in (None, digest(write.data)) and self._data(sha) is None:
             folder.trash(old)  # too large for a copy: the Trash keeps it
-            folder.write(write.path, write.data)
+            folder.write(write.path, write.data, like)
         elif write.source is not None:
             folder.rename(write.source, write.path)
             if write.data is not None and digest(write.data) != write.expect_source:
                 try:
-                    folder.write(write.path, write.data)
+                    folder.write(write.path, write.data, like)
                 except BaseException:
                     folder.rename(write.path, write.source)  # all or nothing
                     raise
         elif write.data is None:
             folder.trash(write.path)
         else:
-            folder.write(write.path, write.data)
+            folder.write(write.path, write.data, like)
 
     # ---- Points -----------------------------------------------------------------------------
     def _ids(self) -> list[str]:
@@ -209,7 +244,8 @@ class States:
         point = read_json(self.points_dir / f"{pid}.json") if _ID.fullmatch(pid) else None
         ok = isinstance(point, dict) and isinstance(point.get("folder"), str) and isinstance(point.get("files"), list) and all(
             isinstance(f, dict) and isinstance(f.get("path"), str) and all(
-                f.get(k) is None or isinstance(f[k], str) and _SHA.fullmatch(f[k]) for k in ("before", "after")) for f in point["files"])
+                f.get(k) is None or isinstance(f[k], str) and form.fullmatch(f[k])
+                for k, form in (("before", _SHA), ("after", _SHA), ("traits", _TRAITS))) for f in point["files"])
         return point if ok else None
 
     def listing(self) -> list[dict[str, Any]]:
@@ -225,20 +261,21 @@ class States:
         return point["folder"]
 
     def _targets(self, folder: Folder, pid: str) -> list[dict[str, Any]]:
-        """What going back changes: [{path, now, target, changed}]. `changed`: not as the last write left it."""
+        """What going back changes: [{path, now, target, changed, traits}]. `changed`: not as the last write left it."""
         if self._point(pid) is None:
             raise Refused("agent.state.gone")
-        first: dict[str, str | None] = {}
+        first: dict[str, dict[str, Any]] = {}
         last: dict[str, str | None] = {}
         for other in self._ids():
             point = self._point(other) if other >= pid else None
             if point is None or _fold(point["folder"]) != _fold(folder.root):
                 continue
             for f in point["files"]:
-                first.setdefault(f["path"], f["before"])
+                first.setdefault(f["path"], f)
                 last[f["path"]] = f["after"]
         rows = []
-        for path, target in first.items():
+        for path, was in first.items():
+            target = was["before"]
             try:
                 # after a new spelling only (readme.md → README.md), a disk that ignores case finds the file under both names
                 shown = folder.path(path, new=True)[0]
@@ -246,7 +283,7 @@ class States:
             except Refused:  # a folder or a link has this name now
                 now = "?"
             if now != target:
-                rows.append({"path": path, "now": now, "target": target, "changed": now != last[path]})
+                rows.append({"path": path, "now": now, "target": target, "changed": now != last[path], "traits": was.get("traits") or ""})
         return rows
 
     @staticmethod
@@ -336,7 +373,8 @@ class States:
                 if data is None:
                     problems[row["path"]] = Refused("agent.state.copy_lost", path=row["path"])
                     continue
-            writes[row["path"]] = Write(row["path"], data, None, now["path"], now["now"]) if now else Write(row["path"], data, row["now"])
+            source = (None, now["path"], now["now"]) if now else (row["now"], None, None)
+            writes[row["path"]] = Write(row["path"], data, *source, row["traits"])
         at = (self._point(pid) or {}).get("at")
         done, failed = self.write_all(folder, list(writes.values()), {"kind": "back", "to": at}) if writes else (None, {})
         return done, {**problems, **failed}
@@ -346,11 +384,12 @@ class States:
         with self._lock:
             for path in [*self.points_dir.glob("*.json"), *self.copies_dir.glob("*")]:
                 path.unlink(missing_ok=True)
+            self._drop_traits()
 
     def _prune(self) -> None:
         """The oldest points go first, then the copies nobody needs any more."""
         ids = self._ids()
-        needs = {pid: {f["before"] for f in (self._point(pid) or {"files": []})["files"] if f["before"]} for pid in ids}
+        needs = {pid: {f[k] for f in (self._point(pid) or {"files": []})["files"] for k in ("before", "traits") if f.get(k)} for pid in ids}
         sizes = {p.name: p.stat().st_size for p in self.copies_dir.glob("*") if p.is_file()} if self.copies_dir.is_dir() else {}
 
         def size() -> int:
@@ -363,3 +402,4 @@ class States:
         used = set().union(*needs.values()) if needs else set()
         for name in sizes.keys() - used:
             (self.copies_dir / name).unlink(missing_ok=True)
+        self._drop_traits(used)

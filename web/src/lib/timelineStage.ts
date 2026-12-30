@@ -81,7 +81,9 @@ export function openStage(surface:HTMLCanvasElement) {
     })
   }
   const painter=lookPainter()
-  const ctx=surface.getContext('2d')!
+  // Without `alpha`, Chrome describes the colours of a recorded film the same way from the first picture to the last.
+  // With it, only the first one is described right, and the film gets too much contrast (measured in Chrome 159).
+  const ctx=surface.getContext('2d',{alpha:false})!
   let scene:Scene={clips:[],filter:'none',edge:1280,cues:[]}
   // A clip that is enlarged needs the full detail of its video
   let zoomed=false

@@ -30,7 +30,7 @@ from .chat_context import NOTE_MAX, _clean_line
 from .chat_search import _stems
 from .chats import has_foreign_text
 from .i18n import msg
-from .visible_text import visible
+from .visible_text import own_marks, visible
 
 if TYPE_CHECKING:  # pragma: no cover
     from .app import Studio
@@ -106,7 +106,7 @@ def _without_calls(raw: str) -> str:
 def text_after(raw: str) -> str:
     """What the model wrote behind the call although it should not: that is still its answer."""
     rest = _without_calls(raw) if _calls(raw) else ""
-    return "" if chat_tool.OPEN_TAG in rest else rest
+    return "" if chat_tool.OPEN_TAG in rest else own_marks(raw, rest)
 
 
 def go_on(raw: str, answer: str) -> list[dict[str, Any]]:

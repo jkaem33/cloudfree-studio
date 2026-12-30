@@ -384,6 +384,14 @@ def test_a_new_spelling_is_a_new_name(folder, ignores_case):
     assert folder.target("Übung.txt", folder.path("Übung.txt")[0]) == folder.path("Übung.txt")[0]
 
 
+def test_a_folder_gets_no_new_spelling(folder, ignores_case):
+    folder.write("Notes/a.txt", b"x")
+    for target in ("notes/a.txt", f"{folder.root.name}/notes/a.txt"):
+        assert refused(folder.target, target, "Notes/a.txt") == "agent.file.folder_name"
+    assert folder.target("notes/A.txt", "Notes/a.txt") == "Notes/A.txt" and folder.target("notes/b.txt", "Notes/a.txt") == "Notes/b.txt"
+    assert folder.target("Notes/a.txt", "Notes/a.txt") == "Notes/a.txt"
+
+
 def test_two_files_that_differ_only_in_case(folder):
     folder.write("a.txt", b"1")
     if (folder.root / "A.txt").exists():

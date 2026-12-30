@@ -13,8 +13,10 @@ it('keeps the last picture of a video that ends a moment before its clip',async(
   vi.spyOn(document,'createElement').mockImplementation(((tag:string)=>tag==='video'?video:make(tag)) as never)
   const pictures=vi.fn()
   const context=new Proxy({drawImage:pictures} as Record<string,unknown>,{get:(own,key:string)=>own[key]??(()=>{}),set:()=>true})
-  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context as never)
+  const asked=vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context as never)
   const stage=openStage(make('canvas') as HTMLCanvasElement)
+  // With transparency, the film Chrome records from it gets too much contrast
+  expect(asked).toHaveBeenCalledWith('2d',{alpha:false})
   const clip={id:1,url:'blob:a',video:true,start:0,end:2.3,at:0,duration:2.3,gain:1,fade:0,pan:0} as Clip
   await stage.setup({clips:[clip],filter:'none',edge:1280,cues:[]})
   stage.draw(1.9,true)

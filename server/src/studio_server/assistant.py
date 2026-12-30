@@ -38,7 +38,7 @@ from .documents import estimate_tokens, message_text, prompt_tokens, text_tokens
 from .config import MODEL_NAME
 from .events import sse
 from .helper import PROMPT_MAX_TOKENS, HelperService
-from .llm import CONTEXT_LIMIT, CONTEXT_WARN, PROMPT_HELPER_SYSTEM, CacheUse, LLMService, flat_images, max_tokens_for, thinking_level
+from .llm import CONTEXT_LIMIT, CONTEXT_WARN, PROMPT_HELPER_SYSTEM, CacheUse, ContextFull, LLMService, flat_images, max_tokens_for, thinking_level
 from .workbench import Holder, Workbench
 from .knowledge import render_passages
 from .research import render as render_research
@@ -1933,20 +1933,18 @@ class Assistant:
             while True:
                 tool_filter = own_filter or (chat_tool.ToolCallFilter(tool_names) if tool_names else None)
                 said = len(answer)
-                async for kind, data in self.llm.generate(messages, thinking, run.stop, **gen):
+                async for kind, data in self.llm.generate(messages, thinking, run.stop, tool_filter=tool_filter, **gen):
                     if kind == "thinking":
                         thought.append(data)
                         run.emit("thinking", {"text": data})
                         dirty = True
                     elif kind == "token":
-                        if tool_filter is None:
-                            show(data)
-                        else:
-                            show(tool_filter.feed(data))
-                            if not announced and run.kind == "chat" and offered(chat_tool.TOOL_NAME) and chat_tool.TOOL_NAME in tool_filter.raw:
-                                announced = True
-                                # the interface shows "Ordering a draft …" until the answer ends
-                                run.emit("werkzeug", {"name": chat_tool.TOOL_NAME})
+                        show(data)
+                        if (tool_filter is not None and not announced and run.kind == "chat" and offered(chat_tool.TOOL_NAME)
+                                and chat_tool.TOOL_NAME in tool_filter.raw):
+                            announced = True
+                            # the interface shows "Ordering a draft …" until the answer ends
+                            run.emit("werkzeug", {"name": chat_tool.TOOL_NAME})
                     elif kind == "stats":
                         stats = _join_stats(stats, data)
                     if save_partial is not None and dirty and time.monotonic() - last_save >= self.partial_save_seconds:
@@ -1955,7 +1953,6 @@ class Assistant:
                         dirty = False
                 if tool_filter is None:
                     break
-                show(tool_filter.flush())
                 run.tool_raw = tool_filter.raw
                 fetched = self._fetch_skills(run, stats.get("context_tokens")) if (
                     run.kind == "chat" and offered(skills.TOOL_NAME) and not run.stop_async.is_set()) else []
@@ -2021,6 +2018,8 @@ class Assistant:
                 error["code"] = "load_blocked"
             elif isinstance(exc, ToolsUnsupported):
                 error["code"] = exc.run_code
+            elif isinstance(exc, ContextFull):
+                error["tokens"] = exc.tokens
             run.emit("error", error)
         finally:
             awake.close()

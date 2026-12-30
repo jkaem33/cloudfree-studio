@@ -764,7 +764,8 @@ class Connections:
             return []
 
         def said(row: dict[str, Any]) -> str:
-            state, text = row.get("state"), without_marks(_shortened(str(row.get("result") or ""), limit))
+            # The marks of the chat template in it go with the prompt (visible_text.Marks), which gives them back in the answer
+            state, text = row.get("state"), _shortened(str(row.get("result") or ""), limit)
             if state == "done":
                 return msg("connections.result", server=without_marks(str(row.get("server_name") or "")), text=text or msg("connections.result.empty"))
             if state == "failed":

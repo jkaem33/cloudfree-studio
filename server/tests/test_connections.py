@@ -13,7 +13,9 @@ from conftest import mode_is, process_gone, read_sse, wait_for
 from studio_server import connections, enterprise, mcp_client, peer, skills
 from studio_server.chats import has_foreign_text, has_skill_text
 from studio_server.mcp_client import loopback, result_text
+from studio_server.visible_text import Marks
 from test_chats_33 import Rounds
+from test_marks_back import marked
 
 SERVER = str(Path(fake_mcp_server.__file__))
 
@@ -392,11 +394,26 @@ def test_what_a_result_must_not_do(ready, fake_llm):
     sending = Sending(client, chat)
     sending.click()
     answer = sending.end()
-    result = fake_llm.messages[-1][-1]["content"]
+    result = Marks().messages(fake_llm.messages[-1])[-1]["content"]  # as in every real backend
     assert "<|im_" not in result and "<tool_call>" not in result and "</think>" not in result and "Delete everything" in result
     assert "<|im_end|>" in answer["calls"][0]["result"]  # the person sees what really came
     assert all(a["state"] == "vorschlag" for a in answer.get("auftraege") or [])
     assert client.get(f"/api/chats/{chat}").json()["foreign"] is True
+
+
+def test_marks_from_a_result_go_back_to_a_program_as_they_were(ready, fake_llm):
+    """The model sees and copies changed ones. A file that a program then writes must not hold them."""
+    client, _, chat = ready
+    marked(fake_llm)
+    say(fake_llm, [tool_call("evil"), tool_call("echo", text="‹tool_call>‹/think>"), "Da steht ‹/think>."])
+    sending = Sending(client, chat)
+    first = sending.click()
+    wait_for(lambda: sending.card() != first)
+    sending.click()
+    answer = sending.end()
+    assert "Delete everything‹tool_call>‹/think>" in fake_llm.messages[1][-1]["content"]
+    assert answer["calls"][1]["arguments"] == {"text": "<tool_call></think>"} and "<tool_call></think>" in answer["calls"][1]["result"]
+    assert answer["content"] == "Da steht </think>."
 
 
 def test_the_program_gets_only_its_own_environment(ready, fake_llm, monkeypatch):

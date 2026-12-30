@@ -306,7 +306,8 @@ class Videos:
             return int(row["expected"])
         done = [r for r in self.rows.values() if r["state"] == DONE and r["kind"] == row["kind"] and r.get("seconds") and amount(r)]
         if row["kind"] == "clip":
-            done = [r for r in done if r.get("model") == row.get("model")]
+            # a clip from a picture begins half finished (`strength`): it says nothing about one from a text alone
+            done = [r for r in done if r.get("model") == row.get("model") and bool(r.get("start")) == bool(row.get("start"))]
         if not done or not amount(row):
             return None
         done.sort(key=lambda r: str(r.get("finished_at")))

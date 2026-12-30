@@ -31,7 +31,7 @@ import secrets
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Iterable, Literal
+from typing import Any, Collection, Iterable, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
@@ -70,7 +70,7 @@ STEPS_MAX = 60  # each time the person starts the agent or lets it go on
 PLAN_STEPS_MAX = 15
 ROUNDS_MAX = 6
 TRIES = 3  # answers in a row that are no action
-NOT_NOW_MAX = 6  # answers in a row with a proper action that is not possible now
+NOT_NOW_MAX = 6  # answers in a row with a proper action that is not possible now; also the same look again before a plan
 SAME_MAX = 3  # the same action in a row
 ANSWER_TOKENS = 4096
 CONTINUES = 3  # a long new file goes on this often after the length limit
@@ -215,6 +215,7 @@ class Job:
         self.log: Run | None = None
         self.task: asyncio.Task | None = None
         self.answer: Run | None = None  # the answer the model writes right now
+        self.looked: set[str] = set()  # before the plan: the looks whose results are whole in the conversation
         self.stopping = False
         self.closing = False
         self.lock = asyncio.Lock()  # an action of the agent and a decision of the person never at the same time
@@ -251,6 +252,10 @@ class Job:
     def at(self, path: str) -> dict[str, Any] | None:
         """The open proposal that puts something at `path`."""
         return next((c for c in self.open if c["target"] == path), None)
+
+    def new_folder(self, path: str) -> bool:
+        """Does an open proposal put something in this folder? It need not be on the disk yet."""
+        return any(c["target"] and c["target"].startswith(path + "/") for c in self.open)
 
     def leaves(self, path: str) -> bool:
         return any(c["source"] == path and c["target"] != path for c in self.open)
@@ -293,6 +298,7 @@ class Job:
         sizes = [text_tokens(m["content"]) + 16 for m in self.history]
         if sum(sizes) <= limit:
             return
+        self.looked.clear()
         goal = int(limit * 0.6)
         for keep, short in ((6, 500), (2, 300)):
             for n in range(2, len(self.history) - keep):
@@ -473,15 +479,22 @@ class FolderAgent:
     async def _plan(self, job: Job) -> None:
         job.data["status"] = "planning"
         self._state(job)
-        last, told = len(job.data["steps"]) + PLAN_STEPS_MAX, False
-        while len(job.data["steps"]) < last:
+        job.looked = set()
+        last, told, again = len(job.data["steps"]) + PLAN_STEPS_MAX, False, 0
+        # One turn can take several steps. If it takes the last ones, one more turn comes with the hint.
+        while (len(job.data["steps"]) < last or not told) and again < NOT_NOW_MAX:
             if len(job.data["steps"]) >= last - 2 and not told:
                 told = True
                 job.say("Answer with \"plan\" now.")
-            action = await self._turn(job, (*LOOK, "plan"), "plan")
-            if action is not None and action.do == "plan":
+            action = await self._turn(job, (*LOOK, "plan"), "plan", job.looked)
+            if action is None:
+                again += 1
+                continue
+            if action.do == "plan":
                 job.data["status"] = "plan"
                 return
+            again = 0
+            job.looked.add(action.same_as)
         raise Broken("agent.run.no_plan", {})
 
     async def _work(self, job: Job) -> None:
@@ -518,12 +531,13 @@ class FolderAgent:
     async def _steps(self, job: Job) -> str:
         data = job.data
         allowed = (*LOOK, *(CHANGE if data["rights"] != "read" else ()), "tasks", "finish")
-        last, again, told = "", 0, False
-        while len(data["steps"]) < data["budget"]:
+        last, again = "", 0
+        told = len(data["steps"]) >= data["budget"]  # then nothing is left from the start, else see `_plan`
+        while len(data["steps"]) < data["budget"] or not told:
             if data["budget"] - len(data["steps"]) <= 3 and not told:
                 told = True
                 job.say("Only a few steps are left. Finish with a report about what is done and what is missing.")
-            action = await self._turn(job, allowed, "work", last if again else "")
+            action = await self._turn(job, allowed, "work", {last} if again else ())
             if action is None:
                 again += 1
                 if again >= SAME_MAX:
@@ -537,8 +551,8 @@ class FolderAgent:
                 job.say(job.take_notes() + "Go on with that, then \"finish\" again.")  # written while the model wrote its report
         return "limit"
 
-    async def _turn(self, job: Job, allowed: tuple[str, ...], phase: str, last: str = "") -> Action | None:
-        """One action: ask the model, carry it out, write down the result. None: it was the same as `last`."""
+    async def _turn(self, job: Job, allowed: tuple[str, ...], phase: str, done: Collection[str] = ()) -> Action | None:
+        """One action: ask the model, carry it out, write down the result. None: it is one of `done`."""
         job.condense(self._room()[1])
         tries: list[dict[str, str]] = []
         unclear = not_now = 0
@@ -556,12 +570,15 @@ class FolderAgent:
                     raise Broken("agent.run.no_plan" if early and phase == "plan" else "agent.run.unclear", {}) from None
                 tries += [{"role": "assistant", "content": _cut(answer, 1500) or "…"},
                           {"role": "user", "content": f"This cannot be used. {exc}\nAnswer with exactly one JSON action."}]
-        repeated = bool(last) and action.same_as == last
+        repeated = action.same_as in done
         async with job.lock:
             if job.stopping:
                 raise Stopped
             if repeated:
-                ok, note, seen = False, ["agent.step.repeated", {}], "You did exactly this before, and the result is the same. Do something else, or \"finish\"."
+                ok, note, seen = False, ["agent.step.repeated", {}], (
+                    "You already did exactly this. You have the result: it is in this conversation above. Answer with \"plan\" now, or look at "
+                    "something else." if phase == "plan" else
+                    "You did exactly this before, and the result is the same. Do something else, or \"finish\".")
             else:
                 self._task(job, action)
                 ok, note, seen = await self._do(job, action)
@@ -775,9 +792,14 @@ class FolderAgent:
             job.skip(path, why)
             left_out.append(path.rsplit("/", 1)[-1])
 
-        start, _ = folder.path(action.path)
+        try:
+            start, there = folder.path(action.path)
+        except Refused:
+            start, there = folder.path(action.path, new=True)[0], None
+            if not job.new_folder(start):
+                raise
         rows, n = [], 0
-        for name, _path, is_dir, size in folder.walk(start, depth=1, note=note):
+        for name, _path, is_dir, size in folder.walk(start, depth=1, note=note) if there is not None else ():
             n += 1
             if overlay.get(name, "") is None and not is_dir:
                 rows.append(f"{name} (you proposed to delete or move it)")
@@ -790,7 +812,8 @@ class FolderAgent:
                 rows.append("… and more")
                 break
         prefix = start + "/" if start else ""
-        rows += [f"{name} (new, proposed by you)" for name, text in overlay.items() if name.startswith(prefix) and self._created(job, name)]
+        new = [f"{name} (new, proposed by you)" for name in overlay if name.startswith(prefix) and self._created(job, name)]
+        rows, n = rows + new, n + len(new)
         if left_out:
             rows.append(f"Closed for you: {', '.join(left_out[:20])}")
         return True, ["agent.step.list", {"n": n}], "\n".join(rows) or "(empty)"
@@ -802,7 +825,7 @@ class FolderAgent:
 
     def _search(self, job: Job, folder: Folder, action: Action) -> tuple[bool, list[Any], str]:
         text = str(action.args.get("text") or action.args.get("query") or action.args.get("pattern"))
-        hits, files, early = folder.search(text, action.path, job.overlay(), job.skip)
+        hits, files, early = folder.search(text, self._named(job, folder, action.path), job.overlay(), job.skip)
         rows, last = [], None
         for path, line, found in hits:
             if path != last:
@@ -909,6 +932,8 @@ class FolderAgent:
             if job.leaves(rel):
                 raise Refused("agent.file.on_the_way", path=rel)
             rel, path = folder.path(action.path)
+            if action.do == "rename" and path.is_dir():
+                raise Refused("agent.file.folder_name", path=rel)
             if secret_name(path.name):
                 raise Refused("agent.file.secret", path=rel)
             sha = folder.sha(rel)
@@ -924,9 +949,10 @@ class FolderAgent:
             before, after, source, sha = texts["before"], texts["after"], change["source"], change["sha"]
         if action.do == "delete":
             return self._stage(job, change, source, None, before, None if before is None else "", sha)
-        new = folder.target(action.args.get("to") or action.args.get("new_path"), source)
-        if (folder.root / new).is_dir():
-            new = folder.path(f"{new}/{rel.rsplit('/', 1)[-1]}", new=True)[0]
+        to = action.args.get("to") or action.args.get("new_path")
+        new = folder.target(to, source)
+        if (folder.root / new).is_dir() or job.new_folder(new):
+            new = folder.target("/".join([*folder.clean(to), rel.rsplit("/", 1)[-1]]), source)
         if secret_name(new.rsplit("/", 1)[-1]):
             raise Refused("agent.file.secret", path=new)
         if new != rel and (job.at(new) is not None or new != source and folder.taken(new, source)):

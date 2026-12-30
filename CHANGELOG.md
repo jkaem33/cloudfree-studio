@@ -16,11 +16,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **PowerPoint:** Studio reads and searches presentations and makes them from an answer, with real charts and speaker notes.
 - **Skills as files:** import and export `SKILL.md` and .zip, ten templates, a skill from a chat, how often each one is used. Skills from a file are saved switched off unless you tick the box, and Studio remembers what came from a file.
 - **Chats from ChatGPT, Claude, JSON and Markdown** can be brought in. You choose which ones. Bringing in a newer export of a chat never loses messages: if the new file lacks some, the earlier state is under "Deleted chats".
-- **An agent for a folder** reads the files you allow, makes a plan and proposes changes file by file. You choose whether it may only read, propose or write. You accept exactly the version you saw. It keeps a copy before each change, you can go back, and a changed file keeps its tags and creation date.
+- **An agent for a folder** reads the files you allow, makes a plan and proposes changes file by file. You choose whether it may only read, propose or write. You accept exactly the version you saw. It keeps a copy before each change and you can go back. On macOS and Linux, a changed file and one that comes back keep their rights, tags and creation date.
 - **Code area:** the model changes only the places it has to, in files of up to 300,000 characters. An HTML page can run in a sealed frame without internet and without access to Studio; endless loops are stopped.
 - **Schedules:** chosen weekdays, once, or for each new file in a folder; run now, a notification, the result as a file. A schedule that is due waits at most about 15 minutes behind a long row of pictures or clips. Describe a workflow, and the chat model drafts the steps.
 - **Local API:** tools for programs that use it, the form Claude Code speaks, and `./studio "question"` in the terminal. Off by default, as before.
-- **Connections (MCP):** programs whose tools the chat model may ask for. Off by default; you see every call before it runs, with everything that goes to the program. "Without asking" ends when the program changes the tool, and pauses while text of others is in the chat: a skill, a package, a quote, another program. Read [SECURITY.md](SECURITY.md) first: a connected program has your rights and may use the network.
+- **Connections (MCP):** programs whose tools the chat model may ask for. Off by default; you see every call before it runs, with everything that goes to the program. Before you confirm a new or changed tool, you see every text of it that the model gets. "Without asking" ends when the program changes the tool, and pauses while text of others is in the chat: a skill, a package, a quote, another program. Read [SECURITY.md](SECURITY.md) first: a connected program has your rights and may use the network.
 - **Talk with the chat model:** Studio listens, answers aloud and listens again. A dictation can be 10 minutes long.
 - **Help:** a short tour, "Check Studio", an overview of what you made, own keyboard shortcuts, colors that are easier to tell apart, and packages (`.cfspack`) to pass on personas, skills and settings.
 
@@ -43,21 +43,23 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - A summary that gets ready no longer takes you out of the chat you opened meanwhile.
 - An idea you gave to **Improve description** in the chat comes back if the helper fails.
 - With 200 % zoom, the message field and **Stop** stay visible, and the start page fits small phones.
-- **Clips made with Wan 2.2 on a Mac** no longer have frayed edges, and clips that begin with a picture or go on from another clip keep their colors and contrast. The page says what a first picture can do on a Mac, and "Freedom" appears only where it has an effect.
-- **Films from the timeline** are saved as MP4 only with AAC sound, which QuickTime and televisions can play, otherwise as WebM.
+- **Clips made with Wan 2.2 on a Mac** no longer have frayed edges, and clips that begin with a picture or go on from another clip keep their brightness, colors and contrast. The page says what a first picture can do on a Mac, and "Freedom" appears only where it has an effect.
+- **Films from the timeline** are saved as MP4 only with AAC sound, which QuickTime and televisions can play, otherwise as WebM. In Chrome they no longer get too much contrast.
 - **Dictation** no longer writes "Vielen Dank." or "Thank you." when it only heard noise, and keeps these words when you say them. Sentences such as "Vielen Dank fürs Zuschauen und bis morgen" no longer disappear.
-- **Reading aloud** leaves out source marks such as [W1] and formatting everywhere.
+- **Reading aloud** leaves out source marks such as [W1] and formatting everywhere. It reads dates, years and list numbers at the start of a line ("14. März 2027"), and rows of numbers such as [1, 2, 3].
 - **Night shift:** the rating now also starts on a Mac with 32 GB. If too little memory is free for ten minutes, the night shift ends without the rating, says why and keeps your pictures. The note about waiting for memory goes away when the wait is over.
-- Picture descriptions no longer contain names such as "Style" or "Colors" as keywords.
+- Picture descriptions no longer contain "none" or names such as "Style" or "Colors" as keywords.
+- **Signs such as `<think>` or `<tool_call>` in code and texts** come back unchanged, and an answer that explains them no longer loses a part of its text.
 - Very large presentations, comparisons, tables and pasted texts no longer freeze the window. Above a limit, Studio shows them as plain text and says so.
 - **Stop** also works while a model prepares your message.
 
 ### Security
-- **Other accounts on the same computer no longer get an answer from Studio:** no pages, chats, files or local API. Before Studio sends a key, a token or a question to another program on this computer, it checks whose program is listening there. Studio does not start while another program holds its port on the address `::1`, and names that address.
-- **Text in documents, web pages and tool results** can no longer pass itself off as a new message to the chat model: marks such as `<|im_end|>` reach it as ordinary text. Invisible signs and signs that turn the text direction are written out wherever you decide about a text.
+- **Other accounts on the same computer no longer get an answer from Studio:** no pages, chats, files or local API. Before Studio sends a key, a token or a question to another program on this computer, it checks whose program is at the other end. If the computer cannot say whose program asks, backups, the search in your folders, the list of connections and updates stay closed. On Windows, the new folders for chats and pictures outside your user folder are closed to other accounts if you installed Studio from source. Studio does not start while another program holds its port on the address `::1`, and names that address.
+- **Text in documents, web pages and tool results** can no longer pass itself off as a new message to the chat model: marks such as `<|im_end|>` reach it as ordinary text. Invisible signs and signs that turn the text direction are written out wherever you decide about a text, and long rows of blanks are counted.
 - **Files from outside** (chat exports, PDF, Office, pictures, sound) can no longer fill the memory. Shared folders are read without following links, files that are only in OneDrive are not downloaded, and one odd file name no longer stops the index.
 - **A damaged file or a restored backup with unexpected content** no longer keeps Studio from starting: Studio leaves out only the damaged entry and keeps the file. Chats from a backup that this Studio did not make itself count as text of others, and restored schedules stay off until you switch them on.
-- **MLX models:** Studio checks the real length of a chat before the model reads it. It does not load a model from the search if its tokenizer has rules that could fill the memory.
+- **MLX models:** Studio checks the real length of a chat before the model reads it. It loads a model from the search only if it knows every kind of rule in its tokenizer, whose work runs in a process of its own. Models without the file `tokenizer.json` are no longer offered or loaded.
+- **Texts made to freeze the window** (Markdown files, imported answers, reading aloud) no longer do: only the extreme part is shown without formatting.
 - **Check Studio** tells you on Windows when other accounts can read your data folder, and its copied result holds no full paths.
 
 ## [3.6.0] – 2026-12-29

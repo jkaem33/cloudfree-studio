@@ -1,10 +1,14 @@
 """Restore points: every write of the agent has a way back, and nothing is lost on the way."""
 
 import json
+import os
+import stat
+import subprocess
+import sys
 
 import pytest
 
-from studio_server import agent_states
+from studio_server import agent_states, platform_support
 from studio_server.agent_files import Folder, Refused, digest
 from studio_server.agent_states import States, Write
 from studio_server.knowledge import Folders
@@ -182,8 +186,8 @@ def test_checked_again_right_before_each_write(states, folder, monkeypatch):
         (folder.root / name).write_text("old")
     real = Folder.write
 
-    def slow(self, rel, data):
-        real(self, rel, data)
+    def slow(self, rel, data, *more):
+        real(self, rel, data, *more)
         (folder.root / "b.txt").write_text("saved by the person")
 
     monkeypatch.setattr(Folder, "write", slow)
@@ -215,6 +219,131 @@ def test_a_damaged_note_or_copy_does_no_harm(states, folder):
     for bad in ("../x", "1", "9999999999999"):
         with pytest.raises(Refused):
             states.preview(folder, bad)
+
+
+# ---- Rights, tags and the date of creation -------------------------------------------------------------------
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such rights; a new file has those of its folder")
+
+
+def rights(folder):
+    return {p.name: oct(stat.S_IMODE(p.stat().st_mode)) for p in folder.root.iterdir()}
+
+
+def make(folder, name, text, mode):
+    (folder.root / name).write_text(text)
+    (folder.root / name).chmod(mode)
+
+
+@posix_only
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o664, 0o400])
+@pytest.mark.parametrize("change", ["deleted", "renamed and changed"])
+def test_a_file_that_comes_back_has_its_rights(states, folder, trash, change, mode):
+    make(folder, "a.txt", "private", mode)
+    if change == "deleted":
+        point = write(states, folder, "a.txt", None)
+    else:
+        point, problems = states.write_all(folder, [Write("b.txt", b"other", None, "a.txt", folder.sha("a.txt"))], {})
+        assert problems == {}
+    for _ in range(2):  # and again, after going back was taken back
+        back = go_back(states, folder, point)
+        assert rights(folder) == {"a.txt": oct(mode)} and content(folder) == {"a.txt": "private"}
+        point = go_back(states, folder, back)
+        assert rights(folder) == ({} if change == "deleted" else {"b.txt": oct(mode)})
+
+
+@posix_only
+def test_files_with_the_same_text_keep_their_own_rights(states, folder, trash):
+    """They share one copy."""
+    for name, mode in (("a.txt", 0o644), ("b.txt", 0o600), ("c.txt", 0o640)):
+        make(folder, name, "same", mode)
+    before, sha = rights(folder), digest(b"same")
+    point, problems = states.write_all(folder, [Write(name, None, sha) for name in ("a.txt", "b.txt", "c.txt")], {})
+    assert problems == {} and rights(folder) == {}
+    go_back(states, folder, point)
+    assert rights(folder) == before
+
+
+@posix_only
+def test_another_file_of_that_name_does_not_open_it(states, folder, trash):
+    make(folder, "a.txt", "private", 0o600)
+    point = write(states, folder, "a.txt", None)
+    write(states, folder, "a.txt", "for everybody")
+    (folder.root / "a.txt").chmod(0o755)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "private"} and rights(folder) == {"a.txt": "0o700"}
+
+
+@posix_only
+def test_a_file_too_large_for_a_copy_does_not_open_it_either(states, folder, trash, monkeypatch):
+    make(folder, "a.csv", "one", 0o600)
+    point = write(states, folder, "a.csv", "two")
+    monkeypatch.setattr(agent_states, "COPY_MAX_BYTES", 5)
+    make(folder, "a.csv", "a lot of my own work", 0o644)
+    go_back(states, folder, point, also=["a.csv"])
+    assert content(folder) == {"a.csv": "one"} and rights(folder) == {"a.csv": "0o600"}
+
+
+@posix_only
+@pytest.mark.parametrize("lost", ["earlier version", "removed", "drive without rights"])
+def test_unknown_rights_are_those_of_a_private_file(states, folder, trash, monkeypatch, lost):
+    make(folder, "a.txt", "text", 0o644)
+    with monkeypatch.context() as m:
+        if lost == "drive without rights":
+            m.setattr(platform_support, "keep_traits", lambda _old, new: os.fchmod(new, 0o777))
+        point = write(states, folder, "a.txt", None)
+    note = states.points_dir / f"{point}.json"
+    data = json.loads(note.read_text("utf-8"))
+    if lost == "earlier version":
+        del data["files"][0]["traits"]
+        note.write_text(json.dumps(data), "utf-8")
+    elif lost == "removed":
+        next(states.traits_dir.iterdir()).unlink()
+    else:
+        assert data["files"][0]["traits"] is None and not list(states.traits_dir.iterdir())
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "text"} and rights(folder) == {"a.txt": "0o600"}
+
+
+@posix_only
+def test_a_new_file_has_the_usual_rights(states, folder):
+    (folder.root / "other.txt").write_text("x")
+    write(states, folder, "new.txt", "x")
+    assert len(set(rights(folder).values())) == 1 and not list(states.traits_dir.glob("*"))
+
+
+@posix_only
+def test_tags_and_the_date_of_creation_come_back(states, folder, trash):
+    make(folder, "a.txt", "text", 0o640)
+    file, tag = folder.root / "a.txt", "com.apple.metadata:_kMDItemUserTags"
+    os.utime(file, (1_000_000_000, 1_000_000_000))  # a Mac moves the date of creation back with it
+    if sys.platform == "darwin":
+        subprocess.run(["/usr/bin/xattr", "-w", tag, "red", str(file)], check=True)
+    else:
+        try:
+            os.setxattr(file, "user.tag", b"red")
+        except (OSError, AttributeError):
+            pytest.skip("no extended attributes on this drive")
+    before = file.stat()
+    go_back(states, folder, write(states, folder, "a.txt", None))
+    if sys.platform == "darwin":
+        found = subprocess.run(["/usr/bin/xattr", "-p", tag, str(file)], check=True, capture_output=True).stdout.strip()
+        assert abs(file.stat().st_birthtime - before.st_birthtime) < 0.001
+    else:
+        found = os.getxattr(file, "user.tag")
+    assert found == b"red" and rights(folder) == {"a.txt": "0o640"}
+
+
+@posix_only
+def test_kept_rights_go_with_their_state(states, folder, trash, monkeypatch):
+    monkeypatch.setattr(agent_states, "POINTS_MAX", 2)
+    (folder.root / "a.txt").write_text("0")
+    for n in range(1, 5):
+        write(states, folder, "a.txt", str(n))
+    kept = {json.loads(p.read_text("utf-8"))["files"][0]["traits"] for p in states.points_dir.iterdir()}
+    assert len(kept) == 2 and {p.name for p in states.traits_dir.iterdir()} == kept
+    assert "traits" not in json.dumps(states.listing())
+    states.drop_all()
+    assert not list(states.traits_dir.iterdir())
 
 
 # ---- Only the spelling changes ---------------------------------------------------------------------------

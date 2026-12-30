@@ -340,6 +340,12 @@ class ApiError(Exception):
                             status_code=self.status, headers={"Cache-Control": "no-store", **self.headers})
 
 
+def context_too_long(need: int, limit: int) -> ApiError:
+    error = ApiError(400, "context_length_exceeded", msg("localapi.context_too_long", limit=limit), param="messages")
+    error.tokens = need, limit
+    return error
+
+
 def _invalid(detail: str, param: str | None = None) -> ApiError:
     return ApiError(400, "invalid_request", msg("localapi.invalid_request", detail=detail), param=param)
 
@@ -692,10 +698,7 @@ class LocalApi:
         if flexible and limit - need >= MIN_NEW_TOKENS:
             max_tokens = min(max_tokens, limit - need)
         if need + max_tokens > limit:
-            error = ApiError(400, "context_length_exceeded", msg("localapi.context_too_long", limit=limit),
-                             param="messages")
-            error.tokens = need, limit
-            raise error
+            raise context_too_long(need, limit)
         return max_tokens
 
     def slot(self) -> None:
@@ -798,8 +801,8 @@ def _run_error(data: dict[str, Any]) -> ApiError:
         return ApiError(503, "model_blocked", msg("localapi.model_blocked", reason=detail))
     if data.get("code") == api_tools.ToolsUnsupported.run_code:
         return ApiError(400, "tools_unsupported", detail, param="tools")
-    if any(text in detail for text in i18n.all_langs("llm.llama.context_full")):
-        return ApiError(400, "context_length_exceeded", detail, param="messages")
+    if data.get("tokens"):  # the engine counted more than the estimate
+        return context_too_long(*data["tokens"])
     return ApiError(500, "internal", msg("localapi.failed", detail=detail))
 
 

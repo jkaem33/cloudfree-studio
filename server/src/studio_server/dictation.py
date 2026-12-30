@@ -217,7 +217,9 @@ def without_ghosts(parts: list[dict[str, Any]], pcm: bytes) -> list[str]:
 
     `parts`: `text`, `start` and `end` in seconds, from mlx-whisper with its measures. What Whisper itself
     takes for silence goes. A sentence it likes to invent goes when the measures are in doubt or no voice
-    sounds in its place, so somebody who really says "Vielen Dank." gets it."""
+    sounds in its place, so somebody who really says "Vielen Dank." gets it. Any other text goes only when
+    both are true, for the whole recording: loud noise. A whisper has no voice either, so without a doubt
+    of Whisper the text stays."""
     # One measurement counts for up to 30 s: next to other words it says nothing about this sentence
     spoken = {_measures(part) for part in parts if not _may_be_ghost(part["text"])}
     sound = None
@@ -226,10 +228,15 @@ def without_ghosts(parts: list[dict[str, Any]], pcm: bytes) -> list[str]:
         measures = no_speech, logprob, ratio = _measures(part)
         if no_speech > 0.6 and logprob < -1.0:
             continue
-        if part["text"].strip() and _may_be_ghost(part["text"]):
-            if measures not in spoken and (no_speech > 0.3 or logprob < -0.8 or ratio > 2.4):
-                continue
+        doubt = no_speech > 0.3 or logprob < -0.8 or ratio > 2.4
+        ghost = bool(part["text"].strip()) and _may_be_ghost(part["text"])
+        if doubt or ghost:
             sound = voiced(pcm) if sound is None else sound
+        if doubt and _VOICE not in sound:
+            continue
+        if ghost:
+            if doubt and measures not in spoken:
+                continue
             # Whisper's times are rough: up to the sentences before and after it, everything belongs to this one
             start = min(part["start"], parts[i - 1]["end"]) if i else 0
             end = max(part["end"], parts[i + 1]["start"]) if i + 1 < len(parts) else len(sound)

@@ -69,7 +69,8 @@ export class InterruptGate {
 
 export interface Notes { code: string; table: string }
 
-const SHORT_FORMS = /(?:^|[\s(„“"])(?:\p{L}|\d+|Dr|Prof|Hr|Fr|Mr|Mrs|Ms|St|Nr|No|ca|bzw|usw|etc|vgl|evtl|ggf|inkl|zzgl|max|min|Abs|Art|Bd|Tel|Str|vs|approx|e\.g|i\.e|z\.\s?B|d\.\s?h|u\.\s?a)$/iu
+/** What the dot belongs to: "Dr.", "14. März", also in bold ("**14. März**"), escaped ("14\. März") and in "13./14. März". */
+const SHORT_FORMS = /(?:^|[\s(„“"*_[]|[-–/](?=\d))(?:\p{L}|\d+|Dr|Prof|Hr|Fr|Mr|Mrs|Ms|St|Nr|No|ca|bzw|usw|etc|vgl|evtl|ggf|inkl|zzgl|max|min|Abs|Art|Bd|Tel|Str|vs|approx|e\.g|i\.e|z\.\s?B|d\.\s?h|u\.\s?a)\\?$/iu
 
 /** End of the first sentence (or line) in `text`, -1 while it is not complete. */
 function sentenceEnd(text: string, final: boolean): number {
@@ -86,24 +87,29 @@ function sentenceEnd(text: string, final: boolean): number {
   return final && text ? text.length : -1
 }
 
-/** Where a statement comes from: "[W1]", "[1]", "[W1, W3]", "[^2]", also with a link behind it. */
-const SOURCE = String.raw`\[[W^]?\d{1,3}(?:\s*[,;]\s*[W^]?\d{1,3})*\](?:\([^()\s]*\))?`
-/** With the space before it and the round brackets around it, which would stay empty. */
-const SOURCES = new RegExp(String.raw` ?(?:\((?:${SOURCE}[\s,;]*)+\)|${SOURCE})`, 'g')
+/**
+ * Where a statement comes from: "[W1]", "[1]", "[W1, W3]", "[^2]", also with a link behind it. Plain numbers in a row
+ * ("[1, 2, 3]") and "list[0]" are what the answer says: Studio's own marks have the W.
+ */
+const SOURCE = String.raw`\[(?:[W^]\d{1,3}(?:\s*[,;]\s*[W^]?\d{1,3})*|[1-9]\d{0,2})\](?:\([^()\s]*\))?`
+/** With the space before it and the round brackets around it, which would stay empty. Code comes first: it stays whole. */
+const SOURCES = new RegExp(String.raw`(\x60[^\x60]*\x60)| ?(?:\((?:${SOURCE}[\s,;]*)+\)|${SOURCE})`, 'g')
 
-/** Text without the marks of markdown; what makes no sense aloud goes. */
+/** Text without the marks of markdown; what makes no sense aloud goes. A number at the start of a line stays: it can be a date. */
 export function plainSpeech(text: string): string {
   return text
     .replace(/!\[[^[\]]*\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, ' ')
-    .replace(SOURCES, '')
+    .replace(SOURCES, '$1')
     .replace(/\[([^[\]]+)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1')
     .replace(/<?https?:\/\/[^\s>]+>?/g, (url) => url.replace(/^<?https?:\/\/(?:www\.)?|[/?#].*$|>$/g, ''))
     .replace(/`([^`]*)`/g, '$1')
     .replace(/(\*\*|__|~~)(.*?)\1/g, '$2')
-    .replace(/(^|[^\p{L}\p{N}])[*_]([^*_]+)[*_](?![\p{L}\p{N}])/gu, '$1$2')
+    .replace(/(^|[^\p{L}\p{N}])[*_](?=\S)([^*_]+)(?<=\S)[*_](?![\p{L}\p{N}])/gu, '$1$2')
     // blanks of one line only: `^` stands behind every kind of line end, and a row of them would be read from each one to its end
-    .replace(/^[ \t]*(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/^[ \t]*(?:#{1,6}|>|[-*+])\s+/gm, '')
     .replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/gm, '')
+    // half a pair: a conversation reads sentence by sentence, also inside bold text
+    .replace(/(?<![^\s(„“"])\*{1,3}(?=[\p{L}\p{N}(„“"])|(?<=\S)\*{2,3}(?![\p{L}\p{N}])|(?<=[.!?…:])\*(?!\S)/gu, '')
     .replace(/\\([\\`*_{}[\]()#+.!|-])/g, '$1')
     .replace(/\p{Extended_Pictographic}[\u{fe0f}\u{200d}\p{Extended_Pictographic}]*/gu, '')
     .replace(/\s+/g, ' ')

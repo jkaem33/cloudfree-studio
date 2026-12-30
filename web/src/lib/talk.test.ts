@@ -53,13 +53,32 @@ describe('what is read aloud', () => {
   it('leaves out marks, links and sources', () => {
     expect(plainSpeech('## **Bold** and *soft*, see [the page](https://a.example/x) [W1] `run` 🙂')).toBe('Bold and soft, see the page run')
     expect(plainSpeech('- one\n- two')).toBe('one two')
-    expect(plainSpeech('one\r\r  - two\u2028***\r\t2. three\r ---\rfour')).toBe('one two three four')
+    expect(plainSpeech('one\r\r  - two\u2028***\r\t2. three\r ---\rfour')).toBe('one two 2. three four')
     expect(plainSpeech('snake_case_name stays')).toBe('snake_case_name stays')
   })
   it('takes a source mark out with its brackets and the space before it', () => {
     for (const mark of ['[W1]', '[1]', '[W1, W3]', '[W2; W4]', '[^2]', '([W1])', '([W1], [W2])', '[1](https://a.example/x)', '[W1][W2]', '[1] [2]'])
       expect(plainSpeech(`It costs 840 euros ${mark}. Really.`)).toBe('It costs 840 euros. Really.')
     expect(plainSpeech('In [2024] it was less (see [W1]).')).toBe('In [2024] it was less (see).')
+  })
+  it('keeps a date and a year at the start of a line or sentence, and the numbers of a list', () => {
+    expect(speechText('14. März 2027: Umzug\n1989. Danach kam viel.\n1. Mehl\n2) Zucker\n- 3. Oktober'))
+      .toBe('14. März 2027: Umzug\n1989. Danach kam viel.\n1. Mehl\n2) Zucker\n3. Oktober')
+    expect(all('Der Termin steht fest. 14. März 2027 ist der Umzug.')).toEqual(['Der Termin steht fest.', '14. März 2027 ist der Umzug.'])
+    expect(all('Wann war das? 1989. Danach kam viel.')).toEqual(['Wann war das?', '1989. Danach kam viel.'])
+    expect(all('Einkaufen:\n1. Mehl\n2. Zucker\n')).toEqual(['Einkaufen:', '1. Mehl, 2. Zucker'])
+  })
+  it('does not cut a date in bold, and leaves no asterisks of what it cuts', () => {
+    for (const date of ['**14. März 2027**', '*14. März 2027*', '14\\. März 2027', '[14. März 2027](https://a.example/x)'])
+      expect(all(`Am ${date} ist der Umzug.`)).toEqual(['Am 14. März 2027 ist der Umzug.'])
+    expect(all('Am 13./14. März und 15.–16. Mai ist zu.')).toEqual(['Am 13./14. März und 15.–16. Mai ist zu.'])
+    expect(all('**Achtung! Das ist wichtig** und eilt. *Hinweis: Frag nach.* Gut.')).toEqual(['Achtung!', 'Das ist wichtig und eilt. Hinweis: Frag nach. Gut.'])
+    for (const text of ['5 * 3 * 2 = 30, 2**3 = 8', 'alle *.txt', 'ein 5* Hotel']) expect(plainSpeech(text)).toBe(text)
+  })
+  it('takes lists of numbers and places in a list for what they are, not for sources', () => {
+    for (const text of ['The list [1, 2, 3] has three.', 'The range is [0; 5].', 'Take list[0] first.'])
+      expect(plainSpeech(text)).toBe(text)
+    expect(plainSpeech('Take `list[1]` and `[1]` first[1], then [2][W1, 3].')).toBe('Take list[1] and [1] first, then.')
   })
   it('keeps the lines of a finished answer, the words of code and tables, and lists a question', () => {
     expect(speechText('## Rent\n\nIt is **840 euros** [W1].\n- heating [1]\n- water\n\n---\n| Item | Cost |\n|---|---|\n| Heat | 70 [W2] |'))
@@ -92,7 +111,7 @@ describe('what is read aloud', () => {
     expect(nextSpeech('.'.repeat(1_000_000), 0, false, notes)).toBeNull()
     expect(nextSpeech('a. '.repeat(400_000), 0, false, notes)).toBeNull()
     expect(nextSpeech('.'.repeat(1_000_000) + ' Next', 0, false, notes)?.to).toBe(1_000_000)
-    for (const part of ['[', '![', '[a](', '[1](', '([1]', '[1, ', ' (']) plainSpeech(part.repeat(400_000))
+    for (const part of ['[', '![', '[a](', '[1](', '([1]', '[1, ', '[W1, ', ' (', '*', '**a ', '.* ', '`[1]']) plainSpeech(part.repeat(400_000))
     for (const part of ['|', '```\n', '- a [1]\n', '| \n', ' ']) speechText(part.repeat(300_000))
     // line ends that are no "\n": each one is the start of a line
     for (const part of ['\r', '\u2028', '-\r\r', '- \u2029 ', '*\r\r_ ']) {

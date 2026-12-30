@@ -83,6 +83,9 @@ i18n.register({
         "de": "{path} sieht nach einer Datei mit Schlüsseln oder Passwörtern aus. Sie wird nicht gelesen."},
     "agent.file.not_a_file": {"en": "{path} is not a file.", "de": "{path} ist keine Datei."},
     "agent.file.not_a_folder": {"en": "{path} is not a folder.", "de": "{path} ist kein Ordner."},
+    "agent.file.folder_name": {
+        "en": "{path}: only files can be renamed or moved here, not folders.",
+        "de": "{path}: Umbenennen und Verschieben geht hier nur bei Dateien, nicht bei Ordnern."},
     "agent.file.name": {"en": "This file name is not possible: {path}", "de": "Dieser Dateiname geht nicht: {path}"},
     "agent.file.too_big": {
         "en": "{path} is too large (over {mb} MB).", "de": "{path} ist zu groß (über {mb} MB)."},
@@ -268,12 +271,15 @@ class Folder:
 
     def target(self, raw: Any, source: str | None) -> str:
         """The new path of `source`. A disk that ignores upper and lower case finds "readme.md" under "README.md":
-        that is the same file, and it gets the new spelling."""
+        that is the same file, and it gets the new spelling. A folder does not."""
         rel, path = self.path(raw, new=True)
         if rel and rel == source:
-            name = self.clean(raw)[-1]
-            if unicodedata.normalize("NFC", name) != unicodedata.normalize("NFC", path.name):
-                return "/".join([*rel.split("/")[:-1], name])
+            *above, name = (unicodedata.normalize("NFC", part) for part in self.clean(raw))
+            if name != unicodedata.normalize("NFC", path.name):
+                return "/".join([*rel.split("/")[:-1], self.clean(raw)[-1]])
+            there = unicodedata.normalize("NFC", rel).split("/")[:-1]
+            if above[len(above) - len(there):] != there:  # the name of the chosen folder may stand before it
+                raise Refused("agent.file.folder_name", path="/".join(there))
         return rel
 
     def taken(self, rel: str, by: str | None = None) -> bool:
@@ -441,7 +447,7 @@ class Folder:
     def search(self, needle: str, start: str = "", overlay: Mapping[str, str | None] | None = None,
                note: Any = None) -> tuple[list[tuple[str, int, str]], int, bool]:
         """Lines with one of the words between "|", ignoring case: (path, line, text), the number of files with hits,
-        and whether the search ended early. `overlay`: contents the agent proposed; None: proposed to go."""
+        and whether the search ended early. `overlay`: contents the agent proposed; None: proposed to go, or no text."""
         overlay = dict(overlay or {})
         words = [w for w in (_fold(part.strip()) for part in needle.split("|")) if w and w != "/"]
         hits: list[tuple[str, int, str]] = []
@@ -459,15 +465,16 @@ class Folder:
         if not words:
             return [], 0, False
         try:
-            rel, single = self.path(start)
+            rel, there = self.path(start)
         except Refused:
-            rel, single = "/".join(self.clean(start)), None
-            if rel not in overlay:
+            rel, there = self.path(start, new=True)[0], None
+            if not any(name == rel or name.startswith(rel + "/") for name in overlay):
                 raise
-        if single is None or single.is_file():
+        rel = start if overlay.get(start) is not None else rel  # a new spelling, under which such a disk finds the old file
+        if rel in overlay or there is not None and there.is_file():
             look(rel, overlay.pop(rel) or "" if rel in overlay else self.read(rel).text)
             return hits, len(files), len(hits) >= SEARCH_HITS
-        for name, path, is_dir, size in self.walk(start, note=note):
+        for name, path, is_dir, size in self.walk(start, note=note) if there is not None else ():
             if len(hits) >= SEARCH_HITS or seen >= SEARCH_FILES or time.monotonic() > until:
                 return hits, len(files), True
             if is_dir:
@@ -487,8 +494,9 @@ class Folder:
         return hits, len(files), len(hits) >= SEARCH_HITS
 
     # ---- Writing (only agent_states.write_all calls these, after it kept a copy) -------------------
-    def write(self, rel: str, data: bytes) -> None:
-        """Replace or create a file in one step. A new version keeps what belongs to the old one besides its text."""
+    def write(self, rel: str, data: bytes, like: Path | None = None) -> None:
+        """Replace or create a file in one step. A new version keeps what belongs to the old one besides its text.
+        `like`: an earlier state comes back, and this file, if it is there, has the rights and tags of that time."""
         rel, path = self.path(rel, new=True)
         if secret_name(path.name):
             raise Refused("agent.file.secret", path=rel)
@@ -504,7 +512,7 @@ class Folder:
                     f.write(data)
                     f.flush()
                     if folder is not None:
-                        self._take_over(path.name, folder, fd)
+                        self._take_over(path.name, folder, fd, like)
                     os.fsync(fd)
                 if folder is not None:
                     os.replace(part.name, path.name, src_dir_fd=folder, dst_dir_fd=folder)
@@ -518,16 +526,27 @@ class Folder:
                 raise
 
     @staticmethod
-    def _take_over(name: str, folder: int, new: int) -> None:
+    def _take_over(name: str, folder: int, new: int, like: Path | None) -> None:
+        """Until now `new` is a private file. It stays one if nobody knows any more who could read the earlier state."""
+        flags, opened = os.O_RDONLY | _NO_LINK | os.O_NONBLOCK, []
         try:
-            old = os.open(name, os.O_RDONLY | _NO_LINK | os.O_NONBLOCK, dir_fd=folder)
-        except FileNotFoundError:
-            os.fchmod(new, 0o666 & ~_UMASK)  # until now it was a private file
-            return
-        try:
-            platform_support.keep_traits(old, new)
+            kept = old = None
+            if like is not None:
+                with contextlib.suppress(OSError):
+                    opened.append(kept := os.open(like, flags))
+            with contextlib.suppress(FileNotFoundError):
+                opened.append(old := os.open(name, flags, dir_fd=folder))
+            if old is not None:
+                platform_support.keep_traits(old, new)
+                if kept is not None:  # this can be another file of that name, open to more people
+                    os.fchmod(new, stat_mod.S_IMODE(os.fstat(new).st_mode) & (os.fstat(kept).st_mode | 0o700))
+            elif kept is not None:
+                platform_support.keep_traits(kept, new)
+            elif like is None:
+                os.fchmod(new, 0o666 & ~_UMASK)
         finally:
-            os.close(old)
+            for fd in opened:
+                os.close(fd)
 
     def rename(self, source: str, target: str) -> None:
         """Another name or another place in the folder. Nothing is overwritten."""

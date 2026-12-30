@@ -30,9 +30,10 @@ import re
 from typing import Any, Iterable
 
 from . import i18n
-from .api_tools import BEGINNING_CHARS, OPEN_TAG, call_begins
+from .api_tools import BEGINNING_CHARS, CLOSE_TAG, OPEN_TAG, call_begins, copied
 from .engine import SIZES
 from .i18n import msg
+from .visible_text import own_marks
 
 i18n.register({
     "tool.description": {
@@ -96,8 +97,6 @@ PROMPT_MAX = 2000
 # Formats Qwen may choose (keys from engine.SIZES)
 FORMATS = ("quer", "hoch", "quadrat", "breit", "story")
 DEFAULT_FORMAT = "quer"
-
-CLOSE_TAG = "</tool_call>"
 
 
 def tool_spec(figuren: list[str] | None = None) -> dict[str, Any]:
@@ -175,8 +174,12 @@ class ToolCallFilter:
         at = buf.find("<")
         while at >= 0:
             begins = call_begins(buf, at, self._names)
-            if begins and _in_code("".join(self._shown) + buf[:at]):
-                begins = self._ours(buf[at:])
+            if begins:
+                before = "".join(self._shown) + buf[:at]
+                if copied(before) and not buf.startswith(OPEN_TAG, at):
+                    begins = False
+                elif _in_code(before):
+                    begins = self._ours(buf[at:])
             if begins:
                 self.started, self.raw = True, buf[at:]
                 if not self.raw.startswith(OPEN_TAG):  # a small model left it out, `parse_calls` needs it
@@ -207,7 +210,7 @@ class ToolCallFilter:
         elif out.startswith((OPEN_TAG, "<function=")):
             # The answer broke off where a call began. A sentence that ends with the bare tag is none.
             before = "".join(self._shown)
-            alone = not before or before.endswith("\n")
+            alone = not before or before.endswith("\n") and (out.startswith(OPEN_TAG) or not copied(before))
             if not _in_code(before) and (alone or out.startswith(OPEN_TAG) and out.strip() != OPEN_TAG):
                 self.started, self.raw, out = True, out, ""  # `raw` says that the model wrote more than was shown
         return out
@@ -249,7 +252,7 @@ def parse_calls(raw: str) -> list[dict[str, Any]]:
         func = _FUNC_RE.search(block)
         end = block.find("</function>", func.end()) if func else -1
         if func and end >= 0:
-            calls.append({"name": func[1], "arguments": _arguments(block[func.end():end])})
+            calls.append({"name": func[1], "arguments": own_marks(raw, _arguments(block[func.end():end]))})
             continue
         try:
             data = json.loads(block.strip())
@@ -262,7 +265,7 @@ def parse_calls(raw: str) -> list[dict[str, Any]]:
                     args = json.loads(args)
                 except (ValueError, RecursionError):
                     args = {}
-            calls.append({"name": data["name"], "arguments": args if isinstance(args, dict) else {}})
+            calls.append({"name": data["name"], "arguments": own_marks(raw, args) if isinstance(args, dict) else {}})
     return calls
 
 

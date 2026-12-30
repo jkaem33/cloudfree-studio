@@ -89,6 +89,24 @@ def test_thanks_whisper_itself_doubts_go_and_other_words_stay(measures):
     assert len(without_ghosts([segment(" Schreib Anna.", 0, 0.5, **measures), segment(" Vielen Dank.", 0.5, 2, **measures)], sound)) == 2
 
 
+@pytest.mark.parametrize("measures", [
+    {"no_speech_prob": 0.45, "avg_logprob": -0.5, "compression_ratio": 0.7},
+    {"no_speech_prob": 0.0, "avg_logprob": -0.95, "compression_ratio": 0.7},
+])
+def test_a_sentence_out_of_loud_noise_goes_when_whisper_doubts_it_too(measures):
+    made_up, loud = " This is a great idea of the", noise(4, 6000)
+    for sound in (loud, NOISES["clicks"], NOISES["hum"]):
+        assert without_ghosts([segment(made_up, **measures)], pcm(sound)) == []
+        # a whisper sounds like noise too: without a doubt it stays, on a PC there are no measures
+        for sure in (SURE, {}):
+            assert without_ghosts([segment(made_up, **sure)], pcm(sound)) == [made_up]
+    # one voice anywhere in the recording is enough, Whisper's times are rough
+    loud[3 * SAMPLE_RATE:3 * SAMPLE_RATE + len(spoken())] += 6 * spoken()
+    assert without_ghosts([segment(made_up, 0, 1, **measures)], pcm(loud)) == [made_up]
+    quiet = np.concatenate([noise(1, 4), spoken() / 10, noise(1, 4)])
+    assert without_ghosts([segment(" Schreib Anna.", **measures)], pcm(quiet)) == [" Schreib Anna."]
+
+
 def test_segments_whisper_calls_silence_are_left_out():
     sound = pcm(spoken())
     silent = {"no_speech_prob": 0.7, "avg_logprob": -1.2, "compression_ratio": 1.0}

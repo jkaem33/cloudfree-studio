@@ -185,12 +185,13 @@ def count_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) ->
 
 
 # ---- answer ---------------------------------------------------------------------------------
+def _error(exc: ApiError) -> dict[str, Any]:
+    message = msg("anthropic.too_long", need=exc.tokens[0], limit=exc.tokens[1]) if exc.tokens else exc.message
+    return anthropic_error_payload(exc.status, message)
+
+
 def error_response(exc: ApiError) -> JSONResponse:
-    message = exc.message
-    if exc.tokens:
-        message = msg("anthropic.too_long", need=exc.tokens[0], limit=exc.tokens[1])
-    return JSONResponse(anthropic_error_payload(exc.status, message), status_code=exc.status,
-                        headers={"Cache-Control": "no-store", **exc.headers})
+    return JSONResponse(_error(exc), status_code=exc.status, headers={"Cache-Control": "no-store", **exc.headers})
 
 
 def _usage(stats: dict[str, Any]) -> dict[str, int]:
@@ -267,7 +268,7 @@ async def _stream(job: Answer, tokens: int) -> AsyncIterator[bytes]:
         yield _event("message_stop")
         finished = True
     except ApiError as exc:
-        yield _event("error", error=anthropic_error_payload(exc.status, exc.message)["error"])
+        yield _event("error", error=_error(exc)["error"])
         finished = True
     finally:
         if not finished or not run.finished:

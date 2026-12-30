@@ -297,7 +297,7 @@ class Schedules:
         self.inbox = Inbox(studio.settings.data_path("schedule_files"), studio.wissen.folders)
         self.active = {}
         self.notes = {}  # what the last look into a watched folder said, until the next one
-        self.arrivals = {}  # schedule -> since when a new file waits in its folder because Studio is busy
+        self.arrivals = {}  # schedule -> {new file that waits in its folder: since when}
         self.ended = None  # when the last run ended, until the queue behind it had its turn
         self.wake = asyncio.Event()
 
@@ -467,13 +467,16 @@ class Schedules:
                 row["enabled"] = False
 
     @staticmethod
-    def due(rows, now):
+    def due(rows, now, wait=0):
         """What runs next: first what the person started, then what waits longest, so that a slow workflow cannot
-        keep the others back."""
-        hand = [row for row in rows if row.get("manual", now + 1) <= now]
+        keep the others back. `wait`: only what has waited that long already. A repeat has had its wait."""
+        def ready(at, repeat):
+            return at + (0 if repeat else wait) <= now
+        hand = [row for row in rows if "manual" in row and ready(row["manual"], row.get("hand_tries"))]
         if hand:
             return min(hand, key=lambda row: row["manual"])
-        return min((row for row in rows if row["enabled"] and row["next"] <= now and (not row.get("watch") or "file" in row)),
+        return min((row for row in rows if row["enabled"] and ready(row["next"], row.get("tries"))
+                    and (not row.get("watch") or "file" in row)),
                    key=lambda row: row["next"], default=None)
 
     async def arrived(self, rows, now, wanted=None, busy=False):
@@ -493,11 +496,17 @@ class Schedules:
                 self.arrivals.pop(uid, None)
                 continue
             self.notes.pop(uid, None)
-            if name is None:
-                self.arrivals.pop(uid, None)
-            elif wanted or not busy or now - self.arrivals.setdefault(uid, now) >= TURN_SECONDS:
-                self.arrivals.pop(uid, None)
-                return uid, name
+            before = self.arrivals.pop(uid, {})
+            if name is not None:
+                # Several can arrive together: each has its own time, also while another one of them runs
+                since = {new: before.get(new, now) for new in (name, *self.inbox.pending.get(uid, ()))}
+                start = wanted or not busy or now - since[name] >= TURN_SECONDS
+                if start:
+                    del since[name]
+                if since:
+                    self.arrivals[uid] = since
+                if start:
+                    return uid, name
             if wanted:
                 self.notes[uid] = {"at": now}
         return None
@@ -520,7 +529,7 @@ class Schedules:
         busy = why == "busy"
         if why and not busy or self.active or self.owes():
             return
-        row = self.due(rows, now - TURN_SECONDS if busy else now)
+        row = self.due(rows, now, TURN_SECONDS if busy else 0)
         if not row or row.get("watch") and "file" not in row:
             if enterprise.managed():
                 return  # no folder outside the volume, also when a restored list names one

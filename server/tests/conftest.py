@@ -35,6 +35,15 @@ def _no_stop_code(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_umask():
+    """Offline and Enterprise make every new file private. That belongs to the process, and here it goes on."""
+    before = os.umask(0o022)
+    os.umask(before)
+    yield
+    os.umask(before)
+
+
+@pytest.fixture(autouse=True)
 def _supervisor_dir(monkeypatch, tmp_path_factory):
     """The list of engine files lies outside STUDIO_HOME: never write to the one of the person."""
     from studio_server import engine_files, platform_support

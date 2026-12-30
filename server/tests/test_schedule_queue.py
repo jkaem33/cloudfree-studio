@@ -135,7 +135,47 @@ def test_a_new_file_waits_no_longer_than_that_either(client, tasks, studio, home
     look()
     look()
     assert not calls and view(client, uid)["waiting"] == "busy" and "file" not in tasks.read()[0]
-    tasks.arrivals[uid] -= TURN_SECONDS
+    tasks.arrivals[uid]["note.txt"] -= TURN_SECONDS
     look()
     assert [c[1] for c in calls] == ["Hello"] and view(client, uid)["history"][0]["file"] == "note.txt"
+    studio.workbench.holder = None
+
+
+def test_files_that_arrive_together_wait_together(client, tasks, studio, home):  # noqa: F811
+    calls = answers(tasks, *({"text": "x"} for _ in range(3)))
+    uid = add(client, tasks, due=False, minutes=None, text="", watch={"folder": str(home / "In"), "types": ["text"]})
+    studio.workbench.holder = Holder("bild", "clip")
+
+    def look():
+        tasks.inbox.looked.clear()
+        tick(client, tasks)
+
+    look()
+    for number in (1, 2, 3):
+        path = home / "In" / f"{number}.txt"
+        path.write_text(f"Text {number}", encoding="utf-8")
+        os.utime(path, (number, number))
+    look()
+    look()
+    assert not calls and set(tasks.arrivals[uid]) == {"1.txt", "2.txt", "3.txt"}
+    tasks.arrivals[uid] = {name: at - TURN_SECONDS for name, at in tasks.arrivals[uid].items()}
+    for _ in range(3):  # one after the other, and none of them waits all over again
+        look()
+    assert [c[1] for c in calls] == ["Text 1", "Text 2", "Text 3"] and uid not in tasks.arrivals
+    studio.workbench.holder = None
+
+
+def test_a_repeat_does_not_wait_for_its_place_once_more(client, tasks, studio):  # noqa: F811
+    calls = answers(tasks, {"text": "x"}, {"text": "y"})
+    studio.workbench.holder = Holder("bild", "clip")
+    uid = add(client, tasks)
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    assert not calls  # a first run waits for its place
+    change(tasks, uid, next=time.time() - 1, tries=1)
+    tick(client, tasks)
+    assert len(calls) == 1
+    change(tasks, uid, next=time.time() + 999, manual=time.time() - 1, hand_tries=1)
+    tick(client, tasks)
+    assert len(calls) == 2
     studio.workbench.holder = None

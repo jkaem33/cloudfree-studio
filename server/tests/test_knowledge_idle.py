@@ -191,6 +191,9 @@ def idle(studio):
     # only the whole tag counts, and what can be true of a picture stays
     (["Stilleben", "Farbenfroh", "Motivwagen", "lifestyle", "Tiere", "Tag", "people"],
      ["stilleben", "farbenfroh", "motivwagen", "lifestyle", "tiere", "tag", "people"]),
+    # nothing of the kind, and several behind one name
+    (["Personen: keine", "People: none", "Tiere: Nichts.", "keine", "None", "nonne", "boot"], ["nonne", "boot"]),
+    (["Farben: rot, blau; grün", "Ort: Berlin", "**Colors:** #red, none"], ["rot", "blau", "grün", "berlin", "red"]),
     # the list of the prompt, word for word
     (["Gegenstände", "Personen", "Tiere", "Ort", "Farben", "Stil", "boot"], ["boot"]),
     (["objects", "people", "animals", "place", "colors", "style"], []),
@@ -199,6 +202,12 @@ def test_names_of_categories_are_no_tags(given, kept):
     text = json.dumps({"beschreibung": "Ein Hund am Strand.", "tags": given})
     assert parse_description(text) == ("Ein Hund am Strand.", kept)
     assert parse_description("Beschreibung: Ein Hund am Strand.\nTags: " + ", ".join(given)) == ("Ein Hund am Strand.", kept)
+
+
+def test_only_behind_the_name_of_a_category_an_entry_is_a_list():
+    given = ["Berlin, Mitte", "Farben: " + ", ".join(f"ton{n} von vielen" for n in range(3))]
+    assert parse_description(json.dumps({"beschreibung": "Ein Hund am Strand.", "tags": given}))[1] == [
+        "berlin, mitte", "ton0 von vielen", "ton1 von vielen", "ton2 von vielen"]
 
 
 def test_names_of_categories_do_not_use_up_the_room():

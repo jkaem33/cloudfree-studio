@@ -31,11 +31,13 @@ from typing import Any, Iterator
 
 from . import i18n, json_schema
 from .i18n import msg
+from .visible_text import own_marks, without_marks
 
 MAX_TOOLS = 128
 MAX_TOOL_CHARS = 200_000  # of all descriptions and schemas; the context limit comes first with small models
 NAME = re.compile(r"[A-Za-z0-9_.:/-]{1,128}")
-OPEN_TAG = "<tool_call>"
+OPEN_TAG, CLOSE_TAG = "<tool_call>", "</tool_call>"
+_COPIED_OPEN, _COPIED_CLOSE = without_marks(OPEN_TAG), without_marks(CLOSE_TAG)
 
 i18n.register({
     "localapi.tools.list": {
@@ -202,6 +204,12 @@ def call_begins(text: str, at: int, names: list[str]) -> bool | None:
     return rest[0] in "<{" if rest else unclear
 
 
+def copied(text: str, at: int | None = None) -> bool:
+    """Does `at` (the end of the text) lie in a call that the model repeats from somebody's text? Its tags reached the
+    model changed (visible_text.Marks), but the `<function=…>` inside did not."""
+    return text.rfind(_COPIED_OPEN, 0, at) > text.rfind(_COPIED_CLOSE, 0, at)
+
+
 class ToolFilter:
     """Keeps tool calls out of the text, also across chunk boundaries (like `chat_tool.ToolCallFilter`).
 
@@ -210,6 +218,7 @@ class ToolFilter:
 
     def __init__(self, names: list[str]) -> None:
         self._names = names
+        self._shown: list[str] = []
         self._hold = self._gap = ""
         self._forced = False
         self.raw = ""
@@ -227,6 +236,8 @@ class ToolFilter:
         at = buf.find("<")
         while at >= 0:
             begins = call_begins(buf, at, self._names)
+            if begins and not buf.startswith(OPEN_TAG, at) and copied("".join(self._shown) + buf[:at]):
+                begins = False
             if begins:
                 ready = buf[:at].rstrip()
                 self.started, self._gap, self.raw = True, buf[len(ready):at], buf[at:]
@@ -236,6 +247,7 @@ class ToolFilter:
             at = buf.find("<", at + 1)
         ready = buf[:at if at >= 0 else len(buf)].rstrip()
         self._hold = buf[len(ready):]
+        self._shown.append(ready)
         return ready
 
     def flush(self) -> str:
@@ -354,14 +366,17 @@ def parse_calls(raw: str, tools: list[dict[str, Any]]) -> tuple[list[dict[str, A
     while (start := _START.search(raw, at)) is not None:
         at = start.end()
         if raw.startswith("<function=", at):
+            if start.start() == at and copied(raw, at):
+                at += len("<function=")
+                continue
             block = _FUNCTION.match(raw, at)
             if block is None:
                 return calls, False
             at = block.end()
             schema = schemas.get(block[1]) or {}
             known = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
-            calls.append({"name": block[1], "arguments": {
-                name: typed(_value(text), known.get(name), schema, steps) for name, text in _parameters(block[2])}})
+            calls.append({"name": block[1], "arguments": own_marks(raw, {
+                name: typed(_value(text), known.get(name), schema, steps) for name, text in _parameters(block[2])})})
             continue
         try:
             data, at = json.JSONDecoder().raw_decode(raw, at)
@@ -373,7 +388,7 @@ def parse_calls(raw: str, tools: list[dict[str, Any]]) -> tuple[list[dict[str, A
             _storable([data["name"], arguments])
         except (ValueError, RecursionError):
             return calls, False
-        calls.append({"name": data["name"], "arguments": arguments or {}})
+        calls.append({"name": data["name"], "arguments": own_marks(raw, arguments or {})})
     return calls, True
 
 

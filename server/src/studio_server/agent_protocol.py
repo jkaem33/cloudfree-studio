@@ -199,10 +199,11 @@ def parse(answer: str, allowed: Collection[str] = tuple(_ACTIONS)) -> Action:
         raise EditError('"search" needs a "text".')
     if do == "rename" and not str(args.get("to") or args.get("new_path") or "").strip():
         raise EditError('"rename" needs "to": the new path.')
-    if do in ("plan", "tasks") and not tasks_in(args, body):
-        raise EditError(f'"{do}" needs "tasks": a list of short texts.')
-    if do == "finish" and not str(args.get("report") or args.get("text") or args.get("message") or body).strip():
-        raise EditError('"finish" needs a "report".')
+    if do in ("plan", "tasks") and not tasks_in(args):
+        raise EditError(f'"{do}" needs "tasks": a list of short texts. It has to be inside the JSON, a list before or after it does not count. '
+                        f'Like this:\n{_ACTIONS[do].split(chr(10))[0]}')
+    if do == "finish" and not str(args.get("report") or args.get("text") or args.get("message") or "").strip():
+        raise EditError(f'"finish" needs a "report" inside the JSON. Like this:\n{_ACTIONS[do].split(chr(10))[0]}')
     return action
 
 
@@ -221,7 +222,7 @@ def _blocks_in(args: dict[str, Any]) -> list[Block]:
     return blocks
 
 
-def tasks_in(args: dict[str, Any], body: str = "") -> list[str]:
+def tasks_in(args: dict[str, Any]) -> list[str]:
     rows = next((args[k] for k in ("tasks", "steps", "plan") if args.get(k)), None)
     if isinstance(rows, str):
         return tasks_of(rows)
@@ -229,7 +230,7 @@ def tasks_in(args: dict[str, Any], body: str = "") -> list[str]:
         titles = [next((str(row[k]) for k in ("title", "task", "text", "name") if row.get(k)), "") if isinstance(row, dict) else str(row)
                   for row in rows]
         return _clean([re.sub(r"^\s*\d{1,2}[.)]\s+", "", title) for title in titles])
-    return tasks_of(body)
+    return []
 
 
 def tasks_of(text: str) -> list[str]:

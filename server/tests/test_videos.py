@@ -126,6 +126,18 @@ def test_a_long_clip_goes_on_from_its_last_frame(area):
     assert area.app.state.studio.videos.expected({**row, "state": "waiting", "parts": 4}) == 200
 
 
+def test_clips_from_a_picture_do_not_say_how_long_one_from_a_text_takes(area):
+    studio = area.app.state.studio.videos
+    for name, seconds, more in (("text", 498, {}), ("a", 200, {"start": True}), ("b", 212, {"start": True}), ("c", 220, {"start": True})):
+        studio.rows[name] = {"id": name, "kind": "clip", "state": "done", "model": "m", "size": "832x512", "parts": 1, "frames": 49,
+                             "seconds": seconds, "finished_at": f"2026-12-30T10:00:0{len(studio.rows)}Z", **more}
+    waiting = {**studio.rows["text"], "state": "waiting"}
+    assert studio.expected(waiting) == 498
+    assert studio.expected({**waiting, "start": True}) == 212
+    del studio.rows["text"]
+    assert studio.expected(waiting) is None  # no promise instead of a wrong one
+
+
 def test_a_clip_can_begin_with_a_picture_and_with_a_video(area):
     first = order(area, length=1, picture=upload(area, picture()))
     assert one(area, first["id"], "done")["start"] is True

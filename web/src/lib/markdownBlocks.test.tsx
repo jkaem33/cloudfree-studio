@@ -112,7 +112,7 @@ describe('tooMuchMarkdown', () => {
 
 describe('texts made to stop the parser', () => {
   const html = (text: string) => renderToStaticMarkup(<Markdown text={text} />)
-  const words = (text: string) => html(text).replace(/<[^>]*>/g, '').replace(/&gt;/g, '>').replace(/&lt;/g, '<')
+  const words = (text: string) => html(text).split(/<[^>]*>/).join('').replace(/&gt;/g, '>').replace(/&lt;/g, '<')
   // each mark of these looks back at all the others: minutes without a limit
   const marks = x('a* ', 90_000)
   it.each([
@@ -195,6 +195,21 @@ describe('Markdown while streaming', () => {
       const prefix = text.slice(0, n)
       expect(html(prefix, true)).toBe(html(prefix, false))
     }
+  })
+})
+
+describe('marks of a chat template in an answer', () => {
+  const html = (text: string) => renderToStaticMarkup(<Markdown text={text} streaming={false} />)
+
+  it('are shown in a sentence, at the start of a line and in code', () => {
+    expect(html('Die Marke <think> beginnt und </think> endet.')).toContain('Die Marke &lt;think&gt; beginnt und &lt;/think&gt; endet.')
+    expect(html('Davor\n\n<think>\nInnen\n</think>\n\nDanach')).toMatch(/&lt;think&gt;\s+Innen\s+&lt;\/think&gt;/)
+    expect(html('`</think>`')).toContain('<code>&lt;/think&gt;</code>')
+  })
+
+  it('do not bring other HTML into the answer', () => {
+    expect(html('Ein <img src="x" onerror="y"> Bild')).toContain('<p>Ein  Bild</p>')
+    expect(html('<think><img src="x">')).not.toContain('<img')
   })
 })
 
