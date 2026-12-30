@@ -3,6 +3,7 @@ import {useEffect, useEffectEvent, useRef, useState} from 'react'
 import {request} from '../api/client'
 import type {Model} from '../api/models'
 import {formatDate, formatNumber, useT} from '../i18n'
+import { blobAddress } from '../lib/blobAddress'
 import {toMono16k} from '../lib/dictation'
 import {bestEdge, canvasSize, edges, exactSize, largerEdge, stillSize, type Size} from '../lib/guidedSize'
 import {formatBytes} from '../lib/models'
@@ -111,7 +112,7 @@ export function Guided({models,selected,busy,perform,progress:report=()=>{}}:Pro
   const depth=control && (kindOf(model).endsWith('-depth')||candidates.some(m=>kindOf(m).endsWith('-depth')&&guides.some(v=>v.model===m.id)))
   useEffect(()=>{
     if(!input)return
-    const url=URL.createObjectURL(input)
+    const url=blobAddress(input)
     setPreview(url)
     return ()=>URL.revokeObjectURL(url)
   },[input])
