@@ -228,8 +228,13 @@ class States:
         old, sha = (write.path, write.expect) if write.source is None else (write.source, write.expect_source)
         like = None if write.traits is None else self.traits_dir / (write.traits or "none")  # there is no "none"
         if write.data is not None and sha not in (None, digest(write.data)) and self._data(sha) is None:
-            folder.trash(old)  # too large for a copy: the Trash keeps it
-            folder.write(write.path, write.data, like)
+            if platform_support.IS_WINDOWS:  # an open file could not go
+                folder.trash(old)
+                folder.write(write.path, write.data, like)
+            else:
+                with folder.open(folder.path(old)[0]) as gone:
+                    folder.trash(old)  # too large for a copy: the Trash keeps it
+                    folder.write(write.path, write.data, like, gone.fileno())
         elif write.source is not None:
             folder.rename(write.source, write.path)
             if write.data is not None and digest(write.data) != write.expect_source:

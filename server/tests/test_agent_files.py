@@ -238,7 +238,7 @@ def new_rights(folder, monkeypatch):
 
 @posix_only
 @pytest.mark.parametrize("before, kept, without_group", [
-    (0o640, 0o640, 0o600), (0o664, 0o664, 0o644), (0o660, 0o660, 0o600), (0o604, 0o604, 0o604), (0o4755, 0o755, 0o755)])
+    (0o640, 0o640, 0o600), (0o664, 0o664, 0o644), (0o660, 0o660, 0o600), (0o604, 0o604, 0o600), (0o4755, 0o755, 0o755)])
 def test_a_new_version_opens_the_file_to_no_other_group(folder, new_rights, before, kept, without_group):
     file = folder.root / "a.txt"
     file.write_text("old")

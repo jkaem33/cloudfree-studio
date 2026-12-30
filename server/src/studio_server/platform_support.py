@@ -1196,92 +1196,186 @@ def move_to_trash(path: Path) -> Path | None:
 
 # ---- A new version of a file ---------------------------------------------------------------
 _ACL = "system.posix_acl_access"
+_NO_LISTS = {errno.ENOTSUP, errno.EOPNOTSUPP}  # a drive without access lists
 
 
-def same_access(one: int, other: int) -> bool:
-    """macOS and Linux: are two files open to the same group and the same named accounts? The rights in the mode are not
-    compared, nor what a Mac took over from the folder: a new file gets that by itself."""
-    if os.fstat(one).st_gid != os.fstat(other).st_gid:
-        return False
+def same_list(one: int, other: int) -> bool:
+    """macOS and Linux: do two files have the same access list, or both none?"""
     try:
-        return _named_access(one) == _named_access(other)
+        return _access_list(one) == _access_list(other)
     except OSError:
         return False
 
 
-def _named_access(fd: int) -> list[bytes]:
+def handed_on_alike(one: int, other: int) -> bool:
+    """macOS: did two files take over the same from their folders? Linux does not note where an entry comes from."""
+    try:
+        return _handed_on(one) == _handed_on(other)
+    except OSError:
+        return False
+
+
+def _handed_on(fd: int) -> list[bytes]:
+    if hasattr(os, "getxattr"):
+        return []
+    # "user:<id>:<name>:<number>:allow,inherited:read"
+    return [entry for entry in _access_list(fd) if b"inherited" in entry.split(b":")[-2].split(b",")]
+
+
+def _access_list(fd: int) -> list[bytes]:
+    """The entries for named accounts and groups. The order counts on a Mac: the first one that fits decides."""
     if hasattr(os, "getxattr"):
         try:
             raw = os.getxattr(fd, _ACL)
         except OSError as exc:
-            if exc.errno in (errno.ENODATA, errno.ENOTSUP):
+            if exc.errno in _NO_LISTS | {errno.ENODATA}:
                 return []
             raise
         # a version, then entries of 8 bytes: kind, rights, account. 2 is a named account, 8 a named group, 4 the group of the file
         entries = [raw[at:at + 8] for at in range(4, len(raw), 8)]
         return sorted(one for one in entries if int.from_bytes(one[:2], "little") in (2, 4, 8))
-    if not IS_MACOS:
+    lib = _mac_lists()
+    if lib is None:
         return []
     import ctypes
 
-    try:
-        lib = ctypes.CDLL(None, use_errno=True)
-        read, text_of, free = lib.acl_get_fd_np, lib.acl_to_text, lib.acl_free
-    except AttributeError:  # tests that only pretend to run on a Mac
-        return []
-    read.argtypes, read.restype = [ctypes.c_int, ctypes.c_int], ctypes.c_void_p
-    text_of.argtypes, text_of.restype = [ctypes.c_void_p, ctypes.c_void_p], ctypes.c_void_p
-    free.argtypes = [ctypes.c_void_p]
-    extended = 0x100
-    found = read(fd, extended)
+    found = _mac_list(lib, fd)
     if not found:
-        code = ctypes.get_errno()
-        if code in (errno.ENOENT, errno.ENOTSUP):  # it has none
-            return []
-        raise OSError(code, os.strerror(code))
+        return []
     try:
-        text = text_of(found, None)
+        text = lib.acl_to_text(found, None)
         if not text:
             raise OSError(ctypes.get_errno(), "acl_to_text")
         try:
-            # "user:<id>:<name>:<number>:allow,inherited:read", one a line; the order counts
-            entries = [line.split(b":") for line in ctypes.string_at(text).splitlines()[1:]]
-            return [b":".join(one) for one in entries if b"inherited" not in b":".join(one[-2:-1]).split(b",")]
+            return [line for line in ctypes.string_at(text).splitlines()[1:] if line]
         finally:
-            free(text)
+            lib.acl_free(text)
     finally:
-        free(found)
+        lib.acl_free(found)
 
 
-def keep_traits(old: int, new: int, *, shared: bool = True) -> None:
+def _take_list(old: int, new: int) -> bool:
+    """`new` gets the access list of `old` as it is, also if that is none and the folder hands one on. False: not possible."""
+    try:
+        if _access_list(old) == _access_list(new):
+            return True
+        if not _access_list(old):
+            return _drop_list(new)
+        if hasattr(os, "getxattr"):
+            os.setxattr(new, _ACL, os.getxattr(old, _ACL))
+        elif lib := _mac_lists():
+            found = _mac_list(lib, old)
+            try:
+                if lib.acl_set_fd_np(new, found, _MAC_LIST):
+                    return False
+            finally:
+                lib.acl_free(found)
+        return _access_list(old) == _access_list(new)
+    except OSError:
+        return False
+
+
+def _drop_list(fd: int) -> bool:
+    """No access list any more. An error if there is still one afterwards: then more people could read the file than may."""
+    if not _access_list(fd):
+        return True
+    if hasattr(os, "getxattr"):
+        os.removexattr(fd, _ACL)
+    elif lib := _mac_lists():
+        import ctypes
+
+        note = lib.filesec_init()
+        if note:
+            try:
+                # FILESEC_ACL and _FILESEC_REMOVE_ACL of sys/stat.h: the way of `chmod -N`
+                if not lib.filesec_set_property(note, 5, ctypes.c_void_p(1)):
+                    lib.fchmodx_np(fd, note)
+            finally:
+                lib.filesec_free(note)
+    if _access_list(fd):
+        raise PermissionError(errno.EACCES, "The access list of a file could not be removed")
+    return True
+
+
+_MAC_LIST = 0x100  # ACL_TYPE_EXTENDED
+
+
+def _mac_lists() -> Any:
+    """The functions of macOS for access lists, None: tests that only pretend to run on a Mac."""
+    if not IS_MACOS:
+        return None
+    import ctypes
+
+    number, pointer = ctypes.c_int, ctypes.c_void_p
+    try:
+        lib = ctypes.CDLL(None, use_errno=True)
+        for name, takes, gives in (
+            ("acl_get_fd_np", [number, number], pointer), ("acl_set_fd_np", [number, pointer, number], number),
+            ("acl_to_text", [pointer, pointer], pointer), ("acl_free", [pointer], number),
+            ("filesec_init", [], pointer), ("filesec_free", [pointer], None),
+            ("filesec_set_property", [pointer, number, pointer], number), ("fchmodx_np", [number, pointer], number),
+        ):
+            function = getattr(lib, name)
+            function.argtypes, function.restype = takes, gives
+    except (AttributeError, TypeError):
+        return None
+    return lib
+
+
+def _mac_list(lib: Any, fd: int) -> int | None:
+    import ctypes
+
+    found = lib.acl_get_fd_np(fd, _MAC_LIST)
+    if not found and (code := ctypes.get_errno()) not in _NO_LISTS | {errno.ENOENT}:
+        raise OSError(code, os.strerror(code))
+    return found
+
+
+def without_group(mode: int) -> int:
+    """The rights of a file for another group: everybody gets only what its group and all others may do. A group can also
+    have fewer rights than all others, and then its members are kept out."""
+    both = mode & mode >> 3 & 0o007
+    return mode & 0o700 | both << 3 | both
+
+
+def close_to_others(fd: int) -> None:
+    """macOS and Linux: only the person can read this file from now on, whatever the folder hands on."""
+    os.fchmod(fd, os.fstat(fd).st_mode & 0o700)
+    _drop_list(fd)
+
+
+def keep_traits(old: int, new: int, *, access: bool = True, group: bool = True) -> None:
     """macOS and Linux: the new version of a file (`new`, open for writing) takes over what belongs to the old one besides
     its text: rights, group, access list, extended attributes (tags of Finder, the mark of a download), and on a Mac
-    also "hidden" and the date of creation. The date of change is the new one. Without `shared` neither the group nor the
-    access list: then its group and the accounts named there may do nothing."""
+    also "hidden" and the date of creation. The date of change is the new one. Without `access` only the person gets any
+    rights: a list can also keep somebody out. Without `group` it stays in the group it has."""
     st = os.fstat(old)
     # Without the marks that let a program run with the rights of its file: they were given to the old text
     mode = st.st_mode & 0o777
-    if not shared:
-        mode &= ~0o070
-    elif st.st_gid != os.fstat(new).st_gid:
-        try:
-            os.fchown(new, -1, st.st_gid)
-        except OSError:  # not a member of that group: the new one gets only what everybody may do
-            mode &= ~0o070 | (mode & 0o007) << 3
     if IS_MACOS:
-        _mac_traits(old, new, st, shared)
+        _mac_traits(old, new, st)
     elif hasattr(os, "listxattr"):
         names: list[str] = []
         with contextlib.suppress(OSError):  # a drive without them
             names = os.listxattr(old)
         for name in names:
-            if name == _ACL and not shared:
+            if name == _ACL:
                 continue
             try:
                 os.setxattr(new, name, os.getxattr(old, name))
             except OSError as exc:  # "security." and "trusted." belong to the system
                 if name.startswith("user."):
                     log.warning("An extended attribute of a file could not be kept: %s", exc.strerror)
+    if not access or not _take_list(old, new):
+        close_to_others(new)
+        mode &= 0o700
+    elif not group:
+        mode = without_group(mode)
+    elif st.st_gid != os.fstat(new).st_gid:
+        try:
+            os.fchown(new, -1, st.st_gid)
+        except OSError:  # not a member of that group
+            mode = without_group(mode)
     os.fchmod(new, mode)  # last: an access list has a place for the group as well, and this limits it
 
 
@@ -1308,7 +1402,7 @@ def traits_size(fd: int) -> int:
     return sum(max(size_of(fd, name, None, 0, 0, 0), 0) for name in names.raw[:length].split(b"\0") if name)
 
 
-def _mac_traits(old: int, new: int, st: os.stat_result, shared: bool) -> None:
+def _mac_traits(old: int, new: int, st: os.stat_result) -> None:
     import ctypes
 
     class AttrList(ctypes.Structure):
@@ -1326,11 +1420,11 @@ def _mac_traits(old: int, new: int, st: os.stat_result, shared: bool) -> None:
     copy.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
     set_attributes.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32]
     set_flags.argtypes = [ctypes.c_int, ctypes.c_uint32]
-    access_list, attributes, date_of_creation, hidden = 1 << 0, 1 << 2, 0x200, 0x8000
+    attributes, date_of_creation, hidden = 1 << 2, 0x200, 0x8000
     seconds = int(st.st_birthtime)  # type: ignore[attr-defined]
     created = TimeSpec(seconds, int((st.st_birthtime - seconds) * 1e9))  # type: ignore[attr-defined]
     results = [
-        copy(old, new, None, access_list | attributes if shared else attributes),
+        copy(old, new, None, attributes),
         set_attributes(new, ctypes.byref(AttrList(5, 0, date_of_creation)), ctypes.byref(created), ctypes.sizeof(created), 0),
         # no other flag: a locked file could not be moved into its place any more
         set_flags(new, hidden) if st.st_flags & hidden else 0,  # type: ignore[attr-defined]
@@ -1937,7 +2031,8 @@ __all__ = [
     "AwakeHandle", "keep_awake_method", "keep_awake_for_pid", "keep_awake_hold",
     "read_power", "read_memory", "disk_free", "mount_point", "unmounted", "external_drives", "parse_power_supply", "parse_meminfo", "parse_psi", "windows_power",
     "windows_memory",
-    "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES", "keep_traits", "same_access", "replace_text",
+    "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES", "keep_traits", "same_list", "handed_on_alike", "without_group",
+    "close_to_others", "replace_text",
     "AlreadyRunning", "lock_instance", "configure_listen_socket",
     "SHUTDOWN_TOKEN_ENV", "take_shutdown_token", "set_shutdown_handler", "request_shutdown", "ensure_utf8_stdio",
     "process_private_bytes", "limit_self", "only_online",
