@@ -473,8 +473,7 @@ class Instruction(Section):
         view = self.store.view()
         if ("" if view["is_default"] else view["text"]) != step["before"] and view["text"] != step["after"]:
             return False
-        # a note from before the marks says nothing about it: the text was the person's own then
-        self.store.write(step["before"], imported=step.get("imported") is True)
+        self.store.write(step["before"], imported=step.get("imported") is not False)  # without a word about it: nobody knows
         return True
 
     def mark(self, step: dict[str, Any]) -> None:

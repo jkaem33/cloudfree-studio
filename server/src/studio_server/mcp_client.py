@@ -36,6 +36,7 @@ PROTOCOL = "2025-06-18"
 # `npx` and `uvx` download the program when it starts for the first time
 START_SECONDS = 120.0
 LIST_SECONDS = 30.0
+BUSY_SECONDS = 60.0  # until a server of this account takes a new connection
 STOP_SECONDS = 3.0
 MESSAGE_MAX = 8 * 1024 * 1024
 PAGES_MAX = 20
@@ -287,7 +288,7 @@ class Http:
         with contextlib.suppress(OSError):  # it has ended already
             ends = about(here), about(there)
             if all(ends):
-                return await asyncio.to_thread(listener.far_end, *ends)
+                return await asyncio.to_thread(listener.far_end, *ends, BUSY_SECONDS)
         return listener.UNCLEAR
 
     async def _look(self, event: str, info: dict[str, Any]) -> None:

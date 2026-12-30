@@ -935,7 +935,7 @@ CARD = "  CUDA0: NVIDIA GeForce RTX 3060 (12288 MiB, 11900 MiB free)"
 @pytest.fixture
 def cuda_build(setup, tmp_path, monkeypatch):
     """(backend factory, exe, log, missing(*libraries)): a CUDA build on Linux with a fake `ldd`."""
-    from studio_server import platform_support
+    from studio_server import listener, platform_support
 
     make, exe, log_path = setup
     (exe.parent / "libggml-cuda.so").write_bytes(b"")
@@ -943,6 +943,7 @@ def cuda_build(setup, tmp_path, monkeypatch):
     tools.mkdir()
     monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(llm_llamacpp, "_gpu_seen", set())
+    monkeypatch.setattr(listener, "_readable", False)  # a Mac has no table of Linux
 
     def missing(*names: str) -> None:
         lines = ["\tlibc.so.6 => /lib/libc.so.6 (0x0)", *(f"\t{n} => not found" for n in names)]

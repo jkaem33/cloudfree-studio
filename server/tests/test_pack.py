@@ -200,6 +200,17 @@ def test_an_import_from_before_the_marks_gets_them_at_the_next_start(full, make_
     assert context.system.imported()
 
 
+def test_undo_without_a_word_about_the_text_before_keeps_the_mark(full, settings):
+    system = full.app.state.studio.context.system
+    for text in ("Fremd", "Auch fremd"):
+        apply(full, read(full, make({"instruction": [{"text": text}]})), {"instruction": ["replace"]})
+    path = settings.data_path("pack_undo")
+    path.write_text(path.read_text("utf-8").replace('"imported": true', '"other": 1'), "utf-8")
+    assert '"other"' in path.read_text("utf-8")
+    full.post("/api/pack/undo")
+    assert system.read() == "Fremd" and system.imported()
+
+
 # ---- The undo note comes first ---------------------------------------------------------------------
 class Crash(BaseException):
     """The computer goes off in the middle."""

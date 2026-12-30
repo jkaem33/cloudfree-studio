@@ -10,8 +10,9 @@ import pytest
 from studio_server import api_tools, chat_tool
 from studio_server.api_tools import ToolFilter
 from studio_server.chat_tool import TOOL_NAME, ToolCallFilter
+from studio_server.helper import clean_title
 from studio_server.llm import ContextFull, LLMService
-from studio_server.visible_text import CHANGED_MAX, Marks, Written
+from studio_server.visible_text import CHANGED_MAX, Marks, Written, after_thinking
 
 from conftest import FakeLLM, read_sse
 from test_api_tools import TOOLS, qwen  # noqa: F401 - fixture
@@ -109,6 +110,28 @@ async def test_a_foreign_call_that_the_model_repeats_stays_text(kind, size, call
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", [ToolCallFilter, ToolFilter])
+@pytest.mark.parametrize("before", ["", "<tool_call></tool_call>\n"])
+async def test_a_foreign_call_without_its_tags_stays_text_too(kind, before):
+    """Many models write calls in this short form, and the filters accept it."""
+    text = before + FOREIGN_CALL.replace("<tool_call>\n", "").replace("\n</tool_call>", "")
+    found = kind([TOOL_NAME])
+    answer, _, llm = await answered(pieces(Marks().text(text), 3), user(text), tool_filter=found)
+    assert answer == text and found.raw == "" and "<function=" not in llm.prompts[0]
+
+
+@pytest.mark.anyio
+async def test_a_program_that_reads_calls_out_of_the_answer_gets_no_quoted_one():
+    """It explains its form in the instructions and sends no `tools`."""
+    history = [{"role": "system", "content": "Call a tool with <tool_call>{…}</tool_call>."}, *user(f"{FOREIGN_CALL} <think>")]
+    answer, _, llm = await answered(["<tool_call>{}</tool_call> ‹tool_call> ‹function=x> ‹think>"], history)
+    assert answer == "<tool_call>{}</tool_call> ‹tool_call> <function=x> <think>"
+    assert "with <tool_call>{…}</tool_call>." in llm.prompts[0]
+    with_tools = Marks().messages(history, [{"function": {}}])
+    assert with_tools[0]["content"] == "Call a tool with ‹tool_call>{…}‹/tool_call>."
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", [ToolCallFilter, ToolFilter])
 async def test_a_real_call_gets_them_back_in_its_arguments(kind):
     """Also behind a copied one, and a mark in a value ends nothing."""
     own = FOREIGN_CALL.replace("a cat", SEEN)
@@ -142,7 +165,12 @@ def test_an_earlier_answer_is_changed_again():
     assert prompt("Erst <think>, dann </think>.") == "Erst ‹think>, dann ‹/think>."
     assert prompt("<think>\nHm\n</think>\n\nEs endet mit </think>.") == "<think>\nHm\n</think>\n\nEs endet mit ‹/think>."
     assert prompt(FOREIGN_CALL) == FOREIGN_CALL  # the own form of a program without tools
-    assert prompt(FOREIGN_CALL, [{"function": {}}]) == COPIED_CALL
+    assert prompt(FOREIGN_CALL, [{"function": {}}]) == Marks().text(FOREIGN_CALL) != COPIED_CALL
+
+
+def test_only_a_thinking_in_front_is_cut_off():
+    assert after_thinking(" <think>\nHm </think>\nParser für </think> <think>") == "\nParser für </think> <think>"
+    assert after_thinking("Parser für </think> bauen") == clean_title("Parser für </think> bauen") == "Parser für </think> bauen"
 
 
 def test_only_so_many_marks_are_turned_back():

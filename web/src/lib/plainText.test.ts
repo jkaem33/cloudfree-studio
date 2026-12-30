@@ -3,7 +3,7 @@ import { hidesText, plain } from './plainText'
 
 describe('plain', () => {
   it('leaves ordinary text and emojis alone', () => {
-    for (const text of ['Grüße, 1 < 2\n\tnext', '日本語 العربية', '❤️ 👩‍💻 👨‍👩‍👧 1️⃣ 🇩🇪 👍🏽 🏳️‍🌈', '⭐⭐ ™️ ❤️‍🔥 🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', '#1 2024* ❤']) {
+    for (const text of ['Grüße, 1 < 2\n\tnext', '日本語 العربية', '❤️ 👩‍💻 👨‍👩‍👧 1️⃣ 🇩🇪 👍🏽 🏳️‍🌈', '⭐⭐ ⚡\ufe0f ✅\ufe0f 👍\ufe0f ™️ ❤️‍🔥 🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', '#1 2024* ❤']) {
       expect(plain(text)).toBe(text)
       expect(hidesText(text)).toBe(false)
     }
@@ -25,7 +25,7 @@ describe('plain', () => {
     expect(plain('👩\u200d\u200d')).toBe('👩\\u200d\\u200d')
     expect(plain('/tmp/1\ufe0f2 #\ufe0f *\ufe0f')).toBe('/tmp/1\\ufe0f2 #\\ufe0f *\\ufe0f')
     expect(plain('1\u20e3 1\ufe0f\ufe0f\u20e3')).toBe('1\u20e3 1\\ufe0f\\ufe0f\u20e3')
-    expect(plain('⭐\ufe0f ⭐\u200d⭐ 👍\ufe0f')).toBe('⭐\\ufe0f ⭐\\u200d⭐ 👍\\ufe0f')
+    expect(plain('⭐\ufe0f\ufe0f ⭐\u200d⭐ 👍\ufe0f\u200d')).toBe('⭐\ufe0f\\ufe0f ⭐\\u200d⭐ 👍\ufe0f\\u200d')
     expect(plain('🏴\u{e0061}\u{e0062}')).toBe('🏴\\u{e0061}\\u{e0062}')
     expect(hidesText('a1\ufe0f')).toBe(true)
   })

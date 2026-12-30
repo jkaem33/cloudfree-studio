@@ -57,6 +57,7 @@ SERVERS_MAX = 20
 TOOLS_MAX = 200  # per server
 TOOLS_ON = 30  # so many are switched on when a server is new: each one costs reading time in every question
 SPEC_CHARS = 60_000  # all tools of one chat together
+SCHEMAS_MAX = 600_000  # the parameters of all tools of one program: the page shows them
 CALLS_MAX = 10  # per answer
 ASK_SECONDS = 300.0  # the answer keeps the model and the workbench meanwhile
 CALL_SECONDS = 120.0
@@ -408,6 +409,7 @@ class Connections:
         known = {t["name"]: t for t in server["tools"]}
         first = server.get("seen_at") is None and not known
         tools: list[dict[str, Any]] = []
+        size = 0
         for item in found[:TOOLS_MAX]:
             notes = item.get("annotations") if isinstance(item.get("annotations"), dict) else {}
             schema = item.get("inputSchema") if isinstance(item.get("inputSchema"), dict) else {"type": "object", "properties": {}}
@@ -419,6 +421,11 @@ class Connections:
                     "schema": {k: v for k, v in schema.items() if k != "$schema"}}
             if any(t["name"] == tool["name"] for t in tools):
                 continue
+            length = len(json.dumps(tool["schema"]))
+            if length > SPEC_CHARS or size + length > SCHEMAS_MAX:
+                log.warning("A tool of a connected program is left out: its parameters are too long")
+                continue
+            size += length
             tool["print"] = _print(tool)
             old = known.get(tool["name"])
             same = old is not None and old.get("print") == tool["print"]

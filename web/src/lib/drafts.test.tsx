@@ -124,6 +124,41 @@ it('a second window takes away only the quotes of its own text', async () => {
   reactAct(() => other.unmount())
 })
 
+it('a message that does not fit into the store leaves the quotes of another window alone', () => {
+  const name = chatDraft(null)
+  show(name)
+  act(() => { addQuoted(name, ['c1']); write('> a') })
+  // another window writes its own message
+  localStorage.setItem('studio.text.chat.new', '> b')
+  localStorage.setItem('studio.text.from.chat.new', 'c1 c2')
+  const store = () => [localStorage.getItem('studio.text.chat.new'), localStorage.getItem('studio.text.from.chat.new')]
+  act(() => write('> a' + 'x'.repeat(250_001)))
+  act(() => addQuoted(name, ['c3']))
+  expect([store(), quotedIn(name), anyUnsaved()]).toEqual([['> b', 'c1 c2'], ['c1', 'c3'], true])
+  act(() => write('> a!'))
+  expect([store(), anyUnsaved()]).toEqual([['> a!', 'c1 c3'], false])
+})
+
+it('stores no text without the quotes in it', () => {
+  const name = chatDraft(null)
+  show(name)
+  act(() => { addQuoted(name, ['c1']); write('> a') })
+  const real = Storage.prototype.setItem
+  const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+    if (key.includes('.from.')) throw new DOMException('full', 'QuotaExceededError')
+    real.call(this, key, value)
+  })
+  act(() => write('> a b'))
+  expect([shown(), quotedIn(name), localStorage.getItem('studio.text.chat.new'), anyUnsaved()]).toEqual(['> a b', ['c1'], null, true])
+  // another chat and back
+  show(chatDraft('x'))
+  show(name)
+  expect([shown(), quotedIn(name)]).toEqual(['> a b', ['c1']])
+  full.mockRestore()
+  act(() => write('> a b c'))
+  expect([localStorage.getItem('studio.text.from.chat.new'), anyUnsaved()]).toEqual(['c1', false])
+})
+
 it('drops the messages of chats that are gone, nothing else', () => {
   for (const name of ['chat.new', 'chat.a', 'chat.gone', 'storyboard']) setDraft(name, name)
   forgetChatDrafts((id) => id === 'a')

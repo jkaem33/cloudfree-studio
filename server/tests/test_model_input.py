@@ -369,6 +369,10 @@ GROWING = {
     "ctc": {"decoder": {"type": "CTC", "pad_token": "<pad>", "word_delimiter_token": "", "cleanup": False}},
     "expression-behind-the-model": {"decoder": sequence({"type": "Fuse"}, replace("(a+)+$", "", "Regex"), name="decoders")},
     "nested": {"normalizer": sequence(sequence(sequence(*[replace("a", "aa")] * 40)))},
+    # the library reads these by what is in them, and as another rule than their name says
+    "sequence-by-another-name": {"normalizer": {**sequence(*[replace("a", "aa")] * 40), "type": "BertNormalizer"}},
+    "template-by-another-name": {"post_processor": {**template(100_000), "type": "BertProcessing"}},
+    "more-than-its-type-has": {"decoder": {**replace("(a+)+$", "", "Regex"), "type": "Fuse"}},
 }
 
 
@@ -447,7 +451,7 @@ def test_a_community_model_with_such_a_tokenizer_is_not_loaded(tmp_path, monkeyp
         if name == "hf-x":
             with pytest.raises(RuntimeError, match="fehlt die Datei tokenizer.json"):
                 model.load()
-        for content in (json.dumps(GROWING["replace"]), "[" * 200_000, "{"):
+        for content in (json.dumps(GROWING["replace"]), "[" * 200_000, "{", '{"decoder": {"type": "Fuse", "type": "Fuse"}}'):
             (folder / "tokenizer.json").write_text(content, encoding="utf-8")
             if name == "hf-x":
                 with pytest.raises(RuntimeError, match="Tokenizer dieses Modells"):

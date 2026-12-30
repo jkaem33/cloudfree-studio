@@ -107,6 +107,8 @@ def _mac(ports: tuple[int, ...]) -> list[Row]:
                           capture_output=True, text=True, errors="replace", timeout=10, check=False, stdin=subprocess.DEVNULL)
     found, marks = [], tuple(f":{port}" for port in ports)
     for one in netwatch.parse_lsof(done.stdout):
+        if one.state == "CLOSED":
+            continue  # a program can hold a connection that has ended, and somebody else may have its port by now
         local, _, remote = one.name.partition("->")
         if local.endswith(marks) or remote.endswith(marks):
             found.append(Row(end(local), end(remote) if remote else None, one.pid))
@@ -198,38 +200,49 @@ def _sees_itself() -> bool:
 
 
 # ---- whom we connect to -----------------------------------------------------------------------------------------
-def far_end(here: Any, there: Any) -> str:
+def far_end(here: Any, there: Any, busy: float = 0) -> str:
     """Whose program holds the other end of a connection we opened, `here` and `there` as the socket names them.
 
-    Ask before the first word goes through it, and send only if the answer is OWN."""
+    Ask before the first word goes through it, and send only if the answer is OWN. `busy`: how many seconds a program of
+    this account that listens there may take to accept the connection."""
     ours: End = _address(here[0].partition("%")[0]), here[1]
     theirs: End = _address(there[0].partition("%")[0]), there[1]
-    until, pause = time.monotonic() + ACCEPT_SECONDS, 0.02
+    begin, pause = time.monotonic(), 0.02
     while True:
-        last = time.monotonic() >= until
+        passed, own = time.monotonic() - begin, False
+        last = passed >= ACCEPT_SECONDS
         try:
             rows = _table(theirs[1])
             if not any(row.local == ours and row.remote == theirs and _mine(row) for row in rows):
                 raise RuntimeError("The table does not show our own connection")
             answer = _taken_by(rows, ours, theirs, last)
+            listening = _listening(rows, theirs)
+            own = bool(listening) and _whose(listening) == OWN
         except Exception:  # noqa: BLE001
             log.debug("Could not see whom this connection leads to", exc_info=True)
             answer = None if readable() else UNKNOWN
-        if answer is not None or last:
+        if answer is not None or last and not (own and passed < busy):
             return answer or UNCLEAR
         time.sleep(pause)
         pause = min(pause * 2, 0.5)
+
+
+def _listening(rows: list[Row], end: End) -> list[int]:
+    return [row.holder for row in rows if row.remote is None and row.local[1] == end[1] and row.holder is not None]
 
 
 def _taken_by(rows: list[Row], ours: End, theirs: End, last: bool) -> str | None:
     """None: nobody has taken the connection yet."""
     found = [row.holder for row in rows if row.local == theirs and row.remote == ours]
     holders = [one for one in found if one is not None]
+    listening = _listening(rows, theirs)
     if holders and len(holders) == len(found):
         if platform_support.IS_WINDOWS and 4 in holders:
             return UNCLEAR  # Windows itself, for some program that uses its HTTP service: any account can do that
-        return _whose(holders)
-    listening = [row.holder for row in rows if row.remote is None and row.local[1] == theirs[1] and row.holder is not None]
+        if platform_support.IS_LINUX and 0 in holders and os.getuid() and not listening:
+            return OTHER
+        # Linux can accept a connection by itself, as root, for a program of any account (SMC). That one listens there
+        return _whose(holders + listening if platform_support.IS_LINUX and 0 in holders else holders)
     if platform_support.IS_MACOS and not listening:
         return OTHER  # nobody of this account is there, and lsof does not show the others
     if platform_support.IS_LINUX and listening and (found or last):

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+from pathlib import Path
 
 import httpx
 import pytest
@@ -421,7 +422,7 @@ def test_after_a_cut_a_tool_call_must_have_been_planned(names, at, called):
 
     call, end = SPECIAL["<tool_call>"], SPECIAL["</think>"]
     b = MlxBackend.__new__(MlxBackend)
-    b.tokenizer = Letters()
+    b.model_dir, b.tokenizer = Path("model"), Letters()
     limit = b._thinking_budget(10, names)
     text = [Letters().encode("a")[0]] * 10
     if at is not None:

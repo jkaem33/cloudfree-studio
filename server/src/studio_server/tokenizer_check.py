@@ -35,6 +35,16 @@ _LONGER = {
     "post_processor": {"BertProcessing": 1, "ByteLevel": 1, "RobertaProcessing": 1},
     "decoder": {"ByteFallback": 1, "ByteLevel": 1, "Fuse": 1, "Metaspace": 1, "Strip": 1, "WordPiece": 2},
 }
+# All that a rule of a type has. With anything else in it, the library may read it as another rule than its name says
+_TRIM, _SPACE = ("add_prefix_space", "trim_offsets", "use_regex"), ("replacement", "prepend_scheme", "split", "add_prefix_space", "str_rep")
+_KEYS = {
+    "BertNormalizer": ("clean_text", "handle_chinese_chars", "strip_accents", "lowercase"), "BertProcessing": ("sep", "cls"),
+    "BPEDecoder": ("suffix",), "ByteLevel": _TRIM, "CharDelimiterSplit": ("delimiter",), "Digits": ("individual_digits",),
+    "FixedLength": ("length",), "Metaspace": _SPACE, "Precompiled": ("precompiled_charsmap",), "Prepend": ("prepend",),
+    "Punctuation": ("behavior",), "Replace": ("pattern", "content"), "RobertaProcessing": ("sep", "cls", "trim_offsets", "add_prefix_space"),
+    "Split": ("pattern", "behavior", "invert"), "Strip": ("strip_left", "strip_right", "content", "start", "stop"), "TemplateProcessing": ("single", "pair", "special_tokens"),
+    "WordPiece": ("prefix", "cleanup"),
+}
 _INNER = {"normalizer": "normalizers", "pre_tokenizer": "pretokenizers", "post_processor": "processors", "decoder": "decoders"}
 # Letters and sets of letters, also repeated. Any other expression may match between two letters, and its text comes in there
 _MATCHES_A_LETTER = re.compile(r"(?:(?:\[[^\[\]\\]+\]|[^\[\]\\(){}*+?|^$.])\+?)+")
@@ -82,6 +92,9 @@ def _total(part: str, rule: Any) -> float:
     growth, waiting, seen = 1.0, [] if rule is None else [rule], 0
     while waiting:
         rule, seen = waiting.pop(), seen + 1
+        allowed = (_INNER[part],) if rule["type"] == "Sequence" else _KEYS.get(rule["type"], ())
+        if not rule.keys() <= {"type", *allowed}:
+            raise ValueError(rule["type"])
         if rule["type"] == "Sequence":
             waiting.extend(rule[_INNER[part]])
         else:
@@ -99,12 +112,20 @@ def harmless(data: Any) -> bool:
         return False
 
 
+def _once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object of the file. Of a name that stands in it twice, the library may take the other one."""
+    found = dict(pairs)
+    if len(found) < len(pairs):
+        raise ValueError("a name stands there twice")
+    return found
+
+
 def check_tokenizer(folder: Path) -> None:
     """Raises RuntimeError if the model must not be loaded. Without the file the libraries make the same rules out of
     another one (tokenizer.model), which nobody has counted then."""
     path = Path(folder) / "tokenizer.json"
     try:
-        good = path.stat().st_size <= FILE_BYTES and harmless(json.loads(path.read_bytes()))
+        good = path.stat().st_size <= FILE_BYTES and harmless(json.loads(path.read_bytes(), object_pairs_hook=_once))
     except FileNotFoundError:
         raise RuntimeError(msg("tokenizer_check.missing")) from None
     except (ValueError, RecursionError):

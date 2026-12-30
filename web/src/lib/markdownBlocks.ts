@@ -31,8 +31,10 @@ function startsFreshBlock(line: string): boolean {
 
 const CHARS_MAX = 300_000, STEPS_MAX = 50_000_000
 const BLANK = /^[ \t]*$/, UNDERLINE = /^[ \t]*(?:-+|=+)[ \t]*$/
+/** What can end a bare address, in a row. At each sign of it, gfm reads on to the end of the row. */
+const ENDS = /(?:&[a-z]+;|[!"'),.:;<>?\]_}~&*])+/gi
 /** One mark at the start of a line that opens a list, a quote or a footnote, or goes on with it. */
-const CONTAINER = /[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)|\[\^(?:[^\]\\]|\\.)*\]:)/y
+const CONTAINER = /[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)|\[\^(?:[^\]\\]|\\[^])*\]:)/y
 
 function containersIn(line: string): number {
   let count = 0
@@ -44,7 +46,8 @@ function containersIn(line: string): number {
 /**
  * Is this too long to be parsed? Each list item, line of a quote and underlined heading costs the parser a walk over all
  * lines before it: 10,000 of them fit. They count in code too, because only the parser knows what is code, and a check that
- * guesses can be led astray. Everything else is limited where the parser reads it (`remarkLimits`).
+ * guesses can be led astray. So do long rows of punctuation. Everything else is limited where the parser reads it
+ * (`remarkLimits`).
  */
 export function tooMuchMarkdown(text: string): boolean {
   if (text.length > CHARS_MAX) return true
@@ -60,6 +63,7 @@ export function tooMuchMarkdown(text: string): boolean {
     inside = opened > 0 || (inside && !(blank && /^[^ \t]/.test(line)))
     blank = false
     if (inside || UNDERLINE.test(line)) steps += (lines + line.length) * Math.max(1, opened)
+    for (const row of line.match(ENDS) ?? []) steps += row.length ** 2
     if (steps > STEPS_MAX) return true
   }
   return false
@@ -88,7 +92,7 @@ const codes = (signs: string): ReadonlySet<Code> => new Set([...signs].map((one)
 const IN_WORD = codes(`${WORD}_`), ANY_SIGN = codes(MARKS + SIGNS)
 const endsLine = (code: Code) => code === null || code < -2
 /** Marks of a chat template: an answer about them means them as words, and HTML is not shown. */
-const TEMPLATE_MARK = /^<\/?(?:think|tools|function|parameter)>/
+const TEMPLATE_MARK = /^<\/?(?:think|tools|function|parameter|pad|bos|eos|unk|mask)>/
 
 /**
  * remark plugin: limits that are counted while the parser reads, so nothing can stand for it as something else than what

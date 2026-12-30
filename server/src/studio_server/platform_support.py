@@ -1222,6 +1222,29 @@ def keep_traits(old: int, new: int) -> None:
     os.fchmod(new, mode)  # last: an access list has a place for the group as well, and this limits it
 
 
+def traits_size(fd: int) -> int:
+    """macOS and Linux: how many bytes the extended attributes of a file have, with the resource fork of a Mac."""
+    if hasattr(os, "listxattr"):
+        try:
+            return sum(len(os.getxattr(fd, name)) for name in os.listxattr(fd))
+        except OSError:  # a drive without them
+            return 0
+    if not IS_MACOS:
+        return 0
+    import ctypes
+
+    lib = ctypes.CDLL(None, use_errno=True)
+    names_of, size_of = lib.flistxattr, lib.fgetxattr
+    names_of.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int]
+    size_of.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int]
+    names_of.restype = size_of.restype = ctypes.c_ssize_t
+    names = ctypes.create_string_buffer(max(names_of(fd, None, 0, 0), 0) + 1)
+    length = names_of(fd, names, len(names), 0)
+    if length < 0:
+        return 0
+    return sum(max(size_of(fd, name, None, 0, 0, 0), 0) for name in names.raw[:length].split(b"\0") if name)
+
+
 def _mac_traits(old: int, new: int, st: os.stat_result) -> None:
     import ctypes
 

@@ -33,7 +33,7 @@ def web():
 def whose(monkeypatch):
     """What the system says about an address; own if nothing is set."""
     said = {}
-    monkeypatch.setattr(listener, "far_end", lambda here, there: said.get(there[0], said.get("*", listener.OWN)))
+    monkeypatch.setattr(listener, "far_end", lambda here, there, busy=0: said.get(there[0], said.get("*", listener.OWN)))
     return said
 
 

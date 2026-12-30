@@ -93,6 +93,10 @@ describe('tooMuchMarkdown', () => {
     ['the same in a list, after an empty line', '- a\n\n  b\n' + x('b\n', 20_000)],
     ['many levels in many lines', x(x('- ', 50) + 'a\n\nb\n\n', 2_000)],
     ['headings with a line below', x('a\n===\n', 20_000)],
+    ['a footnote whose name has an odd line end', '[^a\\\u2028]: a\n' + x('b\n', 100_000)],
+    ['an address that seems to end again and again', 'www.a' + x('.', 200_000) + 'a'],
+    ['the same with signs that have names', 'https://a.b/' + x('&a;)', 50_000) + 'a'],
+    ['many such addresses', x('www.a.b' + x(')', 900) + 'a ', 300)],
   ])('is true for %s', (_name, text) => {
     expect(tooMuchMarkdown(text)).toBe(true)
   })
@@ -104,6 +108,7 @@ describe('tooMuchMarkdown', () => {
     ['a long table', '| a | b | c |\n|---|---|---|\n' + x('| **1** | 2 | 3 |\n', 5_000)],
     ['a table of very many rows', '|a|\n|-|\n' + x('| 12 |\n', 40_000)],
     ['a program', '```c\n' + x('int *a[3] = **b;\n', 12_000) + '```'],
+    ['tables of contents and lines of stars', x('Part one ' + x('.', 90) + ' 7\n' + x('*', 100) + '\n', 1_000)],
     ['a program of very many lines', '- first\n\n```\n' + x('a = 1\n', 45_000) + '```'],
   ])('is false for %s', (_name, text) => {
     expect(tooMuchMarkdown(text)).toBe(false)

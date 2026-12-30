@@ -137,7 +137,9 @@ def listens(holder, address="127.0.0.1"):
 
 @pytest.mark.parametrize("system, more, whose", [
     ("linux", [taken(501)], OWN),
-    ("linux", [taken(0)], OWN),  # Docker hands its ports on as root
+    ("linux", [taken(0), listens(0)], OWN),  # Docker hands its ports on as root
+    ("linux", [taken(0), listens(502)], OTHER),  # the system itself has taken it, for the program that listens (SMC)
+    ("linux", [taken(0)], OTHER),
     ("linux", [taken(502), listens(501)], OTHER),
     ("linux", [taken(None), listens(501)], OWN),  # a busy program of ours has not taken it yet
     ("linux", [taken(None), listens(502)], OTHER),
@@ -167,6 +169,23 @@ def test_a_program_has_a_moment_to_take_the_connection(table, system):
     table.rows[:] = [TimeoutError(), link_rows(system, listens(None if system == "linux" else 77)), link_rows(system, taken(me(system)))]
     with platform_support.simulate_os(system):
         assert far_end(HERE, THERE) == OWN
+
+
+@pytest.mark.parametrize("system, holder, whose", [("macos", 77, OWN), ("windows", 77, OWN), ("windows", 78, UNCLEAR)])
+def test_a_busy_program_of_ours_gets_more_time(table, monkeypatch, system, holder, whose):
+    monkeypatch.setattr(listener, "ACCEPT_SECONDS", 0)
+    table.rows[:] = [link_rows(system, listens(holder))] * 3 + [link_rows(system, taken(77))]
+    with platform_support.simulate_os(system):
+        assert far_end(HERE, THERE, busy=20) == whose
+
+
+def test_an_ended_connection_says_nothing_about_who_has_its_port_now(monkeypatch):
+    name = "127.0.0.1:50000->127.0.0.1:8790"
+    lines = "p77\ncmine\nf5\nPTCP\nn{}\nTST={}\nf6\nPTCP\nn127.0.0.1:8790\nTST=LISTEN\n"
+    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)
+    for state, rows in (("CLOSED", 1), ("ESTABLISHED", 2)):
+        monkeypatch.setattr(listener.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout=lines.format(name, state)))
+        assert len(listener._mac((8790,))) == rows
 
 
 @pytest.mark.parametrize("rows", [TimeoutError(), [], [taken(501)]])  # the last: a table that does not show our own end

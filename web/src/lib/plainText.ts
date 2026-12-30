@@ -3,10 +3,11 @@ const HIDDEN = '[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Cn}\\p{Zl}\\p{Zp}\\p{Default_Ig
 /** What an emoji can be made of (digits too), or one sign nobody sees. */
 const PART = new RegExp(`[\\p{Emoji}\\p{Emoji_Component}]+|${HIDDEN}`, 'gu')
 const ONE = new RegExp(HIDDEN, 'gu')
-/** In an emoji that Unicode lists, joiners and selectors belong to the picture. Anywhere else nobody sees them. */
+/** In an emoji that Unicode lists, joiners and selectors belong to the picture, and keyboards put one selector behind
+ *  those that are pictures anyway (⚡). Anywhere else nobody sees them. */
 const LISTED = (() => {
   try {
-    return new RegExp(`\\p{RGI_Emoji}|(?<one>${HIDDEN})`, 'gv')
+    return new RegExp(`\\p{Emoji_Presentation}\\ufe0f|\\p{RGI_Emoji}|(?<one>${HIDDEN})`, 'gv')
   } catch {
     return null // a browser from before 2023 spells them out
   }

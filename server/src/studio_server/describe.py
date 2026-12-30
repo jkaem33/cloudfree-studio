@@ -32,6 +32,7 @@ from . import image_tools, i18n
 from .helper import HelperError, HelperService
 from .i18n import msg
 from .idle import POLL_SECONDS, IdleGate, Waker, watch
+from .visible_text import after_thinking
 
 log = logging.getLogger("studio.describe")
 
@@ -148,10 +149,7 @@ def parse_description(text: str) -> tuple[str, list[str]] | None:
 
     None if nothing usable is in it (then the image is tried again later).
     """
-    raw = (text or "").strip()
-    if "</think>" in raw:
-        raw = raw.split("</think>", 1)[1]
-    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", after_thinking(text or "").strip(), flags=re.IGNORECASE)
     desc: str | None = None
     tags_raw: Any = None
     start, end = raw.find("{"), raw.rfind("}")

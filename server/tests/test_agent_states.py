@@ -274,6 +274,46 @@ def test_another_file_of_that_name_does_not_open_it(states, folder, trash):
 
 
 @posix_only
+def test_a_file_the_person_closed_since_then_stays_closed(states, folder, trash):
+    make(folder, "a.txt", "one", 0o644)
+    point = write(states, folder, "a.txt", "two")
+    (folder.root / "a.txt").chmod(0o600)
+    go_back(states, folder, point)
+    assert content(folder) == {"a.txt": "one"} and rights(folder) == {"a.txt": "0o600"}
+
+
+@posix_only
+def test_a_file_that_was_copied_and_deleted_comes_back_as_private_as_it_was(states, folder, trash):
+    """Going back moves the copy, which has the rights of any new file."""
+    make(folder, "a.txt", "private", 0o600)
+    first = write(states, folder, "b.txt", "private")
+    write(states, folder, "a.txt", None)
+    assert rights(folder) == {"b.txt": "0o644"}
+    go_back(states, folder, first)
+    assert content(folder) == {"a.txt": "private"} and rights(folder) == {"a.txt": "0o600"}
+
+
+@posix_only
+def test_very_large_attributes_are_not_kept(states, folder, trash, monkeypatch):
+    """The note about a resource fork counts like a copy."""
+    sizes = {"a.txt": agent_states.COPY_MAX_BYTES + 1, "b.txt": 40}
+    names = {}
+    monkeypatch.setattr(platform_support, "traits_size", lambda fd: sizes[names.get(os.fstat(fd).st_ino, "b.txt")])
+    for name in sizes:
+        make(folder, name, name, 0o644)
+        names[(folder.root / name).stat().st_ino] = name
+    write(states, folder, "a.txt", None)
+    assert not list(states.traits_dir.glob("*"))
+    monkeypatch.setattr(agent_states, "_traits_size", lambda _path: 40)
+    write(states, folder, "b.txt", None)
+    assert len(list(states.traits_dir.glob("*"))) == 1
+    monkeypatch.setattr(agent_states, "COPIES_MAX_BYTES", 30)
+    make(folder, "c.txt", "c", 0o644)
+    write(states, folder, "c.txt", None)
+    assert len(states.listing()) == len(list(states.traits_dir.glob("*"))) == 1
+
+
+@posix_only
 def test_a_file_too_large_for_a_copy_does_not_open_it_either(states, folder, trash, monkeypatch):
     make(folder, "a.csv", "one", 0o600)
     point = write(states, folder, "a.csv", "two")

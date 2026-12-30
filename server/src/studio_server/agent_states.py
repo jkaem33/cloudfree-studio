@@ -15,6 +15,7 @@ Going back is written the same way, so it is a restore point too. Removing a fil
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import re
@@ -71,6 +72,14 @@ class Write:
     source: str | None = None
     expect_source: str | None = None
     traits: str | None = None
+
+
+def _traits_size(path: Path) -> int:
+    try:
+        with open(path, "rb") as f:
+            return platform_support.traits_size(f.fileno())
+    except OSError:
+        return 0
 
 
 class States:
@@ -190,6 +199,8 @@ class States:
         try:
             self.traits_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             with folder.open(folder.path(rel)[0]) as old, open(kept, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as new:
+                if platform_support.traits_size(old.fileno()) > COPY_MAX_BYTES:
+                    raise OSError(errno.EFBIG, "too large")
                 platform_support.keep_traits(old.fileno(), new.fileno())
                 before, now = (stat.S_IMODE(os.fstat(f.fileno()).st_mode) for f in (old, new))
             if not now & ~before:
@@ -227,6 +238,8 @@ class States:
                 except BaseException:
                     folder.rename(write.path, write.source)  # all or nothing
                     raise
+            elif write.traits:
+                folder.narrow(write.path, like)
         elif write.data is None:
             folder.trash(write.path)
         else:
@@ -391,9 +404,10 @@ class States:
         ids = self._ids()
         needs = {pid: {f[k] for f in (self._point(pid) or {"files": []})["files"] for k in ("before", "traits") if f.get(k)} for pid in ids}
         sizes = {p.name: p.stat().st_size for p in self.copies_dir.glob("*") if p.is_file()} if self.copies_dir.is_dir() else {}
+        more = {p.name: _traits_size(p) for p in self.traits_dir.glob("*")}
 
         def size() -> int:
-            return sum(sizes.get(sha, 0) for sha in set().union(*needs.values()))
+            return sum(sizes.get(name, 0) + more.get(name, 0) for name in set().union(*needs.values()))
 
         while len(needs) > 1 and (len(needs) > POINTS_MAX or size() > COPIES_MAX_BYTES):
             pid = min(needs)

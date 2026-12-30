@@ -536,17 +536,30 @@ class Folder:
                     opened.append(kept := os.open(like, flags))
             with contextlib.suppress(FileNotFoundError):
                 opened.append(old := os.open(name, flags, dir_fd=folder))
-            if old is not None:
-                platform_support.keep_traits(old, new)
-                if kept is not None:  # this can be another file of that name, open to more people
-                    os.fchmod(new, stat_mod.S_IMODE(os.fstat(new).st_mode) & (os.fstat(kept).st_mode | 0o700))
-            elif kept is not None:
+            if kept is not None:
+                # What is there now can be another file of that name, with a group and an access list of its own
                 platform_support.keep_traits(kept, new)
-            elif like is None:
+                if old is not None:  # what the person closed to others since then stays closed
+                    now, then = (os.fstat(fd).st_mode for fd in (old, new))
+                    os.fchmod(new, then & now & 0o077 | (then | now) & 0o700)
+            elif like is not None:
+                pass
+            elif old is not None:
+                platform_support.keep_traits(old, new)
+            else:
                 os.fchmod(new, 0o666 & ~_UMASK)
         finally:
             for fd in opened:
                 os.close(fd)
+
+    def narrow(self, rel: str, like: Path) -> None:
+        """A file that was only moved back: nobody may read it who could not read the earlier one (`like`, as in `write`)."""
+        with contextlib.suppress(OSError):
+            then = stat_mod.S_IMODE(like.stat().st_mode)
+            with self.open(rel) as f:
+                now = stat_mod.S_IMODE(os.fstat(f.fileno()).st_mode)
+                if now & ~then & 0o077:
+                    os.fchmod(f.fileno(), now & (then | 0o700))
 
     def rename(self, source: str, target: str) -> None:
         """Another name or another place in the folder. Nothing is overwritten."""

@@ -18,9 +18,10 @@ _FILLERS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u28
 _JOINER, _SELECTOR, _KEY = "\u200d", "\ufe0f", "\u20e3"
 _SKIN = "\U0001f3fb\U0001f3fc\U0001f3fd\U0001f3fe\U0001f3ff"
 _TURN = r"<(?=([|｜](?! )[\w ./▁-]{1,60}(?<! )[|｜]>|(?:start|end)_of_turn>))"  # not `a <| b |> c`, which is code
-_PART = r"<(?=(/?(?:tool_call|tool_response|think)>))"
-_FORMS = re.compile(r"</?(?:tool_call|tool_response|think)>")  # a program may explain its own form of these in the instructions
-_CALLS = re.compile(r"</?(?:tool_call|tool_response)>")
+_CALL = r"/?(?:tool_call|tool_response)>|(?:function|parameter)="
+_PART = rf"<(?=({_CALL}|/?think>))"
+_FORMS = re.compile(rf"<(?:{_CALL}|/?think>)")  # a program without `tools` may explain its own form of these in the instructions
+_CALLS = re.compile(rf"<(?:{_CALL})")
 _THINK, _THOUGHT = "<think>", "</think>"
 MARKS = 100_000  # control tokens of one model; usual ones have up to 7,000, speech models up to 66,000
 MARK_CHARS = 100  # in one of them; usual ones have fewer than 40
@@ -52,6 +53,11 @@ def without_marks(text: str) -> str:
     return _TEMPLATE.sub("‹", text)
 
 
+def after_thinking(text: str) -> str:
+    """An answer without the thinking in front of it. Any other `</think>` is a word of the answer."""
+    return text.partition(_THOUGHT)[2] if text.lstrip().startswith(_THINK) and _THOUGHT in text else text
+
+
 def _each(value: Any, change: Callable[[str], str]) -> Any:
     """`change` for every text in a JSON value: the arguments of a call, the description of a tool."""
     if isinstance(value, str):
@@ -68,6 +74,7 @@ class Changed:
     def __init__(self) -> None:
         self._marks: dict[str, str] = {}
         self._stood: list[str] = []
+        self._own: set[str] = set()
 
     def note(self, form: str, mark: str) -> None:
         if len(self._marks) < CHANGED_MAX:
@@ -78,8 +85,14 @@ class Changed:
         if isinstance(text, str) and any(sign in text for sign in "‹⁅⁆·"):
             self._stood.append(text)
 
+    def explained(self, text: Any) -> None:
+        """Instructions of a program that reads calls out of the answer itself: one that is only quoted stays changed."""
+        if isinstance(text, str):
+            self._own.update(_FORMS.findall(text))
+
     def back(self) -> Back:
-        return Back({form: mark for form, mark in list(self._marks.items()) if not any(form in text for text in self._stood)})
+        return Back({form: mark for form, mark in list(self._marks.items())
+                     if mark not in self._own and not any(form in text for text in self._stood)})
 
 
 class Back:
@@ -133,8 +146,8 @@ def own_marks(raw: str, value: Any) -> Any:
 class Marks:
     """`without_marks` for a chat with the loaded model, which also has control tokens of its own (`special`).
 
-    In a prompt such a mark is a token, wherever it stands. The names `<function>` and `<parameter>` are ordinary text to
-    every model, also in a file somebody works on, and stay. `changed` knows what was changed since the last `messages`."""
+    In a prompt such a mark is a token, wherever it stands. `<function=…>` is ordinary text to every model, but an answer
+    that only quotes it would be a call. `changed` knows what was changed since the last `messages`."""
 
     _SIGNS = {"<": "‹", "[": "⁅", "]": "⁆"}  # none of them turns back into the original in a normalizer
 
@@ -183,8 +196,8 @@ class Marks:
         return _each(value, lambda text: self.text(text, stays))
 
     def messages(self, messages: list[dict[str, Any]], tools: Any = None) -> list[dict[str, Any]]:
-        """Before the chat template; `changed` begins anew. What the instructions say about thinking and tool calls stays:
-        a program may have its own form for them there. Nothing in them can end the message either."""
+        """Before the chat template; `changed` begins anew. Without `tools`, what the instructions say about thinking and tool
+        calls stays: a program may have its own form for them there. Nothing in them can end the message either."""
         self.changed = Changed()
         out = []
         for m in messages:
@@ -193,8 +206,11 @@ class Marks:
             if role == "assistant" and isinstance(content, str):
                 new["content"] = self._answer(content, bool(tools))
             elif "content" in m:
-                new["content"] = self.within(content, _FORMS if role == "system" else None)
+                own = role == "system" and not tools
+                new["content"] = self.within(content, _FORMS if own else None)
                 self.changed.stood(content)
+                if own:
+                    self.changed.explained(content)
             out.append(new)
         return out
 

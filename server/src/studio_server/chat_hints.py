@@ -36,6 +36,7 @@ from .chats import last_message_id
 from .i18n import msg, register as texts
 from .llm import CONTEXT_LIMIT
 from .storage import now_iso
+from .visible_text import after_thinking
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -155,7 +156,7 @@ _NOTHING = re.compile(r"\W*(?:nothing|nichts|none)\b\W*", re.I)
 
 
 def _said(raw: str) -> str:
-    return _BOLD.sub("", (raw or "").rsplit("</think>", 1)[-1]).strip()
+    return _BOLD.sub("", after_thinking(raw or "")).strip()
 
 
 def follow_ups_in(raw: str, asked: str = "") -> list[str]:

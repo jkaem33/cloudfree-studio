@@ -68,6 +68,8 @@ export const draftOf = (name: string): string => texts.get(name) ?? stored(name)
 export function setDraft(name: string, next: string | ((now: string) => string)) {
   const text = typeof next === 'function' ? next(draftOf(name)) : next
   const message = name.startsWith(FROM) ? name.slice(FROM.length) : name
+  // a text another window put there keeps its quotes: this page speaks only for its own
+  const foreign = message !== name && stored(message) !== draftOf(message)
   unstored.delete(name)
   if (staysHere(name)) {
     if (text) texts.set(name, text)
@@ -77,9 +79,8 @@ export function setDraft(name: string, next: string | ((now: string) => string))
   }
   try {
     if (!text) {
-      // a text another window put there keeps its quotes: this page speaks only for its own
-      if (message === name || stored(message) === draftOf(message)) localStorage.removeItem(PREFIX + name)
-    } else if (text.length > MAX) unstored.add(name)
+      if (!foreign) localStorage.removeItem(PREFIX + name)
+    } else if (foreign || text.length > MAX) unstored.add(name)
     else localStorage.setItem(PREFIX + name, text)
   } catch {
     if (text) unstored.add(name) // the browser's store is full
@@ -90,9 +91,15 @@ export function setDraft(name: string, next: string | ((now: string) => string))
   fields.get(name)?.forEach((show) => show())
   // text and quotes in the store are always from the same window
   const quotes = texts.get(FROM + name)
-  if (quotes === undefined) return
+  if (quotes === undefined || unstored.has(name)) return
   removeStored(FROM + name) // so that it counts as changed, and persist.ts sends both
   setDraft(FROM + name, quotes)
+  if (!text || !unstored.has(FROM + name)) return
+  // without them, what the text quotes would count as the person's own after a reload
+  removeStored(name)
+  unstored.add(name)
+  markUnsaved('text:' + name, true)
+  texts.set(name, text)
 }
 
 /** Like useState for a text. The setter stays with its name: it writes there even when the field moved on. */
@@ -105,7 +112,7 @@ export function useDraft(name: string) {
       shown.delete(show)
       if (shown.size) return
       fields.delete(name)
-      if (!unstored.has(name) && !staysHere(name)) for (const own of held(name)) texts.delete(own)
+      if (!staysHere(name) && !held(name).some((own) => unstored.has(own))) for (const own of held(name)) texts.delete(own)
     }
   }, [name])
   const text = useSyncExternalStore(subscribe, () => draftOf(name))

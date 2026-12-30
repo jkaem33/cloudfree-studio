@@ -204,7 +204,9 @@ function Server({ server, busy, limits, run, onEdit, onRemove, onTool, onSeen }:
 function Tool({ tool, disabled, change }: { tool: ConnectionTool; disabled: boolean; change: (part: { enabled?: boolean; allow?: boolean }) => void }) {
   const t = useT()
   const id = useId()
-  const parameters = plain(JSON.stringify(tool.parameters, null, 2))
+  const short = JSON.stringify(tool.parameters)
+  // on lines of its own, what is nested deep gets many times longer
+  const parameters = plain(short.length > 20_000 ? short : JSON.stringify(tool.parameters, null, 2))
   // a changed one stands there whole, without a box that scrolls: "I have looked at it" is about all of it
   return <li className="conn__tool" data-changed={tool.changed || undefined}>
     <div className="conn__tool-text">

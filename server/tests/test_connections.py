@@ -466,6 +466,16 @@ def test_a_tool_with_parameters_nested_too_deep_is_left_out(tmp_path):
     assert again["env"] == {"KEY": "secret"} and [t["name"] for t in again["tools"]] == ["good"]
 
 
+def test_a_tool_with_endless_parameters_is_left_out(tmp_path, monkeypatch):
+    """The page shows all of them, where the person switches the program off."""
+    store = connections.Connections(tmp_path / "c.json")
+    server = store.add(connections.ServerIn(name="A", command="x"))
+    monkeypatch.setattr(connections, "SCHEMAS_MAX", 100_000)
+    sizes = {"large": connections.SPEC_CHARS, "first": 40_000, "second": 40_000, "third": 40_000, "small": 10}
+    store._learn(server, [{"name": name, "inputSchema": {"enum": ["x" * size]}} for name, size in sizes.items()])
+    assert [t["name"] for t in server["tools"]] == ["first", "second", "small"]
+
+
 def test_at_most_so_many_calls(ready, fake_llm, monkeypatch):
     client, server, chat = ready
     monkeypatch.setattr(connections, "CALLS_MAX", 2)
