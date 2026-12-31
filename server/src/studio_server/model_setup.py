@@ -6,7 +6,8 @@
 SPEC: `recommended` (default: what fits this computer, see catalog.recommend),
 `minimal` (smallest chat model that runs here), `none` (runtime only; models later in
 the app), `all`, or catalog ids separated by commas (`qwen3.5-4b-gguf,realesrgan`).
-The engines a model needs are added on their own.
+The engines a model needs are added on their own. Without `--models` a large download is asked about once
+on a terminal: nobody gets tens of GB just because they ran the script.
 
 Normal run: files that are present with the right size count as done (like before);
 missing files are downloaded (resumable) and verified by sha256. `--verify` downloads
@@ -46,6 +47,7 @@ from .model_download import (
     verify_entry,
 )
 
+ASK_FROM = 10**9   # bytes
 TTY = sys.stdout.isatty()
 B, G, Y, R, N = ("\033[1m", "\033[32m", "\033[33m", "\033[31m", "\033[0m") if TTY else ("",) * 5
 
@@ -123,6 +125,19 @@ def _ask_license(e: Entry) -> bool:
         return False
     try:
         answer = input("  Have you read it and do you accept it? [y/N] ").strip().lower()
+    except EOFError:
+        return False
+    return answer in ("y", "yes", "j", "ja")
+
+
+def _ask_download(todo: int, free: int | None) -> bool:
+    """Before a large download that nobody asked for by name (`--models`). Without a terminal nobody can answer."""
+    if todo < ASK_FROM or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return True
+    space = f" ({gb(free)} free on the drive)" if free is not None else ""
+    print(f"\n  This downloads {gb(todo)}{space}. The app can also do this later and lets you choose.")
+    try:
+        answer = input("  Download it now? [y/N] ").strip().lower()
     except EOFError:
         return False
     return answer in ("y", "yes", "j", "ja")
@@ -229,6 +244,9 @@ def main(argv: list[str] | None = None) -> int:
         if free is not None and todo_bytes > free:
             fail(f"not enough space: {gb(todo_bytes)} to download, {gb(free)} free on the drive")
             return 1
+        if args.models is None and not _ask_download(todo_bytes, free):
+            note("Nothing was downloaded. The app recommends models for this computer when you open it (Models).")
+            return 0
 
     errors = 0
     state = None

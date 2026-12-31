@@ -5,13 +5,13 @@
 #   curl -LsSf https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.sh | sh -s -- --models minimal
 #
 # What it does, and nothing else:
-#   1. checks the system (macOS or Linux, x64 or arm64);
+#   1. checks the system (macOS or Linux, x64 or arm64) and that Node.js 20+ is there (on macOS also the
+#      Command Line Tools). If not, it says how to install them and changes nothing;
 #   2. installs uv (https://docs.astral.sh/uv/) into ~/.local/bin if it is missing – no admin rights;
 #   3. gets the latest release of Cloudfree Studio into STUDIO_HOME/website
 #      (git clone if git is there, else the release archive from GitHub);
 #   4. runs ./setup.sh with every argument you give it (--models, --no-extras, --accept-licenses, ...);
 #      without --models it installs only the runtime and the app's welcome screen recommends the models.
-# Node.js 20+ (and on macOS the Command Line Tools) must already be installed; setup.sh says how if not.
 #
 # STUDIO_HOME picks the data folder (default: macOS ~/Projekte/studio, Linux ~/.local/share/cloudfree-studio).
 # CLOUDFREE_REF picks a tag or branch instead of the latest release (CLOUDFREE_REPO_URL another git source, for CI). Run it again to update an install that
@@ -46,7 +46,24 @@ fetch() {   # fetch URL FILE
     else die "neither curl nor wget is available"; fi
 }
 
-# 1. uv
+# 1. what this installer does not bring: said before anything is loaded
+missing=""
+if [ "$os" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then
+    missing="
+  Command Line Tools of macOS: xcode-select --install"
+fi
+node_major="$(node --version 2>/dev/null | sed 's/^v//; s/\..*//')"
+case "$node_major" in ''|*[!0-9]*) node_major=0 ;; esac
+if [ "$node_major" -lt 20 ] || ! command -v npm >/dev/null 2>&1; then
+    if [ "$os" = Darwin ]; then hint="brew install node (or the installer from https://nodejs.org)"
+    else hint="with the package manager of your system, or from https://nodejs.org"; fi
+    missing="$missing
+  Node.js 20 or later: $hint"
+fi
+[ -z "$missing" ] || die "something is missing. Nothing was changed yet. Please install:$missing
+Then open a new terminal and run the same line again."
+
+# 2. uv
 if ! command -v uv >/dev/null 2>&1; then
     say "Installing uv (manages Cloudfree Studio's Python) into ~/.local/bin ..."
     tmp="$(mktemp)"; fetch https://astral.sh/uv/install.sh "$tmp"
@@ -55,7 +72,7 @@ if ! command -v uv >/dev/null 2>&1; then
     command -v uv >/dev/null 2>&1 || die "uv was installed but is not on PATH; open a new terminal and run this again"
 fi
 
-# 2. which release
+# 3. which release
 ref="${CLOUDFREE_REF:-}"
 if [ -z "$ref" ]; then
     tmp="$(mktemp)"
@@ -70,7 +87,7 @@ if [ -z "$ref" ]; then
 fi
 say "Cloudfree Studio $ref -> $target"
 
-# 3. get it. A release is always named as refs/tags/..., because a branch may have the same name.
+# 4. get it. A release is always named as refs/tags/..., because a branch may have the same name.
 mkdir -p "$home"
 source="$ref"
 if is_release "$ref"; then source="refs/tags/$ref"; fi
@@ -102,7 +119,7 @@ else
     rm -rf "$tmp"
 fi
 
-# 4. setup. Without --models only the runtime is installed: the app's welcome screen then recommends models
+# 5. setup. Without --models only the runtime is installed: the app's welcome screen then recommends models
 #    for this computer and downloads them when you click (no surprise download of tens of GB).
 cd "$target"
 STUDIO_HOME="$home"; export STUDIO_HOME

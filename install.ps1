@@ -7,13 +7,12 @@
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1))) -Models minimal
 #
 # What it does, and nothing else:
-#   1. checks Windows (64-bit);
+#   1. checks Windows (64-bit) and that Node.js 20+ is there. If not, it says how to install it and changes nothing;
 #   2. installs uv (https://docs.astral.sh/uv/) for this user if it is missing - no admin rights;
 #   3. gets the latest release of Cloudfree Studio into STUDIO_HOME\website
 #      (git clone if git is there, else the release archive from GitHub);
 #   4. runs setup.ps1 with every argument you give it. Without -Models it installs only the runtime:
 #      the app's welcome screen then recommends models for this computer and downloads them when you click.
-# Node.js 20+ must already be installed (winget install OpenJS.NodeJS.LTS); setup.ps1 says how if not.
 #
 # STUDIO_HOME picks the data folder (default %LOCALAPPDATA%\CloudfreeStudio). CLOUDFREE_REF picks a tag or
 # branch instead of the latest release (CLOUDFREE_REPO_URL another git source, for CI). Run it again to update an install that came from git.
@@ -57,7 +56,16 @@ $StudioHome = $env:STUDIO_HOME
 if (-not $StudioHome) { $StudioHome = Join-Path $env:LOCALAPPDATA 'CloudfreeStudio' }
 $Target = Join-Path $StudioHome 'website'
 
-# 1. uv
+# 1. what this installer does not bring: said before anything is loaded
+$node = Get-Command node.exe, (Join-Path $env:ProgramFiles 'nodejs\node.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
+$nodeMajor = 0
+if ($node) { try { if ("$(& $node.Path --version)" -match '^v(\d+)\.') { $nodeMajor = [int]$Matches[1] } } catch { } }
+if ($nodeMajor -lt 20) {
+    Stop-Install ('Node.js 20 or later is missing. Nothing was changed yet. Install it with: winget install --id=OpenJS.NodeJS.LTS -e ' +
+        '(or the LTS version from https://nodejs.org). Then open a new PowerShell window and run the same line again.')
+}
+
+# 2. uv
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Host 'Installing uv (manages Cloudfree Studio''s Python) for this user ...'
     $env:UV_NO_MODIFY_PATH = '1'
@@ -69,7 +77,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     }
 }
 
-# 2. which release
+# 3. which release
 $Ref = $env:CLOUDFREE_REF
 if (-not $Ref) {
     try {
@@ -80,7 +88,7 @@ if (-not $Ref) {
 }
 Write-Host "Cloudfree Studio $Ref -> $Target"
 
-# 3. get it. A release is always named as refs/tags/..., because a branch may have the same name.
+# 4. get it. A release is always named as refs/tags/..., because a branch may have the same name.
 $IsRelease = $Ref -match $ReleaseTagPattern
 $Source = $Ref
 if ($IsRelease) { $Source = "refs/tags/$Ref" }
@@ -126,7 +134,7 @@ if ((Test-Path (Join-Path $Target '.git')) -and $git) {
     }
 }
 
-# 4. setup
+# 5. setup
 $env:STUDIO_HOME = $StudioHome
 $hasModels = $false
 foreach ($a in $SetupArgs) { if ("$a" -match '^-{1,2}(Models|models|Verify|verify|List|list|Help|help)') { $hasModels = $true } }

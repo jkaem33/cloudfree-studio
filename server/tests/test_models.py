@@ -1030,6 +1030,39 @@ def test_setup_cli_installs_verifies_and_reports(tmp_path, server, monkeypatch, 
     assert (home / "data" / "models.json").read_text() == before  # --verify writes nothing
 
 
+def test_setup_cli_asks_before_a_large_download_nobody_named(tmp_path, server, monkeypatch, capsys):
+    """`./setup.sh` alone means the recommended set, up to tens of GB: on a terminal it shows the size and asks once."""
+    from studio_server import hardware, model_setup
+
+    cat = make_catalog(server)
+    monkeypatch.setattr(catalog_mod, "load", lambda path=None: cat)
+    monkeypatch.setattr(hardware, "detect", lambda refresh=False: mac(32))
+    monkeypatch.setattr(model_download, "make_client",
+                        lambda proxy=None: httpx.Client(transport=httpx.MockTransport(server.handler)))
+    monkeypatch.setattr(model_setup, "ASK_FROM", 1000)
+    monkeypatch.delenv("STUDIO_LAYOUT", raising=False)
+    monkeypatch.delenv("STUDIO_ENGINE_MODELS", raising=False)
+    questions: list[str] = []
+
+    def run(name: str, args: list[str], answer: str, terminal: bool = True) -> Path:
+        monkeypatch.setenv("STUDIO_HOME", str(tmp_path / name))
+        for stream in ("sys.stdin.isatty", "sys.stdout.isatty"):
+            monkeypatch.setattr(stream, lambda: terminal, raising=False)
+        monkeypatch.setattr("builtins.input", lambda text="": questions.append(text) or answer)
+        assert model_setup.main(args) == 0
+        return tmp_path / name / "models" / "Tiny-MLX" / "config.json"
+
+    assert not run("no", [], "").exists()
+    assert len(questions) == 1
+    out = capsys.readouterr().out
+    assert "This downloads" in out and "Nothing was downloaded" in out
+    assert run("yes", [], "y").is_file() and len(questions) == 2
+    # chosen by name, or nobody there to answer (an agent, CI): no question
+    assert run("named", ["--models", "recommended"], "").is_file()
+    assert run("agent", [], "", terminal=False).is_file()
+    assert len(questions) == 2
+
+
 def test_setup_cli_never_downloads_a_retired_model(tmp_path, server, monkeypatch, capsys):
     from studio_server import hardware, model_setup
 
