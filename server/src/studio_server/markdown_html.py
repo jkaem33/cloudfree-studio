@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from . import charts, choices, i18n
 from .i18n import msg
@@ -247,6 +248,16 @@ def _list_marker(line: str) -> tuple[str, int, int, str, str | None] | None:
     return None
 
 
+def _numbers(written: list[int]) -> list[str]:
+    """The attribute of each item with its number as it is written: "14. Mai … / 16. Mai …" are not 14 and 15. None if
+    counting from the first gives the same, or if two in a row are equal: then the list is meant to be counted.
+    The chat reads it the same way (web: lib/writtenAs.ts)."""
+    counted = all(n == written[0] + i for i, n in enumerate(written))
+    if counted or any(a == b for a, b in pairwise(written)):
+        return [""] * len(written)
+    return [f' value="{n}"' for n in written]
+
+
 def _blank(line: str) -> bool:
     return not line.strip()
 
@@ -398,6 +409,7 @@ class _Blocks:
     def _list(self, i: int, first: tuple[str, int, int, str, str | None]) -> int:
         kind, base_indent, _, _, start = first
         items: list[list[str]] = []
+        written: list[int] = []
         loose = False
         j = i
         current: list[str] | None = None
@@ -411,6 +423,7 @@ class _Blocks:
                     loose = True
                 current = [marker[3]]
                 items.append(current)
+                written.append(int(marker[4] or 0))
                 offset = marker[2]
                 blank_seen, filled = False, bool(marker[3].strip())
                 j += 1
@@ -445,7 +458,8 @@ class _Blocks:
         if kind == "ol" and start is not None and start.lstrip("0") not in ("1",):
             attrs = f' start="{int(start)}"'
         parts = [f"<{kind}{attrs}>"]
-        for item in items:
+        numbers = _numbers(written)
+        for item, number in zip(items, numbers, strict=True):
             body = item
             check = ""
             if body and kind == "ul":
@@ -459,7 +473,7 @@ class _Blocks:
                 # tight list: first paragraph without <p>
                 end = inner.find("</p>")
                 inner = inner[3:end] + inner[end + 4:]
-            parts.append(f"<li>{check}{inner}</li>")
+            parts.append(f"<li{number}>{check}{inner}</li>")
         parts.append(f"</{kind}>")
         self.out.append("\n".join(parts))
         return j
@@ -768,7 +782,7 @@ def _plain(markdown: str) -> str:
 
 # What opens and what closes each mark, with something between them that does not start or end with a space
 _MARKS = [(re.compile(opening), re.compile(closing), tag) for opening, closing, tag in (
-    (r"\*\*(?=\S)", r"(?<=\S)\*\*", "strong"),
+    (r"\*\*(?=\S)", r"(?<=\S)\*\*(?!\*)", "strong"),
     (r"__(?=\S)", r"(?<=\S)__", "strong"),
     (r"~~(?=\S)", r"(?<=\S)~~", "del"),
     (r"(?<!\*)\*(?=[^\s*])", r"(?<=[^\s*])\*(?!\*)", "em"),
@@ -786,9 +800,40 @@ def _wrap(text: str, opening: re.Pattern[str], closing: re.Pattern[str], tag: st
     return "".join([*out, text[done:]])
 
 
+_STAR = re.compile(r"(?<=[^\W_])\*(?=[^\W_])")
+_PLAIN_STAR = "\x03"
+
+
+def _plain_stars(text: str) -> str:
+    """A single star between two letters stands for itself ("Nutzer*innen und Bürger*innen", "3*4"). It is a mark only
+    where it clearly belongs to one at the edge of the same word: "*Haus*tür", "Haus*tür*". The chat reads it the same
+    way (web: lib/writtenAs.ts)."""
+    if not _STAR.search(text):
+        return text
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        chars = list(line)
+        for word in re.finditer(r"\S+", line):
+            for star in _STAR.finditer(line, word.start(), word.end()):
+                at = star.start()
+                before = line.rfind("*", word.start(), at)
+                opens = before >= 0 and chars[before] == "*" and line[before - 1:before] != "*"
+                other = line.find("*", at + 1)
+                behind = line[other + 1:other + 2]
+                closes = other > 0 and not line[other - 1].isspace() and not behind.isalnum() and behind != "*"
+                if closes and other < word.end():
+                    own = opens or line[at + 1:other].lower() in ("in", "innen")
+                else:
+                    own = not opens or closes
+                if own:
+                    chars[at] = _PLAIN_STAR
+        lines[i] = "".join(chars)
+    return "\n".join(lines)
+
+
 def _emphasis(text: str) -> str:
     """Escape plain text and apply **strong**, *em*, _em_, ~~del~~ (tokens stay as they are)."""
-    out = esc(text)
+    out = esc(_plain_stars(text))
     # esc() leaves \x01n\x02 tokens and \x00BR\x00 untouched
     for _ in range(3):
         before = out
@@ -796,4 +841,4 @@ def _emphasis(text: str) -> str:
             out = _wrap(out, *mark)
         if out == before:
             break
-    return out
+    return out.replace(_PLAIN_STAR, "*")

@@ -97,6 +97,7 @@ h3{font-size:1.2rem}h4{font-size:1.08rem}h5,h6{font-size:1rem}
 figure{margin:.5rem 0}
 figure img{display:block;max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line)}
 sup{font-size:.75em;line-height:0}
+li:has(>input){list-style:none}li>input{margin:0 .4em 0 -1.4em}
 .footnotes{border-top:1px solid var(--line);margin-top:1rem;font-size:.9rem;color:var(--quote)}.footnotes p{margin:0}
 figcaption{color:var(--muted);font-size:.85rem;margin-top:.25rem;overflow-wrap:anywhere}
 .math-block{overflow-x:auto;margin:.75rem 0}

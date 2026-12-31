@@ -80,6 +80,29 @@ describe('MenuButton', () => {
     expect(document.activeElement).toBe(items[1])
   })
 
+  it('in a list that scrolls it opens to the side where the list goes on', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 300 })
+    try {
+      act(() => root.render(<div style={{ overflowY: 'auto' }}><MenuButton float label="Mehr" className="chip" items={styleItems(() => {})}>…</MenuButton></div>))
+      const trigger = host.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!
+      const list = host.querySelector<HTMLElement>('div')!
+      list.getBoundingClientRect = () => ({ left: 260, right: 1000, top: 0, bottom: 700 }) as DOMRect
+      const openAt = async (left: number) => {
+        trigger.getBoundingClientRect = () => ({ left, right: left + 20, top: 100, bottom: 120 }) as DOMRect
+        act(() => trigger.click())
+        await flushFrames()
+        const { style } = host.querySelector<HTMLElement>('[role="menu"]')!
+        act(() => trigger.click())
+        await act(async () => { await new Promise((r) => setTimeout(r, 160)) })
+        return [style.left, style.right]
+      }
+      expect(await openAt(400)).toEqual(['400px', ''])
+      expect(await openAt(900)).toEqual(['', `${window.innerWidth - 920}px`])
+    } finally {
+      delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth
+    }
+  })
+
   it('Tab closes the menu and leaves focus on the trigger (not on <body>)', async () => {
     act(() => root.render(<Harness onPick={() => {}} />))
     const trigger = host.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!

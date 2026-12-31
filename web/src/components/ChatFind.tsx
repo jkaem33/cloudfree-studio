@@ -40,8 +40,7 @@ function bringIntoView(range: Range, scroller: HTMLElement) {
   }
   const hit = range.getBoundingClientRect()
   const view = clearView(scroller)
-  // the bar itself lies over the top of the chat
-  if (hit.top < view.top + 72 || hit.bottom > view.bottom - 24) scroller.scrollTop += hit.top - view.top - view.height * 0.35
+  if (hit.top < view.top + 16 || hit.bottom > view.bottom - 24) scroller.scrollTop += hit.top - view.top - view.height * 0.35
 }
 
 /** Search in the open chat (⌘F): hits counted and marked, Enter goes on, Shift+Enter back, Escape closes. */
@@ -54,6 +53,7 @@ export function ChatFind({ scroller, messages, seq, onClose }: {
 }) {
   const t = useT()
   const input = useRef<HTMLInputElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState(() => selected(scroller.current) || lastQuery)
   const [found, setFound] = useState({ total: 0, now: -1, inFolds: 0 })
   const [open, setOpen] = useState(false)
@@ -62,6 +62,26 @@ export function ChatFind({ scroller, messages, seq, onClose }: {
   const now = useRef(-1)
   /** Go to the first hit below the top of the page once the hits of a new text are there. */
   const start = useRef(true)
+
+  // the bar lies over the top of the chat: that much more room there, or a hit in the first question stays under it
+  useLayoutEffect(() => {
+    const [el, own] = [scroller.current, bar.current]
+    if (!el || !own) return
+    const room = (px: number) => {
+      const top = () => parseFloat(getComputedStyle(el).paddingTop) || 0
+      const before = top()
+      el.style.setProperty('--find-h', `${px}px`)
+      el.scrollTop += top() - before // what is being read stays where it is
+    }
+    const measure = () => room(own.offsetHeight + 8)
+    measure()
+    const size = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    size?.observe(own)
+    return () => {
+      size?.disconnect()
+      room(0)
+    }
+  }, [scroller])
 
   const show = useCallback((index: number, jump: boolean) => {
     now.current = index
@@ -151,7 +171,7 @@ export function ChatFind({ scroller, messages, seq, onClose }: {
   }
   const area = scroller.current?.querySelector('.conv')
   return (
-    <div className="pop chat-find" role="search" aria-label={t('chatView.find.label')}
+    <div ref={bar} className="pop chat-find" role="search" aria-label={t('chatView.find.label')}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.preventDefault()

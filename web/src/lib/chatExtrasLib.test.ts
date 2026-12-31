@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { findTerms, foldWithMap, markedParts } from './chatSearch'
-import { mightHaveMath, normalizeMath } from './math'
+import { mightHaveMath, normalizeMath, withoutOpenFormula } from './math'
 import { ownWords, quoteParts } from './quotes'
 import { pageFromHref, remarkPageLinks, splitPages } from './pageLinks'
 import { resolveLang } from './highlight'
@@ -40,6 +40,15 @@ describe('quotes in an own message', () => {
 })
 
 describe('formulas', () => {
+  it('that are not complete yet wait while the answer is written', () => {
+    const shown = (text: string) => [...text].map((_, i) => withoutOpenFormula(text.slice(0, i + 1)))
+    for (const text of ['Es gilt $E = mc^2$ immer.', 'Es gilt \\(\\frac{a}{b}\\) und $\\frac{a}{b}$.', 'So:\n\n$$\na = b\n$$\n\nFertig']) {
+      const formula = /\$\$[\s\S]*?\$\$|\$.*?\$|\\\(.*?\\\)/g
+      for (const step of shown(text)) expect(step.replace(formula, '')).not.toMatch(/[$\\]/)
+      expect(shown(text).at(-1)).toBe(text)
+    }
+    for (const text of ['Das kostet $5 oder mehr', 'Der Preis in US$ steigt', '`$HOME` und', '```\n$x = 1']) expect(withoutOpenFormula(text)).toBe(text)
+  })
   it('turns \\( \\), \\[ \\] and clear $…$ into remark-math dollars', () => {
     expect(normalizeMath('Es gilt \\(E = mc^2\\).')).toBe('Es gilt $$E = mc^2$$.')
     expect(normalizeMath('Also:\n\\[\n\\int_0^1 x\\,dx\n\\]\nFertig')).toContain('\n$$\n\\int_0^1 x\\,dx\n$$\n')

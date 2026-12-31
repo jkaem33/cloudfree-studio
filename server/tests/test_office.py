@@ -73,6 +73,21 @@ BOOK = pack({
 })
 
 
+def test_dates_keep_their_numbers_in_word_and_powerpoint():
+    from studio_server import pptx_export
+
+    content = "# Reise\n\n14. Mai: Abfahrt\n16. Mai: Pause\n17. Mai: Rückkehr"
+    with zipfile.ZipFile(io.BytesIO(office_export.answer(content, "T", "docx")[1])) as z:
+        text, numbering = z.read("word/document.xml").decode(), z.read("word/numbering.xml").decode()
+    lists = re.findall(r'<w:numId w:val="(\d+)"/>', text)
+    assert len(lists) == 3 and lists[0] != lists[1] == lists[2]
+    starts = [re.search(rf'<w:num w:numId="{n}">.*?w:startOverride w:val="(\d+)"', numbering)[1] for n in lists[:2]]
+    assert starts == ["14", "16"]
+    with zipfile.ZipFile(io.BytesIO(pptx_export.answer(content, "T")[1])) as z:
+        slides = "".join(z.read(n).decode() for n in z.namelist() if n.startswith("ppt/slides/slide"))
+    assert re.findall(r'startAt="(\d+)"', slides) == ["14", "16", "16"]
+
+
 def test_word_keeps_headings_lists_tables_and_umlauts():
     doc = asyncio.run(extract_isolated("Brief.docx", LETTER))
     assert doc["kind"] == "docx" and not doc["truncated"]

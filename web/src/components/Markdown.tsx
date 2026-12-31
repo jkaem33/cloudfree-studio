@@ -10,8 +10,9 @@ import { remarkLimits, remarkLineBreaks, splitMarkdownBlocks, tooMuchMarkdown } 
 import { ChoiceBlock, ChoiceWait } from './ChoiceBlock'
 import { ChartTable, DRAWN_LANGS, DrawingView, readDrawing } from './Diagram'
 import { parseChoice, settleChoice } from '../lib/choice'
+import { remarkPlainStars, remarkWrittenNumbers } from '../lib/writtenAs'
 import { cachedHighlight, highlight } from '../lib/highlight'
-import { mightHaveMath, normalizeMath } from '../lib/math'
+import { mightHaveMath, normalizeMath, withoutOpenFormula } from '../lib/math'
 import { pageFromHref, remarkPageLinks } from '../lib/pageLinks'
 import { remarkSourceLinks, sourceFromHref } from '../lib/knowledgeLinks'
 
@@ -442,7 +443,7 @@ export function useMath(needed: boolean): MathPlugins | null {
   return needed ? (plugins ?? mathLoaded) : null
 }
 
-const BASE_PLUGINS: Plugins = [remarkGfm, remarkLimits, remarkLineBreaks]
+const BASE_PLUGINS: Plugins = [remarkGfm, remarkLimits, remarkPlainStars, remarkLineBreaks, remarkWrittenNumbers]
 const NO_PLUGINS: Plugins = []
 
 /** One parsed piece of Markdown. Memoised on its text: finished blocks are not parsed again. */
@@ -531,7 +532,7 @@ interface MarkdownProps {
 }
 
 function Formatted({
-  text,
+  text: all,
   onUsePrompt,
   streaming = false,
   onPage,
@@ -541,6 +542,7 @@ function Formatted({
   sourceLabel,
   maxSource = 0,
 }: MarkdownProps) {
+  const text = streaming ? withoutOpenFormula(all) : all
   const pages = onPage && maxPage > 0 ? maxPage : 0
   const sources = onSource && maxSource > 0 ? maxSource : 0
   // the components carry translated fallback texts: rebuild them when the language changes
@@ -570,14 +572,16 @@ function Formatted({
     }),
     [prefix, t],
   )
-  const math = useMath(mightHaveMath(text))
+  const math = useMath(mightHaveMath(text) || text !== all) // on its way: loaded by the time it is complete
   const remarkPlugins = useMemo<Plugins>(() => {
     if (!math && !pages && !sources) return BASE_PLUGINS
     return [
       remarkGfm,
       ...(math ? math.remark : []),
       remarkLimits, // behind the signs of the others
+      remarkPlainStars,
       remarkLineBreaks,
+      remarkWrittenNumbers,
       ...(pages ? [[remarkPageLinks, { maxPage: pages }]] : []),
       ...(sources ? [[remarkSourceLinks, { max: sources }]] : []),
     ] as Plugins

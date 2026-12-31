@@ -27,6 +27,14 @@ export interface MenuEntry {
   items?: MenuEntry[]
 }
 
+/** What the list around `el` shows of it. */
+function scrollArea(el: Element): DOMRect {
+  for (let box = el.parentElement; box; box = box.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(box).overflowY)) return box.getBoundingClientRect()
+  }
+  return el.ownerDocument.documentElement.getBoundingClientRect()
+}
+
 export const NOTHING = () => {}
 const BACK = '\u0000back'
 
@@ -57,7 +65,7 @@ export function MenuButton({
   disabled?: boolean
   /** Checked items are independent switches (menuitemcheckbox), not one choice of many. */
   multi?: boolean
-  /** In the browser's top layer: for a trigger inside a list that scrolls and would cut the menu off. */
+  /** In the browser's top layer: for a trigger inside a list that scrolls and would cut the menu off. It opens towards the inside of the list. */
   float?: boolean
   /** The menu is shown now: a moment to bring its items up to date. */
   onOpen?: () => void
@@ -194,7 +202,10 @@ export function MenuButton({
       return
     }
     if (float) {
-      el.style.right = `${Math.max(pad, view.innerWidth - tr.right)}px`
+      const rightwards = tr.right - el.offsetWidth < scrollArea(t).left + pad
+      el.style.left = rightwards ? `${tr.left}px` : ''
+      el.style.right = rightwards ? '' : `${Math.max(pad, view.innerWidth - tr.right)}px`
+      el.style.transformOrigin = `${side === 'up' ? 'bottom' : 'top'} ${rightwards ? 'left' : 'right'}`
       el.style.top = side === 'up' ? '' : `${tr.bottom + 4}px`
       el.style.bottom = side === 'up' ? `${view.innerHeight - tr.top + 4}px` : ''
     }

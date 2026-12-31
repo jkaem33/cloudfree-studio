@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Bookmark, CornerDownRight, Ellipsis, Eye, FilePenLine, FoldVertical, GitFork, History, SquarePen, X } from 'lucide-react'
 import type { AnswerCheck } from '../api/chatView'
 import { calm, chatAction } from '../lib/chatView'
@@ -36,12 +36,6 @@ export function AnswerButtons({ chat, m, hints, more }: { chat: string; m: UiMes
       toast(t('chatView.bookmark.failed', { error: errorText(err) }), 'error')
     }
   }
-  // the message field covers the bottom of the chat: a menu there opens upwards
-  const [up, setUp] = useState(false)
-  const measure = (e: React.SyntheticEvent<HTMLElement>) => {
-    const scroller = e.currentTarget.closest('.conv-scroll')
-    if (scroller) setUp(clearView(scroller).bottom - e.currentTarget.getBoundingClientRect().bottom < 60 + items.length * 50)
-  }
   const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
   const items: MenuEntry[] = [
     { key: 'bookmark', label, icon: <Bookmark {...icon} fill={on ? 'currentColor' : 'none'} />, onSelect: () => void mark() },
@@ -67,11 +61,9 @@ export function AnswerButtons({ chat, m, hints, more }: { chat: string; m: UiMes
           <Bookmark {...icon} fill="currentColor" />
         </button>
       )}
-      <span onPointerDownCapture={measure} onKeyDownCapture={measure}>
-        <MenuButton label={t('chatView.more.label')} className="msg__copy" placement={up ? 'up' : 'down'} items={items}>
-          <Ellipsis {...icon} />
-        </MenuButton>
-      </span>
+      <MenuButton float label={t('chatView.more.label')} className="msg__copy" items={items}>
+        <Ellipsis {...icon} />
+      </MenuButton>
     </>
   )
 }

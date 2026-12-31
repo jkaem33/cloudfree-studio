@@ -1,0 +1,15 @@
+[
+  ["Nutzer*innen und Bürger*innen", "Nutzer*innen und Bürger*innen"],
+  ["Jede*r Ärzt*in, eine*n Kolleg*in.", "Jede*r Ärzt*in, eine*n Kolleg*in."],
+  ["**Nutzer*innen** und *Bürger*innen*", "<strong>Nutzer*innen</strong> und <em>Bürger*innen</em>"],
+  ["*Alle Schüler*innen* kommen.", "<em>Alle Schüler*innen</em> kommen."],
+  ["Lehrer*innen sind *wichtig*, Schüler*innen auch.", "Lehrer*innen sind <em>wichtig</em>, Schüler*innen auch."],
+  ["5*3=15 und 4*2=8", "5*3=15 und 4*2=8"],
+  ["*Haus*tür, Haus*tür* und **Haus**tür", "<em>Haus</em>tür, Haus<em>tür</em> und <strong>Haus</strong>tür"],
+  ["*geh*en und *lauf*en", "<em>geh</em>en und <em>lauf</em>en"],
+  ["*kursiv* und **fett** und ***beides***", "<em>kursiv</em> und <strong>fett</strong> und <em><strong>beides</strong></em>"],
+  ["14. Mai: Abfahrt\n16. Mai: Rückkehr", "<ol start=\"14\"><li value=\"14\">Mai: Abfahrt</li><li value=\"16\">Mai: Rückkehr</li></ol>"],
+  ["28. Mai: Beginn\n3. Juni: Ende", "<ol start=\"28\"><li value=\"28\">Mai: Beginn</li><li value=\"3\">Juni: Ende</li></ol>"],
+  ["1. eins\n2. zwei\n3. drei", "<ol><li>eins</li><li>zwei</li><li>drei</li></ol>"],
+  ["1. eins\n1. zwei\n1. drei", "<ol><li>eins</li><li>zwei</li><li>drei</li></ol>"]
+]

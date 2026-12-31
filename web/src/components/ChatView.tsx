@@ -2018,7 +2018,7 @@ function OtherModel({ again, disabled }: { again: MenuEntry[]; disabled: boolean
   const others = again.filter((m) => m.key !== 'same')
   if (!others.length) return null
   return (
-    <MenuButton label={t('flow.model.failed')} className="btn btn--secondary btn--xs" placement="up" items={others} disabled={disabled}>
+    <MenuButton float label={t('flow.model.failed')} className="btn btn--secondary btn--xs" placement="up" items={others} disabled={disabled}>
       <RotateCw width={13} height={13} aria-hidden />
       {t('flow.model.failed')}
     </MenuButton>
@@ -2541,7 +2541,7 @@ function AssistantMessage({
             )}
             {m.content && !live && <Speech text={m.content} />}
             {onRegenerate && !broken && again.length > 0 && canRegenerate && (
-              <MenuButton label={t('flow.model.regenerate')} title={t('chat.answer.regenerateFootTitle')} className="msg__copy" placement="up" items={again}>
+              <MenuButton float label={t('flow.model.regenerate')} title={t('chat.answer.regenerateFootTitle')} className="msg__copy" placement="up" items={again}>
                 <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />
               </MenuButton>
             )}

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -18,6 +20,13 @@ def test_paragraphs_breaks_and_emphasis():
     assert "soft\nhard<br>" in out and "break<br>\nend" in out
     # intraword underscores stay text
     assert "snake_case_name" in render("snake_case_name")
+
+
+@pytest.mark.parametrize(("text", "expected"), json.loads(
+    (Path(__file__).parents[2] / "web/src/lib/writtenAs.cases.json").read_text(encoding="utf-8")))
+def test_stars_in_words_and_dates_are_read_as_in_the_chat(text, expected):
+    out = re.sub(r"</?p>|\n", "", render(text))
+    assert out.replace("<strong><em>beides</em></strong>", "<em><strong>beides</strong></em>") == expected
 
 
 def test_headings_are_shifted_like_the_chat_view():

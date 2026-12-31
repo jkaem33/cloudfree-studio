@@ -54,6 +54,15 @@ $$
 `
 
 describe('an answer on the page', () => {
+  it('keeps stars in words and the numbers of dates', () => {
+    const text = 'Alle Nutzer*innen und Bürger*innen:\n\n14. Mai: Abfahrt\n16. Mai: Rückkehr'
+    const one = page(text)
+    expect(one.root.querySelector('em')).toBeNull()
+    expect([...one.root.querySelectorAll('li')].map((li) => li.value)).toEqual([14, 16])
+    expect(anew(text).replace(/\\/g, '')).toBe(text)
+    one.root.querySelector('li')!.after(one.root.querySelector('li')!.cloneNode(true))
+    expect(markdownOf(one.root.childNodes)).toContain('14. Mai: Abfahrt\n15. Mai: Abfahrt\n16. Mai')
+  })
   it('stays the same to the letter where nobody wrote', () => {
     for (const text of [LETTER, '\n\nText\n\n\n', 'Eins\n## Zwei\nDrei', '', '1. a\n\n2. b\n', '```\nohne Ende', '- a\n\n      code\n\n- b', '<b>x</b>\n\n<!-- y -->', 'a\\\nb  \nc', '50 $ und 60 $, 3 * 4 * 5']) {
       expect(page(text).read()).toBe(text)

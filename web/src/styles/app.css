@@ -2576,6 +2576,18 @@ textarea {
 .md li > p {
   margin: 0;
 }
+/* "- 14. Mai" is a list in a list, on one line */
+.md li > :is(ul, ol):only-child {
+  margin-bottom: 0;
+}
+/* the box to tick stands where the bullet would */
+.md .task-list-item {
+  list-style: none;
+}
+.md .task-list-item > input:first-child,
+.md .task-list-item > p:first-child > input:first-child {
+  margin: 0 0.3em 0 -1.4em;
+}
 .md li::marker {
   color: var(--ink-3);
 }

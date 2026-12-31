@@ -50,3 +50,27 @@ export function normalizeMath(text: string): string {
     .map((s) => (s.code ? s.text : prose(s.text)))
     .join('')
 }
+
+/** A formula without its end is not held back longer than this: then it is probably none. */
+const OPEN_MAX = 600
+/** A dollar that could begin a formula, up to the end of the line. */
+const OPEN_SINGLE = /(?:^|[^\\$\w])(\$(?:(?![\s$])[^$\n]*)?)$/
+
+/** While an answer is being written: the text up to a formula at its end that is not complete yet. */
+export function withoutOpenFormula(text: string): string {
+  if (!/\$|\\[[(]|\\$/.test(text.slice(-OPEN_MAX))) return text
+  const last = segments(text).at(-1)
+  if (!last || last.code) return text
+  const end = last.text
+  const upTo = (from: number) => (end.length - from > OPEN_MAX ? text : text.slice(0, text.length - end.length + from))
+  const doubles = [...end.matchAll(/\$\$/g)]
+  if (doubles.length % 2) return upTo(doubles.at(-1)!.index)
+  for (const [open, close] of [['\\[', '\\]'], ['\\(', '\\)']]) {
+    if (end.lastIndexOf(open) > end.lastIndexOf(close)) return upTo(end.lastIndexOf(open))
+  }
+  if (/(?:^|[^\\])\\$/.test(end)) return withoutOpenFormula(text.slice(0, -1))
+  const single = OPEN_SINGLE.exec(end.replace(SINGLE, (all) => all.replace(/\$/g, ' ')))?.[1]
+  // "$5 and" is a price, "$E = m" is on its way to a formula
+  const mathy = single && (/[\\^_={}]/.test(single) || (single.length < 40 && !/^\$\d/.test(single)))
+  return mathy ? upTo(end.length - single.length) : text
+}

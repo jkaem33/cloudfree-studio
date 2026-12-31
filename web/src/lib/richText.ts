@@ -8,6 +8,7 @@ import remarkGfm from 'remark-gfm'
 import { remarkLimits } from './markdownBlocks'
 import { normalizeMath } from './math'
 import { mathSource } from './mathSource'
+import { remarkPlainStars, writtenNumbers } from './writtenAs'
 
 type Plugins = NonNullable<Options['remarkPlugins']>
 
@@ -35,7 +36,7 @@ export type Parse = (text: string) => Md
 export function parser(math: Plugins = []): Parse {
   return (text) => {
     let tree: Md = { type: 'root', children: [] }
-    ReactMarkdown({ children: text, remarkPlugins: [remarkGfm, ...math, remarkLimits, () => (root: unknown) => { tree = root as Md }] })
+    ReactMarkdown({ children: text, remarkPlugins: [remarkGfm, ...math, remarkLimits, remarkPlainStars, () => (root: unknown) => { tree = root as Md }] })
     return tree
   }
 }
@@ -106,8 +107,10 @@ function block(node: Md, doc: Document, text: string): HTMLElement {
   if (node.type === 'list') {
     const out = el(node.ordered ? 'ol' : 'ul')
     if (node.ordered && node.start != null && node.start !== 1) out.setAttribute('start', String(node.start))
-    for (const item of children) {
+    const numbers = writtenNumbers(node, text)
+    for (const [i, item] of children.entries()) {
       const li = out.appendChild(el('li'))
+      if (numbers) li.setAttribute('value', String(numbers[i]))
       if (item.checked != null) li.append(tick(doc, item.checked))
       const loose = (item.children ?? []).filter((child) => child.type === 'paragraph').length > 1
       for (const child of item.children ?? []) {
@@ -292,6 +295,7 @@ function partsOf(nodes: Iterable<Node>, careful: boolean): Part[] {
 
 function listOf(list: HTMLElement, careful: boolean): string {
   let number = Number(list.getAttribute('start') ?? 1)
+  let last = NaN
   const items: string[] = []
   let loose = false
   let mark = ''
@@ -306,6 +310,9 @@ function listOf(list: HTMLElement, careful: boolean): string {
     const parts = partsOf(child.childNodes, careful)
     if (!parts.length && !box) continue
     loose ||= parts.filter((part) => part.kind === 'text').length > 1
+    const own = Number(child.getAttribute('value') ?? NaN)
+    if (!Number.isNaN(own) && own !== last) number = own // a browser gives a new line the number of the one above
+    last = own
     mark = list.localName === 'ol' ? `${number++}. ` : '- '
     items.push(mark + shift((box ? `[${box.checked ? 'x' : ' '}] ` : '') + join(parts, true), ' '.repeat(mark.length)))
   }

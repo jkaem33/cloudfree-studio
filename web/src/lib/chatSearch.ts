@@ -103,7 +103,7 @@ export function termRanges(root: HTMLElement, terms: string[]): Range[] {
 }
 
 /** Words this close together belong to one place (chat_search.py: NEAR_CHARS). */
-const NEAR = 200
+const NEAR = 102
 
 /** The place where the most of the terms stand close together: the one the hit's snippet shows. */
 export function bestRange(ranges: Range[], terms: string[]): Range | undefined {

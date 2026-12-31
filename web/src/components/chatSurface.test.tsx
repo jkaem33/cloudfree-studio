@@ -176,6 +176,20 @@ describe('search in the open chat', () => {
     await settle()
     expect(document.activeElement).toBe(field())
   })
+  it('keeps room for its bar above the first question, and gives it back', async () => {
+    await open()
+    const el = $('.conv-scroll')!
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 46 })
+    try {
+      await key('f', { ctrlKey: true })
+      expect(el.style.getPropertyValue('--find-h')).toBe('54px')
+      await click('Close the search')
+      expect(el.style.getPropertyValue('--find-h')).toBe('0px')
+    } finally {
+      delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight
+    }
+  })
+
   it('leaves the search of the browser alone in a chat without messages', async () => {
     chats.c1.messages = []
     await open()

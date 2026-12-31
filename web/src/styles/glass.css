@@ -96,8 +96,8 @@
 .pane:not(.chat--empty, .images--empty) > :is(.conv-scroll, .feed-scroll) {
   --under-head: calc(var(--header-h) + env(safe-area-inset-top, 0px));
   margin-block: calc(-1 * var(--under-head)) calc(-1 * var(--dock-h));
-  padding-block: var(--under-head) var(--dock-h);
-  scroll-padding-block: calc(var(--under-head) + 8px) calc(var(--dock-h) + 12px);
+  padding-block: calc(var(--under-head) + var(--find-h, 0px)) var(--dock-h);
+  scroll-padding-block: calc(var(--under-head) + var(--find-h, 0px) + 8px) calc(var(--dock-h) + 12px);
   /* below the composer nothing shines through: its hint stands there on the plain page */
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - max(var(--dock-h), 28px)), transparent calc(100% - min(var(--dock-h), 40px)));
   mask-image: linear-gradient(to bottom, #000 calc(100% - max(var(--dock-h), 28px)), transparent calc(100% - min(var(--dock-h), 40px)));

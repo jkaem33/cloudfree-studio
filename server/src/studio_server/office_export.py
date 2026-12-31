@@ -191,6 +191,10 @@ class Blocks(HTMLParser):
         elif tag == "li" and self._lists:
             self._end()
             self._bullet = True
+            value = attr.get("value") or ""
+            if self._lists[-1] and value.isdigit() and int(value) != self._next[-1]:  # goes on with another number
+                self.numbered.append(int(value))
+                self._lists[-1], self._next[-1] = len(self.numbered), int(value)
             self._next[-1] += 1
         elif tag == "input":
             self._text("☑" if "checked" in attr else "☐")
