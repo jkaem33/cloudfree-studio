@@ -90,8 +90,8 @@ _TRASH = {"papierkorb", "trash", ".trash"}  # the last one: platform_support.mov
 # These describe model files on this computer: a restore adds to them and removes nothing
 _MODEL_LISTS = ("model_state", "hub_models", "adapters")
 # Files of Finder, Explorer and external drives, half-written files of storage.write_json, and what
-# was sent to the video area (an order has its own copy) or is a finished part of a clip that is not done
-_JUNK = re.compile(r"\._.*|\.DS_Store|\.localized|Thumbs\.db|desktop\.ini|\..*\.tmp|.*\.upload|.*\.\d\.part|"
+# was sent to the video area (an order has its own copy) or belongs to a clip or a film that is not done
+_JUNK = re.compile(r"\._.*|\.DS_Store|\.localized|Thumbs\.db|desktop\.ini|\..*\.tmp|.*\.upload|.*\.\d+\.(part|source|caption)|"
                    r"\.(Spotlight-V100|Trashes|fseventsd|TemporaryItems|DocumentRevisions-V100)", re.IGNORECASE)
 
 i18n.register({

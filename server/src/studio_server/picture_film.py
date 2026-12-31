@@ -217,6 +217,12 @@ def last_frame(path: Path, engine: bool = False) -> Image.Image:
     return film.picture(found, engine=engine)
 
 
+def step(path: Path) -> float:
+    """How long one picture of a video is shown, in seconds."""
+    with film.opened(path) as source:
+        return 1 / float(source.streams.video[0].average_rate or FPS)
+
+
 def facts(path: Path) -> dict[str, Any]:
     """Size and length of a finished video; refuses a file that is none (film.MediaError)."""
     shown, rate = film.scan(path)
