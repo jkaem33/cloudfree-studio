@@ -256,6 +256,7 @@ def test_helper_stops_at_once(helper, busy):
     started = time.monotonic()
     result = backend.stream(ASK, 200, lambda _t: None, stop)
     assert result["stopped"] is True and time.monotonic() - started < 8
+    assert backend.loaded is ("prompt_seconds" not in busy)  # whoever needs the computer gets it
     helper.config()
     assert backend.generate(ASK, 48) == "A good title"  # usable again
 

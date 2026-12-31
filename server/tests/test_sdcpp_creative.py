@@ -10,6 +10,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import re
 import struct
 from dataclasses import replace
@@ -294,7 +295,9 @@ def test_a_failed_clip_says_what_helps_with_a_clip(pc, setup, why, words):
 
 def test_how_a_program_that_died_is_told(pc):
     reason = pc[1].engine.error_reason
-    assert [reason(code, []) for code in (-9, 137, -11, 139, 0xC0000005, 0xC0000135, 1)] == ["memory"] * 2 + ["crashed"] * 3 + [""] * 2
+    assert [reason(code, []) for code in (0xC0000005, 0xC0000135, 1)] == ["crashed", "", ""]
+    if os.name == "posix":  # Windows has no signals that end a program
+        assert [reason(code, []) for code in (-9, 137, -11, 139)] == ["memory"] * 2 + ["crashed"] * 2
 
 
 def test_the_rough_time_of_a_clip_is_known_before_there_is_a_model(pc):

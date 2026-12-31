@@ -115,6 +115,16 @@ pub fn start_script(repo: &Path) -> PathBuf {
     repo.join(start_script_name())
 }
 
+/// Windows names the folder of the installed app `\\?\C:\...`. Windows PowerShell 5.1 finds no drive in that form, so
+/// start.ps1 would end at its first `Join-Path $PSScriptRoot`.
+pub fn plain(path: PathBuf) -> PathBuf {
+    let short = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")).map(|rest| match rest.strip_prefix(r"UNC\") {
+        Some(share) => PathBuf::from(format!(r"\\{share}")),
+        None => PathBuf::from(rest),
+    });
+    short.unwrap_or(path)
+}
+
 /// A repo is usable if it has the server project and the start script for this OS.
 pub fn repo_valid(repo: &Path) -> bool {
     repo.join("server").join("pyproject.toml").is_file() && start_script(repo).is_file()
@@ -389,6 +399,15 @@ mod tests {
         let pointer = read_pointer(&dir.join(POINTER_FILE));
         assert!(pointer.repo.is_none() && pointer.port.is_none());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plain_paths() {
+        assert_eq!(plain(PathBuf::from(r"\\?\C:\Program Files\Cloudfree Studio")), Path::new(r"C:\Program Files\Cloudfree Studio"));
+        assert_eq!(plain(PathBuf::from(r"\\?\UNC\server\share\app")), Path::new(r"\\server\share\app"));
+        for same in [r"D:\Studio", r"\\server\share", "/usr/lib/Cloudfree Studio"] {
+            assert_eq!(plain(PathBuf::from(same)), Path::new(same));
+        }
     }
 
     #[test]

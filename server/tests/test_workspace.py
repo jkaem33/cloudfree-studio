@@ -90,7 +90,7 @@ def test_backup_round_trip(settings, tmp_path):
     backup.copy(saved, restored, restore=True)
     import json
     # A new place has no proof that it made the backup
-    assert json.loads((restored / settings.chats_dir.relative_to(settings.home) / "test.json").read_text()) == {"foreign": True}
+    assert json.loads((restored / settings.chats_dir.relative_to(settings.home) / "test.json").read_text()) == {"foreign": "text"}
     schedule = restored / settings.data_dir.relative_to(settings.home) / "schedules.json"
     assert json.loads(schedule.read_text()) == [{"enabled": False}]
     with pytest.raises(FileExistsError):

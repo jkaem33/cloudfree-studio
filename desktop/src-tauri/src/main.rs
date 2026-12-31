@@ -163,7 +163,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_else(|| home.clone())
     };
 
-    let bundled = handle.path().resource_dir().ok().map(|dir| dir.join("Studio"));
+    let bundled = handle.path().resource_dir().ok().map(|dir| paths::plain(dir).join("Studio"));
     let source = if modes::restricted() {
         // Never a folder that a file in STUDIO_HOME names: only the server that came with the app. CLOUDFREE_REPO
         // counts only in a build without one (desktop/tests).
@@ -278,7 +278,7 @@ fn main() {
     let context: tauri::Context = tauri::generate_context!();
     let studio = tauri::utils::platform::resource_dir(context.package_info(), &tauri::utils::Env::default())
         .ok()
-        .map(|dir| dir.join("Studio"));
+        .map(|dir| paths::plain(dir).join("Studio"));
     let bundle = studio.as_deref().map(modes::bundle).unwrap_or(Bundle::None);
     let refuse = |key: &str, detail: String| dialog::Kind::Notice { key: key.to_string(), detail };
 

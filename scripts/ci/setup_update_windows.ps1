@@ -36,7 +36,10 @@ function Set-Release([string]$Version, [string]$Lock) {
     $project = Join-Path $Work 'seed\server\pyproject.toml'
     $text = [IO.File]::ReadAllText($project) -replace '(?m)^version = ".*"', "version = `"$Version`""
     [IO.File]::WriteAllText($project, $text)
-    if ($Lock) { [IO.File]::WriteAllText((Join-Path $Work 'seed\server\uv.lock'), $Lock) }
+    # uv.lock names the version of the server too. Without that, `uv sync` would change the file in the clone
+    $locked = Join-Path $Work 'seed\server\uv.lock'
+    if (-not $Lock) { $Lock = [IO.File]::ReadAllText($locked) -replace '(name = "studio-server"\s+version = )".*?"', "`$1`"$Version`"" }
+    [IO.File]::WriteAllText($locked, $Lock)
     Invoke-Git @('-C', (Join-Path $Work 'seed'), 'commit', '--quiet', '-am', "Release $Version")
     Invoke-Git @('-C', (Join-Path $Work 'seed'), 'tag', "v$Version")
 }

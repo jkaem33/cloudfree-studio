@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+import httpx
+
 from . import enterprise
 from .helper import HelperError, _with_detail
 from .i18n import msg
@@ -67,6 +69,13 @@ class _Server(LlamaCppBackend):
         proc = self.proc
         if proc is not None:
             _terminate(proc, self.stop_grace)
+
+    def _check_after_stop(self) -> None:
+        """Somebody needs the computer: a server that still computes its part goes, instead of getting minutes as in the chat."""
+        try:
+            self._require().get("/slots", timeout=STOP_PATIENCE_SECONDS)  # answers as soon as it is free
+        except (httpx.TransportError, RuntimeError):
+            self.stop_process()
 
     def ended(self) -> bool:
         """Is the process gone? A dying one resets the connection a moment before its exit shows."""
