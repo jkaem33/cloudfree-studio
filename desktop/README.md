@@ -118,8 +118,9 @@ them from the app (`get_view`), it has no dictionary of its own.
 `.github/workflows/desktop.yml` stages the portable server and builds on `windows-latest` (MSI and NSIS installer) and
 `ubuntu-22.04` (AppImage and .deb) with a pinned Rust toolchain, a pinned Tauri CLI and the committed
 `Cargo.lock` (`--locked`), runs the unit tests, proves the locks of the security modes on both systems
-(`scripts/ci/modes_*_check.py`), installs and removes the .deb on Ubuntu 22.04 and 24.04 and uploads the installers as
-artifacts. It never creates or publishes a release: for a version tag, `.github/workflows/release.yml` calls it and
+(`scripts/ci/modes_*_check.py`), installs and removes the .deb on Ubuntu 22.04 and 24.04, opens the installed app of the
+.msi and the .deb once with its own server and closes its window (`scripts/ci/desktop_start_check.py`), and uploads the
+installers as artifacts. It never creates or publishes a release: for a version tag, `.github/workflows/release.yml` calls it and
 attaches the installers only after every check has passed (see [docs/RELEASING.md](../docs/RELEASING.md)).
 
 Nothing here is built on a developer Mac (no Rust, no Tauri CLI there). To build locally on Windows
@@ -140,8 +141,10 @@ The installers are not code-signed.
 - Compare the files with `SHA256SUMS.txt` from the release.
 
 ## Limits
-- Untested on real Windows and Linux PC hardware so far. CI opens the window only on Linux, without a real screen and
-  with a fake Studio (`tests/smoke_linux.sh`, `tests/smoke_modes.sh`); on Windows it opens none.
+- Untested on real Windows and Linux PC hardware so far. In CI the installed app opens once in Standard on both systems and
+  must show Studio's page and leave nothing behind (`scripts/ci/desktop_start_check.py`). Offline, Enterprise and the
+  dialogs are opened only on Linux, with a fake Studio (`tests/smoke_linux.sh`, `tests/smoke_modes.sh`). Nobody looks at
+  the window there, and the AppImage and the .exe installer are not started.
 - Linux with NVIDIA drivers: WebKitGTK can show a blank window; the app sets
   `WEBKIT_DISABLE_DMABUF_RENDERER=1` unless it is already set.
 - On Linux the server keeps running if the app is killed hard (it runs in its own process group);

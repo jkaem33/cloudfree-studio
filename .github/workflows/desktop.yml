@@ -25,6 +25,7 @@ on:
       - "scripts/model_worker.py"
       - "scripts/ci/modes_linux_check.py"
       - "scripts/ci/modes_windows_check.py"
+      - "scripts/ci/desktop_start_check.py"
       - "server/src/studio_server/guard*.py"
       - "server/src/studio_server/enterprise.py"
       - "server/pyproject.toml"
@@ -129,7 +130,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential file patchelf libssl-dev libxdo-dev \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            xvfb dbus
+            xvfb dbus python3-xlib
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (2026-12-10); the toolchain version is pinned below
         with:
@@ -216,10 +217,11 @@ jobs:
           [ -x "$BIN" ] || BIN="$(find "$PWD/target/release" -maxdepth 1 -type f -executable -iname '*cloudfree*' | head -n 1)"
           bash ../tests/smoke_linux.sh "$BIN"
 
-      # Files, recommended packages and maintainer scripts of the .deb, and a real installation with removal.
-      - name: Check the .deb
+      # Files, recommended packages and maintainer scripts of the .deb, and a real installation with removal. In between
+      # the installed app opens with its own server, and closing its window ends everything.
+      - name: Check the .deb and start the app
         if: runner.os == 'Linux'
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           DEB="$(find "$PWD/target/release/bundle/deb" -name '*.deb' | head -n 1)"
           PACKAGE="$(dpkg-deb -f "$DEB" Package)"
@@ -238,13 +240,15 @@ jobs:
           else
             test ! -e /etc/apparmor.d/cloudfree-studio
           fi
+          dbus-run-session -- xvfb-run -a /usr/bin/python3 ../../scripts/ci/desktop_start_check.py /usr/bin/cloudfree-studio
           sudo apt-get remove -y "$PACKAGE"
           test ! -e /etc/apparmor.d/cloudfree-studio
 
       # Enterprise starts its setup script as administrator only if nobody else can change the installed file.
-      - name: Check the .msi
+      # Then the installed app opens with its own server, and closing its window ends everything.
+      - name: Check the .msi and start the app
         if: runner.os == 'Windows'
-        timeout-minutes: 10
+        timeout-minutes: 15
         shell: powershell
         run: |
           $msi = (Get-ChildItem target\release\bundle\msi\*.msi | Select-Object -First 1).FullName
@@ -253,6 +257,8 @@ jobs:
           $script = @(Get-ChildItem "$env:ProgramFiles\Cloudfree Studio" -Recurse -Filter enterprise-setup.ps1)
           if ($script.Count -ne 1) { throw 'enterprise-setup.ps1 is not installed' }
           & Studio\runtime\python.exe -B ..\..\scripts\ci\modes_windows_check.py --installed $script[0].FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & Studio\runtime\python.exe -B ..\..\scripts\ci\desktop_start_check.py "$env:ProgramFiles\Cloudfree Studio\cloudfree-studio.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Collect installers

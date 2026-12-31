@@ -7,7 +7,9 @@ import plistlib
 import re
 import runpy
 import shutil
+import socket
 import subprocess
+import sys
 import threading
 import tomllib
 from pathlib import Path
@@ -96,6 +98,19 @@ def test_the_start_test_never_uses_the_browser_store_of_the_account(tmp_path, mo
         monkeypatch.setitem(smoke["main"].__globals__, "start", leave)
         with pytest.raises(SystemExit, match=path.name):
             smoke["main"]()
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="the Mac has scripts/app_smoke.py")
+def test_the_start_test_sees_the_page_and_what_still_runs(monkeypatch):
+    check = runpy.run_path(str(ROOT / "scripts/ci/desktop_start_check.py"))
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        monkeypatch.setitem(check["connected"].__globals__, "PORT", server.getsockname()[1])
+        assert not check["connected"]()
+        with socket.create_connection(server.getsockname()):
+            assert check["page_open"]()
+    program = Path(sys._base_executable).resolve()  # below a venv the interpreter that really runs
+    with subprocess.Popen([program, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE):
+        assert str(program).lower() in [name.strip().lower() for name in check["left"](program)]
 
 
 @pytest.mark.skipif(platform_support.IS_WINDOWS, reason="a script as the app")
