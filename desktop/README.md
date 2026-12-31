@@ -42,7 +42,9 @@ Python and the interface (`scripts/portable.py`); a repo and setup are not neede
   lines; if the web view does not allow the clipboard, the text is shown to select and copy by hand.
 - **Restart after an update** (every mode): when the server the app started exits with code **75** (Settings ›
   About & updates › Restart), the app starts it again (within 5 s) and loads Studio anew. `start.ps1`
-  passes the server's exit code on. Any other exit keeps the usual behaviour.
+  passes the server's exit code on.
+- **If the server crashes** (Standard): the app starts it again once. After a second crash within five minutes
+  the recovery screen says so and the person decides, like in the Mac app.
 - Not tried yet: dictation in this app. The server supports it; whether the web view lets the page use
   the microphone was not checked. In a browser at `http://localhost:8790` recording is available.
 - Not in this version: web notifications, autostart, self-updating of the

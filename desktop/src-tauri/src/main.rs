@@ -191,6 +191,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         last_status: Mutex::new(None),
         downloads,
         misses: AtomicU32::new(0),
+        crashes: Mutex::new(Vec::new()),
         diagnostics: Mutex::new(None),
     });
     app.manage(shared.clone());

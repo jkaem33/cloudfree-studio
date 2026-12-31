@@ -57,6 +57,8 @@ pub struct Shared {
     pub last_status: Mutex<Option<Status>>,
     pub downloads: PathBuf,
     pub misses: AtomicU32,
+    /// When the server ended by itself in the last minutes (`may_start_again`).
+    pub crashes: Mutex<Vec<Instant>>,
     /// Text of the last diagnostics run on the recovery screen (for Copy Details); cleared on a new failure.
     pub diagnostics: Mutex<Option<String>>,
 }
@@ -584,7 +586,11 @@ pub fn spawn_status_poller(app: AppHandle) {
                         let mut guard = lock(&s.owned);
                         guard.as_mut().map(|o| server::exited(&mut o.child).is_none()).unwrap_or(false)
                     };
-                    if !child_running {
+                    let crashed = !child_running && lock(&s.owned).is_some();
+                    if crashed && !may_start_again(&mut lock(&s.crashes), Instant::now()) {
+                        s.log.line("Studio stopped again within five minutes.");
+                        server_ended(&app, &s);
+                    } else if !child_running {
                         s.log.line("Studio stopped answering – reconnecting or starting it again.");
                         start(&app);
                     }
@@ -592,6 +598,14 @@ pub fn spawn_status_poller(app: AppHandle) {
             }
         }
     });
+}
+
+/// A server that ended by itself is started again once; after the second time within five minutes the person decides,
+/// like in the Mac app. Otherwise a broken Studio would start for ever and never say so.
+fn may_start_again(crashes: &mut Vec<Instant>, now: Instant) -> bool {
+    crashes.retain(|at| now.duration_since(*at) < Duration::from_secs(300));
+    crashes.push(now);
+    crashes.len() == 1
 }
 
 /// The server the shell started exited with code 75 ("restart requested", after an update from
@@ -698,7 +712,8 @@ fn latest_input(known: Instant, asked: Instant, answer: &str) -> Instant {
         .map_or(known, |input| input.max(known))
 }
 
-/// Offline and Enterprise: a server that ended by itself is shown, not started again (except after code 75).
+/// A server that ended by itself is shown and not started again (except after code 75): always in Offline and
+/// Enterprise, in Standard when it happens again.
 fn server_ended(app: &AppHandle, s: &Shared) -> bool {
     let (code, owned) = {
         let mut guard = lock(&s.owned);
@@ -1153,6 +1168,17 @@ mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_studio_that_keeps_crashing_starts_again_once() {
+        let first = Instant::now();
+        let after = |seconds| first + Duration::from_secs(seconds);
+        let mut crashes = Vec::new();
+        assert!(may_start_again(&mut crashes, first));
+        assert!(!may_start_again(&mut crashes, after(60)));
+        assert!(!may_start_again(&mut crashes, after(200)), "Try Again does not start the count anew");
+        assert!(may_start_again(&mut crashes, after(600)), "a crash now and then is none of the person's business");
     }
 
     #[test]

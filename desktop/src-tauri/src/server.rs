@@ -59,7 +59,8 @@ pub enum StartError {
     Timeout,
     PortOther,
     PointerNotSaved(String),
-    /// Offline and Enterprise: the server ended by itself; it is not started again without the person.
+    /// The server ended by itself and is not started again without the person: always in Offline and Enterprise, in
+    /// Standard the second time within five minutes.
     Ended(Option<i32>),
 }
 
