@@ -8,7 +8,7 @@ import { AnswerVersions, InterruptedEdit } from './AnswerVersions'
 import { Collections, useFolderChoice } from './Collections'
 import { Prompts, savedPrompts } from './Prompts'
 import { AutoRead, Speech, useReader } from './Speech'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -97,9 +97,10 @@ import { COARSE_QUERY, ConfirmDialog, ErrorNote, IconButton, PHONE_QUERY, Spinne
 import { useNameWithKeys } from './ShortcutKeys'
 import { ChoiceContext, type ChoiceTarget } from './ChoiceBlock'
 import { useChatFlow } from './useChatFlow'
-import { useChatSurface } from './useChatSurface'
+import { useChatSurface, type ChatSurface } from './useChatSurface'
 import { useFolded } from '../lib/chatView'
 import { promptLang } from '../lib/promptTools'
+import { useSteady } from '../lib/steady'
 import { t as translate, useT, type MessageKey } from '../i18n'
 import { ChatMeter } from './ChatMeter'
 import { ChatTitle } from './ChatTitle'
@@ -150,6 +151,9 @@ interface Props {
    */
   incoming?: { seq: number; images: ChatImage[]; text?: string | null; files?: File[] } | null
 }
+
+/** A chat opens with this many messages at its end; what stands above them follows without holding up the page. */
+const AT_ONCE = 30
 
 /** The server takes at most this many characters per message (app.py, MessageIn). */
 const MESSAGE_MAX = 100_000
@@ -341,6 +345,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     knowledge: knowledge?.available && status?.protection?.mode !== 'enterprise' ? knowledge : null,
   })
   const messages = active?.messages ?? NO_MESSAGES
+  /** The chat that is drawn from its beginning. A search hit may stand anywhere, so it does not wait for that. */
+  const [whole, setWhole] = useState<string | null>(null)
+  const start = whole === activeId || found?.chatId === activeId ? 0 : Math.max(0, messages.length - AT_ONCE)
+  useEffect(() => { if (active?.loaded) startTransition(() => setWhole(activeId)) }, [activeId, active?.loaded])
   const meta = active?.meta
   const interrupted = streamingHere || remoteHere ? null : meta?.interrupted_edit
   const continuedFrom = meta?.summary && meta.summary_of ? meta.summary_of : null
@@ -401,6 +409,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         ? el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(found.messageId)}"] .msg`)
         : null
       setFound(null)
+      setWhole(activeId)
       // a hit inside a document: show that page right away
       const docHit = found.document
       if (docHit) {
@@ -426,10 +435,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
 
   const openSettings = (tab: SettingsTab) => setSettings({ open: true, tab })
 
+  /** Pixels between the end of the chat and the bottom of the screen. */
+  const below = useRef(0)
   const onScroll = () => {
     const el = scroller.current
     if (!el) return
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    below.current = el.scrollHeight - el.scrollTop - el.clientHeight
+    const bottom = below.current < 80
     setAtBottom((b) => (b === bottom ? b : bottom))
   }
 
@@ -438,8 +450,14 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     setTail(null)
     const el = scroller.current
     if (el) el.scrollTop = el.scrollHeight
+    below.current = 0
     setAtBottom(true)
   }, [activeId, active?.loaded])
+  // the messages above the end are there now: what is being read stays where it is
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && !start) el.scrollTop = el.scrollHeight - el.clientHeight - below.current
+  }, [start])
 
   // another window wrote on in this chat: the room moves to the new last answer, so nothing jumps
   useLayoutEffect(() => {
@@ -619,7 +637,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       requestAnimationFrame(() => [...(scroller.current?.querySelectorAll('.condensed') ?? [])].at(-1)?.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' }))
     }, scroller, text, setText, onNewChat, copying: mayCopy,
     onSend: () => { pinNext.current = true },
-    regenerate: (model) => regenerateRef.current(model),
+    regenerate: useCallback((model?: string) => regenerateRef.current(model), []),
   })
 
   // a spoken conversation takes the place of the message field while it runs (Talk.tsx)
@@ -894,11 +912,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const canSend = written && (!waiting || !!activeId)
   // which documents an answer's "(p. 3)" points to: those of the nearest own message before it
   const answerDocs = useMemo(() => {
-    const map = new Map<string, ChatDocument[]>()
-    let last: ChatDocument[] = []
+    const map = new Map<string, UiMessage>()
+    let last: UiMessage | null = null
     for (const m of messages) {
-      if (m.role === 'user' && m.documents?.length) last = m.documents.filter((d) => d.kind === 'pdf' || d.kind === 'pptx')
-      else if (m.role === 'assistant' && last.length) map.set(m.key, last)
+      if (m.role === 'user' && m.documents?.length) last = m
+      else if (m.role === 'assistant' && last) map.set(m.key, last)
     }
     return map
   }, [messages])
@@ -962,6 +980,25 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const openMade = (format: MadeFormat, messageId: string | null = null) => {
     if (activeId) setPanel({ type: 'made', chatId: activeId, messageId, name: messageId ? t('chat.docs.answerFile', { title }) : title, format, ...opening() })
   }
+  /** What the messages can do. Always the same object, so that typing does not draw them all again. */
+  const act = useSteady<TurnActions>({
+    usePrompt: onUsePrompt,
+    regenerate: () => regenerate(),
+    continueAnswer,
+    answerChoice,
+    focusInput: () => inputRef.current?.focus(),
+    openFile: (m) => openMade(askedFormat(messages[messages.findIndex((x) => x.key === m.key) - 1]?.content), m.id),
+    editAnswer: (m) => { if (activeId && m.id) setAnswerEdit({ chatId: activeId, id: m.id, content: m.content }) },
+    branch: (m) => { if (m.id) void branchFrom(m.id) },
+    edit: (m, text) => { if (activeId && m.id) setEditing(activeId, { id: m.id, text, before: m.content }) },
+    cancelEdit,
+    submitEdit: () => void submitEdit(),
+    discardEdit: chats.discardEdit,
+    remember: (m) => setNoteFor({ key: m.key, text: noteDraftFrom(m.content) }),
+    resend: (m) => resend(m, messages.findIndex((x) => x.key === m.key)),
+    chooseVersion: async (m, index) => { if (m.id) await chats.chooseVersion(m.id, index) },
+    openChat: (id) => void openSourceChat(id),
+  })
   const answered = !!activeId && messages.some((m) => m.role === 'assistant' && !m.pending)
   const allHeaderItems: MenuEntry[] = [
     temporaryHere ? {
@@ -1273,129 +1310,83 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           )}
           {meta?.imported && <ImportedFrom {...meta.imported} />}
           {messages.map((m, i) => {
+            if (i < start) return null
             const next = messages[i + 1]
-            if (m.role !== 'user') {
-              const isLastMsg = !next
+            const isLastMsg = !next
+            if (m.role !== 'user')
               return (
                 <Fragment key={m.key}>
-                <div className={cx('msg-turn', flow.isCondensed(m) && 'is-condensed')} data-msg-id={m.id}>
-                  <AssistantMessage
+                  <AnswerTurn
                     m={m}
                     chatId={activeId}
+                    gone={!!active?.deleted}
                     modelName={modelName}
                     stream={streamingHere && m.pending ? stream : null}
                     offline={offline && !!m.pending ? (chats.temporary ? 'temporary' : 'saved') : null}
-                    last={m.key === lastAssistantKey}
+                    newest={m.key === lastAssistantKey}
+                    place={isLastMsg ? 'last' : i <= 1 ? 'first' : null}
+                    condensed={flow.isCondensed(m)}
                     minHeight={tail?.key === m.key ? tail.px : undefined}
-                    onUsePrompt={onUsePrompt}
-                    onOpenFile={activeId && m.id && !m.pending && m.content && !active?.deleted ? () => openMade(askedFormat(messages[i - 1]?.content), m.id) : undefined}
-                    onRegenerate={isLastMsg && !m.pending ? () => regenerate() : undefined}
-                    onContinue={isLastMsg && canContinue(m) && !chatFull ? continueAnswer : undefined}
-                    canRegenerate={canResend}
-                    pageDocs={answerDocs.get(m.key)}
-                    onOpenPage={openPage}
+                    goesOn={isLastMsg && canContinue(m) && !chatFull}
+                    canResend={canResend}
+                    canBranch={!branching}
+                    docsFrom={answerDocs.get(m.key)}
                     sources={answerSources.get(m.key)}
+                    onOpenPage={openPage}
                     onOpenSource={setShownPassage}
-                    around={surface.answer(m, isLastMsg, {
-                      edit: activeId && m.id && !m.pending && m.content && !active?.deleted ? () => setAnswerEdit({ chatId: activeId, id: m.id!, content: m.content }) : undefined,
-                      branch: activeId && m.id && !m.pending && !branching ? () => void branchFrom(m.id!) : undefined,
-                      flow: flow.more(m, i <= 1, isLastMsg),
-                    })}
+                    around={surface.answer}
+                    more={flow.more}
                     again={flow.again}
-                    choice={isLastMsg && !m.pending && canResend && !chatFull
-                      ? { onAnswer: answerChoice, onOther: () => inputRef.current?.focus() }
-                      : { answered: next?.role === 'user' ? next.content : null }}
-                  >
-                    {meta?.unsaved && isLastMsg && !m.pending && <NotSaved text={m.content} />}
-                    {noteDraft && isLastMsg && messages[i - 1]?.key === noteDraft.key && (
-                      <NoteCard
-                        initial={noteDraft.text}
-                        projekt={chatProjekt}
-                        onSave={saveNote}
-                        onDismiss={() => {
-                          setDismissedNotes((d) => new Set(d).add(noteDraft.key))
-                          setNoteFor(null)
-                        }}
-                      />
-                    )}
-                    {suggestion && isLastMsg && !m.pending && (
-                      <NoteCard key={suggestion.id} suggested initial={suggestion.text} projekt={chatProjekt}
-                        onSave={(text, projektId) => saveNote(text, projektId, suggestion.id)} onDismiss={() => refuseNote(suggestion.id)} />
-                    )}
-                  </AssistantMessage>
-                </div>
-                {flow.card(m)}
+                    canAnswer={isLastMsg && !m.pending && canResend && !chatFull}
+                    answered={next?.role === 'user' ? next.content : null}
+                    act={act}
+                    cards={isLastMsg && (meta?.unsaved || noteDraft || suggestion) ? <>
+                      {meta?.unsaved && !m.pending && <NotSaved text={m.content} />}
+                      {noteDraft && messages[i - 1]?.key === noteDraft.key && (
+                        <NoteCard
+                          initial={noteDraft.text}
+                          projekt={chatProjekt}
+                          onSave={saveNote}
+                          onDismiss={() => {
+                            setDismissedNotes((d) => new Set(d).add(noteDraft.key))
+                            setNoteFor(null)
+                          }}
+                        />
+                      )}
+                      {suggestion && !m.pending && (
+                        <NoteCard key={suggestion.id} suggested initial={suggestion.text} projekt={chatProjekt}
+                          onSave={(text, projektId) => saveNote(text, projektId, suggestion.id)} onDismiss={() => refuseNote(suggestion.id)} />
+                      )}
+                    </> : undefined}
+                  />
+                  {flow.card(m)}
                 </Fragment>
               )
-            }
-            // no answer follows this question and none is on its way: the turn was lost
-            const lost = next ? next.role === 'user' : !streamingHere && !remoteHere && !active?.remote
             const isEditing = !!m.id && editing?.id === m.id
             /** Its answer is on the way. */
             const answering = (streamingHere || remoteHere) && !messages[i + 2]
             return (
-              <div key={m.key} className={cx('msg-turn', flow.isCondensed(m) && 'is-condensed')} data-msg-id={m.id}>
-                <h2 className="sr-only">{t('chat.view.you')}</h2>
-                {!!m.answer_versions?.length && !isEditing && (
-                  <AnswerVersions
-                    versions={m.answer_versions}
-                    swaps={next?.role === 'assistant' && !!next.content}
-                    disabled={!canResend}
-                    onUse={m.id ? (index) => chats.chooseVersion(m.id!, index) : undefined}
-                  />
-                )}
-                {interrupted && interrupted.message_id === m.id && !isEditing && (
-                  <InterruptedEdit
-                    edit={interrupted}
-                    disabled={!canResend}
-                    onUse={() => m.id && activeId && setEditing(activeId, { id: m.id, text: interrupted.content, before: m.content })}
-                    onDiscard={chats.discardEdit}
-                  />
-                )}
-                {!!m.images?.length && !isEditing && <MessageImages images={m.images} onOpen={setShownImage} />}
-                {!!m.documents?.length && !isEditing && (
-                  <MessageDocs docs={m.documents} onOpen={(d) => openPage(d, null)} />
-                )}
-                {!!m.chat_sources?.length && !isEditing && <MessageChats chats={m.chat_sources} onOpen={(id) => void openSourceChat(id)} />}
-                {m.wissen && !isEditing && !(m.research?.state === 'running' && answering) && <MessageSources passages={m.wissen} hint={m.wissen_hinweis} onOpen={setShownPassage} />}
-                {m.skill && !isEditing && <SkillsUsed skills={[m.skill]} />}
-                <div className={cx('msg msg--user', isEditing && 'is-editing')} data-turn={m.key}>
-                  {isEditing ? (
-                    <EditBox
-                      text={editing.text}
-                      replaces={messages.length - 1 - i}
-                      onChange={(value) => activeId && setEditing(activeId, { ...editing, text: value })}
-                      onCancel={cancelEdit}
-                      onSubmit={submitEdit}
-                      coarse={coarse}
-                    />
-                  ) : (
-                    <>
-                      <div className="msg__bubble">{m.content}</div>
-                      <UserActions
-                        m={m}
-                        canEdit={canResend && !!m.id}
-                        onEdit={() => m.id && activeId && setEditing(activeId, { id: m.id, text: m.content, before: m.content })}
-                        onRemember={() => setNoteFor({ key: m.key, text: noteDraftFrom(m.content) })}
-                      />
-                    </>
-                  )}
-                </div>
-                {noteFor && noteFor.key === m.key && (next?.role !== 'assistant' || !!messages[i + 2]) && (
-                  <NoteCard initial={noteFor.text} projekt={chatProjekt} onSave={saveNote} onDismiss={() => setNoteFor(null)} focus />
-                )}
-                {m.research && !isEditing && (
-                  <ResearchCard research={m.research} live={answering} passages={m.wissen ?? []} onSource={setShownPassage}
-                    onWrite={!answering && !next?.content && !messages[i + 2] ? () => regenerate() : undefined} disabled={!canResend} />
-                )}
-                {lost && !isEditing && !(m.research && !next) && (
-                  <LostReply
-                    disabled={!canResend}
-                    hint={!next ? t('chat.view.lostHintLast') : t('chat.view.lostHintMiddle')}
-                    onResend={() => resend(m, i)}
-                  />
-                )}
-              </div>
+              <QuestionTurn
+                key={m.key}
+                m={m}
+                condensed={flow.isCondensed(m)}
+                edit={isEditing ? editing : null}
+                replaces={isEditing ? messages.length - 1 - i : 0}
+                interrupted={interrupted && interrupted.message_id === m.id ? interrupted : null}
+                swaps={next?.role === 'assistant' && !!next.content}
+                answering={answering}
+                writes={!answering && !next?.content && !messages[i + 2]}
+                // no answer follows this question and none is on its way: the turn was lost
+                lost={next ? (next.role === 'user' ? 'middle' : null) : !streamingHere && !remoteHere && !active?.remote ? 'last' : null}
+                canResend={canResend}
+                coarse={coarse}
+                onOpenPage={openPage}
+                onOpenSource={setShownPassage}
+                onOpenImage={setShownImage}
+                act={act}
+                card={noteFor?.key === m.key && (next?.role !== 'assistant' || !!messages[i + 2])
+                  ? <NoteCard initial={noteFor.text} projekt={chatProjekt} onSave={saveNote} onDismiss={() => setNoteFor(null)} focus /> : undefined}
+              />
             )
           })}
           {meta?.continued_in && !streamingHere && (
@@ -1692,6 +1683,161 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     </main>
   )
 }
+
+/** What the messages of the open chat can do. */
+type TurnActions = {
+  usePrompt: (prompt: string) => void
+  regenerate: () => void
+  continueAnswer: () => void
+  answerChoice: (answer: string) => void
+  focusInput: () => void
+  /** The answer as a Word or Excel file. */
+  openFile: (m: UiMessage) => void
+  editAnswer: (m: UiMessage) => void
+  branch: (m: UiMessage) => void
+  edit: (m: UiMessage, text: string) => void
+  cancelEdit: () => void
+  submitEdit: () => void
+  discardEdit: ChatsApi['discardEdit']
+  remember: (m: UiMessage) => void
+  resend: (m: UiMessage) => void
+  chooseVersion: (m: UiMessage, index: number) => Promise<void>
+  openChat: (id: string) => void
+}
+
+/** An answer in its place. Memoised, like the question: a long chat is not drawn again at every key typed below it. */
+const AnswerTurn = memo(function AnswerTurn({ m, chatId, gone, modelName, stream, offline, newest, place, condensed, minHeight, goesOn, canResend, canBranch, docsFrom, sources, onOpenPage, onOpenSource, around, more, again, canAnswer, answered, act, cards }: {
+  m: UiMessage
+  chatId: string | null
+  /** The chat was deleted elsewhere. */
+  gone: boolean
+  modelName: string | null
+  stream: ChatsApi['stream']
+  offline: 'saved' | 'temporary' | null
+  /** The last answer there is; a question may follow it. */
+  newest: boolean
+  place: 'first' | 'last' | null
+  condensed: boolean
+  minHeight?: number
+  goesOn: boolean
+  canResend: boolean
+  canBranch: boolean
+  /** The question whose documents "(p. 3)" in the answer means. */
+  docsFrom?: UiMessage
+  sources?: KnowledgePassage[]
+  onOpenPage: (doc: ChatDocument, page: number | null, choices?: ChatDocument[]) => void
+  onOpenSource: (p: KnowledgePassage) => void
+  around: ChatSurface['answer']
+  more: ReturnType<typeof useChatFlow>['more']
+  again: MenuEntry[]
+  /** A question with buttons at its end can be answered now. */
+  canAnswer: boolean
+  /** What the person wrote after it. */
+  answered: string | null
+  act: TurnActions
+  /** Below the last answer. */
+  cards?: React.ReactNode
+}) {
+  const last = place === 'last'
+  const ready = !!chatId && !!m.id && !m.pending && !!m.content && !gone
+  const pageDocs = useMemo(() => docsFrom?.documents?.filter((d) => d.kind === 'pdf' || d.kind === 'pptx'), [docsFrom])
+  const choice = useMemo<ChoiceTarget>(() => (canAnswer ? { onAnswer: act.answerChoice, onOther: act.focusInput } : { answered }), [canAnswer, answered, act])
+  return (
+    <div className={cx('msg-turn', condensed && 'is-condensed')} data-msg-id={m.id}>
+      <AssistantMessage
+        m={m}
+        chatId={chatId}
+        modelName={modelName}
+        stream={stream}
+        offline={offline}
+        last={newest}
+        minHeight={minHeight}
+        onUsePrompt={act.usePrompt}
+        onOpenFile={ready ? () => act.openFile(m) : undefined}
+        onRegenerate={last && !m.pending ? act.regenerate : undefined}
+        onContinue={goesOn ? act.continueAnswer : undefined}
+        canRegenerate={canResend}
+        pageDocs={pageDocs}
+        onOpenPage={onOpenPage}
+        sources={sources}
+        onOpenSource={onOpenSource}
+        around={around(m, last, {
+          edit: ready ? () => act.editAnswer(m) : undefined,
+          branch: chatId && m.id && !m.pending && canBranch ? () => act.branch(m) : undefined,
+          flow: more(m, place, condensed),
+        })}
+        again={again}
+        choice={choice}
+      >
+        {cards}
+      </AssistantMessage>
+    </div>
+  )
+})
+
+/** A question with everything that went along with it. */
+const QuestionTurn = memo(function QuestionTurn({ m, condensed, edit, replaces, interrupted, swaps, answering, writes, lost, canResend, coarse, onOpenPage, onOpenSource, onOpenImage, act, card }: {
+  m: UiMessage
+  condensed: boolean
+  /** It is being changed. */
+  edit: Edit | null
+  /** How many messages below it a changed question replaces. */
+  replaces: number
+  interrupted: NonNullable<ChatsApi['active']>['meta']['interrupted_edit']
+  /** An answer stands below it that an earlier version can take the place of. */
+  swaps: boolean
+  answering: boolean
+  /** The answer to its research can still be written. */
+  writes: boolean
+  lost: 'last' | 'middle' | null
+  canResend: boolean
+  coarse: boolean
+  onOpenPage: (doc: ChatDocument, page: number | null) => void
+  onOpenSource: (p: KnowledgePassage) => void
+  onOpenImage: (image: ChatImage) => void
+  act: TurnActions
+  card?: React.ReactNode
+}) {
+  const t = useT()
+  return (
+    <div className={cx('msg-turn', condensed && 'is-condensed')} data-msg-id={m.id}>
+      <h2 className="sr-only">{t('chat.view.you')}</h2>
+      {!!m.answer_versions?.length && !edit && (
+        <AnswerVersions
+          versions={m.answer_versions}
+          swaps={swaps}
+          disabled={!canResend}
+          onUse={m.id ? (index) => act.chooseVersion(m, index) : undefined}
+        />
+      )}
+      {interrupted && !edit && (
+        <InterruptedEdit edit={interrupted} disabled={!canResend} onUse={() => act.edit(m, interrupted.content)} onDiscard={act.discardEdit} />
+      )}
+      {!!m.images?.length && !edit && <MessageImages images={m.images} onOpen={onOpenImage} />}
+      {!!m.documents?.length && !edit && <MessageDocs docs={m.documents} onOpen={(d) => onOpenPage(d, null)} />}
+      {!!m.chat_sources?.length && !edit && <MessageChats chats={m.chat_sources} onOpen={act.openChat} />}
+      {m.wissen && !edit && !(m.research?.state === 'running' && answering) && <MessageSources passages={m.wissen} hint={m.wissen_hinweis} onOpen={onOpenSource} />}
+      {m.skill && !edit && <SkillsUsed skills={[m.skill]} />}
+      <div className={cx('msg msg--user', edit && 'is-editing')} data-turn={m.key}>
+        {edit ? (
+          <EditBox text={edit.text} replaces={replaces} onChange={(text) => act.edit(m, text)} onCancel={act.cancelEdit} onSubmit={act.submitEdit} coarse={coarse} />
+        ) : (
+          <>
+            <div className="msg__bubble">{m.content}</div>
+            <UserActions m={m} canEdit={canResend && !!m.id} onEdit={() => act.edit(m, m.content)} onRemember={() => act.remember(m)} />
+          </>
+        )}
+      </div>
+      {card}
+      {m.research && !edit && (
+        <ResearchCard research={m.research} live={answering} passages={m.wissen ?? []} onSource={onOpenSource} onWrite={writes ? act.regenerate : undefined} disabled={!canResend} />
+      )}
+      {lost && !edit && !(m.research && lost === 'last') && (
+        <LostReply disabled={!canResend} hint={lost === 'last' ? t('chat.view.lostHintLast') : t('chat.view.lostHintMiddle')} onResend={() => act.resend(m)} />
+      )}
+    </div>
+  )
+})
 
 /** Own message, edited in place: Enter sends (Shift+Enter new line), Escape cancels. */
 function EditBox({

@@ -25,6 +25,13 @@ vi.mock('./Dictation', async (original) => ({
   DictateChip: ({ onInsert }: { onInsert: typeof dictation.insert }) => { dictation.insert = onInsert; return null },
 }))
 
+/** One entry each time the foot of an answer is drawn. */
+const drawn = vi.hoisted(() => [] as (string | undefined)[])
+vi.mock('./AnswerExtras', async (original) => {
+  const real = await original<typeof import('./AnswerExtras')>()
+  return { ...real, AnswerButtons: (props: Parameters<typeof real.AnswerButtons>[0]) => { drawn.push(props.m.id); return real.AnswerButtons(props) } }
+})
+
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 type Call = { method: string; path: string; body: Record<string, unknown> | null }
@@ -103,6 +110,7 @@ const alerts = () => [...host.querySelectorAll('[role=alert]')].map((e) => e.tex
 
 beforeEach(() => {
   localStorage.clear()
+  drawn.length = 0
   calls = []
   routes = []
   chat = CHAT([Q('q1', 'First'), A('a1', 'One'), Q('q2', 'Second'), A('a2', 'Two')])
@@ -136,6 +144,52 @@ afterEach(() => {
   host.remove()
   setCopyOff(false)
   vi.unstubAllGlobals()
+})
+
+describe('a long chat', () => {
+  const LONG = Array.from({ length: 100 }, (_, i) => (i % 2 ? A(`a${i}`, `Answer ${i}`) : Q(`q${i}`, `Question ${i}`)))
+  const shown = () => [...host.querySelectorAll('.msg__bubble, .msg--ai .md')].map((e) => e.textContent)
+
+  it('is not drawn again while a message is written', async () => {
+    chat = CHAT(LONG)
+    await open()
+    expect(new Set(drawn).size).toBe(50)
+    drawn.length = 0
+    for (const words of ['T', 'Th', 'The next question']) type(field(), words)
+    await settle()
+    expect(drawn).toEqual([])
+    // what the messages can do still knows what is there now
+    act(() => host.querySelector<HTMLElement>('[data-msg-id="q98"] [data-act="edit"]')!.click())
+    expect(host.querySelector<HTMLTextAreaElement>('[data-msg-id="q98"] textarea')!.value).toBe('Question 98')
+    expect(field().value).toBe('The next question')
+  })
+
+  it('draws only the answer that comes in', async () => {
+    chat = CHAT(LONG)
+    let more: (event: string, data: unknown) => void = () => {}
+    let n = 0
+    on('POST', /messages$/, () => new Response(new ReadableStream({ start: (c) => {
+      more = (event, data) => c.enqueue(new TextEncoder().encode(`id: r1-${++n}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+    } }), { headers: { 'content-type': 'text/event-stream' } }))
+    await open()
+    await send('Go on')
+    more('token', { text: 'One' })
+    await settle()
+    drawn.length = 0
+    for (const text of [' two', ' three', ' four']) {
+      more('token', { text })
+      await settle()
+    }
+    expect(shown().at(-1)).toBe('One two three four')
+    expect(drawn).toEqual([])
+  })
+
+  it('opens with its end, the rest follows', async () => {
+    chat = CHAT(LONG)
+    await open()
+    expect(drawn.slice(0, 15)).toEqual(LONG.slice(70).filter((m) => m.role === 'assistant').map((m) => m.id))
+    expect(shown()).toEqual(LONG.map((m) => m.content))
+  })
 })
 
 describe('a refused message', () => {

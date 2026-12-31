@@ -8,6 +8,7 @@ import { VIEW_MODES, setViewMode, useChatAction, useShownView, useViewMode, type
 import { asksChoice } from '../lib/choice'
 import { useInputHistory } from '../lib/inputHistory'
 import { pressed } from '../lib/shortcuts'
+import { useSteady } from '../lib/steady'
 import { useChatHints } from '../state/chatHints'
 import { useSeen } from '../state/chatShelf'
 import type { ChatsApi, UiMessage } from '../state/chats'
@@ -224,6 +225,22 @@ export function useChatSurface({ chats, visible, phone, pane, scroller, input, h
     })
   }
 
+  const { onTake } = useSteady({ onTake: take })
+  const gone = !!active?.deleted
+  // the same function as long as nothing around the answers changes: they are memoised
+  const answer = useCallback<ChatSurface['answer']>((m, last, more) => {
+    if (!activeId || !m.id || m.pending || !m.content || gone) return null
+    return {
+      buttons: <AnswerButtons chat={activeId} m={m} hints={hints} more={more} />,
+      below: (
+        <>
+          <CheckNote id={m.id} check={hints.checks[m.id]} hints={hints} />
+          {last && !busy && !asksChoice(m.content) && <NextQuestions questions={hints.follow_ups} onTake={onTake} />}
+        </>
+      ),
+    }
+  }, [activeId, gone, hints, busy, onTake])
+
   const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
   const temporary = !!activeId && chats.temporary
   const archived = !!activeSummary?.archived
@@ -272,17 +289,6 @@ export function useChatSurface({ chats, visible, phone, pane, scroller, input, h
         <ChatBeside chats={chats} open={besideOpen} pane={pane} focusAfter={input} onClose={closeBeside} />
       </>
     ),
-    answer: (m, last, more) => {
-      if (!activeId || !m.id || m.pending || !m.content || active?.deleted) return null
-      return {
-        buttons: <AnswerButtons chat={activeId} m={m} hints={hints} more={more} />,
-        below: (
-          <>
-            <CheckNote id={m.id} check={hints.checks[m.id]} hints={hints} />
-            {last && !busy && !asksChoice(m.content) && <NextQuestions questions={hints.follow_ups} onTake={take} />}
-          </>
-        ),
-      }
-    },
+    answer,
   }
 }

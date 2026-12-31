@@ -2,10 +2,11 @@
  * Working in the open chat: messages that wait for the running answer, side questions, condensing, marked text,
  * and an answer by another model. ChatView only places the pieces (like useChatSurface).
  */
-import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useState, type ReactNode } from 'react'
 import { FoldVertical, MessageCircleQuestion, RotateCw, SquarePen } from 'lucide-react'
 import { TEMPORARY_DRAFT, addQuoted, chatDraft, setDraft } from '../lib/drafts'
 import { pressed } from '../lib/shortcuts'
+import { useSteady } from '../lib/steady'
 import { useAside } from '../state/aside'
 import type { ChatsApi, UiMessage } from '../state/chats'
 import { useCondense } from '../state/condense'
@@ -21,6 +22,7 @@ import { useToast } from './ui'
 
 const NONE: UiMessage[] = []
 const QUOTE_MOST = 6_000
+const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
 
 /** Text as a quote, with an empty line below it for the own words. */
 export const quoted = (text: string, most = QUOTE_MOST) => {
@@ -124,15 +126,27 @@ export function useChatFlow({ chats, visible, offline, busy, input, scroller, te
 
   /* ---------- another model ---------- */
   const { list } = useModelList(visible && !offline && (answers || !!messages.at(-1)?.error))
-  const others = list?.models.filter((m) => m.roles.includes('chat') && m.verified && m.supported && !m.retired && !m.active
-    && m.id !== list.active.chat && m.state === 'installed' && m.requires.every((r) => r.installed)) ?? []
-  const again: MenuEntry[] = others.length ? [
-    { key: 'same', label: t('flow.model.again'), icon: <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />, onSelect: () => regenerate() },
-    ...others.map((m, i) => ({ key: m.id, label: t('flow.model.with', { name: m.name }), hint: i ? undefined : t('flow.model.hint'),
-      icon: <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />, onSelect: () => regenerate(m.id) })),
-  ] : []
+  // memoised, like `more` below: every answer gets them
+  const again = useMemo<MenuEntry[]>(() => {
+    const others = list?.models.filter((m) => m.roles.includes('chat') && m.verified && m.supported && !m.retired && !m.active
+      && m.id !== list.active.chat && m.state === 'installed' && m.requires.every((r) => r.installed)) ?? []
+    return others.length ? [
+      { key: 'same', label: t('flow.model.again'), icon: <RotateCw {...icon} />, onSelect: () => regenerate() },
+      ...others.map((m, i) => ({ key: m.id, label: t('flow.model.with', { name: m.name }), hint: i ? undefined : t('flow.model.hint'),
+        icon: <RotateCw {...icon} />, onSelect: () => regenerate(m.id) })),
+    ] : []
+  }, [list, t, regenerate])
 
-  const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
+  const does = useSteady({ topic: (m: UiMessage) => ownChat(m.content), condense: (range: Parameters<typeof condense.start>[0]) => void condense.start(range) })
+  /** For the menu of an answer. */
+  const more = useCallback((m: UiMessage, place: 'first' | 'last' | null, inside: boolean): { topic: MenuEntry; condense: MenuEntry[] } => ({
+    topic: { key: 'topic', label: t('flow.topic.menu'), hint: t('flow.topic.menuHint'), icon: <SquarePen {...icon} />, onSelect: () => does.topic(m) },
+    condense: m.id && !inside && place !== 'last' ? [
+      { key: 'upto', label: t('flow.condense.upTo'), icon: <FoldVertical {...icon} />, disabled: !canCondense, onSelect: () => does.condense({ last: m.id }) },
+      ...(place === 'first' ? [] : [{ key: 'from', label: t('flow.condense.from'), icon: <FoldVertical {...icon} />, disabled: !canCondense, onSelect: () => does.condense({ first: m.id }) }]),
+    ] : [],
+  }), [t, canCondense, does])
+
   const asideEntry = { key: 'aside', label: t('flow.aside.open'), hint: t('flow.aside.openHint'), icon: <MessageCircleQuestion {...icon} /> }
   const condenseEntry = { key: 'condense', label: t('flow.condense.menu'), hint: t('flow.condense.menuHint'), icon: <FoldVertical {...icon} /> }
   const above: ReactNode = (
@@ -160,14 +174,7 @@ export function useChatFlow({ chats, visible, offline, busy, input, scroller, te
     ] : [],
     overlay: visible && copying && settled ? <SelectionBar scroller={scroller} onQuote={quote} onAside={answers ? askAside : null} onChat={(words) => ownChat(words)} /> : null,
     again,
-    /** For the menu of an answer. */
-    more: (m: UiMessage, first: boolean, last: boolean): { topic: MenuEntry; condense: MenuEntry[] } => ({
-      topic: { key: 'topic', label: t('flow.topic.menu'), hint: t('flow.topic.menuHint'), icon: <SquarePen {...icon} />, onSelect: () => ownChat(m.content) },
-      condense: m.id && !condensed.inside.has(m.key) ? [
-        ...(last ? [] : [{ key: 'upto', label: t('flow.condense.upTo'), icon: <FoldVertical {...icon} />, disabled: !canCondense, onSelect: () => void condense.start({ last: m.id }) }]),
-        ...(first || last ? [] : [{ key: 'from', label: t('flow.condense.from'), icon: <FoldVertical {...icon} />, disabled: !canCondense, onSelect: () => void condense.start({ first: m.id }) }]),
-      ] : [],
-    }),
+    more,
     isCondensed: (m: UiMessage) => condensed.inside.has(m.key),
     /** After a message: the card of the part that ends with it. */
     card: (m: UiMessage) => {

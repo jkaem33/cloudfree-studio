@@ -2,7 +2,7 @@
  * What the server says beside the open chat (chat_hints.py): next questions, where things stood after a
  * break, and "What am I missing?". None of it belongs to the messages, so it has its own small state.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { chatViewApi, type ChatHints } from '../api/chatView'
 import { CHAT_EVENT } from './studio'
 
@@ -93,5 +93,6 @@ export function useChatHints(chat: string | null, looking: boolean, busy: boolea
     chatViewApi.dropCheck(chat, message).catch(() => {})
   }, [chat, put])
 
-  return { ...((chat && known[chat]) || NONE), hideRecap, check, dropCheck }
+  const shown = (chat && known[chat]) || NONE
+  return useMemo(() => ({ ...shown, hideRecap, check, dropCheck }), [shown, hideRecap, check, dropCheck])
 }
