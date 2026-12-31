@@ -206,13 +206,11 @@ export const models = {
     depthTerms: "Additional Depth Anything V2 terms",
     saveLayout: "Save layout",
     saveNotes: "Save notes",
-    saveCopy: "Save copy",
 
     layouts: "My layouts",
     layoutName: "Layout name",
     layoutHelp: "Save the active section, the column width and the arrangement. Press Alt or ⌥ and keys 1 to 7 to switch sections, except while you type in a field. Esc cancels the current task or closes the window. A tool in its own window stays open when you close the workspace.",
-    batchHelp: "Choose up to ten text files with 500 KB in total and up to 100,000 characters each. Look at every result and save it as a copy. Your files stay as they are.",
-    fileFormat: "File format",
+    batchHelp: "Choose up to ten text, Word or PDF files with up to 100,000 characters each. From Word and PDF Studio takes only the text, and the result is a new Word file without pictures and layout. Look at every result and save it, one by one or all together as a ZIP. Your files stay as they are.",
 
     refLimit: "Up to three references, 8 MB total including the input image",
 

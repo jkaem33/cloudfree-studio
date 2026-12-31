@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatDocument, Sheets } from '../api/types'
 import { setLang } from '../i18n'
-import { DocumentPanel, decodeText, type PanelView } from './DocumentPanel'
+import { DocumentPanel, type PanelView } from './DocumentPanel'
 import { setCopyOff } from './ui'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -282,12 +282,6 @@ describe('what it shows', () => {
     await render({ type: 'made', chatId: 'c1', messageId: null, name: 'Chat', format: 'xlsx', seq: ++seq, opener: null })
     expect(button('Download as Excel')).toBeDefined()
   })
-})
-
-it('reads old Windows text and UTF-16', () => {
-  expect(decodeText(new Uint8Array([0x47, 0x72, 0xf6, 0xdf, 0x65]).buffer)).toBe('Größe')
-  expect(decodeText(new TextEncoder().encode('Größe').buffer as ArrayBuffer)).toBe('Größe')
-  expect(decodeText(new Uint8Array([0xff, 0xfe, 0xdf, 0x00]).buffer)).toBe('ß')
 })
 
 const SHEETS: Sheets = {

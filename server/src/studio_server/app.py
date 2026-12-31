@@ -2049,7 +2049,8 @@ def create_app(
 
     @app.exception_handler(DocumentError)
     async def document_error(_request: Request, exc: DocumentError):
-        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+        scan = {"code": "scan"} if (exc.key or "").startswith("docs.scan") else {}  # the page can read its pictures
+        return JSONResponse({"detail": exc.detail, **scan}, status_code=exc.status)
 
     @app.exception_handler(VorlageError)
     async def vorlage_error(_request: Request, exc: VorlageError):

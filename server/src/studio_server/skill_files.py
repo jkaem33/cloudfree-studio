@@ -27,6 +27,7 @@ import zipfile
 import zlib
 from typing import Any
 
+from . import text_encoding
 from .i18n import register as texts
 from .skills import NAME_MAX, TEXT_MAX, WHEN_MAX
 from .visible_text import visible
@@ -197,13 +198,10 @@ def draft(text: str, fallback: str = "") -> dict[str, Any]:
 def _decode(data: bytes) -> str:
     if len(data) > FILE_BYTES:
         raise SkillFileError("skillfiles.too_big")
-    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        text = data.decode("utf-16", "replace")
-    else:
-        try:
-            text = data.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            text = data.decode("cp1252", "replace")
+    try:
+        text = text_encoding.decode(data)[0]
+    except ValueError:
+        text = "\x00"
     if "\x00" in text:
         raise SkillFileError("skillfiles.not_text")
     if not text.strip():

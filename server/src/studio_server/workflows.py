@@ -102,6 +102,7 @@ class Document(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     format: Literal["docx", "txt"]
     lines: bool = False  # no Markdown: every sign means itself
+    heading: bool = True  # `title` stands above a text that has no heading of its own
 
 
 def output(command, data, cancel=None, limit=90, memory=VISION_MEMORY):
@@ -317,7 +318,7 @@ def register(app, studio):
     @app.post("/api/workspace/document")
     def document_of(body: Document):
         """A result as a file: Word, or text without the signs of Markdown."""
-        data = office_export.answer(body.text, body.title, "docx", lines=body.lines)[1] if body.format == "docx" else \
+        data = office_export.answer(body.text, body.title if body.heading else "", "docx", lines=body.lines)[1] if body.format == "docx" else \
             (body.text if body.lines else office_export.text(body.text)).encode()
         return Response(data, media_type=DOCUMENT_TYPES[body.format], headers={"Cache-Control": "no-store"})
 

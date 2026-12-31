@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import asyncio
 import bisect
-import codecs
 import hashlib
 import io
 import json
@@ -45,7 +44,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Collection
 
-from . import i18n, memory_usage, platform_support
+from . import i18n, memory_usage, platform_support, text_encoding
 from .i18n import msg
 from .office_text import MAX_CHARS, fits_in_page
 from .storage import now_iso, write_json
@@ -285,23 +284,16 @@ def clean_text(text: str) -> str:
 
 
 def _decode_text(data: bytes, searched: int = 8192) -> str:
-    """UTF-8, UTF-16 with a mark at the start ("Unicode text" of Excel), else Windows-1252 (its CSV).
+    """The text of a file (text_encoding.py).
 
     `searched`: a NUL byte in this many bytes from the start means that this is no text."""
-    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        try:
-            text = data.decode("utf-16")
-        except UnicodeDecodeError:
-            text = "\x00"
-        if "\x00" in text:
-            raise _error(422, "docs.not_text")
-        return text
-    if b"\x00" in data[:searched]:
-        raise _error(422, "docs.not_text")
     try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return data.decode("cp1252", errors="replace")
+        text, encoding = text_encoding.decode(data)
+    except ValueError:
+        raise _error(422, "docs.not_text") from None
+    if "\x00" in (text if encoding.startswith("utf-16") else text[:searched]):
+        raise _error(422, "docs.not_text")
+    return text
 
 
 def _pdf_pages(data: bytes) -> tuple[list[str], int]:

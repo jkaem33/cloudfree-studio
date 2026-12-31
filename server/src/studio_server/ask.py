@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import config, i18n, listener, platform_support
+from . import config, i18n, listener, platform_support, text_encoding
 from .i18n import msg
 
 i18n.register({
@@ -106,9 +106,9 @@ def _piped() -> str:
         return ""
     data = sys.stdin.buffer.read()
     try:
-        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
-    except UnicodeDecodeError:
-        text = data.decode("cp1252", "replace")
+        text = text_encoding.decode(data)[0]
+    except ValueError:
+        text = "\x00"
     if "\x00" in text:
         raise Problem(USAGE, msg("ask.binary"))
     return text.strip()

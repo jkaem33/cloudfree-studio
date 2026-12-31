@@ -62,6 +62,7 @@ import { formatNumber, getLang, useT } from '../i18n'
 import { downloadText } from '../lib/chatExport'
 import { canRender, featureReason } from '../lib/platform'
 import { fileKind, textOf, writeDown } from '../lib/readFiles'
+import type { Encoding } from '../lib/textFile'
 import { openVideo } from '../state/videos'
 import { useWorkspaceAddress } from '../lib/workspaceAddress'
 import { areaOf, FIRST, openTool, TABS, toolFor, WORKSPACE_TOOL_EVENT, type Area, type Tab, type Tool } from '../lib/workspaceTools'
@@ -181,7 +182,7 @@ export function Workspace() {
   /** Opens an area, or one tool in it. */
   function show(next: Tab, wanted?: Tool) {
     // a message about the last tool makes no sense at another one
-    if (!busy && (next !== tab || wanted && wanted !== tool)) { setError(''); setNotice(''); finish('') }
+    if (!busy && (next !== tab || wanted && wanted !== tool)) { setError(''); setNotice(''); setGuessed([]); finish('') }
     if (wanted && next !== 'overview') choose(old => ({ ...old, [next]: wanted }))
     setTab(next)
   }
@@ -281,6 +282,9 @@ export function Workspace() {
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  /** Files that do not say how their letters are stored. */
+  const [guessed, setGuessed] = useState<string[]>([])
+  const stored = ({ name }: File) => (encoding: Encoding) => { if (encoding === 'windows-1252') setGuessed(old => old.includes(name) ? old : [...old, name]) }
   /** The last task ended well; 'result': it left something below the tool, 'own': in the tool itself. */
   const [done, finish] = useState<'' | 'done' | 'result' | 'own'>('')
   const [ranAt, setRanAt] = useState<Tool>()
@@ -316,7 +320,8 @@ export function Workspace() {
   const busy = !!controller
   /** What runs in a window of its own goes on without the workspace. */
   const held = busy && !inWindow(ranAt)
-  const message = progress || [done && (done !== 'done' || !notice) ? t('work.done') : '', notice].filter(Boolean).join(' ')
+  const message = progress || [done && (done !== 'done' || !notice) ? t('work.done') : '', notice,
+    guessed.length ? t('work.texts.guessed', { names: guessed.join(', ') }) : ''].filter(Boolean).join(' ')
   const running = { busy, text: message, error, stop: () => controller?.abort() }
   const fail = (e: unknown) => setError(typeof e === 'string' ? e : errorText(e))
 
@@ -383,6 +388,7 @@ export function Workspace() {
     setController(current)
     setError('')
     setNotice('')
+    setGuessed([])
     finish('')
     setRanAt(at)
     if (result === true && at) maker.current = at
@@ -522,7 +528,7 @@ export function Workspace() {
           if (fileKind(file) === 'audio') await writeDown(file, { recognizer: cpu, speakers: speakers && { model: neural, count }, signal, progress: setProgress, add })
           else {
             setProgress(file.name)
-            const text = await textOf(file, noVision, signal)
+            const text = await textOf(file, noVision, signal, undefined, stored(file))
             if (!signal.aborted) append(named ? file.name : '', text)
           }
         } catch (e) {
@@ -537,7 +543,7 @@ export function Workspace() {
   async function readText(file: File) {
     setError('')
     if (fileKind(file) === 'audio') throw Error(t('work.texts.kinds'))
-    return textOf(file, noVision, undefined, 8_000_000)
+    return textOf(file, noVision, undefined, 8_000_000, stored(file))
   }
 
   // also while a tool works or the window is closed: a dictation that is still running ends by itself and is written down
@@ -666,7 +672,12 @@ export function Workspace() {
                       run={wanted => void perform(signal => pursue(signal, wanted, picked), true)} />
                   </div>
                   <div hidden={flow !== 'batch'}>
-                    <BatchFiles busy={busy} blocked={needsChat} profile={profile} model={picked?.id} perform={perform} progress={setProgress} fail={fail}>{flow === 'batch' && settings}</BatchFiles>
+                    <BatchFiles busy={busy} blocked={needsChat} profile={profile} model={picked?.id} perform={perform} progress={setProgress} fail={fail}
+                      read={async (file, signal) => {
+                        let encoding: Encoding | undefined
+                        const text = await textOf(file, noVision, signal, undefined, found => { stored(file)(found); encoding = found })
+                        return { text, encoding }
+                      }}>{flow === 'batch' && settings}</BatchFiles>
                   </div>
                   <div hidden={flow !== 'graph'}>
                     <ToolWindow title={t('work.tool.graph.name')} id="flow" {...frame('graph')}>

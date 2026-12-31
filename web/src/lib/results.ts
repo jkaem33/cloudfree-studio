@@ -22,11 +22,15 @@ function fileName(title: string, format: string, now = new Date()) {
   return `${base} ${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}-${two(now.getMinutes())}.${format}`
 }
 
-/** A result as a Word document, or as text without the signs of Markdown. The server writes it, nothing is kept there. */
-export async function saveResult(text: string, title: string, format: 'docx' | 'txt', form?: Form) {
+/** A result as a Word document, or as text without the signs of Markdown. The server writes it, nothing is kept there.
+ * `bare`: without the title above it. */
+export async function resultFile(text: string, title: string, format: 'docx' | 'txt', form?: Form, bare = false): Promise<Blob> {
   const res = await request('/api/workspace/document', { method: 'POST', body: JSON.stringify({
-    text: form === 'mixed' ? lineByLine(text) : text, title: title.slice(0, 200), format, ...(form === 'lines' && { lines: true }) }) })
-  const file = await res.blob()
+    text: form === 'mixed' ? lineByLine(text) : text, title: title.slice(0, 200), format, ...(form === 'lines' && { lines: true }), ...(bare && { heading: false }) }) })
+  return res.blob()
+}
+export async function saveResult(text: string, title: string, format: 'docx' | 'txt', form?: Form) {
+  const file = await resultFile(text, title, format, form)
   downloadText(fileName(title, format), file, file.type)
 }
 

@@ -1,8 +1,9 @@
-import { api, request } from '../api/client'
+import { api, ApiError, request } from '../api/client'
 import { formatNumber, t } from '../i18n'
 import { decodeAudio, transcribe, turns } from './audioTools'
 import { DIKTAT_RATE, encodeWav, longEnough, toMono16k } from './dictation'
 import { estimateTurns, type Turn } from './speakers'
+import { readText, type Encoding } from './textFile'
 import { speechParts } from './timeline'
 
 /** Files a tool can turn into text. A person chooses "a file", not a way of reading it. */
@@ -11,6 +12,8 @@ export type FileKind = 'text' | 'document' | 'picture' | 'audio' | 'other'
 const TEXT = /\.(md|txt|css|html?|py|jsx?|tsx?|json|csv|xml|ya?ml|log|srt|vtt)$/i
 const AUDIO = /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac|webm)$/i
 export const TEXT_FILES = '.txt,.md,.csv,.json,.html,.css,.js,.ts,.py,.xml,.yaml,.log,.srt'
+/** What a tool can change and give back: a text as it was, a letter as a new Word file. */
+export const CHANGEABLE_FILES = TEXT_FILES + ',.docx,.pdf'
 export const READABLE_FILES = TEXT_FILES + ',.pdf,.docx,.xlsx,.pptx,image/*,audio/*'
 
 export function fileKind(file: File): FileKind {
@@ -27,8 +30,9 @@ export async function recognize(file: File, signal?: AbortSignal): Promise<strin
   })).json()).text
 }
 
-/** Text of a file that is not a recording. `noVision`: why no text can be read from pictures, null: it can. */
-export async function textOf(file: File, noVision: string | null, signal?: AbortSignal, maxText = .4e6): Promise<string> {
+/** Text of a file that is not a recording. `noVision`: why no text can be read from pictures, null: it can.
+ * `stored` hears how a text file keeps its letters. */
+export async function textOf(file: File, noVision: string | null, signal?: AbortSignal, maxText = .4e6, stored?: (encoding: Encoding) => void): Promise<string> {
   const kind = fileKind(file), scan = kind === 'picture' || file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
   const limit = kind === 'text' || kind === 'other' ? maxText : 20 * 1024 ** 2
   if (file.size > limit) throw Error(t('work.texts.fileTooLarge', { mb: kind === 'text' || kind === 'other' ? formatNumber(limit / 1e6) : 20 }))
@@ -39,7 +43,7 @@ export async function textOf(file: File, noVision: string | null, signal?: Abort
       return withoutPageNumbers(text.split('\n\f\n')).join('\n\n')
     } catch (e) {
       // a scanned PDF has no text of its own: it is read like a picture
-      if (!scan || noVision) throw e
+      if (!scan || noVision || !(e instanceof ApiError && e.code === 'scan')) throw e
       signal?.throwIfAborted()
       return withoutPageNumbers((await recognize(file, signal)).split(/\n\n(?=\[\d{1,3}\]\n)/)).join('\n\n')
     }
@@ -48,8 +52,9 @@ export async function textOf(file: File, noVision: string | null, signal?: Abort
     if (noVision) throw Error(noVision)
     return recognize(file, signal)
   }
-  const text = await file.text()
+  const { text, encoding } = readText(await file.arrayBuffer())
   if (text.includes('\0')) throw Error(t('work.texts.kinds'))
+  stored?.(encoding)
   return text
 }
 
@@ -95,7 +100,7 @@ function begins(line: string, before: string): boolean {
 
 /** The lines of a page end where the paper does. This joins them to paragraphs again: where the next word would still have
  * fitted, somebody began a new one. */
-function unwrapped(text: string): string {
+export function unwrapped(text: string): string {
   // "ﬂ" is one sign in many PDFs and two letters in the Word file
   const lines = text.replace(/[\ufb00-\ufb06]/g, sign => sign.normalize('NFKC')).split('\n').map(line => line.trim()).filter(Boolean)
   const lengths = lines.map(line => line.length).sort((a, b) => a - b)

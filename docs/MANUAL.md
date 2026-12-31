@@ -245,7 +245,7 @@ The words of a new video are kept until you send them. The pictures and the song
 
 In an area you choose the tool on the left (above the form in a narrow window) and see only that one. **No model yet** in the list means that the tool first needs a download; its page has the button for it. What most people never need is folded under **More settings**; while it is closed, the line says what you changed there. The button at the end starts the tool. While it cannot start, the reason stands beside it.
 
-The five workflow tools share one text; every other tool has its own. You can type or dictate a text, or bring in one or several files with **Insert files** or by dropping them on the field: text, Word, Excel, PowerPoint and PDF files, pictures with text in them, recordings. Studio names each file it cannot take. **Clear** can be undone.
+The five workflow tools share one text; every other tool has its own. You can type or dictate a text, or bring in one or several files with **Insert files** or by dropping them on the field: text, Word, Excel, PowerPoint and PDF files, pictures with text in them, recordings. Studio names each file it cannot take. Text files may be stored as UTF-8, as UTF-16 or like those of older Windows programs; Studio says when it had to guess. **Clear** can be undone.
 
 Fields with a dashed frame take a file: use the button or drop the file on the field. The name of the chosen file stands beside the button, and **Remove** lets go of it.
 
@@ -332,7 +332,9 @@ Under **More settings**, also for the other workflow tools as far as they can us
 
 ### Change several files
 
-One instruction for up to ten text files (500 KB together). Choose the files, say what should happen, then start. The response style and the model are under **More settings**; the knowledge folders are not searched here. Each result shows what changed; you can edit it by hand and save it as a copy. The originals stay as they are.
+One instruction for up to ten text, Word or PDF files with up to 100,000 characters each. Choose the files, say what should happen, then start. The response style and the model are under **More settings**; the knowledge folders are not searched here. A file that cannot be read is named with the reason, the others go on.
+
+Each result shows what changed, and you can edit it by hand. Save it alone, or all of them together as a ZIP. The new file is called after the old one, for example "Letter (changed).docx"; the originals stay as they are. From Word and PDF Studio takes only the text, so the new Word file has no pictures, headers or layout of the old one. A text file stays the kind it was, with its line ends and its encoding, unless you choose another one under **Save as**.
 
 ### Workflow with branches
 

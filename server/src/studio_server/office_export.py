@@ -708,7 +708,7 @@ def cited(content: str, passages: list[dict[str, Any]]) -> list[str]:
 def answer(content: str, title: str, fmt: str, sources: Sequence[str] = (), pictures: Sequence[tuple[Picture, str]] = (),
            lines: bool = False) -> tuple[str, bytes]:
     """One answer (Markdown) as (name, file). The name is the heading it starts with, or else `title`, which then
-    stands above the text; not in Excel when the answer has a table, which can start in the first row then. Below the
+    stands above the text unless it is empty; not in Excel when the answer has a table, which can start in the first row then. Below the
     text: `pictures` that were ordered with it, each with what it shows, and the list of `sources`. `lines`: no Markdown,
     every sign means itself."""
     page = Blocks("" if lines else f"<main>{render(content)}</main>")
@@ -719,7 +719,7 @@ def answer(content: str, title: str, fmt: str, sources: Sequence[str] = (), pict
             block["level"] -= 1  # `render` starts at 3, below title and speaker
     if page.blocks and page.blocks[0]["kind"] == "heading":
         title = plain(page.blocks[0]["runs"])
-    elif fmt == "docx" or not any(block["kind"] == "table" for block in page.blocks):
+    elif title and (fmt == "docx" or not any(block["kind"] == "table" for block in page.blocks)):
         page.blocks.insert(0, {"kind": "heading", "level": 1, "runs": [(title, frozenset())]})
     if fmt == "docx":
         page.blocks += [{"kind": "picture", "runs": [(name, frozenset())], "picture": shown} for shown, name in pictures]

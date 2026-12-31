@@ -206,13 +206,11 @@ export const models: Shape<typeof en> = {
     depthTerms: "Zusätzliche Bedingungen von Depth Anything V2",
     saveLayout: "Layout speichern",
     saveNotes: "Notizen speichern",
-    saveCopy: "Kopie speichern",
 
     layouts: "Eigene Layouts",
     layoutName: "Name des Layouts",
     layoutHelp: "Speichere den aktiven Bereich, die Spaltenbreite und die Anordnung. Mit Alt oder ⌥ und den Tasten 1 bis 7 wechselst du den Bereich, außer während du in ein Feld schreibst. Esc bricht den aktiven Vorgang ab oder schließt das Fenster. Ein Werkzeug in eigenem Fenster bleibt offen, wenn du den Arbeitsbereich schließt.",
-    batchHelp: "Wähle bis zu zehn Textdateien mit insgesamt 500 KB und jeweils bis zu 100.000 Zeichen. Sieh dir jedes Ergebnis an und speichere es als Kopie. Deine Dateien bleiben, wie sie sind.",
-    fileFormat: "Dateiformat",
+    batchHelp: "Wähle bis zu zehn Text-, Word- oder PDF-Dateien mit jeweils bis zu 100.000 Zeichen. Aus Word und PDF nimmt Studio nur den Text, das Ergebnis wird eine neue Word-Datei ohne Bilder und Layout. Sieh dir jedes Ergebnis an und speichere es einzeln oder alle zusammen als ZIP. Deine Dateien bleiben, wie sie sind.",
 
     refLimit: "Bis zu drei Referenzbilder, mit Ausgangsbild zusammen maximal 8 MB",
 

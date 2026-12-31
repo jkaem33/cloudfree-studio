@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Iterator, Mapping
 
-from . import i18n, platform_support
+from . import i18n, platform_support, text_encoding
 from .config import SERVER_DIR
 from .knowledge import SKIP_DIRS, Folders, WissenError, _fold, _hidden, _win_hidden, _within
 from .storage import replace
@@ -136,14 +136,12 @@ class TextFile:
     def encode(self, text: str, path: str = "") -> bytes:
         body = text if text == self.text and "\r" not in self.raw else with_line_ends(self.raw, text)
         try:
-            return _BOMS.get(self.encoding, b"") + body.encode(_CODEC.get(self.encoding, self.encoding))
+            return text_encoding.encode(body, self.encoding)
         except UnicodeEncodeError as exc:
             raise Refused("agent.file.encoding", path=path, encoding=self.encoding, char=body[exc.start]) from None
 
 
 NEW_FILE = TextFile("", "")
-_BOMS = {"utf-8-sig": codecs.BOM_UTF8, "utf-16-le": codecs.BOM_UTF16_LE, "utf-16-be": codecs.BOM_UTF16_BE}
-_CODEC = {"utf-8-sig": "utf-8"}
 _ENDS = re.compile(r"\r\n|\r|\n")
 
 
@@ -166,18 +164,12 @@ def with_line_ends(raw: str, text: str) -> str:
 
 
 def decode(data: bytes, path: str) -> TextFile:
-    encoding = next((name for name, mark in _BOMS.items() if data.startswith(mark)), None)
-    body = data[len(_BOMS[encoding]):] if encoding else data
     try:
-        raw = body.decode(_CODEC.get(encoding, encoding) if encoding else "utf-8")
-        encoding = encoding or "utf-8"
-    except UnicodeDecodeError:
-        if encoding:
-            raise Refused("agent.file.binary", path=path) from None
-        try:
-            raw, encoding = body.decode("cp1252"), "cp1252"
-        except UnicodeDecodeError:
-            raise Refused("agent.file.binary", path=path) from None
+        raw, encoding = text_encoding.decode(data)
+    except ValueError:
+        raise Refused("agent.file.binary", path=path) from None
+    if encoding == text_encoding.GUESSED and ("\ufffd" in raw or data.startswith(codecs.BOM_UTF8)):
+        raise Refused("agent.file.binary", path=path)  # written back it would not be the same file
     if re.search(r"[\x00-\x08\x0e-\x1a\x1c-\x1f]", raw):
         raise Refused("agent.file.binary", path=path)
     if _SECRET_TEXT.search(raw):

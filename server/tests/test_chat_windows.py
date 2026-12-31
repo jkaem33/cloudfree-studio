@@ -123,6 +123,10 @@ def test_other_windows_hear_that_a_chat_was_deleted(client, monkeypatch):
 def test_a_broken_office_file_says_so(client):
     r = client.post("/api/dokumente/text", params={"name": "kaputt.docx"}, content=b"nichts")
     assert r.status_code == 422 and r.json()["detail"]
+    # only of a scan the page can read the pictures
+    for data, code in ((make_pdf(["", ""]), "scan"), (b"nothing", None)):
+        r = client.post("/api/dokumente/text", params={"name": "a.pdf"}, content=data)
+        assert (r.status_code, r.json().get("code")) == (422, code)
 
 
 def test_a_partial_answer_left_by_a_full_disk_does_not_lock_the_chat(client, fake_llm):

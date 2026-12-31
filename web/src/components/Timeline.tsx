@@ -8,6 +8,7 @@ import {transcribe} from '../lib/audioTools'
 import {EDGES,filmOrder,looks,MAX_CLIPS,MAX_CUES,MAX_FILE,MAX_SECONDS,readCut,saveCut} from '../lib/cutProject'
 import {plain,interpolate,type Motion,mix,stereo,sampleRate,span,filmLength,filmSize,closeGap,neighbour,swapClips,splitClip,subtitles,subRip,readSubtitles,followCues,shownCues,speechParts,type Clip,type Cue} from '../lib/timeline'
 import {refuseLong} from '../lib/mediaLength'
+import {readText} from '../lib/textFile'
 import {openStage,videoFacts,type Scene,type Stage} from '../lib/timelineStage'
 import {keepPage,undoKeys,useHistory,useUndoAnywhere} from '../lib/history'
 import {ask,useUnsaved} from '../lib/unsaved'
@@ -309,7 +310,7 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
     setCues(()=>found.slice(0,MAX_CUES))
   }
   async function openCues(file:File) {
-    const found=file.size<4_000_000?readSubtitles(await file.text()):[]
+    const found=file.size<4_000_000?readSubtitles(readText(await file.arrayBuffer()).text):[]
     if(!found.length)throw Error(t('creative.timeline.badCues'))
     setCues(()=>found.slice(0,MAX_CUES))
     if(found.length>MAX_CUES)setProblem(t('creative.timeline.tooManyCues',{count:MAX_CUES}))

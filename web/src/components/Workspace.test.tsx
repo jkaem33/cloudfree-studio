@@ -349,7 +349,7 @@ it('continues a cut file with the instruction and style it was started with', as
   answer = call => call.body.so_far ? { text: 'half and whole', model: 'alpha' } : { text: 'half', model: 'alpha', truncated: true }
   await tool('batch')
   await type(field('Response style'), 'kreativ')
-  const files = visible('.file-field', 'Text files')[0].querySelector('input')!
+  const files = visible('.file-field', 'Text, Word and PDF files')[0].querySelector('input')!
   const task = field('What should happen with each file?')
   await type(task, 'translate')
   Object.defineProperty(files, 'files', { configurable: true, value: [new File(['text'], 'a.txt')] })
@@ -362,6 +362,53 @@ it('continues a cut file with the instruction and style it was started with', as
   await click(visible('.batch-results button', 'Continue the answer')[0])
   expect(steps().map(call => [call.body.instruction, call.body.profile, call.body.so_far ?? '']))
     .toEqual([['translate', 'kreativ', ''], ['translate', 'kreativ', 'half']])
+})
+
+it('changes letters and old Windows texts, keeps each file its kind and saves them together', async () => {
+  answer = call => call.path.startsWith('/api/dokumente/text') ? call.path.includes('broken') ? Response.json({ detail: 'This Office file is damaged.' }, { status: 422 })
+    : { text: '# Letter\n\nDear Ada', truncated: false }
+    : call.path === '/api/workspace/document' ? new Response('word file') : { text: String(call.body.text).replace('Größe', 'Länge €'), model: 'alpha' }
+  const saved: { name: string; file: Blob }[] = []
+  let latest: Blob
+  Object.assign(URL, { createObjectURL: (file: Blob) => { latest = file; return 'blob:file' }, revokeObjectURL: () => {} })
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved.push({ name: this.download, file: latest }) })
+  await tool('batch')
+  await drop(visible('.file-field')[0], new File([Uint8Array.from([...'Größe;5\r\n'].map(c => c.charCodeAt(0)))], 'list.csv'), new File(['PK'], 'Letter.docx'), new File(['PK'], 'broken.docx'))
+  await type(field('What should happen with each file?'), 'translate')
+  await click(button('Change 3 files'))
+  await act(async () => { await new Promise(done => setTimeout(done, 20)) })
+  // the model gets the letters, and the person hears that they were a guess; one damaged file does not cost the others
+  expect(steps().map(call => call.body.text)).toEqual(['Größe;5\n', '# Letter\n\nDear Ada'])
+  expect(all('[role=status]').map(e => e.textContent).join()).toContain('Read as an older Windows text file: list.csv.')
+  expect(all('[role=alert]')[0].textContent).toBe('broken.docx: This Office file is damaged.')
+
+  await click(button('Save “list (changed).csv”'))
+  await click(button('Save “Letter (changed).docx”'))
+  await act(() => vi.waitFor(() => expect(saved).toHaveLength(2)))
+  expect(saved.map(({ name }) => name)).toEqual(['list (changed).csv', 'Letter (changed).docx'])
+  const bytes = async (file: Blob) => [...new Uint8Array(await file.arrayBuffer())]
+  expect(await bytes(saved[0].file)).toEqual([...'L\xe4nge \x80;5\r\n'].map(c => c.charCodeAt(0)))
+  expect(sent.find(call => call.path === '/api/workspace/document')!.body).toEqual({ text: '# Letter  \n  \nDear Ada', title: 'Letter.docx', format: 'docx', heading: false })
+
+  // a sign the old format does not know
+  await type(all<HTMLTextAreaElement>('.batch-results textarea')[0], 'a → b')
+  await click(button('Save “list (changed).csv”'))
+  await act(() => vi.waitFor(() => expect(saved).toHaveLength(3)))
+  expect(await bytes(saved[2].file)).toEqual([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('a → b')])
+  expect(all('.batch-results [role=status]')[0].textContent).toContain('saved it as UTF-8: list (changed).csv.')
+
+  await click(button('Save all 2 together as a ZIP'))
+  await act(() => vi.waitFor(() => expect(saved).toHaveLength(4)))
+  const { default: JSZip } = await import('jszip')
+  const pack = await JSZip.loadAsync(await saved[3].file.arrayBuffer())
+  expect([saved[3].name, Object.keys(pack.files)]).toEqual(['Changed files.zip', ['list (changed).csv', 'Letter (changed).docx']])
+
+  // what was changed by hand comes back after "Remove"
+  await click(button('Remove the results'))
+  expect(all('.batch-results')).toEqual([])
+  await click(all('.toast button', 'Undo').at(-1)!)
+  expect(all<HTMLTextAreaElement>('.batch-results textarea')[0].value).toBe('a → b')
+  download.mockRestore()
 })
 
 it('compares Word, Excel and PowerPoint files, and says plainly which files it takes', async () => {
@@ -758,11 +805,14 @@ it('shows one tool at a time, with its own text field', async () => {
 
 it('reads text from pictures on Windows and Linux and shows lip sync there once it is installed', async () => {
   studio.status = { diktat: undefined, features: { platform: { os: 'linux', arch: 'arm64', apple_silicon: false }, images: { supported: false, available: false, reason: 'platform' } } } as unknown as Partial<Status>
-  // a scan has no text of its own: it is read like a picture
+  // a scan has no text of its own: it is read like a picture. A damaged file is not
   answer = call => call.path === '/api/workspace/vision/ocr' ? { text: 'Grüße' }
-    : call.path.startsWith('/api/dokumente/text') ? Response.json({ detail: 'The file contains no text.' }, { status: 422 }) : []
+    : call.path.includes('damaged') ? Response.json({ detail: 'The PDF could not be read.' }, { status: 422 })
+    : call.path.startsWith('/api/dokumente/text') ? Response.json({ detail: 'The file contains no text.', code: 'scan' }, { status: 422 }) : []
   await reopen()
   await tool('steps')
+  await drop(input(), new File(['x'], 'damaged.pdf', { type: 'application/pdf' }))
+  expect(all('[role=alert]').map(e => e.textContent).join()).toContain('The PDF could not be read.')
   await drop(input(), new File(['x'], 'scan.pdf', { type: 'application/pdf' }))
   expect(input().value).toContain('Grüße')
   await area('Image and video')
@@ -911,6 +961,14 @@ it('says that a run is done and leads to its result', async () => {
   await click(all('.studio-tabs button', 'Timeline')[0])
   expect(status()).toBe('')
   expect(button('Go to the result')).toBeUndefined()
+})
+
+it('reads an old Windows text with its umlauts and says that it was a guess', async () => {
+  await drop(input(), new File([Uint8Array.from([0x67, 0x72, 0xfc, 0xdf, 0x65])], 'alt.txt', { type: 'text/plain' }))
+  expect(input().value).toContain('grüße')
+  expect(all('[role=status]').map(e => e.textContent).join()).toContain('Read as an older Windows text file: alt.txt.')
+  await drop(input(), new File(['grün'], 'neu.txt', { type: 'text/plain' }))
+  expect(all('[role=status]').map(e => e.textContent).join()).not.toContain('older Windows')
 })
 
 it('takes every dropped file and names the ones it cannot read', async () => {

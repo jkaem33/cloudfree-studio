@@ -5,6 +5,7 @@ import { shareApi, type Slides } from '../api/share'
 import type { ChatDocument, ChatDocumentFull, Sheets } from '../api/types'
 import { downloadLink } from '../lib/chatExport'
 import { nextZoom } from '../lib/pdfLayout'
+import { readText } from '../lib/textFile'
 import { errorText } from '../state/studio'
 import { useLang, useT } from '../i18n'
 import { docCut, docCutPages, docPages } from './ChatDocuments'
@@ -443,21 +444,9 @@ const BLOCK_LINES = 200
 /** A longer Markdown file shows as plain text: laying it out would stop the page for seconds. */
 const MARKDOWN_MAX = 300_000
 
-/** UTF-8 or UTF-16 with a mark at the start, else UTF-8, else what Windows wrote before that. */
-export function decodeText(bytes: ArrayBuffer): string {
-  const [a, b] = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength))
-  if (a === 0xff && b === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
-  if (a === 0xfe && b === 0xff) return new TextDecoder('utf-16be').decode(bytes)
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    return new TextDecoder('windows-1252').decode(bytes)
-  }
-}
-
 function TextFile({ bytes, markdown }: { bytes: ArrayBuffer; markdown: boolean }) {
   const t = useT()
-  const text = useMemo(() => decodeText(bytes), [bytes])
+  const text = useMemo(() => readText(bytes).text, [bytes])
   const blocks = useMemo(() => {
     const all = text.split(/\r\n?|\n/)
     return Array.from({ length: Math.ceil(all.length / BLOCK_LINES) }, (_, i) => all.slice(i * BLOCK_LINES, (i + 1) * BLOCK_LINES).join('\n'))

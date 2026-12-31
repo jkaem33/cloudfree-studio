@@ -2,6 +2,7 @@ import { ApiError } from '../api/client'
 import { t } from '../i18n'
 import { applyBlocks, EditError, linesOf, parseBlocks } from './editBlocks'
 import { runStep, STEP_CHARS } from './step'
+import { plainEnds, withLineEnds } from './textFile'
 
 export const MAX_FILES = 12
 /** The model reads a long file in parts and writes only the changed places, so the length costs time but works. */
@@ -26,7 +27,7 @@ export interface CodeFile {
 }
 
 const MARK = '\uFEFF'
-const plain = (text: string) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+const plain = (text: string) => plainEnds(text.replace(/^\uFEFF/, ''))
 
 /** The text of a file, with its byte order mark. A file in another encoding would lose characters when it is saved. */
 export async function readFile(file: File): Promise<string> {
@@ -46,10 +47,7 @@ export function openFile(name: string, source: string): CodeFile {
 /** What is saved: an unchanged file as it was, a changed one with the line end most of its lines had. */
 export function fileText({ text, source }: CodeFile): string {
   if (text === plain(source)) return source
-  const ends = source.match(/\r\n?|\n/g) ?? []
-  const count = (end: string) => ends.filter(e => e === end).length
-  const [end] = ['\n', '\r\n', '\r'].sort((a, b) => count(b) - count(a))
-  return (source.startsWith(MARK) ? MARK : '') + text.replaceAll('\n', end)
+  return (source.startsWith(MARK) ? MARK : '') + withLineEnds(text, source)
 }
 
 /** The file from an answer: without a code fence around it. */
