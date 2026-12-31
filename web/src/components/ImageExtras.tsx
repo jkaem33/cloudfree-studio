@@ -3,7 +3,7 @@ import { Dices, ImageOff, ImageUp, Pencil, RotateCcw, Search, Star, Trash2, User
 import { api } from '../api/client'
 import type { Figur, StudioImage, TrashItem } from '../api/types'
 import { errorText, useStudio, type DraftVorlage } from '../state/studio'
-import { VORLAGE, chatDate, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
+import { VORLAGE, chatDate, nearestSize, shownPart, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
 import type { MenuEntry } from './ChatExtras'
 import { FileField } from './FileField'
 import { ErrorNote, IconButton, Segmented, Spinner, cx, useToast, useToastHost } from './ui'
@@ -248,6 +248,12 @@ function TrashTile({ item, busy, onRestore }: { item: TrashItem; busy: boolean; 
 
 export const PHOTO_ACCEPT = 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'
 
+/** A picture that starts from a photo gets its shape, else head and feet of a person would fall away. */
+function sizeFor(photo: { width: number; height: number }) {
+  const { w, h } = nearestSize(photo.width, photo.height)
+  return { width: w, height: h }
+}
+
 /** Upload a photo (cleaned on the server: no EXIF, no GPS) and put it into the draft. */
 export function usePhotoUpload() {
   const { setDraft, draft } = useStudio()
@@ -264,6 +270,7 @@ export function usePhotoUpload() {
       try {
         const v = await api.uploadVorlage(file, file.name, 'foto', ctrl.signal)
         setDraft({
+          ...(draft.vorlage?.rolle !== 'referenz' && sizeFor(v)),
           vorlage: {
             id: v.id,
             name: v.name,
@@ -308,7 +315,7 @@ export function VorlageCard({
   onDismissError: () => void
 }) {
   const t = useT()
-  const { setDraft, status } = useStudio()
+  const { setDraft, draft, status } = useStudio()
   const sliderId = useId()
   if (busyName)
     return (
@@ -338,9 +345,17 @@ export function VorlageCard({
     )
   if (!vorlage) return null
   const set = (patch: Partial<DraftVorlage>) => setDraft({ vorlage: { ...vorlage, ...patch } })
+  const start = vorlage.rolle === 'ausgang'
+  const part = shownPart(vorlage, draft.width, draft.height)
+  // less than this at the edges is nothing anybody would miss
+  const cut = !start || Math.min(part.width, part.height) > 0.97 ? null : part.width < 1 ? 'cutSides' : 'cutTop'
+  const fitting = nearestSize(vorlage.width, vorlage.height)
   return (
     <div className="vorlage" role="group" aria-label={t('image.extras.photo.group')}>
-      <img className="vorlage__thumb" src={vorlage.url} alt="" width={vorlage.width} height={vorlage.height} />
+      <span className="vorlage__thumb">
+        <img src={vorlage.url} alt="" width={vorlage.width} height={vorlage.height} />
+        {cut && <span className="vorlage__part" style={{ width: `${part.width * 100}%`, height: `${part.height * 100}%` }} />}
+      </span>
       <div className="vorlage__body">
         <div className="vorlage__row">
           <span className="vorlage__name" title={vorlage.name}>
@@ -351,7 +366,7 @@ export function VorlageCard({
             label={t('image.extras.photo.useAs')}
             size="sm"
             value={vorlage.rolle}
-            onChange={(v) => set({ rolle: v })}
+            onChange={(v) => setDraft({ vorlage: { ...vorlage, rolle: v }, ...(v === 'ausgang' && sizeFor(vorlage)) })}
             options={[
               { value: 'ausgang', label: t('image.extras.photo.start') },
               { value: 'referenz', label: t('image.extras.photo.reference') },
@@ -361,7 +376,7 @@ export function VorlageCard({
             <X width={14} height={14} aria-hidden />
           </IconButton>
         </div>
-        {vorlage.rolle === 'ausgang' ? (
+        {start ? (
           <div className="vorlage__strength">
             <label htmlFor={sliderId} className="vorlage__label">
               {t('image.extras.photo.strength')} <span className="vorlage__value">{strengthText(vorlage.staerke)}</span>
@@ -394,6 +409,17 @@ export function VorlageCard({
         ) : (
           <p className="vorlage__hint">
             {imageAbilities(status?.features).references ? t('image.extras.photo.referenceHint') : t('platform.tools.referenceIgnored')}
+          </p>
+        )}
+        {start && (
+          <p className="vorlage__hint">
+            {t(cut ? `image.extras.photo.${cut}` : 'image.extras.photo.whole')}
+            {cut && (fitting.w !== draft.width || fitting.h !== draft.height) && <>
+              {' '}
+              <button type="button" className="link-btn" onClick={() => setDraft(sizeFor(vorlage))}>
+                {t('image.extras.photo.fitSize', { size: fitting.label })}
+              </button>
+            </>}
           </p>
         )}
       </div>

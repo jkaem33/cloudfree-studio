@@ -110,6 +110,34 @@ describe('ordering an image', () => {
     expect(button('Back to my own words')).toBeUndefined()
   })
 
+  it('gives a picture from an own photo the shape of the photo and says what another shape leaves out', async () => {
+    const plain = fetch
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => url.startsWith('/api/vorlagen?')
+      ? Response.json({ id: 'v-1', name: 'me.jpg', url: '/api/vorlagen/v-1/bild', width: 900, height: 1600 }) : plain(url, init))
+    localStorage.setItem('studio.draft.v2', JSON.stringify({ prompt: 'a bridge', seed: '' }))
+    await show(mode)
+    const size = () => { const { width, height } = JSON.parse(localStorage.getItem('studio.draft.v2')!); return `${width}x${height}` }
+    const drop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.assign(drop, { dataTransfer: { types: ['Files'], files: [new File(['x'], 'me.jpg', { type: 'image/jpeg' })] } })
+    await act(async () => { host.querySelector('.composer')!.dispatchEvent(drop) })
+    await settle()
+    expect(size()).toBe('768x1344')
+    const card = () => host.querySelector('.vorlage')!
+    expect(card().textContent).toContain('The whole photo is in the picture.')
+    expect(card().querySelector('.vorlage__part')).toBeNull()
+    // A wide shape on purpose: head and feet are dimmed, and the way back is one click
+    await act(async () => {
+      const select = host.querySelector<HTMLSelectElement>('.composer select')!
+      select.value = '1216x896'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(card().textContent).toContain('falls away at the top and bottom')
+    expect(parseInt(card().querySelector<HTMLElement>('.vorlage__part')!.style.height)).toBe(41)
+    await act(async () => button('Use the shape that fits').click())
+    expect(size()).toBe('768x1344')
+    expect(card().querySelector('.vorlage__part')).toBeNull()
+  })
+
   it.each(['en', 'de'] as const)('offers no quality choice and sends the one preset, whatever was stored (%s)', async (lang) => {
     setLang(lang, { persist: false })
     localStorage.setItem('studio.draft.v2', JSON.stringify({ prompt: 'a bridge', preset: 'final', seed: '' }))

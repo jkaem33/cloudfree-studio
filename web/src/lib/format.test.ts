@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { StudioImage } from '../api/types'
 import { setLang } from '../i18n'
-import { SIZES, artAction, artLabel, basePrompt, expectedKind, foldSearch, matchesView, modelOf, shownPrompt, sizeName, strengthText } from './format'
+import { SIZES, artAction, artLabel, basePrompt, expectedKind, foldSearch, matchesView, modelOf, nearestSize, shownPart, shownPrompt, sizeName, strengthText } from './format'
 
 const img = (patch: Partial<StudioImage> = {}): StudioImage => ({
   id: '20261216-120000-B-0001',
@@ -96,4 +96,11 @@ describe('prompts of edits and figures', () => {
     expect(shownPrompt({ prompt: fig.prompt, prompt_raw: fig.prompt_raw })).toBe('@Mia reads')
     expect(basePrompt(img())).toBe('Eine Brücke im Nebel')
   })
+})
+
+it('finds the offered size with the shape of a photo and the part of it that shows', () => {
+  expect([[900, 1600], [3024, 4032], [4032, 3024], [1000, 1000], [5000, 1000], [2, 3]].map(([w, h]) => nearestSize(w, h).key))
+    .toEqual(['story', 'hoch', 'quer', 'quadrat', 'kino', 'zwei-drei'])
+  expect(shownPart({ width: 900, height: 1600 }, 1000, 1000)).toEqual({ width: 1, height: 0.5625 })
+  expect(shownPart({ width: 2000, height: 1000 }, 1000, 1000)).toEqual({ width: 0.5, height: 1 })
 })

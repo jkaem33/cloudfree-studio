@@ -81,6 +81,18 @@ export function sizeName(w: number, h: number): string {
   return SIZES.find((s) => s.w === w && s.h === h)?.label ?? `${w} × ${h}`
 }
 
+/** The offered size whose shape comes closest to a picture or photo. */
+export function nearestSize(w: number, h: number) {
+  const off = (s: { w: number; h: number }) => Math.abs(Math.log((s.w * h) / (s.h * w)))
+  return SIZES.reduce((best, s) => (off(s) < off(best) ? s : best))
+}
+
+/** The part of a photo that a picture of this size shows: the middle, as shares of its width and height (server: `fit_cover`). */
+export function shownPart(photo: { width: number; height: number }, w: number, h: number) {
+  const wider = (photo.width * h) / (photo.height * w)
+  return { width: Math.min(1, 1 / wider), height: Math.min(1, wider) }
+}
+
 /* ---------- image kinds (LABOR.md 16.12.2026) ---------- */
 
 /** Own photo as starting picture: strength range (1.0 = Qwen takes it as a template). */
