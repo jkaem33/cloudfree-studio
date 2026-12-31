@@ -210,15 +210,24 @@ export function ModelPill({
   stream,
   compact,
   mode = 'chat',
+  asked = 0,
 }: {
   stream: StreamState | null
   compact?: boolean
+  /** Counts up: something on the page sent the person here to choose another model. */
+  asked?: number
   mode?: 'chat' | 'bild'
 }) {
   const { connection, status, unloadLlm } = useStudio()
   const toast = useToast()
   const t = useT()
   const [open, setOpen] = useState(false)
+  const seen = useRef(asked)
+  useEffect(() => {
+    if (asked === seen.current) return
+    seen.current = asked
+    setOpen(true)
+  }, [asked])
   const s = derive(connection, status, stream, mode)
   const { mounted, closing } = usePresence(open, 120)
   const wrap = useRef<HTMLDivElement>(null)

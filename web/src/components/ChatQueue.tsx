@@ -74,10 +74,13 @@ export function ChatQueue({ chat, busy, onNow }: { chat: string; /** An answer i
                   {q.text || attachmentsOf(q)}
                   {q.text && attachmentsOf(q) && <span className="flow-queue__more"> {attachmentsOf(q)}</span>}
                 </span>
-                <button type="button" className="btn btn--ghost btn--xs" title={t('flow.queue.nowTitle')} onClick={() => { onNow(q.id); toField() }}>
-                  <ArrowUp width={13} height={13} strokeWidth={2} aria-hidden />
-                  {t('flow.queue.now')}
-                </button>
+                {/* an answer in another chat is not stopped from here */}
+                {(busy || held) && (
+                  <button type="button" className="btn btn--ghost btn--xs" title={t('flow.queue.nowTitle')} onClick={() => { onNow(q.id); toField() }}>
+                    <ArrowUp width={13} height={13} strokeWidth={2} aria-hidden />
+                    {t('flow.queue.now')}
+                  </button>
+                )}
                 <IconButton label={t('flow.queue.edit')} size="sm" onClick={() => setEdit(q.id)}>
                   <Pencil width={14} height={14} strokeWidth={1.75} aria-hidden />
                 </IconButton>

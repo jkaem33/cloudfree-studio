@@ -27,6 +27,7 @@ import {
   Gauge,
   History,
   Hourglass,
+  Info,
   ImagePlus,
   ListPlus,
   Menu,
@@ -54,8 +55,8 @@ import {
 } from 'lucide-react'
 import { ApiError, api } from '../api/client'
 import type { ChatDocument, KnowledgePassage, Note, Persona, SamplerProfile, Skill, ThinkingLevel } from '../api/types'
-import { BusyError, CHATS_NOTE, CONDENSE_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, canContinue, type ChatsApi, type SendMode, type StreamState, type UiMessage } from '../state/chats'
-import { QUEUE_MAX, enqueue } from '../state/queue'
+import { BusyError, CHATS_NOTE, CONDENSE_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, asked, canContinue, type ChatsApi, type SendMode, type StreamState, type UiMessage } from '../state/chats'
+import { QUEUE_MAX, enqueue, queued } from '../state/queue'
 import { errorText, useStudio, type HelperState } from '../state/studio'
 import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
 import { approx, decimal, loadingText } from '../lib/format'
@@ -165,6 +166,9 @@ const AT_ONCE = 30
 /** The server takes at most this many characters per message (app.py, MessageIn). */
 const MESSAGE_MAX = 100_000
 
+/** Only this browser: a note that was read. */
+const ANSWERS_ONLY = 'studio.answersOnly.v1'
+
 export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, showMenuButton, onUsePrompt, onImageMode, onNewChat, composerFocus, incoming, openedFiles }: Props) {
   const { connection, runPromptHelper, helper, chatHelper, status } = useStudio()
   const modelName = loadedModelName(status)
@@ -246,6 +250,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   }
   /** "How full is this chat?" in the menu: opens the meter. */
   const [meterAsked, setMeterAsked] = useState(0)
+  /** "Choose another model": opens the list at the top. */
+  const [modelAsked, setModelAsked] = useState(0)
+  /** The model without tools whose note the person has closed. */
+  const [answersOnly, setAnswersOnly] = useState(() => { try { return localStorage.getItem(ANSWERS_ONLY) } catch { return null } })
   /** The answer open as a document. */
   const [answerEdit, setAnswerEdit] = useState<{ chatId: string; id: string; content: string } | null>(null)
   /** The chat a skill is being made from. */
@@ -363,7 +371,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const meta = active?.meta
   const interrupted = streamingHere || remoteHere ? null : meta?.interrupted_edit
   const continuedFrom = meta?.summary && meta.summary_of ? meta.summary_of : null
-  const empty = (!activeId || (!!active?.loaded && messages.length === 0)) && !streamingHere && !continuedFrom
+  const empty = (!activeId || (!!active?.loaded && messages.length === 0)) && !streamingHere && !continuedFrom && !queued(activeId).length
   useToastClearance(wrapRef, visible, empty)
   const summaryHere = chats.summary && chats.summary.chatId === activeId ? chats.summary : null
   const ctxLevel = contextLevel(meta?.context)
@@ -689,7 +697,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const pics = images.ready
     if ((!msg && attached.length === 0 && pics.length === 0) || docs.uploading || images.uploading || offline) return
     const waits = !!stream || remoteHere || flow.condensing
-    if (waits && (!activeId || said !== undefined)) return
+    if (waits && said !== undefined) return
     if (tooLong(msg)) return
     setSendError(here, null)
     setSendNote(here, null)
@@ -709,27 +717,24 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       moved((n) => n + 1)
     }
     const mode = { documents: attached, images: pics, wissen: knowledgeOffered && withKnowledge, folders: projectFolders ? undefined : foldersForSearch, chats: withChats, sources: refs.chosen, research: refs.research, skill }
-    if (waits && activeId) {
-      // the message waits in its chat and goes out by itself (state/queue.ts)
-      const first = now === 'now'
-      if (!enqueue(activeId, msg, mode, first)) return void setSendNote(here, t('flow.queue.full', { count: QUEUE_MAX }))
-      setText('')
-      chooseSkill(home, null)
-      for (const done of [images.take(), docs.take()]) done(true)
-      refs.take()(true, home)
-      if (first) flow.steer()
-      else say(t('flow.queue.announced'))
-      return
-    }
+    const first = now === 'now'
+    if (waits && activeId && queued(activeId).length >= QUEUE_MAX) return void setSendNote(here, t('flow.queue.full', { count: QUEUE_MAX }))
     if (said === undefined) setText('')
     chooseSkill(home, null)
-    pinNext.current = true
+    pinNext.current = !waits
     // the attachments move onto the message right away (not only once the answer is done)
     const sentImages = images.take()
     const sentDocs = docs.take()
     const sentRefs = refs.take()
     let ok = false
     try {
+      if (waits) {
+        // the message waits in its chat and goes out by itself (state/queue.ts)
+        ok = enqueue(activeId ?? await chats.start(asked(msg, attached.length, pics.length), created), msg, mode, first)
+        if (first && activeId) flow.steer()
+        else say(t('flow.queue.announced'))
+        return
+      }
       ok = await chats.send(msg, { ...mode, kind: 'message', spoken: said !== undefined, created })
       if (!ok) putBack()
     } catch (err) {
@@ -945,7 +950,6 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     (!!text.trim() || docs.ready.length > 0 || images.ready.length > 0) &&
     !docs.uploading && !images.uploading && !offline && !chatFull && !summaryHere?.running
   const waiting = !!stream || remoteHere || flow.condensing
-  const canSend = written && (!waiting || !!activeId)
   // which documents an answer's "(p. 3)" points to: those of the nearest own message before it, and first of all those
   // that question got more of
   const partDocs = useRef(new WeakMap<UiMessage, ChatDocument[]>())
@@ -1338,7 +1342,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         <MenuButton label={t('chat.view.actions')} className="icon-btn" items={headerItems}>
           <Ellipsis width={18} height={18} strokeWidth={1.75} aria-hidden />
         </MenuButton>
-        <ModelPill stream={stream} compact={compact || !!panel || surface.narrow} />
+        <ModelPill stream={stream} compact={compact || !!panel || surface.narrow} asked={modelAsked} />
         {compact && !(empty && !activeId) && (
           <IconButton label={named('chat.view.newChatShortcut', 'app.newChat')} onClick={onNewChat}>
             <SquarePen width={20} height={20} strokeWidth={1.75} aria-hidden />
@@ -1500,6 +1504,22 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               <ErrorNote>{temporaryHere ? t('chatTools.temporary.gone') : t('chatMore.deletedElsewhere')}</ErrorNote>
             </div>
           )}
+          {status?.llm.tools === false && status.llm.model !== answersOnly && !offline && (
+            <p className="composer-info">
+              <Info width={14} height={14} strokeWidth={1.75} aria-hidden />
+              <span>
+                {t('chatTools.answersOnly.note')}{' '}
+                <button type="button" className="link-btn" onClick={() => setModelAsked((n) => n + 1)}>{t('chatTools.answersOnly.choose')}</button>
+              </span>
+              <IconButton label={t('chatTools.answersOnly.close')} size="sm" onClick={() => {
+                setAnswersOnly(status.llm.model)
+                try { localStorage.setItem(ANSWERS_ONLY, status.llm.model) } catch { /* closed on this page at least */ }
+                inputRef.current?.focus()
+              }}>
+                <X width={14} height={14} aria-hidden />
+              </IconButton>
+            </p>
+          )}
           {temporaryHere && !active?.deleted && (
             <p className="composer-info temporary-note">
               <MessageCircleDashed width={14} height={14} strokeWidth={1.75} aria-hidden />
@@ -1576,7 +1596,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             placeholder={
               offline
                 ? t('chat.composer.placeholderOffline')
-                : waiting && activeId
+                : waiting
                   ? t('flow.queue.placeholder')
                 : chatFull
                   ? t('chat.composer.placeholderFull')
@@ -1664,7 +1684,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                 {stopping ? <Spinner size={16} /> : <Square width={14} height={14} fill="currentColor" aria-hidden />}
               </button>
             )}
-            {waiting && activeId && !offline && (written || !running) ? (
+            {waiting && !offline && (written || !running) ? (
               <button type="submit" className="send" aria-label={t('flow.queue.addShort')} title={coarse ? t('flow.queue.addShort') : t('flow.queue.add')} disabled={!written}>
                 <ListPlus width={18} height={18} aria-hidden strokeWidth={2} />
               </button>
@@ -1674,7 +1694,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                 className="send"
                 aria-label={t('chat.composer.send')}
                 title={coarse ? t('chat.composer.send') : t('chat.composer.sendEnter')}
-                disabled={!canSend}
+                disabled={!written}
               >
                 <ArrowUp width={18} height={18} aria-hidden strokeWidth={2.25} />
               </button>

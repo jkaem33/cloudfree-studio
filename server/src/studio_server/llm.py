@@ -1649,6 +1649,14 @@ class LLMService:
         return bool(getattr(self.backend, "vision_tools", False))
 
     @property
+    def tools(self) -> bool:
+        """Can the chat model use tools at all? One that exists only in image mode has none there, in no chat."""
+        try:
+            return self.vision_tools or not getattr(self.backend, "vision_only", False)
+        except Exception:  # noqa: BLE001 - a model that cannot be read says so when it is loaded
+            return True
+
+    @property
     def mode(self) -> str | None:
         """"text" or "vision" while loaded; otherwise None."""
         if not self.loaded:

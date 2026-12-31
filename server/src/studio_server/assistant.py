@@ -720,7 +720,7 @@ class Assistant:
         chat = chat or {}
         if chat.get("temporary") or enterprise.managed() and has_foreign_text(chat):
             return False
-        if not self.llm.vision_tools and self._load_mode(chat.get("messages") or [])[0]:
+        if not self.llm.tools or not self.llm.vision_tools and self._load_mode(chat.get("messages") or [])[0]:
             return False
         return self._tool() is not None
 

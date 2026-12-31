@@ -134,6 +134,8 @@ export interface LlmStatus {
   last_unload_reason?: LlmUnloadReason | null
   /** Qwen3.6 can look at images in a chat (vision encoder present, mlx-vlm installed). */
   vision?: boolean
+  /** False: this model answers and nothing more; it can order no pictures, suggest no notes and use no programs in the chat. */
+  tools?: boolean
   /** While loaded: "text" (mlx-lm, with prompt cache) or "vision" (mlx-vlm, after an image). */
   mode?: 'text' | 'vision' | null
   /** Chat backend: "mlx" (Apple silicon) or "llamacpp" (llama-server, GGUF). */

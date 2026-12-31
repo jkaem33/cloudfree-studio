@@ -1304,6 +1304,18 @@ describe('small things', () => {
     expect(sent(/messages$/)).toHaveLength(0)
   })
 
+  it('a model that can use no tools says so, with the way to another one, until the note is closed', async () => {
+    const { status } = studio.value as { status: Status }
+    studio.value = { ...studio.value, status: { ...status, llm: { state: 'ready', model: 'Small Vision', tools: false } } as Status }
+    await open()
+    expect(host.textContent).toContain('This model only answers.')
+    await click('Choose another model')
+    expect(host.querySelector('.pill')!.getAttribute('aria-expanded')).toBe('true')
+    await click('Hide this note')
+    expect(host.textContent).not.toContain('This model only answers.')
+    expect(localStorage.getItem('studio.answersOnly.v1')).toBe('Small Vision')
+  })
+
   it('takes no input in the HTML preview where copying is off', async () => {
     chat = CHAT([Q('q1', 'First'), A('a1', '```html\n<p style="user-select:text!important">secret</p>\n```')])
     await open()

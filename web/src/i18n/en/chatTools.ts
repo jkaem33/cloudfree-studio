@@ -22,6 +22,11 @@ export const chatTools = {
     },
     purgeConfirm: 'Delete for good',
   },
+  answersOnly: {
+    note: 'This model only answers. In the chat it cannot make pictures, suggest notes or use programs.',
+    choose: 'Choose another model',
+    close: 'Hide this note',
+  },
   temporary: {
     label: 'Temporary chat',
     on: 'Temporary chat: on',

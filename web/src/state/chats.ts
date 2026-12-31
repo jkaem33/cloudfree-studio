@@ -8,7 +8,7 @@ import { t } from '../i18n'
 import { chatDraft, forgetChatDrafts, hasDraft, keepOnPage, leaveDraft, quotedIn, TEMPORARY_DRAFT } from '../lib/drafts'
 import { forgetQuestions } from '../lib/inputHistory'
 import { storedProjekt } from '../lib/project'
-import { forgetQueues, leaveQueue } from './queue'
+import { forgetQueues, leaveQueue, queued } from './queue'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
 import { chatViewApi } from '../api/chatView'
 import { useShelfNews } from './chatShelf'
@@ -76,6 +76,8 @@ export function imageQuestion(count: number): string {
 export function documentQuestion(count: number): string {
   return count === 1 ? t('chat.defaultQuestion.doc') : t('chat.defaultQuestion.docs')
 }
+/** What a message asks; without words it is the summary of what is attached (the server does the same). */
+export const asked = (text: string, docs: number, images: number) => text.trim() || (docs ? documentQuestion(docs) : images ? imageQuestion(images) : '')
 
 /** The persona picked for the next new chat, and what was changed under it since. */
 export interface DraftPersona {
@@ -398,8 +400,13 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     try {
       const list = await api.chats()
       list.sort((a, b) => dateValue(b.updated_at) - dateValue(a.updated_at))
+      for (const c of list) {
+        if (c.temporary) keepOnPage(c.id, true)
+        // its first message still waits: the server gives it a name with that
+        const next = convRef.current[c.id]?.loaded && !convRef.current[c.id].messages.length && queued(c.id)[0]
+        if (next) c.title = autoTitle(asked(next.text, next.mode.documents?.length ?? 0, next.mode.images?.length ?? 0))
+      }
       setChats(list)
-      for (const c of list) if (c.temporary) keepOnPage(c.id, true)
       // a chat this page knows can be newer than the list
       const known = (id: string) => list.some((c) => c.id === id) || id in convRef.current
       forgetChatDrafts(known)
@@ -677,6 +684,27 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     rememberActive(null)
   }, [rememberActive])
 
+  /** Turns the empty new chat into one of its own, with what is set for it, and opens it. `content`: its first message. */
+  const start = useCallback(async (content: string, created?: (id: string) => void) => {
+    const quotes = quotedIn(draftTemporary ? TEMPORARY_DRAFT : chatDraft(null))
+    // a new chat belongs to the active project (its context goes to Qwen)
+    const chat = await api.createChat(draftPersona?.id, storedProjekt(), draftTemporary, draftManner, quotes, draftPersona?.changed)
+    if (chat.temporary) keepOnPage(chat.id, true)
+    // the server titles the chat from the first message; mirror that right away
+    setChats((list) => [
+      { id: chat.id, title: autoTitle(content), updated_at: chat.updated_at ?? new Date().toISOString(), projekt_id: chat.projekt_id ?? null, temporary: !!chat.temporary },
+      ...list,
+    ])
+    setConversations((all) => ({ ...all, [chat.id]: { ...emptyConv(), loaded: true, meta: metaOf(chat) } }))
+    setDraftPersona(null)
+    setDraftManner(null)
+    setDraftTemporary(false)
+    await handOverConnections(chat.id)
+    created?.(chat.id)
+    rememberActive(chat.id)
+    return chat.id
+  }, [draftPersona, draftTemporary, draftManner, rememberActive])
+
   /**
    * Send a message, or (mode) answer the last own message again ("Regenerate": the server
    * drops the answers after it), edit an own message (it changes, everything after it is
@@ -700,9 +728,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const style = styleOf((mode.kind === 'message' && mode.chatId) || activeId)
       const profile = style.profile
       const level: ThinkingLevel = spoken ? 'off' : style.level
-      // documents (or images) without a question: ask for a summary (the server does the same)
-      const content =
-        text.trim() || (docs.length ? documentQuestion(docs.length) : images.length ? imageQuestion(images.length) : '')
+      const content = asked(text, docs.length, images.length)
       const needsText = mode.kind === 'message' || mode.kind === 'edit'
       if ((needsText && !content) || streamRef.current) return false
       if (mode.kind !== 'message' && !activeId) return false
@@ -722,24 +748,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         setStream(null)
       }
       if (!id) {
-        const quotes = quotedIn(draftTemporary ? TEMPORARY_DRAFT : chatDraft(null))
         try {
-          // a new chat belongs to the active project (its context goes to Qwen)
-          const chat = await api.createChat(draftPersona?.id, storedProjekt(), draftTemporary, draftManner, quotes, draftPersona?.changed)
-          id = chat.id
-          if (chat.temporary) keepOnPage(chat.id, true)
-          // the server titles the chat from the first message; mirror that right away
-          setChats((list) => [
-            { id: chat.id, title: autoTitle(content), updated_at: chat.updated_at ?? new Date().toISOString(), projekt_id: chat.projekt_id ?? null, temporary: !!chat.temporary },
-            ...list,
-          ])
-          setConversations((all) => ({ ...all, [chat.id]: { ...emptyConv(), loaded: true, meta: metaOf(chat) } }))
-          setDraftPersona(null)
-          setDraftManner(null)
-          setDraftTemporary(false)
-          await handOverConnections(chat.id)
-          if (mode.kind === 'message') mode.created?.(chat.id)
-          rememberActive(chat.id)
+          id = await start(content, mode.kind === 'message' ? mode.created : undefined)
         } catch (err) {
           endStream()
           throw new Error(errorText(err), { cause: err })
@@ -1103,7 +1113,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (refused) throw refused
       return !(putBack && mode.kind === 'edit')
     },
-    [activeId, styleOf, draftPersona, draftManner, draftTemporary, patchConv, rememberActive, reloadChats],
+    [activeId, styleOf, start, patchConv, reloadChats],
   )
 
   const stop = useCallback(async () => {
@@ -1436,6 +1446,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     selectChat,
     newChat,
     send,
+    start,
     stop,
     chooseVersion,
     switchCourse,

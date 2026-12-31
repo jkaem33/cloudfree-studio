@@ -1438,6 +1438,7 @@ class Studio:
             "guest": self.llm.live_name if self.llm.guest_id else None,
             **self.llm.status(),
             "vision": self.llm.vision,
+            "tools": self.llm.tools,
             "mode": self.llm.mode,
             "backend": self.llm.backend_id,
             # why the last load uses no graphics card although the engine build is made for one

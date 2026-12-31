@@ -24,6 +24,11 @@ export const chatTools: Shape<typeof en> = {
     },
     purgeConfirm: 'Endgültig löschen',
   },
+  answersOnly: {
+    note: 'Dieses Modell antwortet nur. Bilder erstellen, Notizen vorschlagen oder Programme benutzen kann es im Chat nicht.',
+    choose: 'Anderes Modell wählen',
+    close: 'Hinweis ausblenden',
+  },
   temporary: {
     label: 'Temporärer Chat',
     on: 'Temporärer Chat: an',

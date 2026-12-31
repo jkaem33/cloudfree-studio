@@ -242,6 +242,36 @@ describe('messages that wait, when something else happens', () => {
     expect($('.flow-queue__head')!.textContent).toContain('A document is gone.')
   })
 
+  it('wait in a new chat as well while another chat is answered', async () => {
+    const [answers, own] = [stream(/c1\/messages$/), stream(/c9\/messages$/)]
+    on('POST', /^\/api\/chats$/, () => json({ detail: 'No.' }, 500))
+    await open()
+    await write('Third')
+    act(() => current.newChat())
+    await settle()
+    await write('A new topic')
+    // the server refused the chat: nothing is lost
+    expect(field().value).toBe('A new topic')
+    expect(host.textContent).toContain('No.')
+    on('POST', /^\/api\/chats$/, () => json({ ...CHAT([]), id: 'c9' }))
+    on('GET', /^\/api\/chats$/, () => json(['c1', 'c9'].map((id) => ({ id, title: 'New chat', updated_at: '2026-12-20T08:00:00Z' }))))
+    await key(field(), 'Enter')
+    expect(waiting()).toEqual(['A new topic'])
+    expect(current.activeId).toBe('c9')
+    expect(field().value).toBe('')
+    expect($('.start-page')).toBeNull()
+    expect(named('Send now')).toBeUndefined() // it would stop an answer nobody sees here
+    await write('And one more')
+    await click('Remove the message')
+    await answers[0].event(...done('a3', 'Three'))
+    await answers[0].end()
+    expect(sent(/messages$/).map((c) => [c.path.slice(11, 13), c.body?.content])).toEqual([['c1', 'Third'], ['c9', 'And one more']])
+    await own[0].event(...done('a9', 'Nine'))
+    await own[0].end()
+    expect(questions()).toEqual(['And one more'])
+    expect(sent(/^\/api\/chats$/)).toHaveLength(2)
+  })
+
   it('name their files, so that the server keeps them', () => {
     const files = () => localStorage.getItem('studio.text.queue.documents.chat.c1')
     enqueue('c1', 'Read this', { documents: [{ id: 'd1', name: 'contract.pdf' }] } as Parameters<typeof enqueue>[2])
