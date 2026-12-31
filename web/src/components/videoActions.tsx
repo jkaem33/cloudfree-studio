@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Download, Pencil, Play, RefreshCw, RotateCcw, Scissors, Star, StepForward, Trash2 } from 'lucide-react'
+import { Download, ListPlus, Pencil, Play, RefreshCw, RotateCcw, Scissors, Star, StepForward, Trash2 } from 'lucide-react'
 import { videosApi, type Video } from '../api/videos'
 import { request } from '../api/client'
 import { useT } from '../i18n'
@@ -45,10 +45,11 @@ export function useVideoActions() {
     return {
       restore,
       stop: (video: Video) => attempt(async () => putVideo(await videosApi.stop(video.id))),
-      again: (video: Video) => attempt(async () => {
-        const next = await videosApi.again(video.id)
+      again: (video: Video, finish = false) => attempt(async () => {
+        const next = await videosApi.again(video.id, finish)
         // the server takes a failed order off the list: the new one stands in its place
         if (video.state !== 'done') dropVideo(video.id)
+        else if (finish) putVideo({ ...video, unfinished: false })
         putVideo(next)
         toast(t('video.act.ordered'))
       }),
@@ -94,6 +95,7 @@ export function videoActs(video: Video, does: VideoActions, t: ReturnType<typeof
   const done = video.state === 'done' && !!video.url
   const made = video.kind === 'film' ? !!video.film?.images.length : video.kind === 'clip' && more.models
   const acts: (VideoAct | false)[] = [
+    done && video.unfinished && more.models && { key: 'finish', label: t('video.act.finish'), icon: <ListPlus {...ICON} />, run: () => void does.again(video, true) },
     done && more.animates && { key: 'extend', label: t('video.act.extend'), icon: <StepForward {...ICON} />, run: () => newVideo({ video }) },
     !isWorking(video) && !done && video.kind !== 'file' && { key: 'retry', label: t('video.act.retry'), icon: <RotateCcw {...ICON} />, run: () => void does.again(video) },
     !isWorking(video) && made && { key: 'change', label: t('video.act.change'), icon: <Pencil {...ICON} />, run: () => newVideo({ like: video }) },

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { CircleAlert, Clapperboard, Ellipsis, Play, RotateCcw, Square, Star, Trash2 } from 'lucide-react'
+import { CircleAlert, Clapperboard, Ellipsis, ListPlus, Play, RotateCcw, Square, Star, Trash2 } from 'lucide-react'
 import { videosApi, type Video } from '../api/videos'
 import { useT } from '../i18n'
 import { approx, chatDate, clock, parseDate } from '../lib/format'
@@ -122,6 +122,14 @@ const Card = memo(function Card({ video, does, more, onOpen }: { video: Video; d
         )}
       </div>
       {video.note && <p className="video-card__note">{video.note}</p>}
+      {done && video.unfinished && more.models && (
+        <div className="video-card__ways">
+          <button type="button" className="btn btn--secondary btn--xs" onClick={() => void does.again(video, true)}>
+            <ListPlus width={12} height={12} aria-hidden />
+            {t('video.act.finish')}
+          </button>
+        </div>
+      )}
     </li>
   )
 })

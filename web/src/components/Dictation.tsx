@@ -191,9 +191,11 @@ export function DictateChip({ inputRef, onInsert, onDone, sprache, disabled, key
         }
       }
       s.busy = false
-      if (s.over) finish(s)
+      // the prompt helper is writing into the field: it would write over these words
+      while (s.over && inputRef.current?.readOnly && !s.ctrl.signal.aborted) await new Promise((ok) => setTimeout(ok, 100))
+      if (s.over && !s.ctrl.signal.aborted) finish(s)
     },
-    [finish, sprache],
+    [finish, inputRef, sprache],
   )
 
   const transcribe = useCallback(
@@ -231,7 +233,7 @@ export function DictateChip({ inputRef, onInsert, onDone, sprache, disabled, key
       stream.getTracks().forEach((t) => t.stop())
       return
     }
-    if (outOfSight(chip.current)) {
+    if (outOfSight(chip.current) || inputRef.current?.disabled) {
       stream.getTracks().forEach((t) => t.stop())
       setPhase('idle')
       return

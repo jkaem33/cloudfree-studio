@@ -38,7 +38,9 @@ export function estimateTurns(data: Float32Array): Turn[] {
     levels.push(power / frame)
   }
   // Well above the room between the words, so that a quiet person counts as well. Never stricter than a normal voice allows.
-  const room = [...levels].sort((a, b) => a - b)[Math.floor(levels.length / 10)] ?? 0
+  // Digital silence (a muted line, a quiet beginning) says nothing about the room.
+  const heard = levels.filter((level) => level > 1e-9).sort((a, b) => a - b)
+  const room = heard[Math.floor(heard.length / 10)] ?? 0
   const limit = Math.min(0.00008, Math.max(0.00001, 6 * room))
   for (let i = 0; i + frame <= data.length; i += frame) {
     if (levels[i / frame] > limit) {
@@ -68,6 +70,8 @@ export function estimateTurns(data: Float32Array): Turn[] {
     if (high / low >= 1.28) ranges.forEach((turn, i) => {
       if (voices[i]) turn.speaker = voices[i] < (low + high) / 2 ? 1 : 2
     })
+    // who speaks first is number 1, as with the model
+    if (ranges.find(turn => turn.speaker)?.speaker === 2) ranges.forEach(turn => { turn.speaker &&= 3 - turn.speaker })
   }
   const merged: Turn[] = []
   for (const turn of ranges) {

@@ -86,7 +86,15 @@ export async function recordingToWav(blob: Blob): Promise<{ wav: Blob; seconds: 
 export async function recordingToWavs(blob: Blob, maxSeconds: number): Promise<Blob[]> {
   const mono = await decoded(blob, maxSeconds)
   if (mono.length <= DIKTAT_MAX_SECONDS * DIKTAT_RATE) return [encodeWav(mono)]
-  return speechParts(mono, DIKTAT_RATE, 90).map(({ from, to }) => encodeWav(mono.subarray(from, to)))
+  return speechParts(mono, DIKTAT_RATE, 90).map(({ from, to }) => encodeWav(longEnough(mono.subarray(from, to))))
+}
+
+/** The server takes nothing below 0.3 s: silence behind a shorter piece. */
+export function longEnough(samples: Float32Array): Float32Array {
+  if (samples.length >= 4800) return samples
+  const padded = new Float32Array(4800)
+  padded.set(samples)
+  return padded
 }
 
 async function decoded(blob: Blob, maxSeconds: number): Promise<Float32Array> {

@@ -60,6 +60,7 @@ _FILMS = {".mp4": "video/mp4", ".webm": "video/webm"}
 # Wanted seconds -> (parts, frames of a part). A model that takes a first picture goes on from its own last frame.
 LENGTHS = {1: (1, 33), 2: (1, 49), 4: (2, 49), 6: (3, 49), 10: (5, 49)}
 TEXT_LENGTHS = {1: (1, 17), 2: (1, 33), 3: (1, 49)}  # 16 frames a second
+START_SIDE = 1600  # twice what a clip needs; a frame of a 4K film is too large for a request to the engine
 STALE = timedelta(days=2)  # an older order does not start by itself any more
 RETRY = (3, 10, 20, 40, 60)
 REFUSALS = 6  # so often too little memory (about two minutes): the order ends, the next one gets its turn
@@ -159,6 +160,8 @@ def _stored(note: Path) -> dict[str, Any] | None:
             del row[key]
     if "images" in row:  # its own pictures have a number, any other name is one of the gallery
         row["images"] = [i for i in row["images"] or () if not i.startswith("own:") or re.fullmatch(r"own:\.\d{1,3}\.picture", i)]
+    if row["kind"] == "clip":
+        row.update(parts=row.get("parts") or 1, frames=row.get("frames") or 49)
     return filled(row, {"title": "", "prompt": "", "created_at": ""})
 
 
@@ -234,7 +237,7 @@ class Videos:
         except (KeyError, ValueError, TypeError):
             old = True
         if old or row["state"] == RUNNING and tried >= 2:
-            row.update(state=STOPPED, error=" ".join([msg("videos.interrupted"), *self._goes_on(row)]))
+            row.update(state=STOPPED, error=msg("videos.interrupted"))
         else:
             row["state"] = WAITING
         row.update(percent=None, started_at=None)
@@ -272,6 +275,8 @@ class Videos:
         base = f"{ENDPOINT}/{row['id']}"
         poster = path is not None and self.path(row, ".jpg").is_file()
         entry = self.studio.models.cat.get(row.get("model") or "")
+        parts = len(self._parts(row)) if row["state"] not in WORKING else 0
+        goes_on = msg("videos.goes_on", done=parts, total=row["parts"]) if parts and row["state"] != DONE else None
         return {
             "id": row["id"], "state": row["state"], "kind": row["kind"], "title": row.get("title") or "", "prompt": row.get("prompt") or "",
             "created_at": row.get("created_at"), "started_at": row.get("started_at"), "finished_at": row.get("finished_at"),
@@ -280,7 +285,8 @@ class Videos:
             "parts": row.get("parts") or 1, "seed": row.get("seed"), "seconds": row.get("seconds"),
             "strength": None if entry and entry.backend == "sdcpp" else row.get("strength"),  # it had no effect there
             "percent": row.get("percent"), "expected": self.expected(row), "hold": row.get("hold"),
-            "error": row.get("error"), "note": row.get("note"), "favorite": bool(row.get("favorite")), "deleted_at": row.get("deleted_at"),
+            "error": " ".join(filter(None, (row.get("error"), goes_on))) or None, "note": row.get("note"),
+            "unfinished": bool(parts) and row["state"] == DONE, "favorite": bool(row.get("favorite")), "deleted_at": row.get("deleted_at"),
             "url": base + "/file" if path else None, "poster": base + "/poster" if poster else None,
             "type": _FILMS.get(row.get("suffix") or "") if path else None, "start": bool(row.get("start")),
             "pictures": len(row.get("images") or ()), "length": row.get("length"), "bytes": path.stat().st_size if path else None,
@@ -432,7 +438,7 @@ class Videos:
                 image = wan_clips.last_frame(source)
             else:
                 image = picture_film.last_frame(source, engine=earlier["kind"] == "clip")
-            image.thumbnail((1600, 1600))  # twice what a clip needs; a frame of a 4K film is too large for a request to the engine
+            image.thumbnail((START_SIDE, START_SIDE))
             image.save(self.path(row, ".start.png"))
         if begins:
             await asyncio.to_thread(self._readable, begin)
@@ -504,30 +510,39 @@ class Videos:
         for path in self.root.glob(row["id"] + ".*"):
             path.unlink(missing_ok=True)
 
-    async def again(self, video_id: str) -> dict[str, Any]:
-        """The same once more, a clip with another chance (seed). An order that failed or was stopped gives up its place."""
+    async def again(self, video_id: str, finish: bool = False) -> dict[str, Any]:
+        """The same once more, a clip with another chance (seed). An order that failed or was stopped gives up its place and its
+        finished parts. So does a clip that ended early, if the person wants the missing ones (`finish`); its film stays."""
         old = self.get(video_id)
         if old["kind"] == "file" or old["state"] in WORKING or old.get("deleted_at"):
             raise HTTPException(409, msg("videos.running"))
         if old["kind"] == "clip" and not any(m["id"] == old.get("model") for m in await self.models()):
             raise HTTPException(409, msg("videos.no_model"))
         kept = ("prompt", "model", "model_name", "size", "length", "parts", "frames", "strength", "start", "each", "motion", "fade", "images", "music")
-        failed = old["state"] != DONE
-        if failed:  # it goes on after its last finished part
+        goes_on = old["state"] != DONE or finish
+        if goes_on:
             kept += ("times", "pixels_right")
         row = self._new(old["kind"], old["title"], **{k: old[k] for k in kept if k in old})
         if old["kind"] == "clip":
-            row["seed"] = old["seed"] if failed and old.get("seed") is not None else secrets.randbelow(2**32 - 100)
+            row["seed"] = old["seed"] if goes_on and old.get("seed") is not None else secrets.randbelow(2**32 - 100)
         else:
             row["duration"] = old.get("duration")
 
         def copy() -> None:
             for path in self.folder(old).glob(old["id"] + ".*"):
                 suffix = path.name.removeprefix(old["id"])
-                if suffix == ".start.png" or suffix.endswith((".picture", ".music")) or failed and suffix.endswith(".part"):
+                if suffix == ".start.png" or suffix.endswith((".picture", ".music")):
                     shutil.copyfile(path, self.path(row, suffix))
-        await asyncio.to_thread(self._readable, copy)
+        try:
+            await asyncio.to_thread(self._readable, copy)
+        except HTTPException:
+            self._sweep(row)
+            raise
         view = self._add(row)
+        if goes_on:  # moved, not copied: that needs no space. Without a part the clip begins there
+            with contextlib.suppress(OSError):
+                for number, part in enumerate(self._parts(old)):
+                    replace(part, self.path(row, f".{number}.part"))
         if old["state"] in (FAILED, STOPPED):
             self._sweep(old)
             self._forget(old)
@@ -745,9 +760,10 @@ class Videos:
             row.update(state=DONE, percent=None, hold=None, note=note, finished_at=now_iso(),
                        seconds=round(sum(row.get("times") or (time.monotonic() - started,)), 1))
             row.pop("expected", None)
-            self._drop_parts(row)
+            if not note:  # one that ended early keeps them: the person may still want the rest
+                self._drop_parts(row)
         except (Stopped, EngineCancelled, picture_film.Cancelled):
-            row.update(state=STOPPED, percent=None, hold=None, error=" ".join(self._goes_on(row)) or None)
+            row.update(state=STOPPED, percent=None, hold=None, error=None)
         except creative.Later:
             raise
         except asyncio.CancelledError:  # Studio ends: the order stays and goes on after the start
@@ -779,14 +795,9 @@ class Videos:
     def _parts(self, row: dict[str, Any]) -> list[Path]:
         """The finished parts of a clip, without a gap. What was not written down with its time does not count."""
         found: list[Path] = []
-        while len(found) < min(len(row.get("times") or ()), row["parts"]) and self.path(row, f".{len(found)}.part").is_file():
+        while row["kind"] == "clip" and len(found) < min(len(row.get("times") or ()), row["parts"]) and self.path(row, f".{len(found)}.part").is_file():
             found.append(self.path(row, f".{len(found)}.part"))
         return found
-
-    def _goes_on(self, row: dict[str, Any]) -> list[str]:
-        """What to say about a stopped clip that has finished parts."""
-        parts = len(self._parts(row))
-        return [msg("videos.goes_on", done=parts, total=row["parts"])] if parts else []
 
     def _drop_parts(self, row: dict[str, Any]) -> None:
         for path in self.folder(row).glob(row["id"] + ".*.part"):
@@ -807,6 +818,8 @@ class Videos:
         if clips:
             start = after
             self._shift(row, -sum(row["times"]))  # the time left is reckoned from the work, not from the last start
+        elif start:
+            start = await asyncio.to_thread(self._readable, lambda source=start: self._small(source, work / "start.png"))
         weights = self._weights(row)
         for part in range(len(clips), row["parts"]):
             body = creative.Render(
@@ -845,6 +858,12 @@ class Videos:
         else:
             await asyncio.to_thread(picture_film.join, clips, film_path)
         return film_path, note
+
+    @staticmethod
+    def _small(source: Path, target: Path) -> Path:
+        """An order from 4.0.1 or earlier may still have a larger start picture."""
+        image_tools.read_photo(source, START_SIDE).save(target)
+        return target
 
     @staticmethod
     def _last_frame(clip: Path, target: Path) -> Path | None:
@@ -1059,9 +1078,9 @@ def register(app: Any, studio: Any) -> Videos:
         return FileResponse(path, media_type="image/png" if path.read_bytes()[:4] == b"\x89PNG" else "image/jpeg", headers={"Cache-Control": "private, no-cache"})
 
     @app.post(ENDPOINT + "/{video_id}/again", status_code=201)
-    async def again(video_id: str):
+    async def again(video_id: str, finish: bool = False):
         allowed()
-        return await videos.again(video_id)
+        return await videos.again(video_id, finish)
 
     @app.post(ENDPOINT + "/{video_id}/stop")
     async def stop(video_id: str):

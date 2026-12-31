@@ -1,7 +1,9 @@
 """One offline inference job. Only pinned audio models enter this subprocess."""
 import bz2
+import contextlib
 import io
 import json
+import mmap
 import re
 import sys
 import tarfile
@@ -221,7 +223,7 @@ def synthesize(s, archive, payload, work=None):
         if "notes" in payload:
             return perform_score(voice, payload)
         # Before an empty line a sentence would lose its mark, and with it the tone of a question (`phonemes.clause_end`)
-        text = re.sub(r"([.!?])[ \t]*\n\s*\n\s*", r"\1\n", payload["text"])
+        text = re.sub(r"([.!?])[ \t]*\n\s*\n\s*", r"\1\n", re.sub(r"\r\n?", "\n", payload["text"]))
         output = voice.generate(text, speed=payload["speed"])
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wav:
@@ -329,7 +331,12 @@ def hear(recognizer, window, multilingual, rate=16000):
 
 
 def multilingual(encoder):
-    """A model for English alone (`tiny.en-encoder.onnx`) names no language."""
+    """A model for English alone names no language. It says so itself, in the notes at the end of the file, where sherpa-onnx
+    looks as well; `tiny.en` in the name is only a habit."""
+    note = b"is_multilingual\x12\x01"
+    with contextlib.suppress(OSError, ValueError), open(encoder, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if (at := data.rfind(note)) >= 0:
+            return data[at + len(note):at + len(note) + 1] != b"0"
     return not re.search(r"\.en\b", Path(encoder).name)
 
 

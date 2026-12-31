@@ -123,17 +123,26 @@ export function plainSpeech(text: string): string {
  */
 export function speechText(answer: string): string {
   let code = false
-  const lines = plainChoices(answer).split('\n').flatMap((line) => {
-    if (/^\s*(?:`{3}|~{3})/.test(line)) {
-      code = !code
-      return []
+  // The last line belongs to an entry of a list, and has no full stop. The empty line before the next entry is one for the
+  // voice, or all of them are one sentence. An entry can go on in the next line, further in.
+  let entry = false, open = false
+  const lines: string[] = []
+  for (const line of plainChoices(answer).split('\n')) {
+    const fence = /^\s*(?:`{3}|~{3})/.test(line), item = /^\s*(?:[-*+]\s|\d{1,3}[.)]\s)/.test(line), alone = /^\s*(?:#{1,6}\s|\|)/.test(line)
+    if (fence || item || alone || !/^\s+\S/.test(line)) {
+      if (open) lines.push('')
+      entry = open = false
     }
-    if (code || !line.trim()) return line
-    const entry = /^\s*(?:#{1,6}\s|[-*+]\s|\d{1,3}[.)]\s|\|)/.test(line)
-    const said = plainSpeech(/^\s*\|/.test(line) ? line.split('|').map((cell) => cell.trim()).filter(Boolean).join(', ') : line)
-    // an entry of a list has no full stop: the empty line behind it is one for the voice, or all of them are one sentence
-    return /[\p{L}\p{N}]/u.test(said) ? said + (entry && !/[.!?…:;,]["”“»)\]]*$/.test(said) ? '\n' : '') : []
-  })
+    if (fence) code = !code
+    else if (code || !line.trim()) lines.push(line)
+    else {
+      const said = plainSpeech(/^\s*\|/.test(line) ? line.split('|').map((cell) => cell.trim()).filter(Boolean).join(', ') : line)
+      if (!/[\p{L}\p{N}]/u.test(said)) continue
+      lines.push(said)
+      entry ||= item
+      open = (entry || alone) && !/[.!?…:;,]["”“»)\]]*$/.test(said)
+    }
+  }
   // an answer of nothing but signs: the voice has names for some of them
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() || answer
 }

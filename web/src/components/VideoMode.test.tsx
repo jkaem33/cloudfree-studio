@@ -49,7 +49,7 @@ const until = (test: () => boolean) => act(async () => { await vi.waitFor(() => 
 const video = (over: Partial<Video> = {}): Video => ({
   id: 'a'.repeat(16), state: 'done', kind: 'clip', title: 'Waves', prompt: 'Waves at the beach', created_at: '2026-12-30T01:00:00Z', started_at: null, finished_at: '2026-12-30T01:05:00Z',
   model: 'wan', model_name: 'Wan', size: '832x512', width: 832, height: 512, duration: 2, length: 2, parts: 1, seed: 7, strength: 0.65, seconds: 100, percent: null, expected: null, hold: null,
-  error: null, note: null, favorite: false, deleted_at: null, url: '/api/videos/a/file', poster: '/api/videos/a/poster', type: 'video/mp4', start: false, pictures: 0, bytes: 1000, start_url: null, film: null, ...over,
+  error: null, note: null, unfinished: false, favorite: false, deleted_at: null, url: '/api/videos/a/file', poster: '/api/videos/a/poster', type: 'video/mp4', start: false, pictures: 0, bytes: 1000, start_url: null, film: null, ...over,
 })
 const WAN = { id: 'wan', name: 'Wan', text_only: false, template: false, lengths: [1, 2, 4] }
 let list: VideoList, calls: { path: string; method: string; body: unknown }[], answers: Record<string, unknown>
@@ -233,6 +233,16 @@ it('says why a video did not work and tries again', async () => {
   expect(shows('Not enough memory.')).toBe(false)
 })
 
+it('offers the missing parts of a clip that ended early', async () => {
+  list.videos = [video({ note: 'Only 2 of 5 parts are finished: engine error', unfinished: true })]
+  await page()
+  answers[`POST /api/videos/${'a'.repeat(16)}/again?finish=true`] = video({ id: 'e'.repeat(16), title: 'Whole', state: 'waiting', url: null })
+  await click(get('button', 'Make the missing parts'))
+  await until(() => shows('Waits for its turn'))
+  expect(all('button', 'Play “Waves”, 0:02')).toHaveLength(1)
+  expect(all('button', 'Make the missing parts')).toHaveLength(0)
+})
+
 it('plays a video, renames it and leads on from it', async () => {
   list.videos = [video(), video({ id: 'f'.repeat(16), title: 'Second', created_at: '2026-12-30T00:00:00Z' })]
   const onOpen = vi.fn()
@@ -335,6 +345,12 @@ it('brings the start number back with “Change”, once and where it can be see
   await until(() => field('Start number').value === '4711')
   await click(all('button', 'Undo').at(-1)!)
   expect(field('Start number').value).toBe('5')
+  // also after the settings were closed by hand
+  await click(get('button', 'Fewer settings'))
+  again({ start: { seq: 3, start: { like: video({ seed: 4712 }) } } })
+  await until(() => field('Start number').value === '4712')
+  await click(get('button', 'Fewer settings'))
+  expect(document.getElementById('video-seed')).toBeNull()
 })
 
 it('goes on from a video with its words, its format and a model that takes a picture', async () => {

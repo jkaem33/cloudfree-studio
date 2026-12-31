@@ -1,7 +1,7 @@
 import { api, request } from '../api/client'
 import { formatNumber, t } from '../i18n'
 import { decodeAudio, transcribe, turns } from './audioTools'
-import { DIKTAT_RATE, encodeWav, toMono16k } from './dictation'
+import { DIKTAT_RATE, encodeWav, longEnough, toMono16k } from './dictation'
 import { estimateTurns, type Turn } from './speakers'
 import { speechParts } from './timeline'
 
@@ -91,10 +91,7 @@ export async function writeDown(file: File, { recognizer, speakers, signal, prog
         signal.throwIfAborted()
         const at = turn.start + from
         progress(t('work.sound.writing', { percent: Math.round(at / samples.length * 100) }))
-        const audio = samples.subarray(at, turn.start + to)
-        const padded = audio.length < 4800 ? new Float32Array(4800) : audio
-        if (padded !== audio) padded.set(audio)
-        const { text } = await transcribe(encodeWav(padded), recognizer, signal)
+        const { text } = await transcribe(encodeWav(longEnough(samples.subarray(at, turn.start + to))), recognizer, signal)
         if (!text) continue
         heard = true
         add((speakers ? `[${Math.floor(at / DIKTAT_RATE)} s · ${t('models.workspace.speaker')} ${turn.speaker || '?'}] ` : '') + text)

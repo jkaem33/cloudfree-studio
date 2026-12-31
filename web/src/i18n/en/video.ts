@@ -177,6 +177,7 @@ export const video = {
     stop: 'Stop',
     again: 'Another version',
     retry: 'Try again',
+    finish: 'Make the missing parts',
     change: 'Change and make again',
     extend: 'Continue this video',
     cut: 'Cut or add sound',

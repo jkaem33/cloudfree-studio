@@ -33,6 +33,8 @@ export interface Video {
   hold: string | null
   error: string | null
   note: string | null
+  /** Ended early: the missing parts can still be made. */
+  unfinished: boolean
   favorite: boolean
   deleted_at: string | null
   url: string | null
@@ -117,7 +119,7 @@ export const videosApi = {
   music: (file: Blob) => read<{ music: string; seconds: number }>(request('/api/videos/music', raw(file))),
   /** Keeps a finished film of the workspace (cut, reworked) in the video area. */
   keep: (file: Blob, title: string) => read<Video>(request('/api/videos/file?' + new URLSearchParams({ title }), raw(file))),
-  again: (id: string) => read<Video>(request(at(id, '/again'), json('POST', {}))),
+  again: (id: string, finish = false) => read<Video>(request(at(id, finish ? '/again?finish=true' : '/again'), json('POST', {}))),
   stop: (id: string) => read<Video>(request(at(id, '/stop'), json('POST', {}))),
   change: (id: string, body: { title?: string; favorite?: boolean }) => read<Video>(request(at(id), json('PATCH', body))),
   remove: (id: string) => request(at(id), { method: 'DELETE' }),

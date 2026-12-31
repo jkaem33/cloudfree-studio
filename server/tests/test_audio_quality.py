@@ -80,6 +80,13 @@ def test_whisper_may_write_as_many_words_as_were_said_and_does_not_hide_that_it_
     assert audio_worker.transcribe(fake_sherpa(Recognizer([""], lang="")), english, samples)["text"] == ""
 
 
+@pytest.mark.parametrize("name, note, languages", [("small_en", b"0", True), ("small.en", b"1", False), ("small", b"", False), ("tiny.en", b"", True)])
+def test_a_whisper_model_says_itself_whether_it_knows_english_only(tmp_path, name, note, languages):
+    encoder = tmp_path/f"{name}-encoder.int8.onnx"
+    encoder.write_bytes(bytes(999) + (b"r\x14\n\x0fis_multilingual\x12\x01" + note + b"r\x0c\n\x07n_audio" if note else b""))
+    assert audio_worker.multilingual(encoder) is not languages
+
+
 def test_people_are_numbered_in_the_order_they_speak():
     turns = [SimpleNamespace(start=0, end=1, speaker=2), SimpleNamespace(start=1, end=2, speaker=0), SimpleNamespace(start=2, end=3, speaker=2)]
     whatever = SimpleNamespace(validate=lambda: True, process=lambda _: SimpleNamespace(sort_by_start_time=lambda: turns))
@@ -97,7 +104,8 @@ def test_a_question_before_an_empty_line_keeps_its_mark(monkeypatch, tmp_path):
     (tmp_path/"voice.onnx").touch()
     text = "Kommst du mit?\n\nIch freue mich!  \n \n\nEin Titel\n\nBis dann."
     audio_worker.synthesize(None, None, {"text": text, "speed": 1, "unpacked": str(tmp_path)})
-    assert read == ["Kommst du mit?\nIch freue mich!\nEin Titel\n\nBis dann."]
+    audio_worker.synthesize(None, None, {"text": text.replace("\n", "\r\n"), "speed": 1, "unpacked": str(tmp_path)})
+    assert read == ["Kommst du mit?\nIch freue mich!\nEin Titel\n\nBis dann."] * 2
 
 
 def test_silence_and_invented_closing_lines_are_left_out(client, monkeypatch):

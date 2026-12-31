@@ -1,10 +1,13 @@
 """The video area: orders that wait for their turn, clips in parts, films from pictures, the list and its trash."""
 import asyncio
+import base64
 import contextlib
 import errno
 import io
 import json
 import os
+import threading
+import time
 import wave
 from datetime import timedelta
 from fractions import Fraction
@@ -245,6 +248,15 @@ def test_finished_parts_survive_a_failure(area, monkeypatch):
     done = one(area, order(area, length=6)["id"], "done", "failed")
     assert done["state"] == "done" and "2 von 3" in done["note"] and "Zu wenig Speicher" in done["note"]
     assert done["duration"] == round(97 / 24, 2)
+    # the parts stay with it, and only the missing one is made if the person wants it
+    assert done["unfinished"] and len(list(studio.videos.root.glob("*.part"))) == 2
+    seeds = [body.seed for body in area.asked]
+    monkeypatch.setattr(studio, "render_media", render)
+    whole = area.post(f"{videos.ENDPOINT}/{done['id']}/again?finish=true").json()
+    whole = one(area, whole["id"], "done", "failed")
+    assert whole["duration"] == round((3 * 49 - 2) / 24, 2) and not whole["note"] and not whole["unfinished"]
+    assert [body.seed for body in area.asked] == [*seeds, seeds[0] + 2] and not list(studio.videos.root.glob("*.part"))
+    assert {v["id"]: v["unfinished"] for v in listed(area)["videos"]} == {done["id"]: False, whole["id"]: False}  # both films stay
     area.asked.clear()
     monkeypatch.setattr(studio, "render_media", lambda *a: (_ for _ in ()).throw(creative.HTTPException(409, "Kaputt")))
     assert one(area, order(area, length=1)["id"], "failed")["error"] == "Kaputt"
@@ -276,6 +288,82 @@ def test_a_stopped_clip_goes_on_after_its_last_finished_part(area, monkeypatch):
     assert [body.seed for body in area.asked] == [5, 6, 7] and area.asked[-1].image
     assert done["duration"] == round((3 * 49 - 2) / 24, 2) and done["seconds"] >= sum(row["times"])
     assert not list(studio.videos.root.glob("*.part")) and [v["id"] for v in listed(area)["videos"]] == [again["id"]]
+
+
+def left_behind(area, **more):
+    """A clip with two of its three parts, as it lies on the disk."""
+    studio, ident = area.app.state.studio.videos, "b" * 16
+    studio.root.mkdir(parents=True, exist_ok=True)
+    for part in (0, 1):
+        clip(studio.root / f"{ident}.{part}.part", 49, 40 * part)
+    (studio.root / f"{ident}.json").write_text(json.dumps({
+        "kind": "clip", "state": "failed", "title": "Lake", "prompt": "A lake", "created_at": videos.now_iso(), "tried": 1, "error": "Kaputt",
+        "model": listed(area)["models"][0]["id"], "size": "832x512", "length": 6, "parts": 3, "frames": 49, "strength": .65, "seed": 100,
+        "times": [300, 200], **more}), encoding="utf-8")
+    studio.load()
+    return ident
+
+
+def test_what_goes_on_is_said_only_while_its_parts_are_there(area):
+    left_behind(area)
+    root = area.app.state.studio.videos.root
+    assert listed(area)["videos"][0]["error"].startswith("Kaputt 2 von 3 Teilen")
+    for part in root.glob("*.part"):  # a backup leaves them out
+        part.unlink()
+    assert listed(area)["videos"][0]["error"] == "Kaputt"
+
+
+def test_trying_again_on_a_full_disk_leaves_nothing_behind(area, monkeypatch):
+    ident = left_behind(area, start=True)
+    root = area.app.state.studio.videos.root
+    (root / f"{ident}.start.png").write_bytes(picture())
+    before = sorted(p.name for p in root.iterdir())
+
+    def full(source, target):
+        Path(target).write_bytes(b"half")
+        raise OSError(errno.ENOSPC, "full")
+    with monkeypatch.context() as patch:
+        patch.setattr(videos.shutil, "copyfile", full)
+        assert area.post(f"{videos.ENDPOINT}/{ident}/again").status_code == 507
+    assert sorted(p.name for p in root.iterdir()) == before
+    again = area.post(f"{videos.ENDPOINT}/{ident}/again").json()
+    assert one(area, again["id"], "done", "failed")["state"] == "done" and [body.seed for body in area.asked] == [102]
+
+
+def test_an_older_order_with_a_large_start_picture_works_now(area):
+    ident = left_behind(area, start=True, times=None)
+    Image.effect_noise((3840, 2160), 90).convert("RGB").save(area.app.state.studio.videos.root / f"{ident}.start.png")
+    again = area.post(f"{videos.ENDPOINT}/{ident}/again").json()
+    assert one(area, again["id"], "done", "failed")["state"] == "done"
+    assert max(Image.open(io.BytesIO(base64.b64decode(area.asked[0].image))).size) == 1600
+
+
+def test_a_film_from_pictures_can_be_stopped(area, monkeypatch):
+    begun = threading.Event()
+
+    def make(pictures, output, *, cancelled, **more):
+        begun.set()
+        while not cancelled():
+            time.sleep(.01)
+        raise picture_film.Cancelled
+    monkeypatch.setattr(picture_film, "make", make)
+    answer = area.post(videos.ENDPOINT + "/film", json={"images": ["upload:" + upload(area, picture())], "seconds": 2}).json()
+    assert begun.wait(10)
+    area.post(f"{videos.ENDPOINT}/{answer['id']}/stop")
+    assert one(area, answer["id"], "stopped")["error"] is None
+    assert area.delete(f"{videos.ENDPOINT}/{answer['id']}").status_code == 200
+
+
+@pytest.mark.parametrize("more", [{"state": "waiting", "created_at": "2026-01-01T10:00:00Z"}, {"state": "running", "tried": 2}])
+@pytest.mark.parametrize("kind", ["film", "clip"])
+def test_studio_starts_with_any_order_that_was_left(client, kind, more):
+    """The least an older note can have: a film never had parts."""
+    studio = client.app.state.studio
+    studio.videos.root.mkdir(parents=True, exist_ok=True)
+    (studio.videos.root / f"{'a' * 16}.json").write_text(json.dumps({
+        "kind": kind, "title": "x", "size": "1920x1080", "each": 2, "images": ["g"], "duration": 2, "created_at": videos.now_iso(), **more}))
+    again = videos.Videos(studio)
+    assert again.view(again.rows["a" * 16])["state"] == "stopped"
 
 
 def test_a_restart_keeps_the_finished_parts(area):
@@ -316,7 +404,7 @@ def test_a_clip_that_waits_between_two_parts_says_why_and_its_waiting_is_no_work
     assert wait_for(lambda: listed(area)["videos"][0]["hold"] == "Zu wenig Akku", 10)
     waiting = listed(area)["videos"][0]
     assert waiting["state"] == "running" and waiting["percent"] and studio.videos.job() is None
-    __import__("time").sleep(1.2)
+    time.sleep(1.2)
     held.clear()
     done = one(area, ordered["id"], "done")
     row = studio.videos.rows[ordered["id"]]

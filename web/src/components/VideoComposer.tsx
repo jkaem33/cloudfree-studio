@@ -277,8 +277,9 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
   const [reading, setReading] = useState(false)
   const [picking, setPicking] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [chosen, setMore] = useState<boolean | null>(null)
-  const more = chosen ?? !!seed.taken
+  // a start number taken from a clip opens the settings, also if they were closed before
+  const [chosen, setMore] = useState<{ open: boolean; seed: Seed } | null>(null)
+  const more = !!seed.taken && chosen?.seed !== seed || !!chosen?.open
   const [writing, setWriting] = useState<AbortController | null>(null)
   const [before, setBefore] = useState<string | null>(null)
 
@@ -478,7 +479,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
             : german ? tr('video.hint.german')
               : model ? `${model.name} · ${guess ? tr('video.hint.takes', { time: approx(guess) }) : tr('video.hint.unknown')}` : ''}
         </span>
-        <button type="button" className="link-btn link-btn--muted image-more__toggle" aria-expanded={more} aria-controls={more ? 'video-options' : undefined} onClick={() => setMore(!more)}>
+        <button type="button" className="link-btn link-btn--muted image-more__toggle" aria-expanded={more} aria-controls={more ? 'video-options' : undefined} onClick={() => setMore({ open: !more, seed })}>
           {tr(more ? 'video.more.hide' : 'video.more.show')}
           <ChevronDown width={13} height={13} aria-hidden className={cx('image-more__chev', more && 'is-open')} />
         </button>

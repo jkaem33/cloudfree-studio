@@ -85,6 +85,8 @@ describe('what is read aloud', () => {
       .toBe('Rent\n\nIt is 840 euros.\nheating\n\nwater\n\nItem, Cost\n\nHeat, 70')
     // a line of a paragraph goes on in the next one
     expect(speechText('A long\nsentence.\n- Really?\n- Yes')).toBe('A long\nsentence.\nReally?\nYes')
+    // and so does one of an entry
+    expect(speechText('- one two\n  three four\n- five\n  six.\n- seven\nThe end')).toBe('one two\nthree four\n\nfive\nsix.\nseven\n\nThe end')
     expect(speechText('Your mail:\n```text\nDear Ann, see list[1]\n```\nDone.')).toBe('Your mail:\nDear Ann, see list[1]\nDone.')
     expect(speechText(`Sure.\n${QUESTION}`)).toBe('Sure.\nTea or coffee?\n\nTea\n\nCoffee')
     expect(speechText('👍')).toBe('👍')

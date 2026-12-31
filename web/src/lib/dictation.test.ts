@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DIKTAT_RATE, encodeWav, insertDictation, micErrorText, recordClock, recordingToWavs } from './dictation'
+import { DIKTAT_RATE, encodeWav, insertDictation, longEnough, micErrorText, recordClock, recordingToWavs } from './dictation'
 import { setLang } from '../i18n'
 
 async function bytesOf(blob: Blob): Promise<DataView> {
@@ -83,5 +83,7 @@ it('sends a part that got too long in a hidden tab in pieces, and loses nothing'
   expect(parts).toHaveLength(2)
   expect(Math.max(...parts)).toBeLessThanOrEqual(120)
   expect(parts[0] + parts[1]).toBeGreaterThan(169)
+  expect([...longEnough(new Float32Array([.5, .25]))].filter(Boolean)).toEqual([.5, .25])
+  expect(longEnough(new Float32Array(2))).toHaveLength(0.3 * DIKTAT_RATE)
   vi.unstubAllGlobals()
 })
