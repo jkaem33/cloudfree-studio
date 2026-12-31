@@ -215,7 +215,7 @@ it('says before the start what it can do with the files in the folder', async ()
   await show()
   expect(calls.at(-1)!.path).toBe('/api/agent/folder?path=%2Fhome%2Fme%2FWork')
   expect(host.querySelector('.agent-place [role=status]')!.textContent).toBe(
-    'It can read and change 1 text file. It can only read 3 Word, Excel, PowerPoint and PDF files. It cannot read 12 files, for example a.jpg, b.jpg, c.jpg.')
+    'It can read and change 1 text file. It can only read 3 Word, Excel, PowerPoint, LibreOffice and PDF files. It cannot read 12 files, for example a.jpg, b.jpg, c.jpg.')
 })
 
 it('says in the end how much it opened and what nobody could read', async () => {
