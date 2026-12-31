@@ -3,7 +3,7 @@ import { Brush, ChevronDown, Download, Eraser, Maximize, Undo2, WandSparkles, X 
 import { downloadUrl } from '../api/client'
 import type { StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
-import { approx, expectedChange, expectedKind, shrinksWhenChanged } from '../lib/format'
+import { approx, expectedChange, expectedKind, shrinksWhenChanged, shrinksWithMoreAround } from '../lib/format'
 import { editModel } from '../lib/models'
 import { useModelList } from '../state/models'
 import { GetModel } from './GetModel'
@@ -347,6 +347,7 @@ export function EditPanel({
       {masking && <p className="edit-panel__note">{t('image.tools.edit.markHint')}</p>}
       {other && <p className="edit-panel__note">{t('image.tools.edit.otherModel', { name: other.name })}</p>}
       {where === 'whole' && shrinksWhenChanged(img.width, img.height) && <p className="edit-panel__note">{t('image.tools.edit.shrinks')}</p>}
+      {outpaint && shrinksWithMoreAround(img.width, img.height) && <p className="edit-panel__note">{t('image.tools.edit.shrinksAround')}</p>}
       <p className="edit-panel__note">
         {t('image.tools.edit.note')}
       </p>

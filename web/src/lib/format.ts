@@ -111,15 +111,19 @@ export function expectedKind(kind: EstimateKind, w: number, h: number, status?: 
   return base * ((w * h) / BASE_PIXELS)
 }
 
+const offered = (w: number, h: number) => SIZES.some((x) => x.w === w && x.h === h)
+
 /** Expected seconds of a change. The server renders a picture of a size of its own at about one megapixel. */
 export function expectedChange(kind: 'bearbeiten' | 'retusche', w: number, h: number, status?: Status | null): number {
-  const pixels = SIZES.some((x) => x.w === w && x.h === h) ? w * h : BASE_PIXELS
+  const pixels = offered(w, h) ? w * h : BASE_PIXELS
   const base = status?.features?.images?.changes?.[kind]?.seconds ?? expectedKind('entwurf-bild', 1216, 896, status)
   return base * (pixels / BASE_PIXELS)
 }
 
 /** Changing all of a picture this large gives a smaller one (server: image_tools.KEEP_SIZE_UP_TO). */
 export const shrinksWhenChanged = (w: number, h: number) => w * h > 1.5 * BASE_PIXELS
+/** With more around it, a picture of a size of its own always comes out at about one megapixel (image_tools.working_size). */
+export const shrinksWithMoreAround = (w: number, h: number) => w * h > 1.1 * BASE_PIXELS && !offered(w, h)
 
 /**
  * The prompt to reuse for new pictures (variants, "Use prompt"): with "@Name"

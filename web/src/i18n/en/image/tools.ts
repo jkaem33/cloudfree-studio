@@ -40,6 +40,7 @@ export const tools = {
     otherModel: '{name} does this, because your image model cannot. Your image model stays set for new pictures.',
     wholeModel: 'With this model you can also change the whole picture, for example “Make the sky darker”. Your current model stays set for new pictures.',
     shrinks: 'The whole picture is made anew and gets smaller than this one. You can enlarge it again afterwards. If you change only one area, the size stays.',
+    shrinksAround: 'The new picture gets smaller than this one. You can enlarge it again afterwards.',
     cancel: 'Cancel',
     changeArea: 'Change area',
     change: 'Change',

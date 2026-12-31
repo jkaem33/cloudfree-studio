@@ -42,6 +42,7 @@ export const tools: Shape<typeof en> = {
     otherModel: 'Das macht {name}, denn dein Bildmodell kann es nicht. Für neue Bilder bleibt dein Bildmodell eingestellt.',
     wholeModel: 'Mit diesem Modell kannst du auch das ganze Bild ändern, zum Beispiel „Mach den Himmel dunkler“. Für neue Bilder bleibt dein jetziges Modell eingestellt.',
     shrinks: 'Das ganze Bild entsteht neu und wird kleiner als dieses. Danach kannst du es wieder vergrößern. Änderst du nur eine Stelle, bleibt die Größe.',
+    shrinksAround: 'Das neue Bild wird kleiner als dieses. Danach kannst du es wieder vergrößern.',
     cancel: 'Abbrechen',
     changeArea: 'Stelle ändern',
     change: 'Ändern',

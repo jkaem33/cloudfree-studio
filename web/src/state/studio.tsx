@@ -1250,7 +1250,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         if (toDraft) {
           if (!finished && acc) writeDraft({ prompt: acc.trim() })
           const changed = (finished || !!acc) && before.trim() !== ''
-          setHelper({ target, running: false, phase: 'idle', note: null, error: null, previous: changed ? before : earlier })
+          setHelper({ target, running: false, phase: 'idle', note: null, error: null, previous: earlier ?? (changed ? before : null) })
         } else {
           setHelper((h) => ({
             ...h,

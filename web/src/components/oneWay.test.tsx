@@ -99,12 +99,15 @@ describe('ordering an image', () => {
     failing = true
     await improve()
     expect(field().value).toBe('A red bridge at dusk')
+    // Nor does a second one that works: the own words are what the person wrote, not the changed suggestion
+    failing = false
+    await improve()
+    expect(field().value).toBe('A red bridge at dawn')
     await act(async () => button('Back to my own words').click())
     expect(field().value).toBe('meine rote Brücke')
     expect(button('Back to my own words')).toBeUndefined()
-    // Both versions stay in the history of the arrow key
-    expect(JSON.parse(localStorage.getItem('studio.promptHistory.v1')!)).toEqual(['A red bridge at dusk', 'meine rote Brücke'])
-    failing = false
+    // Every version stays in the history of the arrow key
+    expect(JSON.parse(localStorage.getItem('studio.promptHistory.v1')!)).toEqual(['A red bridge at dawn', 'A red bridge at dusk', 'meine rote Brücke'])
     await improve()
     await type('')
     expect(button('Back to my own words')).toBeUndefined()

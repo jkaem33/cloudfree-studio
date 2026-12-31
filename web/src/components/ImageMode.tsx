@@ -1141,10 +1141,6 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const barRef = useRef<HTMLDivElement>(null)
   useFoldingBar(barRef)
   const draftHelper = helper.target === 'draft'
-  // the own text the helper has replaced: also after a reload the arrow key brings it back
-  useEffect(() => {
-    if (helper.previous) remember(helper.previous)
-  }, [helper.previous])
   const helperRunning = draftHelper && helper.running
   // one helper run at a time: the chat's run must not be cut off from here
   const chatHelperBusy = helper.target === 'chat' && helper.running
@@ -1680,7 +1676,10 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
               type="button"
               className="chip"
               disabled={chatHelperBusy}
-              onClick={() => studio.runPromptHelper(draft.prompt, 'draft')}
+              onClick={async () => {
+                // the arrow key brings back what the helper replaces, also after a reload
+                if (await studio.runPromptHelper(draft.prompt, 'draft')) remember(draft.prompt)
+              }}
               title={
                 chatHelperBusy
                   ? t('image.mode.composer.titleChatBusy')

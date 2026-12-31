@@ -194,6 +194,8 @@ it('changes a picture of any size, and says when the result gets smaller', async
     expect(button('More like this')).toBeDefined()
     await act(async () => button('Change this picture').click())
     expect(panel().textContent!.includes('gets smaller than this one')).toBe(img === large)
+    await act(async () => panel().querySelector<HTMLInputElement>('input[type=checkbox]')!.click()) // more around it
+    expect(panel().textContent!.includes('gets smaller than this one')).toBe(img === large)
     await press('Escape', panel())
   }
   await act(async () => button('More like this').click())
