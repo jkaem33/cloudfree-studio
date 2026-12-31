@@ -1,6 +1,6 @@
 """Saved content of the workspace on disk, so that it survives the browser store.
 
-The interface keeps workflows, graphs, own tools, layouts, notes, facts, prompts, favorites and
+The interface keeps workflows, graphs, layouts, notes, facts, prompts, favorites and
 its view settings in localStorage. That store belongs to one browser profile, is lost when it is
 cleared, does not exist beyond a run of the Mac app in Offline and Enterprise, and is in no
 backup. `web/src/lib/persist.ts` therefore mirrors the values here, and this file is the truth

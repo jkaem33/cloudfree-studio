@@ -227,7 +227,7 @@ The words of a new video are kept until you send them. The pictures and the song
 
 ## Workspace
 
-**Workspace** in the sidebar opens a window with everything you can do beside chat and pictures. It starts with **What would you like to do?**: each tool is one click away. ⌘K finds every tool by its name, too. Switch the areas with Alt+1 to Alt+7 (⌥ on a Mac).
+**Workspace** in the sidebar opens a window with everything you can do beside chat and pictures. It starts with **What would you like to do?**: each tool is one click away. ⌘K finds every tool by its name, too. Switch the areas with Alt+1 to Alt+7 (⌥ on a Mac). In a browser, the back button closes the workspace, and a reload or a bookmark opens it at the tool you were using.
 
 | Area | Tools |
 | --- | --- |
@@ -245,11 +245,13 @@ The five workflow tools share one text; every other tool has its own. You can ty
 
 Fields with a dashed frame take a file: use the button or drop the file on the field. The name of the chosen file stands beside the button, and **Remove** lets go of it.
 
-**View** at the top right arranges the window: the text on the left, on the right or above, and the whole width of the screen. There you also save such a view with its tool under **My layouts**. The question mark or F1 opens the help beside the tool you are using. Some tools can be detached or opened in a window of their own (in the Mac app up to four; the app for Windows and Linux opens no further windows, there you detach them).
+**View** at the top right arranges the window: the text on the left, on the right or above, and the whole width of the screen; Studio remembers it. There you also save such a view with its tool under **My layouts**. The question mark or F1 opens the help beside the tool you are using. Some tools can be detached or opened in a window of their own (in the Mac app up to four; the app for Windows and Linux opens no further windows, there you detach them). A tool in its own window stays when you close the workspace, so it can stand beside the chat, and what runs there goes on. The button at its top brings it back into the workspace.
 
-Texts, compositions, workflows, prompts and layouts are saved with your Studio data. This includes text you have not sent or saved yet: the message in each chat, the text fields of the workspace, the song form, the story of a new storyboard and the prompts of a new night shift. Files attached to an unsent or waiting message, the reason why an answer failed and the layers of the image editor are kept too. **Pictures, sound and clips you make here are not, until you save them**, add them to the gallery or save a project; the same goes for layers on such a result. A finished video that did not reach the window is listed under **Image and video** the next time. **Keep in Videos** at a finished video puts it into your list of videos; a film of the timeline goes there by itself. A new result replaces the layers on the last one, and Studio asks first. The image editor of a result cannot be opened while something runs, and it closes when you move its tool to another window; the layers stay. The Mac app asks before it quits with unsaved work, an open form or an edit you have not saved.
+Texts, compositions, workflows, prompts and layouts are saved with your Studio data. This includes text you have not sent or saved yet: the message in each chat, the text fields of the workspace, the song form, the story of a new storyboard and the prompts of a new night shift. Files attached to an unsent or waiting message, the reason why an answer failed and the layers of the image editor are kept too, and so are the last results of **Work through a text**, **Reach a goal**, **Compare two texts** and **Workflow with branches**. **Pictures, sound and clips you make here are not, until you save them**, add them to the gallery or save a project; the same goes for layers on such a result. A finished video that did not reach the window is listed under **Image and video** the next time. **Keep in Videos** at a finished video puts it into your list of videos; a film of the timeline goes there by itself. A new result replaces the layers on the last one, and Studio asks first. The image editor of a result cannot be opened while something runs, and it closes when you move its tool to another window; the layers stay. The Mac app asks before it quits with unsaved work, an open form or an edit you have not saved.
 
 While something runs, the bar at the top says what it does and has the button **Stop**. Afterwards **Go to the result** leads to it; a result stands at the tool that made it. In a tool with a window of its own, Esc puts it back.
+
+Under every text the model wrote stand **Copy**, **Save** (as a Word document, or as text without the signs of formatting) and **Go on in the chat**: that opens a new chat with the result as a quote, and you write your question below it. **Use as input** puts it into the text field; what stood there can come back with **Undo**.
 
 If one tool of the workspace breaks, it says so and offers **Start again**. The other tools go on.
 
@@ -303,6 +305,8 @@ Choose documents (PDF, Word, Excel, PowerPoint, text) or paste a text of up to 9
 
 - **Quiz:** up to ten questions with four answers each. After each answer you see the right one and the reason from the text. At the end you can practice the wrong ones again.
 - **Flash cards:** up to twenty. A card you did not know comes back later in the same round.
+- Studio remembers your last score and what you did not know. The next time you can practice **only the hard ones**; what you know at the first try is no longer hard.
+- Is a question or card wrong? The pencil changes it, the bin takes it out (with **Undo**). **Save** below it gives you a sheet to print: first the questions, then the answers.
 - **Summary to listen to:** about 300 to 500 words. Listen with a voice of your system, or open the text in **Audio and music** to save it as an audio file.
 
 The chat model writes all of it and can be wrong, so compare with your material. Studio keeps up to 40 of these with your data; the documents are not kept.
@@ -314,9 +318,9 @@ The chat model writes all of it and can be wrong, so compare with your material.
 Say what should happen with the text, one instruction for each step, up to 12. The buttons below the list are ideas to begin with; pasted lines become steps of their own. Each step works with the result of the step before. **Run steps** starts them. If a result hits the length limit, **Continue the answer** goes on.
 
 - **Save for next time** keeps the steps under a name.
-- `[if:word]` at the start of a step runs it only if the current text contains the word, `[unless:word]` only if it does not.
+- **Run only sometimes** in the menu of a step (three dots) gives it a condition: it runs only if the text contains a word, or only if it does not. Otherwise the step is skipped.
 
-Under **More settings**, also for the other workflow tools:
+Under **More settings**, also for the other workflow tools as far as they can use it:
 
 - the **response style** and **Search shared knowledge folders**
 - **Model for steps and agent:** the active one, automatic, fast or by quality. "Fast" uses your last measurements if at least two models have some, otherwise the smaller model. Your chat model stays the chosen one.
@@ -324,28 +328,33 @@ Under **More settings**, also for the other workflow tools:
 
 ### Change several files
 
-One instruction for up to ten text files (500 KB together). Choose the files, say what should happen, then start. Each result shows what changed; you can edit it by hand and save it as a copy. The originals stay as they are.
+One instruction for up to ten text files (500 KB together). Choose the files, say what should happen, then start. The response style and the model are under **More settings**; the knowledge folders are not searched here. Each result shows what changed; you can edit it by hand and save it as a copy. The originals stay as they are.
 
 ### Workflow with branches
 
-It has up to 16 steps. A step can be a model instruction, a team review, a template, or a fixed operation: remove duplicate lines, sort lines, merge. Under **Connections and conditions** you tick the earlier steps it should read, or you connect them on the map. A step without a connection reads the text. Templates know `{{input}}`, `{{source}}`, `{{iteration}}` and `{{1}}` for the result of step 1.
+It has up to 16 steps. A step can be a model instruction, a team review, a template, or a fixed operation: remove duplicate lines, sort lines, merge. Each box on the map shows the beginning of its instruction, and the arrows show which way the text goes. Under **Connections and conditions** you tick the earlier steps it should read, or you connect them on the map. A step without a connection reads the text. There you also say when it runs, for example only if the text contains the word "invoice", and how often in a row. A template comes out as you write it: `{{input}}` stands for the text the step works with, `{{source}}` for your text from the beginning, `{{iteration}}` for the number of the round and `{{1}}` for the result of step 1.
 
 - **Team review** lets the model plan, write, check and revise. Each role can use another chat model.
-- **Save as a tool** keeps a graph for later. You can also save it as JSON and import it again.
+- **Save and open again** keeps it under a name in a list; the same name replaces the old one, and **Undo** brings that back. A click on a name shows the saved workflow in words, with **Open**. You can also save it as a file and open that again.
+- Sorting follows the alphabet: "Äpfel" stands beside "Apfelsaft", capital or not. Merged texts get an empty line between them.
 - A step can end in a proposal for narration, a video or an image. You confirm each one.
 - **Describe what should happen** lets the chat model draft the steps. The draft only appears in the editor: check it, change it, then run it. The graph you had before can come back.
 
 ### Schedules
 
-Under **Run on a schedule** a workflow runs at an interval (15 minutes to a week), at a time of day on the days you choose, once at a date and time, or for each new file in a folder. Enter the text and the steps, or take your workflow with branches, give it a name and a time, and choose **Schedule it**. The schedule then stands at the top of the page, with its results.
+Under **Run on a schedule** a workflow runs at an interval (15 minutes to a week), at a time of day on the days you choose, once at a date and time, or for each new file in a folder. Say what it works with, enter the steps or take your workflow with branches, give it a name and a time, and choose **Schedule it**. The schedule then stands at the top of the page, with its results.
+
+- **What it works with** is a fixed text, or **Files, read each time**: one file or all files of a folder, as they are when it runs. So you can have an overview of the open points in your notes every Monday. Of a folder it takes the newest files first, up to 50 files and 50,000 characters, and the result names what it read, what it could not read and how many did not fit. It does not look into subfolders. Every run knows the date of the day.
+- **Change** on a schedule opens all of its details: text, steps, workflow, files, time, model and folders. The results so far stay. If it is running, that run stops when you save.
+- A schedule keeps the model that **More settings** showed when you saved it; otherwise it uses the one that is chosen in the chat then.
 
 - Studio has to be open and on power. If it is busy, a run waits until it is free, but no longer than about 15 minutes: then it is next, after the answer, the picture or the part of a clip that is being made. Nothing is interrupted, and between two schedules at least one waiting picture or clip has its turn. If a run has to wait, the reason is shown.
 - The time of your computer counts, also after the clocks change. If Studio was closed at that time, it makes up for the run once and says so. An entry for one time switches itself off afterwards.
 - **Run now** starts a schedule by hand, also a paused one. Its regular time stays the same.
 - **Notify me when a result is there** shows a system notification with the name of the workflow while Studio is not in front. A click opens the result. The app for Windows and Linux shows no notifications.
 - **Save each result as a file** adds a new Markdown, text or Word file to a folder you choose, with the date in its name. Nothing is overwritten. If the folder is gone or the drive is full, the entry says so and the result stays in the list.
-- **When a new file arrives**, Studio takes its text as the input. It looks about once a minute, waits until nobody writes to the file any more, and uses each file once. Files that were there before do not count, and neither do subfolders. Files that arrive while the schedule is paused run after you resume it. The file itself is never changed. The list keeps the last 20 results; save them as files if you need all of them.
-- A schedule always uses the text and steps you approved, up to 50,000 characters. Later changes do not affect it.
+- **When a new file arrives**, Studio takes its text as the input. It looks about once a minute, waits until nobody writes to the file any more, and uses each file once. If several arrive together, they run one after the other, and the schedule says how many still wait. Files that were there before do not count, and neither do subfolders. Files that arrive while the schedule is paused run after you resume it. The file itself is never changed. The list keeps the last 20 results; save them as files if you need all of them.
+- A schedule uses the text and steps you approved, up to 50,000 characters. What you change later in the fields of the page does not affect it; only **Change** does.
 - If a run fails because Studio was busy or was closed, it tries again after 1, 5 and 15 minutes.
 - A schedule that waits because of the battery starts soon after you connect the power adapter.
 - Up to 20 schedules, the last five results each, up to 40,000 characters per result. The last complete result stays, even if only failed or empty runs followed.
@@ -353,7 +362,7 @@ Under **Run on a schedule** a workflow runs at an interval (15 minutes to a week
 
 ### Reach a goal
 
-Give the agent a goal, for example "Find every line about delivery and summarize them". It works with the text in the field: it can count, search, calculate, check JSON, read a JSON field, remove duplicate lines and write, and search your shared folders if you allow it. At the end a check with a fresh view says whether the goal is reached. If not, the agent goes on, for as many rounds as you chose (up to 5) and at most 12 steps in all; then it says what is missing. It plans with the first 10,000 characters of the input; searching and writing use all of it. It has no access to other files or the terminal. Exports, images, narration and video are only proposals until you approve them.
+Give the agent a goal, for example "Find every line about delivery and summarize them". It works with the text in the field: it can count, search, calculate, check JSON, read a JSON field, remove duplicate lines and write, and search your shared folders if you allow it. At the end a check with a fresh view says whether the goal is reached. If not, the agent goes on, for as many rounds as you chose (up to 5) and at most 12 steps in all; then it says what is missing. The answer stands first; **How it got there** below it shows the steps in words. It plans with the first 10,000 characters of the input; searching and writing use all of it. It has no access to other files or the terminal. Exports, images, narration and video are only proposals until you approve them.
 
 For files, use the [agent for a folder](#agent-for-a-folder) under **Texts and code**.
 
@@ -570,7 +579,7 @@ Settings › **Keyboard** › **Show and change**, or `?` and then **Change shor
 
 ### Packages
 
-A package passes on what you have set up: personas, skills, answer styles, saved texts, workflows, own tools, layouts, shortcuts, the base instruction and harmless settings. It is one file (`.cfspack`) for another computer or another person.
+A package passes on what you have set up: personas, skills, answer styles, saved texts, workflows, workflows with branches, layouts, shortcuts, the base instruction and harmless settings. It is one file (`.cfspack`) for another computer or another person.
 
 - **Pass on:** nothing is ticked at first. **Show text** shows exactly what goes into the file. Studio marks an entry that seems to contain an address, a number or a key; that is a guess, so read what you pass on. Chats, notes, folders, images, projects, schedules, passwords and keys never go into a package.
 - **Import:** Studio shows every entry first: new, already there, or different from yours. For a different one you choose **Keep mine**, **Replace mine** or **Keep both**. Nothing changes before your click. The texts are instructions for your model, written by somebody else, so read them. New skills arrive switched off unless you decide otherwise. While a persona, an answer style, a skill or the base instruction from a package is in use, connected programs ask before each call, also after you changed the text. To start anew with a base instruction of your own, empty the field, save, and then write yours.

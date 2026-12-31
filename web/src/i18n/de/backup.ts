@@ -40,7 +40,7 @@ export const backup: Shape<typeof en> = {
     chats: 'Chats mit Anhängen und Dokumenten, Notizen, Fakten, Rollen und Vorlagen',
     images: 'Bilder, Videos und Audio',
     projects: 'Projekte, Storyboards, Nachtschichten und wartende Aufträge',
-    workspace: 'Abläufe, eigene Werkzeuge, Layouts, gespeicherte Texte, Favoriten und Entwürfe',
+    workspace: 'Abläufe, auch mit Verzweigungen, Layouts, gespeicherte Texte, Favoriten und Entwürfe',
     schedules: 'Zeitpläne. Nach dem Wiederherstellen pausieren sie, bis du sie wieder einschaltest.',
     settings: 'Einstellungen, die Liste deiner Wissensordner und deine Modellauswahl',
     no: 'Nicht in der Sicherung',

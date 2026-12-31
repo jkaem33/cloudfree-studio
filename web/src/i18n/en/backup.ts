@@ -37,7 +37,7 @@ export const backup = {
     chats: 'Chats with attachments and documents, notes, facts, personas and templates',
     images: 'Images, videos and audio',
     projects: 'Projects, storyboards, night shifts and waiting jobs',
-    workspace: 'Workflows, own tools, layouts, saved texts, favorites and drafts',
+    workspace: 'Workflows, also with branches, layouts, saved texts, favorites and drafts',
     schedules: 'Schedules. After a restore they are paused until you turn them on again.',
     settings: 'Settings, the list of your knowledge folders and your model choices',
     no: 'Not in the backup',

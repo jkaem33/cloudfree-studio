@@ -17,8 +17,8 @@ The texts are instructions for the model, written by somebody else. Skills there
 off unless the person asks for more, and the interface shows every text before the import. Personas, skills,
 manners and the base instruction carry the mark `imported` from then on (chat_context.py).
 
-The lists that the page keeps (prompts, workflows, own tools, layouts, shortcuts) are changed in
-`workspace_state.py`; the page reloads afterwards and reads them from there.
+The lists that the page keeps (prompts, workflows, those with branches, layouts, shortcuts) are
+changed in `workspace_state.py`; the page reloads afterwards and reads them from there.
 """
 
 from __future__ import annotations
