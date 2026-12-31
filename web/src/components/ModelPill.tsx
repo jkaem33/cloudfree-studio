@@ -9,7 +9,7 @@ import { bytes } from './Operations'
 import { cx, ErrorNote, Spinner, useNow, usePresence, useToast } from './ui'
 import { formatList, t, useT } from '../i18n'
 import { openModelsPage, useModelList } from '../state/models'
-import { formatPercent, jobFraction, loadedModelName } from '../lib/models'
+import { formatPercent, jobFraction, loadedModelName, shortModelName } from '../lib/models'
 import { cpuReasonText, isMacUI } from '../lib/platform'
 import { useFolded } from '../lib/chatView'
 import '../styles/models.css'
@@ -35,9 +35,9 @@ function derive(
 ): PillState {
   if (connection === 'offline') return { holder: 'unknown', tone: 'err', label: t('chat.pill.offline'), short: t('chat.pill.offlineShort') }
   if (!status) return { holder: 'unknown', tone: 'idle', label: t('chat.pill.connecting'), short: t('chat.pill.connectingShort') }
-  // the active chat model; where there is little room its family name ("Qwen3.6", "Gemma")
+  // the active chat model; where there is little room its family and size ("Qwen3.6 35B")
   const name = loadedModelName(status) || t('chat.memory.chatModel')
-  const family = name.split(' ')[0]
+  const brief = shortModelName(name)
   if (status.workbench === 'bild') {
     const chatWaits = stream?.phase === 'waiting' || stream?.phase === 'sending'
     const clip = status.workbench_clip
@@ -55,9 +55,9 @@ function derive(
     case 'loading':
       return { holder: 'text-loading', tone: 'wait', label: t('chat.pill.loading', { name }), short: t('chat.pill.loadingShort') }
     case 'generating':
-      return { holder: 'text', tone: 'busy', label: name, short: family, state: t('chat.pill.generating') }
+      return { holder: 'text', tone: 'busy', label: name, short: brief, state: t('chat.pill.generating') }
     case 'ready':
-      return { holder: 'text', tone: 'ok', label: name, short: family, state: t('chat.pill.ready'), sub: status.llm.cpu_reason ? t('platform.cpu.pill') : null }
+      return { holder: 'text', tone: 'ok', label: name, short: brief, state: t('chat.pill.ready'), sub: status.llm.cpu_reason ? t('platform.cpu.pill') : null }
     default:
       // a fresh install without any chat model: say so (the popover links to the Models page)
       if (mode === 'chat' && status.models?.needs_setup && !status.models.active_chat)
@@ -69,7 +69,7 @@ function derive(
       // nothing loaded: in Chat the next message loads the model, in Image mode the memory is simply free
       return mode === 'bild'
         ? { holder: 'none', tone: 'idle', label: t('chat.pill.memoryFree'), short: t('chat.pill.memoryFreeShort') }
-        : { holder: 'none', tone: 'idle', label: name, short: family, state: t('chat.pill.resting') }
+        : { holder: 'none', tone: 'idle', label: name, short: brief, state: t('chat.pill.resting') }
   }
 }
 

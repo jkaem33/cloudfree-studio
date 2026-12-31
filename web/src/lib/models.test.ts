@@ -9,6 +9,7 @@ import {
   canUseForChat,
   chatModelName,
   loadedModelName,
+  shortModelName,
   PRESET_NAMES,
   downloadOrder,
   etaText,
@@ -51,6 +52,10 @@ describe('chatModelName', () => {
     // another model answers for once: that one is in the memory
     expect(loadedModelName({ llm: { ...llm, guest: 'Other 4B' }, models: models('gemma') })).toBe('Other 4B')
     expect(loadedModelName({ llm: { ...llm, guest: null }, models: models('gemma') })).toBe('Gemma 3 12B')
+  })
+  it('keeps the size where there is little room: only it tells the models of a family apart', () => {
+    expect(['Qwen3.5 9B', 'Qwen3.6 35B-A3B', 'Gemma 3 12B', 'Llama-3.2-3B-Instruct', 'Mistral'].map(shortModelName))
+      .toEqual(['Qwen3.5 9B', 'Qwen3.6 35B', 'Gemma 12B', 'Llama-3.2-3B-Instruct', 'Mistral'])
   })
   it('stands in the loading line, else “The chat model”', () => {
     expect(loadingText(5, { name: 'Gemma 3 12B' })).toBe('Gemma 3 12B is loading · 5 s (up to ~1 min the first time)')

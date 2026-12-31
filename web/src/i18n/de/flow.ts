@@ -5,7 +5,7 @@ import type { flow as en } from '../en/flow'
 export const flow: Shape<typeof en> = {
   queue: {
     title: 'Nächste Nachrichten',
-    note: 'Sie gehen nacheinander raus, sobald die laufende Antwort fertig ist.',
+    note: { one: 'Geht raus, sobald die laufende Antwort fertig ist.', other: 'Sie gehen nacheinander raus, sobald die laufende Antwort fertig ist.' },
     placeholder: 'Schreib schon die nächste Nachricht …',
     add: 'Vormerken: Die Nachricht geht nach dieser Antwort raus (Enter)',
     addShort: 'Nach dieser Antwort senden',

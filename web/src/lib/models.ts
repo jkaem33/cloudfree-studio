@@ -22,6 +22,16 @@ export function loadedModelName(status: Pick<Status, 'llm' | 'models'> | null | 
   return status?.llm.guest || chatModelName(status)
 }
 
+/**
+ * A model name for a place with little room: "Qwen3.6 35B-A3B" becomes "Qwen3.6 35B". The size stays,
+ * several models of a family are told apart only by it.
+ */
+export function shortModelName(name: string): string {
+  const [first, ...rest] = name.split(' ')
+  const size = rest.join(' ').match(/\b\d+(?:[.,]\d+)?B\b/i)?.[0]
+  return size ? `${first} ${size}` : first
+}
+
 /** Free space the server keeps on top of a download (model_download.DISK_MARGIN_BYTES). */
 export const DISK_MARGIN_BYTES = 512 * 1024 * 1024
 /** Below this much free space the page warns (a large model is about 20–25 GB). */

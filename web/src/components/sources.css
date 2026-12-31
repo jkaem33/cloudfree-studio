@@ -236,6 +236,11 @@
 .cs-note-add:has(.note-select) > .input {
   flex-basis: 100%;
 }
+/* the choice gives way, so that the buttons stay in its row */
+.cs-note-edit > .note-select,
+.cs-note-add > .note-select {
+  flex: 1 1 9rem;
+}
 
 /* ---------- folders of a project ---------- */
 .project-folders {

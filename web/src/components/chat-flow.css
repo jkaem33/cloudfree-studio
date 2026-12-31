@@ -23,6 +23,10 @@
   margin-inline: -10px;
   padding-inline: 10px;
 }
+/* the gaps down to the field: no words of the chat show between two cards */
+.composer-above:not(:empty) {
+  background: linear-gradient(var(--bg), var(--bg)) no-repeat center bottom / min(100% - 20px, var(--conv-w) - 64px) calc(100% - 16px);
+}
 
 /* ---------- next messages ---------- */
 

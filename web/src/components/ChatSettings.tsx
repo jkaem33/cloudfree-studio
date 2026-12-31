@@ -575,12 +575,14 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                   {projekte.length > 0 && (
                     <NoteSelect value={editing.place} onChange={(place) => setEditing({ ...editing, place })} projekte={projekte} label={t('sources.notes.place')} />
                   )}
-                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => stopEditing(n.id)}>
-                    {t('common.action.cancel')}
-                  </button>
-                  <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !editing.text.trim()}>
-                    {t('common.action.save')}
-                  </button>
+                  <span className="cs-note-edit__go">
+                    <button type="button" className="btn btn--ghost btn--sm" onClick={() => stopEditing(n.id)}>
+                      {t('common.action.cancel')}
+                    </button>
+                    <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !editing.text.trim()}>
+                      {t('common.action.save')}
+                    </button>
+                  </span>
                 </form>
               ) : (
                 <>

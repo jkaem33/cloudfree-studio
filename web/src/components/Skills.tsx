@@ -214,7 +214,7 @@ export function SkillsPanel({ onChanged, onDirty }: { onChanged?: () => void; on
           {asFiles && <SkillImport list={list} onOpen={setReading} onSaved={async () => { await load(); onChanged?.() }} />}
           {usage && list.length > 0 && (
             <p className="sk-foot">
-              {usage.tokens > 0 && <>{t('share.skills.tokens', { n: usage.tokens })} </>}
+              {usage.tokens > 0 && <>{t(`share.skills.list.${usage.tokens < 600 ? 'short' : usage.tokens < 2000 ? 'medium' : 'long'}`)} </>}
               {t('share.skills.usage')}{' '}
               {Object.values(usage.skills).some((u) => u.model + u.hand > 0) && (
                 <button type="button" className="link-btn" onClick={() => setResetting(true)}>{t('share.skills.reset')}</button>

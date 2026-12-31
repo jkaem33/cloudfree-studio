@@ -2,7 +2,7 @@
 export const flow = {
   queue: {
     title: 'Next messages',
-    note: 'They go out one after another as soon as the current answer is finished.',
+    note: { one: 'Goes out as soon as the current answer is finished.', other: 'They go out one after another as soon as the current answer is finished.' },
     placeholder: 'Write the next message already …',
     add: 'Keep for later: it goes out after this answer (Enter)',
     addShort: 'Send after this answer',

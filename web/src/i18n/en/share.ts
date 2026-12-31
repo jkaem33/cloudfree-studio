@@ -64,7 +64,11 @@ export const share = {
     unused: 'Not used yet. Counted since {when}.',
     idle: 'Not used for 30 days',
     never: 'Never used',
-    tokens: 'The names of your skills take about {n} tokens in every chat.',
+    list: {
+      short: 'The chat model reads the names of your skills in every chat. That list is short.',
+      medium: 'The chat model reads the names of your skills in every chat. That list is of medium length.',
+      long: 'The chat model reads the names of your skills in every chat. That list is long: switch off what you do not need, and answers begin sooner.',
+    },
     usage: 'The counts stay on this computer. Temporary chats are not counted.',
     reset: 'Count from zero',
     resetTitle: 'Count from zero?',

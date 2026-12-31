@@ -92,7 +92,7 @@ it('shows how often a skill was used, sorts by it, and counts from zero after a 
     order.dispatchEvent(new Event('change', { bubbles: true }))
   })
   expect(rows().map((r) => r.getAttribute('data-sid'))).toEqual(['b', 'a'])
-  expect(host.textContent).toContain('take about 40 tokens in every chat')
+  expect(host.textContent).toContain('That list is short.')
   await click('Count from zero')
   expect(calls.some(([c]) => c.endsWith('/reset'))).toBe(false)
   await click('Count from zero', host.querySelector('dialog[open]')!)

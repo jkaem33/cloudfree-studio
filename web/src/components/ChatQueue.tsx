@@ -57,7 +57,7 @@ export function ChatQueue({ chat, busy, onNow }: { chat: string; /** An answer i
     <section className="flow-queue" aria-label={t('flow.queue.title')}>
       <p className="flow-queue__head">
         <ListPlus width={14} height={14} strokeWidth={1.75} aria-hidden />
-        <span>{held ? (held.why === 'refused' ? t('flow.queue.held.refused', { error: held.error }) : t(`flow.queue.held.${held.why}`)) : t('flow.queue.note')}</span>
+        <span>{held ? (held.why === 'refused' ? t('flow.queue.held.refused', { error: held.error }) : t(`flow.queue.held.${held.why}`)) : t('flow.queue.note', { count: list.length })}</span>
         {held && !busy && (
           <button type="button" className="btn btn--secondary btn--xs" onClick={() => release(chat)}>
             <Play width={12} height={12} aria-hidden />

@@ -161,7 +161,7 @@
 .chat--empty:not([data-beside]) > .pane-head {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 5; /* as on every page: an open menu of the composer lies over it (glass.css) */
   background: var(--bg);
 }
 .chat--empty > .composer-wrap {

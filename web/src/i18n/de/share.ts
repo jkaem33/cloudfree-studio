@@ -62,7 +62,11 @@ export const share: Shape<typeof en> = {
     unused: 'Noch nicht benutzt. Gezählt wird seit {when}.',
     idle: 'Seit 30 Tagen nicht benutzt',
     never: 'Nie benutzt',
-    tokens: 'Die Namen deiner Skills belegen in jedem Chat etwa {n} Tokens.',
+    list: {
+      short: 'Das Chatmodell liest in jedem Chat die Namen deiner Skills mit. Diese Liste ist kurz.',
+      medium: 'Das Chatmodell liest in jedem Chat die Namen deiner Skills mit. Diese Liste ist mittellang.',
+      long: 'Das Chatmodell liest in jedem Chat die Namen deiner Skills mit. Diese Liste ist lang: Schalte aus, was du nicht brauchst, dann beginnen Antworten früher.',
+    },
     usage: 'Die Zahlen bleiben auf diesem Computer. Temporäre Chats zählen nicht mit.',
     reset: 'Neu zählen',
     resetTitle: 'Neu zählen?',

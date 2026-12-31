@@ -6158,6 +6158,11 @@ textarea {
   min-width: 0;
   height: 36px;
 }
+.cs-note-edit__go {
+  display: flex;
+  gap: 6px;
+  margin-inline-start: auto;
+}
 
 @media (hover: hover) and (pointer: fine) {
   .msg--user .msg__copy {
