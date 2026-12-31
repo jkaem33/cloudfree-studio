@@ -18,6 +18,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     private let config: AppConfig
     private let notifications: NotificationBridge
     private let languageBridge = LanguageBridge()
+    private let themeBridge = ThemeBridge()
     private let printBridge = PrintBridge()
     private let dockProgress = DockProgress()
     private let blockedHint = BlockedHint()
@@ -68,7 +69,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         window.title = "Cloudfree Studio"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.backgroundColor = .white
+        window.backgroundColor = .paper
         window.minSize = NSSize(width: 900, height: 600)
         window.isReleasedWhenClosed = false
         // macOS would keep a picture of the window in the Library folder. The size and position are stored by name below.
@@ -81,7 +82,9 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         recovery.onRetry = { [weak self] in self?.onRetry?() }
         recovery.onChanged = { [weak self] in self?.onRecoveryChanged?() }
         languageBridge.onLanguage = { [weak self] lang in self?.onPageLanguage?(lang) }
+        themeBridge.onTheme = { [weak self] in self?.followTheme() }
         window.contentView = placeholder
+        followTheme()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -92,6 +95,17 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         closeTools()
         sender.orderOut(nil)
         return false
+    }
+
+    /// Title bar, start screen, recovery screen and tool windows are light or dark like Studio's page.
+    private func followTheme() {
+        for each in [window].compactMap({ $0 }) + Array(tools.values) { each.appearance = ThemeBridge.appearance }
+        paint(webView)
+    }
+
+    /// WebKit takes the color as it is now, so it is set again with every change.
+    private func paint(_ web: WKWebView?) {
+        window?.effectiveAppearance.performAsCurrentDrawingAppearance { web?.underPageBackgroundColor = .paper }
     }
 
     // MARK: States
@@ -317,6 +331,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         conf.preferences.isElementFullscreenEnabled = true
         if !AppConfig.enterprise { notifications.install(into: conf.userContentController) }
         languageBridge.install(into: conf.userContentController)
+        themeBridge.install(into: conf.userContentController)
         dockProgress.install(into: conf.userContentController)
         if !AppConfig.enterprise { printBridge.install(into: conf.userContentController) }
         if AppConfig.unified {
@@ -338,7 +353,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         web.allowsMagnification = true
         web.allowsLinkPreview = !AppConfig.restricted // a preview loads the page behind the link
         web.isInspectable = !AppConfig.restricted
-        web.underPageBackgroundColor = .white
+        paint(web)
         let zoom = UserDefaults.standard.double(forKey: Self.zoomKey)
         if zoom > 0 { web.pageZoom = zoom }
         notifications.webView = web
@@ -491,6 +506,8 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             tool.pageZoom = webView.pageZoom
             child.contentView = tool
             child.title = "Cloudfree Studio"
+            child.appearance = ThemeBridge.appearance
+            child.backgroundColor = .paper
             child.tabbingMode = .disallowed
             child.minSize = NSSize(width: 350, height: 300)
             child.isReleasedWhenClosed = false
@@ -574,7 +591,20 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     }
 }
 
-/// White area with the logo and a line of text: "starting …" or "quitting …". Failures go to `RecoveryView`.
+private extension NSColor {
+    /// A color of Studio's page in the light and in the dark theme (web/src/styles/tokens.css).
+    static func page(light: Int, dark: Int) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let rgb = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(red: CGFloat((rgb >> 16) & 0xff) / 255, green: CGFloat((rgb >> 8) & 0xff) / 255,
+                           blue: CGFloat(rgb & 0xff) / 255, alpha: 1)
+        }
+    }
+
+    static var paper: NSColor { page(light: 0xffffff, dark: 0x191a1c) }
+}
+
+/// Empty area with the logo and a line of text: "starting …" or "quitting …". Failures go to `RecoveryView`.
 @MainActor
 final class PlaceholderView: NSView {
     enum State { case starting, stopping }
@@ -588,15 +618,14 @@ final class PlaceholderView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.white.cgColor
 
         icon.image = NSApp.applicationIconImage
         icon.imageScaling = .scaleProportionallyUpOrDown
         title.font = .systemFont(ofSize: 15, weight: .semibold)
-        title.textColor = NSColor(red: 0x1c / 255, green: 0x1c / 255, blue: 0x1e / 255, alpha: 1)
+        title.textColor = .page(light: 0x1c1c1e, dark: 0xffffff)
         title.alignment = .center
         detail.font = .systemFont(ofSize: 12)
-        detail.textColor = NSColor(red: 0x5a / 255, green: 0x5a / 255, blue: 0x5a / 255, alpha: 1)
+        detail.textColor = .page(light: 0x5a5a5a, dark: 0xcfd0d6)
         detail.alignment = .center
         detail.maximumNumberOfLines = 16
         detail.isSelectable = !AppConfig.restricted // a selection brings Look Up and Translate (see `StudioWebView`)
@@ -637,6 +666,10 @@ final class PlaceholderView: NSView {
         spinner.startAnimation(nil)
         setAccessibilityLabel(title.stringValue)
     }
+
+    // The layer follows a change between light and dark
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { layer?.backgroundColor = NSColor.paper.cgColor }
 
     /// Shows the current state again in the current language.
     func applyLanguage() { show(state) }
@@ -681,6 +714,49 @@ final class LanguageBridge: NSObject, WKScriptMessageHandler {
         try { stored = window.localStorage.getItem('studio.lang'); } catch (_) {}
         if (stored) post(document.documentElement.lang);
       });
+    })();
+    """#
+}
+
+/// Tells the app whether Studio's page is light, dark or like the system, so the window around it matches.
+///
+/// The page keeps the choice (localStorage `studio.theme`, web/src/lib/theme.ts) and reports it on load, on every change
+/// and when macOS changes. The app remembers it: its start screen is there before the page.
+@MainActor
+final class ThemeBridge: NSObject, WKScriptMessageHandler {
+    private static let defaultsKey = "CloudfreeTheme"
+    private static var theme = UserDefaults.standard.string(forKey: defaultsKey) ?? "light"
+    var onTheme: (() -> Void)?
+
+    /// nil: like the system.
+    static var appearance: NSAppearance? {
+        theme == "system" ? nil : NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
+    }
+
+    func install(into controller: WKUserContentController) {
+        controller.add(self, contentWorld: .page, name: "cloudfreeTheme")
+        controller.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let theme = message.body as? String,
+              ["light", "dark", "system"].contains(theme) else { return }
+        Self.theme = theme
+        if !AppConfig.trial { UserDefaults.standard.set(theme, forKey: Self.defaultsKey) }
+        onTheme?()
+    }
+
+    private static let script = #"""
+    (() => {
+      const post = () => {
+        let theme = null;
+        try { theme = window.localStorage.getItem('studio.theme'); } catch (_) {}
+        if (theme !== 'dark' && theme !== 'system') theme = 'light';
+        try { window.webkit.messageHandlers.cloudfreeTheme.postMessage(theme); } catch (_) {}
+      };
+      window.addEventListener('studio:theme', post);
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', post);
+      document.addEventListener('DOMContentLoaded', post);
     })();
     """#
 }

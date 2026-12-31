@@ -15,6 +15,8 @@ There are two builds of it:
   be cut off, or the page holds work that is not saved, it asks first, with the sentences `/api/status` gives in
   `closing`. A Studio it did not start itself keeps running. `kill <pid>` (SIGTERM) quits the same way.
 - **Dock icon:** a bar shows the progress of the running image. The page reports only the number (`DockProgress.swift`, `web/src/lib/dock.ts`).
+- **Light and dark:** title bar, start screen and recovery screen follow the theme chosen in Studio, or macOS if Studio is
+  set to that. The page reports the choice (`ThemeBridge`), and the app remembers it (`CloudfreeTheme`) for its start screen.
 - **⌘W:** only hides the window; clicking the Dock icon brings it back.
 - **If the server does not start:** a recovery screen instead of a bare error. It says what failed, shows the
   last 40 lines of `app.log` (selectable, scrollable) and offers **Try Again** (Return), **Open Log Folder**
@@ -79,8 +81,8 @@ nothing in Offline and Enterprise, because they write what the window shows to a
 - `CLOUDFREE_MENU_DUMP=/path.txt` writes the language, all menu titles and the start screen text at launch, after a
   start failure and after each language change.
 - `CLOUDFREE_LANG=en|de` sets the language the app starts with (Studio's setting still wins once it answers).
-- `CLOUDFREE_TRIAL=1` keeps nothing: the page gets a store in memory, and the app remembers neither the language nor the
-  place of its window. A changed `HOME` is not enough, because WebKit and the app defaults always take the ones of the
+- `CLOUDFREE_TRIAL=1` keeps nothing: the page gets a store in memory, and the app remembers neither the language, the
+  theme nor the place of its window. A changed `HOME` is not enough, because WebKit and the app defaults always take the ones of the
   account. The list of blocked addresses in Offline goes into the temporary folder of the app. `scripts/app_smoke.py`
   uses the switch and checks that nothing for this app has changed in the Library. It does nothing in Enterprise, which
   keeps no store anyway.
