@@ -6,6 +6,7 @@ import type { UiMessage } from '../state/chats'
 import { canDictate, micErrorText } from '../lib/dictation'
 import { featureReason } from '../lib/platform'
 import { toolBlocked } from '../lib/policy'
+import { shellApp } from '../lib/shellApp'
 import { readable, talk, type TalkNote, type TalkPhase, type TalkState } from '../lib/talk'
 import { openEar, prepareVoice, writeDown } from '../lib/talkEar'
 import { setVoicePrefs, useVoicePrefs } from '../lib/voicePrefs'
@@ -37,7 +38,7 @@ function useTalkParts() {
   const missing: { text: string; models?: boolean; wait?: boolean } | null =
     blocked ? { text: t(blocked) }
     : connection === 'offline' ? { text: t('appMore.talk.offline') }
-    : !canDictate() ? { text: t('appMore.talk.noMicrophone') }
+    : !canDictate() ? { text: t(shellApp() === 'desktop' ? 'appMore.talk.noMicrophoneApp' : 'appMore.talk.noMicrophone') }
     : chat && !chat.available ? { text: featureReason(status?.features, 'chat') ?? t('platform.reason.generic'), models: chat.reason === 'model_missing' }
     : !list && (!whisper || !voice) ? { text: t('appMore.talk.looking'), wait: true }
     : !whisper && !cpu ? { text: t('appMore.talk.noRecognizer'), models: true }

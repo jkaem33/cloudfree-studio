@@ -3,7 +3,9 @@ import { Check, CircleAlert, CircleCheck, Copy, Info, RotateCw, ShieldCheck, Tri
 import { api, json } from '../api/client'
 import type { SecurityStatus } from '../api/types'
 import { dateFormat, t, useT } from '../i18n'
+import { micBlockedText } from '../lib/dictation'
 import { redactDraft } from '../lib/redact'
+import { shellApp } from '../lib/shellApp'
 import { openSettingsAt } from '../state/more'
 import { openModelsPage } from '../state/models'
 import { errorText } from '../state/studio'
@@ -44,7 +46,7 @@ async function microphone(view: CheckView): Promise<CheckFinding[]> {
   try {
     const { state } = await navigator.permissions.query({ name: 'microphone' as PermissionName })
     if (state !== 'denied') return []
-    return [{ id: 'microphone', check: 'speech', level: 'hint', title: t('appMore.check.mic'), detail: null, steps: t('appMore.check.micSteps'), fixes: [] }]
+    return [{ id: 'microphone', check: 'speech', level: 'hint', title: t('appMore.check.mic'), detail: null, steps: shellApp() ? micBlockedText() : t('appMore.check.micSteps'), fixes: [] }]
   } catch {
     return [] // this browser does not tell
   }

@@ -7,7 +7,8 @@ import { glassOff, onTheme, safeColors, setGlassOff, setSafeColors, setTheme, th
 import { api } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
 import { DEFAULT_STEPS, IMAGE_MODEL, SIZES, decimal, engineName, parseDate } from '../lib/format'
-import { askNotifyPermission, notifyPermission, useNotifyPrefs, type Permission } from '../lib/notify'
+import { askNotifyPermission, notifyPermission, notifyProblem, useNotifyPrefs, type Permission } from '../lib/notify'
+import { shellApp } from '../lib/shellApp'
 import { ChatSettings, type SettingsTab } from './ChatSettings'
 import { KnowledgeSection } from './Knowledge'
 import { PlatformSection, SdCppEngineSection } from './PlatformInfo'
@@ -743,12 +744,9 @@ function NotifySection() {
   }
 
   const blocked = perm === 'denied'
-  const doneHint =
-    perm === 'unsupported'
-      ? tr('shell.settings.notify.unsupported')
-      : blocked
-        ? tr('shell.settings.notify.blocked')
-        : tr('shell.settings.notify.hint')
+  const doneHint = tr(notifyProblem(perm) ?? 'shell.settings.notify.hint')
+  if (perm === 'unsupported' && shellApp())
+    return <Section title={tr('shell.settings.notify.title')}><p className="set-row__hint">{doneHint}</p></Section>
   return (
     <Section title={tr('shell.settings.notify.title')}>
       <div className="set-row">

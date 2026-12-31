@@ -33,7 +33,6 @@ export const connect: Shape<typeof en> = {
     noTarget: 'Wähl den Ordner für die Ergebnisse.',
     notify: 'Mitteilung, wenn ein Ergebnis da ist',
     notifyHint: 'Wenn Studio nicht im Vordergrund ist, zeigt das System eine Mitteilung mit dem Namen des Ablaufs. Das Ergebnis steht nie darin.',
-    notifyBlocked: 'Mitteilungen sind für Studio nicht erlaubt. Erlaub sie in den Einstellungen des Browsers oder des Systems.',
     save: 'Jedes Ergebnis als Datei speichern',
     saveHint: 'Jeder Lauf legt eine neue Datei mit dem Datum im Namen an. Nichts wird überschrieben.',
     format: 'Format',

@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import type { MessageKey } from '../i18n'
+import { shellApp } from './shellApp'
 
 /**
  * System notifications and the tab title. Studio runs on http://localhost, which browsers
@@ -59,13 +61,21 @@ export function useNotifyPrefs(): [NotifyPrefs, (patch: Partial<NotifyPrefs>) =>
 export type Permission = NotificationPermission | 'unsupported'
 
 export function notifyPermission(): Permission {
-  return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission
+  // The app for Windows and Linux passes none on to the system, whatever its web view says
+  return typeof Notification === 'undefined' || shellApp() === 'desktop' ? 'unsupported' : Notification.permission
+}
+
+/** Why none can come, in words for the place Studio runs in; null: they come, or Studio can still ask. */
+export function notifyProblem(permission: Permission = notifyPermission()): MessageKey | null {
+  if (permission === 'unsupported') return shellApp() ? 'shell.settings.notify.unsupportedApp' : 'shell.settings.notify.unsupported'
+  if (permission === 'denied') return shellApp() === 'mac' ? 'shell.settings.notify.blockedMac' : 'shell.settings.notify.blocked'
+  return null
 }
 
 /** Ask the browser once; resolves with what it answered. */
 export async function askNotifyPermission(): Promise<Permission> {
-  if (typeof Notification === 'undefined') return 'unsupported'
-  if (Notification.permission !== 'default') return Notification.permission
+  const known = notifyPermission()
+  if (known !== 'default') return known
   try {
     return await Notification.requestPermission()
   } catch {

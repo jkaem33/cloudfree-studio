@@ -274,6 +274,8 @@ export const shell: Shape<typeof en> = {
       done: 'Wenn ein Bild fertig ist',
       unsupported: 'Dieser Browser kann keine Mitteilungen anzeigen.',
       blocked: 'Der Browser blockiert Mitteilungen für localhost. Erlaube sie in den Website-Einstellungen des Browsers, dann hier einschalten.',
+      unsupportedApp: 'Diese App zeigt keine Mitteilungen an.',
+      blockedMac: 'Mitteilungen sind für Cloudfree Studio aus. Erlaube sie auf deinem Mac unter „Systemeinstellungen › Mitteilungen › Cloudfree Studio“, dann hier einschalten.',
       hint: 'Dein Computer sagt Bescheid, aber nur, wenn Studio nicht vorn ist.',
       on: 'Mitteilungen an. Cloudfree Studio meldet sich, wenn ein Bild fertig ist und du woanders bist.',
       test: 'Probe senden',
@@ -633,6 +635,9 @@ export const shell: Shape<typeof en> = {
   },
   mic: {
     blocked: 'Das Mikrofon ist für Cloudfree Studio gesperrt. Erlaube es in den Website-Einstellungen des Browsers für localhost.',
+    blockedMac: 'Das Mikrofon ist für Cloudfree Studio gesperrt. Erlaube es auf deinem Mac unter „Systemeinstellungen › Datenschutz & Sicherheit › Mikrofon“.',
+    blockedWindows: 'Das Mikrofon ist für Cloudfree Studio gesperrt. Erlaube es in Windows unter „Einstellungen › Datenschutz und Sicherheit › Mikrofon“, auch für Desktop-Apps.',
+    blockedLinux: 'Die App darf das Mikrofon nicht benutzen. Erlaube es in den Einstellungen deines Systems, oder nimm es im Browser: Menü „Datei“ › „Im Browser öffnen“.',
     notFound: 'Kein Mikrofon gefunden.',
     busy: 'Das Mikrofon wird gerade von einer anderen App benutzt.',
     unreadable: 'Die Aufnahme ließ sich nicht lesen. Versuch es noch einmal.',

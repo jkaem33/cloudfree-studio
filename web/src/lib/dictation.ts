@@ -5,6 +5,7 @@
  */
 
 import { speechParts } from './timeline'
+import { shellApp } from './shellApp'
 import { t } from '../i18n'
 
 export const DIKTAT_MAX_SECONDS = 120
@@ -124,10 +125,18 @@ export function insertDictation(value: string, start: number, end: number, text:
   return { value: next, caret: (before + lead + clean).length }
 }
 
+/** Where the microphone is allowed for Studio: in the apps that is up to the system, not to a browser. */
+export function micBlockedText(): string {
+  const app = shellApp()
+  if (app === 'mac') return t('shell.mic.blockedMac')
+  if (app === 'desktop') return t(navigator.userAgent.includes('Windows') ? 'shell.mic.blockedWindows' : 'shell.mic.blockedLinux')
+  return t('shell.mic.blocked')
+}
+
 /** Message in the UI language for a getUserMedia / recorder error. */
 export function micErrorText(err: unknown): string {
   const name = err instanceof DOMException || err instanceof Error ? err.name : ''
-  if (name === 'NotAllowedError' || name === 'SecurityError') return t('shell.mic.blocked')
+  if (name === 'NotAllowedError' || name === 'SecurityError') return micBlockedText()
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return t('shell.mic.notFound')
   if (name === 'NotReadableError') return t('shell.mic.busy')
   if (name === 'EncodingError') return t('shell.mic.unreadable')

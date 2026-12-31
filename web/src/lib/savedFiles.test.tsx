@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../components/ui'
-import { useSavedFiles } from './shellApp'
+import { useSavedFiles } from './savedFiles'
 
 function Page() {
   useSavedFiles()

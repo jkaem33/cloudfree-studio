@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
 import { DIKTAT_RATE, encodeWav, insertDictation, longEnough, micErrorText, recordClock, recordingToWavs } from './dictation'
 import { setLang } from '../i18n'

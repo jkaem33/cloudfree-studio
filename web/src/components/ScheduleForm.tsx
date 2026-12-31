@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Folder } from 'lucide-react'
 import { api } from '../api/client'
 import { useT, type MessageKey } from '../i18n'
-import { askNotifyPermission, notifyPermission } from '../lib/notify'
+import { askNotifyPermission, notifyPermission, notifyProblem } from '../lib/notify'
 import { FILE_TYPES, weekday, when, type FileType, type Timing } from '../lib/schedules'
 import { FolderPicker } from './Knowledge'
 
@@ -54,7 +54,8 @@ export function ScheduleForm({ draft, change, files }: { draft: ScheduleDraft; c
   const id = useId()
   const [picking, pick] = useState<'folder' | 'target'>()
   const [shortcuts, setShortcuts] = useState<{ name: string; pfad: string }[]>([])
-  const [blocked, setBlocked] = useState(false)
+  const [refused, setRefused] = useState(false)
+  const permission = notifyPermission()
   const opener = useRef<HTMLButtonElement>(null)
   const set = (part: Partial<ScheduleDraft>) => change({ ...draft, ...part })
   const toggle = <T,>(list: T[], item: T, on: boolean) => on ? [...list, item] : list.filter(entry => entry !== item)
@@ -111,11 +112,11 @@ export function ScheduleForm({ draft, change, files }: { draft: ScheduleDraft; c
     </div>
     <div className="schedule-then">
     <div>
-      <label><input type="checkbox" checked={draft.notify} aria-describedby={`${id}-notify`} onChange={e => {
+      <label><input type="checkbox" checked={draft.notify} disabled={permission === 'unsupported' && !draft.notify} aria-describedby={`${id}-notify`} onChange={e => {
         set({ notify: e.target.checked })
-        if (e.target.checked) void askNotifyPermission().then(answer => setBlocked(answer !== 'granted'))
+        if (e.target.checked) void askNotifyPermission().then(answer => setRefused(answer !== 'granted'))
       }} /> {t('connect.schedule.notify')}</label>
-      <p id={`${id}-notify`} className="schedule-note">{t(draft.notify && blocked && notifyPermission() !== 'granted' ? 'connect.schedule.notifyBlocked' : 'connect.schedule.notifyHint')}</p>
+      <p id={`${id}-notify`} className="schedule-note">{t(notifyProblem(refused && permission === 'default' ? 'denied' : permission) ?? 'connect.schedule.notifyHint')}</p>
     </div>
     {files && <div>
       <label><input type="checkbox" checked={draft.save} aria-describedby={`${id}-save`} onChange={e => set({ save: e.target.checked })} /> {t('connect.schedule.save')}</label>

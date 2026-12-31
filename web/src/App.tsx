@@ -30,7 +30,7 @@ import { ChatImport } from './components/ChatImport'
 import { useChatNotice } from './state/chatNotice'
 import { useVideoNotice } from './state/videoNotice'
 import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
-import { useSavedFiles } from './lib/shellApp'
+import { useSavedFiles } from './lib/savedFiles'
 import { notifyMac, studioInBackground, useNotifyPrefs } from './lib/notify'
 import { t, useT } from './i18n'
 

@@ -48,7 +48,7 @@ Python and the interface (`scripts/portable.py`); a repo and setup are not neede
   the recovery screen says so and the person decides, like in the Mac app.
 - Not tried yet: dictation in this app. The server supports it; whether the web view lets the page use
   the microphone was not checked. In a browser at `http://localhost:8790` recording is available.
-- Not in this version: web notifications, autostart, self-updating of the
+- Not in this version: web notifications (Studio's settings say so), autostart, self-updating of the
   app itself, code signing. A new app version comes as a new installer from the release page.
 
 ## Security modes (Offline, Enterprise)

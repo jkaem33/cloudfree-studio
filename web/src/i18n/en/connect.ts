@@ -30,7 +30,6 @@ export const connect = {
     noTarget: 'Choose the folder for the results.',
     notify: 'Notify me when a result is there',
     notifyHint: 'While Studio is not in front, the system shows a notification with the name of the workflow. It never contains the result.',
-    notifyBlocked: 'Notifications are not allowed for Studio. Allow them in the settings of the browser or the system.',
     save: 'Save each result as a file',
     saveHint: 'Each run adds a new file with the date in its name. Nothing is overwritten.',
     format: 'Format',

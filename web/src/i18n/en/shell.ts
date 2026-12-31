@@ -282,6 +282,8 @@ export const shell = {
       done: 'When an image is ready',
       unsupported: 'This browser cannot show notifications.',
       blocked: 'The browser blocks notifications for localhost. Allow them in the browser’s site settings, then turn this on.',
+      unsupportedApp: 'This app shows no notifications.',
+      blockedMac: 'Notifications are off for Cloudfree Studio. Allow them on your Mac under “System Settings › Notifications › Cloudfree Studio”, then turn this on.',
       hint: 'Your computer tells you, but only while Studio is not in front.',
       on: 'Notifications on. Cloudfree Studio lets you know when an image is done and you are somewhere else.',
       test: 'Send a test',
@@ -647,6 +649,9 @@ export const shell = {
   /** Microphone errors (src/lib/dictation.ts). */
   mic: {
     blocked: 'The microphone is blocked for Cloudfree Studio. Allow it in the browser’s site settings for localhost.',
+    blockedMac: 'The microphone is blocked for Cloudfree Studio. Allow it on your Mac under “System Settings › Privacy & Security › Microphone”.',
+    blockedWindows: 'The microphone is blocked for Cloudfree Studio. Allow it in Windows under “Settings › Privacy & security › Microphone”, also for desktop apps.',
+    blockedLinux: 'The app may not use the microphone. Allow it in the settings of your system, or use it in the browser: menu “File” › “Open in Browser”.',
     notFound: 'No microphone found.',
     busy: 'Another app is using the microphone right now.',
     unreadable: 'The recording could not be read. Try again.',

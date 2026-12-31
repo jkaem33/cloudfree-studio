@@ -1089,7 +1089,7 @@ pub fn unload_chat_model(app: &AppHandle) {
 /// The page opens this address of Studio in a new window, and the app opens the Downloads folder instead.
 const DOWNLOADS_PATH: &str = "/app/downloads";
 
-/// Studio's page says in its own words what happens to a file (`useSavedFiles` in web/src/lib/shellApp.ts).
+/// Studio's page says in its own words what happens to a file (`useSavedFiles` in web/src/lib/savedFiles.ts).
 /// `state`: "saving", "saved" or "failed".
 fn tell_page(app: &AppHandle, s: &Shared, name: &str, state: &'static str) {
     if modes::enterprise() {
