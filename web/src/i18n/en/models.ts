@@ -228,6 +228,8 @@ export const models = {
 
     continueFrame: "Continue from this frame",
     addTimeline: "Add to timeline",
+    addFilm: "Use for a film from pictures",
+    yourSound: "Your sound",
 
     curves: "Brightness curve and layer mask",
     histogram: "How bright and dark areas are spread, and the brightness curve",

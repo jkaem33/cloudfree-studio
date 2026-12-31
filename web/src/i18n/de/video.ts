@@ -144,9 +144,9 @@ export const video: Shape<typeof en> = {
   },
   pick: {
     title: 'Bild wählen',
-    titleVideos: 'Videos wählen',
+    titleVideos: { one: 'Video wählen', other: 'Videos wählen' },
     takeVideos: { one: '{count} Video nehmen', other: '{count} Videos nehmen' },
-    takeNoVideo: 'Videos nehmen',
+    takeNoVideo: { one: 'Video nehmen', other: 'Videos nehmen' },
     titleMany: 'Bilder wählen',
     search: 'Deine Bilder durchsuchen',
     take: { one: '{count} Bild nehmen', other: '{count} Bilder nehmen' },

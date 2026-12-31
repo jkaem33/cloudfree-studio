@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   CHAT_GROUPS,
   approx,
+  clock,
   chatDate,
   chatGroup,
   chatGroupId,
@@ -9,6 +10,7 @@ import {
   integer,
   progressLine,
   remainingLine,
+  roughly,
   type JobProgress,
 } from '../lib/format'
 import {
@@ -140,6 +142,10 @@ describe('format.ts follows the language', () => {
     expect(progressLine(p)).toBe('Step 4 of 8')
     expect(remainingLine(p)).toBe('~1:02 left')
     expect(approx(3900)).toBe('1 h 5 min')
+    expect(approx(8 * 3600 + 40)).toBe('8 h 1 min')
+    expect(approx(9 * 3600)).toBe('9 h')
+    expect([400, 1500, 7300, 31000].map(roughly)).toEqual(['7 min', '25 min', '2 h', '9 h'])
+    expect([59, 3599, 3600, 31140].map(clock)).toEqual(['0:59', '59:59', '1:00:00', '8:39:00'])
     expect(duration(44.8)).toBe('44.8 s')
     expect(integer(12345)).toBe('12,345')
     const now = new Date(2026, 11, 17, 18, 0)

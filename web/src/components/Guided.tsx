@@ -1,4 +1,5 @@
 import { KeepVideo } from './KeepVideo'
+import {Film} from 'lucide-react'
 import {useEffect, useEffectEvent, useRef, useState} from 'react'
 import {request} from '../api/client'
 import type {Model} from '../api/models'
@@ -11,11 +12,14 @@ import {editModel, formatBytes} from '../lib/models'
 import {pace, receiveRender, type RenderProgress, type RenderResult} from '../lib/renderStream'
 import {ask, useUnsaved} from '../lib/unsaved'
 import type {useModelList} from '../state/models'
+import {useVideos} from '../state/videos'
 import {FileField} from './FileField'
 import {GetModel} from './GetModel'
 import {ModelsButton} from './ModelsButton'
 import {Prompt, ToTimeline} from './Creative'
 import {Go, More} from './ToolPane'
+import {VideoPick} from './VideoPick'
+import {videoFile} from './videoActions'
 import {useDraft} from '../lib/drafts'
 import {LayerEditor} from './LayerEditor'
 import {LipTargets, Passages, type Target} from './LipTargets'
@@ -63,6 +67,8 @@ export function Guided({models,catalog,selected,busy,perform,progress:report=()=
   const [tracking,setTracking]=useState<RenderResult['tracking']>()
   const [gallery,setGallery]=useState(false)
   const [size,measure]=useState<Size>()
+  const [choosing,offer]=useState(false)
+  const ownVideos=useVideos(s=>s.videos.some(v=>v.state==='done'&&v.url))
   // WebKit learns the shape of non-square pixels only with the first picture and then corrects the size
   const measured=({currentTarget:v}:{currentTarget:HTMLVideoElement})=>{if(v.videoWidth)measure({width:v.videoWidth,height:v.videoHeight})}
   const [info,inform]=useState('')
@@ -286,6 +292,7 @@ export function Guided({models,catalog,selected,busy,perform,progress:report=()=
     {!model ? !needed.length && <p className="tool-need">{t('work.convert.install',{what:t(`work.convert.${goal}.models`)})} <ModelsButton purpose={goal==='lips'?'video':'image'} primary/></p> : <fieldset disabled={busy} className="tool-split">
       <div className="tool-form">
         <FileField label={t(wan||temporal||lips?'work.convert.clip':'models.workspace.guideFile')} files={input?[input]:[]} onFiles={([file])=>open(file)} onClear={()=>open()}
+          beside={ownVideos && <button type="button" className="btn btn--secondary btn--sm" onClick={()=>offer(true)}><Film size={14} aria-hidden/> {t('creative.timeline.fromVideos')}</button>}
           accept={(wan||temporal||lips?'':'image/png,image/webp,image/jpeg,')+'video/mp4,video/quicktime,video/webm,.mov,.mp4,.webm'}/>
         {words && <Prompt busy={busy} label={t('work.convert.prompt')}/>}
         {lips && <>
@@ -386,6 +393,10 @@ export function Guided({models,catalog,selected,busy,perform,progress:report=()=
         if(ask(panel.current,t('models.workspace.discardCache')))void perform(async()=>{await request('/api/workspace/transform/cache',{method:'DELETE'})})
       }}>{t('models.workspace.clearCache')}</button>
     </div>}
+    {choosing && <VideoPick most={1} onClose={()=>offer(false)} onTake={([video])=>{
+      offer(false)
+      void perform(async signal=>open(await videoFile(video,signal).catch(()=>{signal.throwIfAborted();throw Error(t('creative.guided.videoGone'))})))
+    }}/>}
     {tracking && <Passages tracking={tracking} onlyFound={output?.tracking!==tracking} busy={busy}
       pick={lips&&video?seek:undefined}/>}
     {output && <div className="tool-result">

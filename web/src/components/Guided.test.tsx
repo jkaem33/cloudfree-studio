@@ -3,8 +3,10 @@ import {act} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import type {Model} from '../api/models'
+import type {Video} from '../api/videos'
 import {setDraft} from '../lib/drafts'
 import {anyUnsaved} from '../lib/unsaved'
+import {dropVideo,putVideo} from '../state/videos'
 import {Guided} from './Guided'
 
 ;(globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true
@@ -142,6 +144,27 @@ it('asks before a new result replaces unsaved layers on a saved picture or on a 
   question.mockReturnValue(false)
   await press('add layer');await preview()
   expect([question.mock.calls.length,sent.length]).toEqual([3,3])
+})
+it('takes one of the own videos in place of a file',async()=>{
+  HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  HTMLDialogElement.prototype.close=function(){this.open=false}
+  Element.prototype.scrollTo=()=>{}
+  expect(button('From your videos')).toBeUndefined()
+  const own=(id:string,title:string)=>({id,title,state:'done',created_at:'2026-12-30T01:00:00Z',prompt:'',duration:2,type:'video/mp4',url:`/api/videos/${id}/file`,poster:`/${id}.jpg`}) as unknown as Video
+  act(()=>{putVideo(own('a','Waves'));putVideo(own('b','Dunes'))})
+  try{
+    await press('From your videos')
+    const dialog=host.querySelector('dialog')!, item=(name:string)=>dialog.querySelector<HTMLButtonElement>(`[aria-label^="${name}"]`)!
+    expect(dialog.querySelector('h2')!.textContent).toBe('Choose a video')
+    act(()=>item('Waves').click());act(()=>item('Dunes').click())
+    expect([item('Waves'),item('Dunes')].map(i=>i.getAttribute('aria-pressed'))).toEqual(['false','true'])
+    const loaded=vi.fn(async()=>new Response('film'))
+    vi.stubGlobal('fetch',loaded)
+    await press('Take 1 video')
+    expect(loaded.mock.calls[0]).toContain('/api/videos/b/file')
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(host.querySelector('.file-field')!.textContent).toContain('Dunes.mp4')
+  }finally{act(()=>{dropVideo('a');dropVideo('b')})}
 })
 it('takes the size WebKit corrects after the first picture',async()=>{
   const film=async(event:string,width:number)=>{

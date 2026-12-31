@@ -8,13 +8,15 @@ import { LayerEditor } from './LayerEditor'
 import { Go, More } from './ToolPane'
 import { WorkText } from './WorkText'
 import { api, imageUrl, request } from '../api/client'
-import { errorText, useStudio } from '../state/studio'
+import { errorText, useStatus, useStudio } from '../state/studio'
+import { newVideo } from '../state/videos'
 import { SIZES } from '../lib/format'
 import { formatNumber, useT } from '../i18n'
 import { fileKind, textOf } from '../lib/readFiles'
 import { pace, receiveRender, type RenderProgress } from '../lib/renderStream'
 import { ask, useUnsaved } from '../lib/unsaved'
 import { isMacUI } from '../lib/platform'
+import { toolBlocked } from '../lib/policy'
 import { VIDEO_SIZE, VIDEO_SIZES, videoSizeLabel } from '../lib/videoSizes'
 
 type Perform = (fn: (signal: AbortSignal) => Promise<void>) => Promise<void>
@@ -441,10 +443,18 @@ export function RenderModels({ busy, perform, shown, progress = () => {} }: {
 /** `onAdd` comes only when the clip is in the timeline: it can refuse one that is too long or one too many. */
 export function ToTimeline({blob,disabled,onAdd}:{blob:Blob;disabled:boolean;onAdd?:()=>void}) {
   const t=useT()
-  return <button className="btn btn--secondary btn--sm" disabled={disabled} onClick={()=>{
-    const file=new File([blob],blob.type==='video/webm'?'Studio.webm':blob.type.startsWith('video/')?'Studio.mp4':'Studio.wav',{type:blob.type})
-    window.dispatchEvent(new CustomEvent('studio:clip',{detail:{file,onAdd}}))
-  }}>{t('models.workspace.addTimeline')}</button>
+  const noFilm=toolBlocked(useStatus(),'video')
+  return <>
+    <button className="btn btn--secondary btn--sm" disabled={disabled} onClick={()=>{
+      const file=new File([blob],blob.type==='video/webm'?'Studio.webm':blob.type.startsWith('video/')?'Studio.mp4':'Studio.wav',{type:blob.type})
+      window.dispatchEvent(new CustomEvent('studio:clip',{detail:{file,onAdd}}))
+    }}>{t('models.workspace.addTimeline')}</button>
+    {blob.type.startsWith('audio/') && !noFilm && <button className="btn btn--secondary btn--sm" disabled={disabled} onClick={()=>{
+      // the video area lies below the workspace
+      document.querySelectorAll<HTMLDialogElement>('dialog.workspace[open]').forEach(dialog=>dialog.close())
+      newVideo({way:'film',song:new File([blob],t('models.workspace.yourSound'),{type:blob.type})})
+    }}>{t('models.workspace.addFilm')}</button>}
+  </>
 }
 
 function PairImage({ id, label, onOpen }: { id: string; label: string; onOpen?: (id: string, from: HTMLElement) => void }) {

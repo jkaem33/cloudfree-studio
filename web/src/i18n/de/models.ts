@@ -228,6 +228,8 @@ export const models: Shape<typeof en> = {
 
     continueFrame: "Mit diesem Einzelbild fortsetzen",
     addTimeline: "Zum Schnitt hinzufügen",
+    addFilm: "Für einen Film aus Bildern nehmen",
+    yourSound: "Dein Ton",
 
     curves: "Helligkeitskurve und Ebenenmaske",
     histogram: "Verteilung von hellen und dunklen Stellen mit Helligkeitskurve",

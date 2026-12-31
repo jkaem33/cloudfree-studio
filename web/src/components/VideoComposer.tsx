@@ -67,6 +67,7 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
   const [seed, setSeed] = useState<Seed>({ value: '' })
   const [pictures, setPictures] = useState<FilmPicture[]>([])
   const [song, setSong] = useState<Song | null>(null)
+  const [hearing, setHearing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const loaded = useVideos((s) => s.loaded)
   const models = useVideos((s) => s.models)
@@ -85,6 +86,20 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
     return () => window.clearTimeout(later)
   }, [draft])
   useEffect(() => onWay(draft.way), [draft.way, onWay])
+
+  const addSong = async (file: File | undefined) => {
+    if (!file) return
+    setError(null)
+    setHearing(true)
+    try {
+      const { music } = await videosApi.music(file)
+      setSong({ send: { music }, name: nameOf(file) })
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setHearing(false)
+    }
+  }
 
   // "Video from this picture" in the gallery, "Continue" and "Change" at a video
   const take = useEffectEvent((s: VideoStart) => {
@@ -105,6 +120,10 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
     if (s.film?.length) {
       patch({ way: 'film' })
       setPictures((all) => [...all, ...s.film!.map((p) => ({ key: crypto.randomUUID(), id: p.id, url: p.url }))].slice(0, FILM_PICTURES))
+    }
+    if (s.song) {
+      patch({ way: 'film' })
+      void addSong(s.song)
     }
     if (s.image) {
       patch({ way: 'clip', size: sizeFor(s.image.width, s.image.height) })
@@ -160,7 +179,7 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
             />
           </div>
           {draft.way === 'film' ? (
-            <FilmForm {...shared} pictures={pictures} setPictures={setPictures} song={song} setSong={setSong} />
+            <FilmForm {...shared} pictures={pictures} setPictures={setPictures} song={song} setSong={setSong} addSong={addSong} hearing={hearing} />
           ) : loaded && !models.length ? (
             <VideoMissing active={active} onFilm={() => patch({ way: 'film' })} />
           ) : (
@@ -516,11 +535,14 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
 
 /* ---------- a film from pictures, without a model ---------- */
 
-function FilmForm({ draft, patch, compact, error, setError, onOrdered, pictures, setPictures, song, setSong }: FormProps & {
+function FilmForm({ draft, patch, compact, error, setError, onOrdered, pictures, setPictures, song, setSong, addSong, hearing }: FormProps & {
   pictures: FilmPicture[]
   setPictures: React.Dispatch<React.SetStateAction<FilmPicture[]>>
   song: Song | null
   setSong: (song: Song | null) => void
+  addSong: (file: File | undefined) => Promise<void>
+  /** The server reads the song. */
+  hearing: boolean
 }) {
   const tr = useT()
   const announce = useAnnounce()
@@ -531,7 +553,6 @@ function FilmForm({ draft, patch, compact, error, setError, onOrdered, pictures,
   useFoldingBar(bar)
   const [picking, setPicking] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [hearing, setHearing] = useState(false)
   const seconds = filmSeconds(pictures.length, draft.each, draft.fade)
   const tooLong = seconds > FILM_SECONDS
   const reading = pictures.some((p) => !p.id)
@@ -560,19 +581,6 @@ function FilmForm({ draft, patch, compact, error, setError, onOrdered, pictures,
         setPictures((now) => now.filter((p) => p.key !== key))
         setError(`${file.name}: ${errorText(err)}`)
       }
-    }
-  }
-  const addSong = async (file: File | undefined) => {
-    if (!file) return
-    setError(null)
-    setHearing(true)
-    try {
-      const { music } = await videosApi.music(file)
-      setSong({ send: { music }, name: nameOf(file) })
-    } catch (err) {
-      setError(errorText(err))
-    } finally {
-      setHearing(false)
     }
   }
   const go = async () => {

@@ -165,6 +165,16 @@ it('puts the pictures of a film in order and orders it', async () => {
   await until(() => shows('Choose pictures or drop them here'))
 })
 
+it('takes a song from the workspace into a film', async () => {
+  const { again } = await page()
+  answers['POST /api/videos/music'] = { music: 'song-1' }
+  again({ start: { seq: 1, start: { way: 'film', film: [{ id: 'one', url: '/1.png' }], song: new File(['x'], 'Studio.wav', { type: 'audio/wav' }) } } })
+  await act(() => new Promise((ok) => setTimeout(ok, 20)))
+  expect(all('button', 'Remove “Studio”')).toHaveLength(1)
+  await click(get('button', /Create film/))
+  expect(sent('/api/videos/film')).toMatchObject([{ images: ['one'], music: 'song-1' }])
+})
+
 it('gives back what “Change” replaced', async () => {
   const { again } = await page()
   await write(field('Describe the clip'), 'My own words')

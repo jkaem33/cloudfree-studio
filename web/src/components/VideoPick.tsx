@@ -38,7 +38,7 @@ export function VideoPick({ most, onTake, onClose }: { most: number; onTake: (vi
     >
       <div className="picture-pick__box">
         <header className="picture-pick__head">
-          <h2 id={titleId} className="confirm__title">{t('video.pick.titleVideos')}</h2>
+          <h2 id={titleId} className="confirm__title">{t('video.pick.titleVideos', { count: most })}</h2>
           <IconButton label={t('video.player.close')} onClick={onClose}>
             <X width={18} height={18} strokeWidth={1.75} aria-hidden />
           </IconButton>
@@ -62,11 +62,11 @@ export function VideoPick({ most, onTake, onClose }: { most: number; onTake: (vi
                       aria-pressed={at >= 0}
                       aria-label={`${video.title}, ${clock(video.duration)}`}
                       title={video.title}
-                      disabled={at < 0 && chosen.length >= most}
-                      onClick={() => setChosen((ids) => (at >= 0 ? ids.filter((id) => id !== video.id) : [...ids, video.id]))}
+                      disabled={at < 0 && most > 1 && chosen.length >= most}
+                      onClick={() => setChosen((ids) => (at >= 0 ? ids.filter((id) => id !== video.id) : most === 1 ? [video.id] : [...ids, video.id]))}
                     >
                       {video.poster ? <img src={video.poster} alt="" loading="lazy" decoding="async" /> : <video src={video.url!} preload="metadata" muted playsInline tabIndex={-1} aria-hidden />}
-                      <span className="picture-pick__mark" aria-hidden>{at >= 0 ? at + 1 : <Check width={13} height={13} strokeWidth={2.25} />}</span>
+                      <span className="picture-pick__mark" aria-hidden>{at >= 0 && most > 1 ? at + 1 : <Check width={13} height={13} strokeWidth={2.25} />}</span>
                     </button>
                     <span className="picture-pick__name">{video.title} · {clock(video.duration)}</span>
                   </li>
@@ -78,7 +78,7 @@ export function VideoPick({ most, onTake, onClose }: { most: number; onTake: (vi
         <footer className="picture-pick__foot">
           <button type="button" className="btn btn--secondary" onClick={onClose}>{t('common.action.cancel')}</button>
           <button type="button" className="btn btn--primary" disabled={!taken.length} onClick={() => onTake(taken)}>
-            {taken.length ? t('video.pick.takeVideos', { count: taken.length }) : t('video.pick.takeNoVideo')}
+            {taken.length ? t('video.pick.takeVideos', { count: taken.length }) : t('video.pick.takeNoVideo', { count: most })}
           </button>
         </footer>
       </div>

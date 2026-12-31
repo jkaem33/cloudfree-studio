@@ -20,6 +20,8 @@ export interface VideoStart {
   like?: Video
   /** Pictures of the gallery for a film. */
   film?: { id: string; url: string }[]
+  /** Music for a film from pictures, for example a piece from the workspace. */
+  song?: File
   /** Only opens this way of making a video. */
   way?: 'clip' | 'film'
 }

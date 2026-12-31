@@ -141,9 +141,9 @@ export const video = {
     clear: 'Remove all',
   },
   pick: {
-    titleVideos: 'Choose videos',
+    titleVideos: { one: 'Choose a video', other: 'Choose videos' },
     takeVideos: { one: 'Take {count} video', other: 'Take {count} videos' },
-    takeNoVideo: 'Take videos',
+    takeNoVideo: { one: 'Take video', other: 'Take videos' },
     title: 'Choose a picture',
     titleMany: 'Choose pictures',
     search: 'Search your pictures',
