@@ -201,7 +201,7 @@ Keep the computer on power. A MacBook with a closed lid goes to sleep.
 
 Switch to **Video** at the top of the sidebar (⌘3). Everything you make here is ordered and then made in the background: go on chatting or close the page, a note tells you when it is ready. Studio itself has to stay open.
 
-**A short clip.** Describe what should move, or choose **First picture** and start from one of your pictures. **Improve** turns your words into a full description in English, which video models understand best; **Back to my words** undoes it. Choose the format and the length, then **Create video**. The line below says about how long it takes; before your first clip Studio does not know that yet.
+**A short clip.** Describe what should move, or choose **First picture** and start from one of your pictures. **Improve** turns your words into a full description in English, which video models understand best; **Back to my words** undoes it. Choose the format and the length, then **Create video**. The line below says about how long it takes. Before your first clip that is a rough estimate, afterwards Studio goes by what your computer really needed. If a clip will take an hour or more, it says so and what makes it faster.
 
 - A clip needs a video model. Without one, the page offers the one that suits your computer and its size. **Wan 2.2** takes a first picture, **Wan 2.1** only text.
 - On a Mac the first picture is the template for the whole clip: it moves only a little, and colors can change slightly. A clip from text alone moves more. On other computers the clip begins with the picture itself.
@@ -209,20 +209,23 @@ Switch to **Video** at the top of the sidebar (⌘3). Everything you make here i
 - Clips take long: count in minutes on a fast computer and in hours without a graphics card. They wait for each other and for pictures. Keep the computer on power.
 - **More settings** has the model, the **Freedom** from the first picture (on a Mac) and the start number (seed). The same number with the same description gives the same clip.
 
-**A film from pictures.** Choose up to 60 pictures from your gallery or this computer, put them in order by dragging or with the arrows, and choose how long each one stays. Studio adds slow camera movement, soft transitions and, if you like, a song that ends softly. No model is needed. A film of 20 seconds takes a minute or two, one of 10 minutes, the longest possible, about an hour on a slow computer.
+**A film from pictures.** Choose up to 60 pictures from your gallery or this computer, put them in order by dragging or with the arrows, and choose how long each one stays. Studio adds slow camera movement, soft transitions and, if you like, a song that ends softly: from a file, or music and speech you made in the workspace, with **Use for a film from pictures**. No model is needed. A film of 20 seconds takes a minute or two, one of 10 minutes, the longest possible, about an hour on a slow computer.
 
 **Your videos** stand by day. A click plays one. In the player and in the ⋯ menu of each video:
 
 | Action | What it does |
 | --- | --- |
-| Continue this video | a new clip that begins with its last picture, with its description in the field to change |
+| Continue this video | a second clip that begins with its last picture, with its description in the field to change |
+| Join into one video | makes one video of a clip and the ones it goes on from |
 | Change and make again | brings description, pictures and settings back into the field, also the start number |
 | Another version | the same once more with another start number |
 | Cut or add sound | opens it in the [timeline](#timeline) |
 | Save as a file | an MP4 on your computer |
+| Rename | also by a click on the name in the player |
+| Select | choose several videos, to cut them together, add them to the favorites or delete them in one go; a click with ⌘ (Ctrl on Windows and Linux) does the same |
 | Delete | into the trash of the video area; **Undo** brings it back |
 
-**Stop** ends a running order. If one did not work, it says why, and **Try again** starts it once more. **Remove for good** in the trash moves the files to the Trash of your computer. **Add your own video** takes an MP4 or WebM file with up to 1 GB into the list, so that you can go on from it or cut it.
+**Search videos** looks through names and descriptions, and so does ⌘K. **Stop** ends a running order. If one did not work, it says why, and **Try again** starts it once more. If the memory was not enough, **Try smaller** chooses a smaller format or a shorter length. One click removes everything that failed or was stopped. **Remove for good** and **Empty the trash** move the files to the Trash of your computer; the trash can also [empty itself](#settings). **Add your own video** takes an MP4 or WebM file with up to 1 GB into the list, so that you can go on from it or cut it.
 
 The words of a new video are kept until you send them. The pictures and the song of a film are not, so the browser asks before they are lost. Videos are part of a [backup](#backup).
 
@@ -404,7 +407,7 @@ The simple way is the area [Videos](#videos). Here you set every detail yourself
 
 ### Change a picture or clip
 
-Open **Rework a picture or clip** and choose what should happen: **Enlarge**, **Change the look**, **Keep the outline** or **Match the lips**. With **Keep the outline** you also say what stays the same: the **pose** of the people, the **lines** or the **depth**. If a model is missing, Studio offers it right there, with its size and everything it needs besides. Then choose a file; Studio takes a model that fits, and you can choose another one. Enlarging starts with a size above the one of your file. Pictures can be PNG, JPEG or WebP, clips MP4, MOV or WebM with up to 250 MB, 10 minutes and 60 pictures a second.
+Open **Rework a picture or clip** and choose what should happen: **Enlarge**, **Change the look**, **Keep the outline** or **Match the lips**. With **Keep the outline** you also say what stays the same: the **pose** of the people, the **lines** or the **depth**. If a model is missing, Studio offers it right there, with its size and everything it needs besides. Then choose a file, or one of your own videos with **From your videos**; Studio takes a model that fits, and you can choose another one. Enlarging starts with a size above the one of your file. Pictures can be PNG, JPEG or WebP, clips MP4, MOV or WebM with up to 250 MB, 10 minutes and 60 pictures a second.
 
 | Model | What it does |
 | --- | --- |
