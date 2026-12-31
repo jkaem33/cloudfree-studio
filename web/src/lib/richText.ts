@@ -7,6 +7,7 @@ import ReactMarkdown, { type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { remarkLimits } from './markdownBlocks'
 import { normalizeMath } from './math'
+import { mathSource } from './mathSource'
 
 type Plugins = NonNullable<Options['remarkPlugins']>
 
@@ -174,6 +175,9 @@ function runsOf(nodes: Iterable<Node>, marks: Marks, out: Run[], brk: string) {
       const el = node as HTMLElement
       const { fontWeight, fontStyle } = el.style
       if (el.matches(PIECE)) out.push({ raw: el.dataset.md!, marks })
+      else if (el.matches('.katex,math')) out.push({ raw: `$$${mathSource(el)}$$`, marks: {} })
+      else if (el.matches('sup,sub') && /^\d+$/.test(el.textContent!)) out.push({ text: el.textContent!.replace(/\d/g, (n) => (el.localName === 'sup' ? '⁰¹²³⁴⁵⁶⁷⁸⁹' : '₀₁₂₃₄₅₆₇₈₉')[+n]), marks })
+      else if (/#.*-fnref-/.test(el.getAttribute('href') ?? '')) continue // the arrow from a note back to its place
       else if (el.localName === 'br') out.push({ raw: brk, marks: {} })
       else {
         const next = { ...marks }
@@ -182,7 +186,7 @@ function runsOf(nodes: Iterable<Node>, marks: Marks, out: Run[], brk: string) {
         if (el.matches('del,s,strike')) next.gone = true
         if (el.matches('code,kbd,samp,tt')) next.code = true
         const url = el.localName === 'a' ? el.dataset.url ?? el.getAttribute('href') : null
-        if (url && (el.dataset.url || OUTSIDE.test(url))) next.url = url
+        if (url && (el.dataset.url || (OUTSIDE.test(url) && !url.startsWith(`${location.origin}/`)))) next.url = url
         // a paragraph in a cell or an item: a line of its own
         if (isBlock(el) && out.length) out.push({ raw: brk, marks: {} })
         runsOf(el.childNodes, next, out, brk)
@@ -332,6 +336,15 @@ export function wordsIn(md: string): string {
     return apart + node.value!
   }).join('').replace(/\s+/g, ' ').trim()
 }
+/** Whether a text from the clipboard is written in Markdown, such as an answer from the button "Copy". */
+export function isMarkdown(text: string): boolean {
+  const signs = (node: Md): boolean => {
+    if (node.type === 'code') return /^\s*(```|~~~)/.test(sourceOf(node, text))
+    if (node.type === 'link') return sourceOf(node, text) !== wordsOf(node)
+    return !/^(root|paragraph|text|break|html)$/.test(node.type) || !!node.children?.some(signs)
+  }
+  return signs(parser()(text))
+}
 const shownBy = (tree: Md) => wordNodes(tree).map((node) => node.value).join('')
 
 /** What was written on the page, checked by reading it again: signs that would vanish are written as signs. */
@@ -366,7 +379,7 @@ export class RichPage {
   /** Pieces to be drawn as in the chat. */
   pieces: { el: HTMLElement; md: string }[] = []
 
-  constructor(readonly root: HTMLElement, private parse: Parse) {}
+  constructor(readonly root: HTMLElement, public parse: Parse) {}
 
   /** Puts the text on the page. */
   show(text: string) {

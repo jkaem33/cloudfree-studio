@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { renderToString } from 'katex'
 import { describe, expect, it } from 'vitest'
 import { remarkMathPlugins } from './mathPlugins'
 import { addTable, changeTable, eraseBeside, nextCell, setLine, setList, tickNewItem, tidy } from './richCommands'
-import { markdownOf, parser, RichPage, wordsIn } from './richText'
+import { isMarkdown, markdownOf, parser, RichPage, wordsIn } from './richText'
 
 const parse = parser(remarkMathPlugins)
 function page(text: string) {
@@ -117,6 +118,32 @@ describe('an answer on the page', () => {
     expect(from('<style>p{}</style><p class="MsoNormal">Text<o:p></o:p></p><ul><li><p>a</p></li><ul><li>b</li></ul></ul>')).toBe('Text\n\n- a\n  - b')
     expect(from('<a href="javascript:x">a</a> <a href="https://b.de">b</a> <a href="https://c.de">https://c.de</a>')).toBe('a [b](https://b.de) https://c.de')
     expect(from('<table><tr><td>a</td><td><p>b</p><p>c</p></td></tr><tr><td>d</td></tr></table>')).toBe('| a | b<br>c |\n| --- | --- |\n| d |  |')
+  })
+
+  it('takes formulas from the clipboard, also where the browser took their source away', () => {
+    const from = (html: string) => {
+      const box = document.createElement('div')
+      box.innerHTML = html
+      return markdownOf(box.childNodes)
+    }
+    const mathml = (tex: string, annotation: boolean) => {
+      const box = document.createElement('div')
+      box.innerHTML = renderToString(tex, { throwOnError: true })
+      if (!annotation) box.querySelector('annotation')!.replaceWith()
+      return box
+    }
+    const signs = (tex: string) => mathml(tex, false).querySelector('math')!.outerHTML.replace(/<\/?mrow>/g, '')
+    expect(from(`<p>Das sind ${mathml('\\frac{1064{,}60}{24}', true).innerHTML} Euro</p>`)).toBe('Das sind $$\\frac{1064{,}60}{24}$$ Euro')
+    for (const tex of ['\\frac{1064{,}60}{24} \\approx 44{,}36', '\\bar{x} = \\frac{1}{n} \\sum_{i=1}^{n} x_i', 'x_{1,2} = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}', '\\sqrt[3]{8} \\cdot \\sin(\\alpha)', '20\\% \\text{ von } A']) {
+      const back = from(mathml(tex, false).innerHTML).slice(2, -2)
+      expect(signs(back), back).toBe(signs(tex))
+    }
+    expect(from('<p>25 m<sup>2</sup>, H<sub>2</sub>O<sup><a href="https://a.de/1#x-fn-1">1</a></sup></p>')).toBe('25 m², H₂O¹')
+  })
+
+  it('tells an answer from the button "Copy" from plain text', () => {
+    for (const text of ['## Titel\n\nText', 'Ein **fettes** Wort', '- a\n- b', '| a |\n|---|\n| b |', '```js\n1\n```', '[Link](https://a.de)']) expect(isMarkdown(text), text).toBe(true)
+    for (const text of ['Anna Beispiel\nHauptstr. 5\n50667 Köln', '3 * 4 * 5 = 60', 'https://a.de', 'datei_mit_strichen_da', 'a < b und c > d', '    eingerückt']) expect(isMarkdown(text), text).toBe(false)
   })
 
   it('finds a marked part in the source, and the place of a part on the page', () => {

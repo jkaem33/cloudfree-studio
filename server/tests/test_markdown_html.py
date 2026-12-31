@@ -96,6 +96,7 @@ def test_attribute_injection_through_links_is_escaped():
     ("\\sum_{i=1}^{n} i", '<mo largeop="true">∑</mo>'),
     ("\\int_0^1 f(x)\\,dx", '<mo largeop="true">∫</mo>'),
     ("a \\le b \\neq c \\cdot d", "<mo>≤</mo>"),
+    ("a ≤ ∑_{i=1}^{n} i", '<mi>a</mi><mo>≤</mo><msubsup><mo largeop="true">∑</mo>'),
     ("\\text{area} = \\pi r^2", "<mtext>area</mtext>"),
     ("\\alpha + \\Omega", "<mi>α</mi>"),
     ("\\left( x \\right)", '<mo stretchy="false">(</mo>'),

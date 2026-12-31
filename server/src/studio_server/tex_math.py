@@ -52,6 +52,7 @@ OPERATORS = {
     "lvert": "|", "rvert": "|", "lVert": "‖", "rVert": "‖", "lbrace": "{", "rbrace": "}", "lbrack": "[", "rbrack": "]",
     "backslash": "\\", "{": "{", "}": "}", "|": "‖", "%": "%", "#": "#", "&": "&", "_": "_", "$": "$",
 }
+SIGNS = {*OPERATORS.values(), "−", "·"}  # a model also writes them as they are: "a ≤ b"
 LARGE_OPS = {"sum": "∑", "prod": "∏", "int": "∫", "iint": "∬", "iiint": "∭", "oint": "∮", "bigcup": "⋃",
              "bigcap": "⋂", "coprod": "∐", "bigoplus": "⨁", "bigotimes": "⨂", "bigvee": "⋁", "bigwedge": "⋀"}
 FUNCTIONS = {"sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "coth",
@@ -359,7 +360,9 @@ class _TexParser:
             return '<mspace width="0.25em"></mspace>'
         if ord(c) > 127:
             self.i += 1
-            return f"<mi>{esc(c)}</mi>"
+            if c in LARGE_OPS.values():
+                return f'<mo largeop="true">{c}</mo>'
+            return f"<mo>{c}</mo>" if c in SIGNS else f"<mi>{esc(c)}</mi>"
         raise Unsupported(f"char {c!r}")
 
     def _command(self) -> str | None:

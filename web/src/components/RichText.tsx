@@ -4,8 +4,8 @@ import { Bold, ChevronDown, Italic, List, ListOrdered, Table2 } from 'lucide-rea
 import { useT } from '../i18n'
 import { mightHaveMath } from '../lib/math'
 import { addTable, changeTable, eraseBeside, lookAt, nextCell, setLine, setList, tickNewItem, tidy, type Look, type TableStep } from '../lib/richCommands'
-import { markdownOf, parser, RichPage } from '../lib/richText'
-import { Markdown, useMath } from './Markdown'
+import { isMarkdown, markdownOf, parser, RichPage } from '../lib/richText'
+import { loadMath, Markdown, useMath } from './Markdown'
 import { cx, IconButton } from './ui'
 
 export interface RichTextHandle {
@@ -154,15 +154,20 @@ export function RichText({ ref, text, label, locked, onWrite, onMark, bar }: {
     document.execCommand?.('styleWithCSS', false, 'false')
     document.execCommand?.(command)
   })
-  const paste = (event: React.ClipboardEvent) => {
+  const paste = async (event: React.ClipboardEvent) => {
     event.preventDefault()
+    if (locked) return
     const html = event.clipboardData.getData('text/html')
     const words = event.clipboardData.getData('text/plain')
     const range = here()
     // a page of its own: nothing in it loads or runs
-    const md = html && !lookAt(root.current!, range ?? document.createRange()).table ? markdownOf(new DOMParser().parseFromString(html, 'text/html').body.childNodes) : ''
+    const md = range && lookAt(root.current!, range).table ? ''
+      : html ? markdownOf(new DOMParser().parseFromString(html, 'text/html').body.childNodes)
+        : isMarkdown(words) ? words : ''
+    const plugins = math ?? (mightHaveMath(md) ? await loadMath().catch(() => null) : null)
+    page.current!.parse = parser(plugins?.remark)
     const box = document.createElement('div')
-    if (md) new RichPage(box, parser(math?.remark)).show(md)
+    if (md) new RichPage(box, page.current!.parse).show(md)
     if (box.lastElementChild?.matches('p') && !box.lastElementChild.textContent) box.lastElementChild.remove()
     const only = box.children.length === 1 && box.firstElementChild!.matches('p')
     if (box.children.length) document.execCommand('insertHTML', false, only ? box.firstElementChild!.innerHTML : box.innerHTML)
@@ -243,7 +248,8 @@ export function RichText({ ref, text, label, locked, onWrite, onMark, bar }: {
           if (inputType === 'insertParagraph' && range) tickNewItem(range)
           wrote(/^(insertText|insertComposition|deleteContent)/.test(inputType ?? ''))
         }}
-        onPaste={paste}
+        onClick={(event) => { if (locked && event.target instanceof HTMLInputElement) event.preventDefault() }}
+        onPaste={(event) => void paste(event)}
         onKeyDown={keys}
         onDragStart={(event) => event.preventDefault()}
         onDrop={(event) => event.preventDefault()}

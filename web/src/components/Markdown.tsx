@@ -415,7 +415,7 @@ type MathPlugins = { remark: Plugins; rehype: Plugins }
 let mathLoaded: MathPlugins | null = null
 let mathLoading: Promise<MathPlugins> | null = null
 
-function loadMath(): Promise<MathPlugins> {
+export function loadMath(): Promise<MathPlugins> {
   mathLoading ??= import('../lib/mathPlugins').then((m) => {
     mathLoaded = { remark: m.remarkMathPlugins, rehype: m.rehypeKatexPlugins }
     return mathLoaded
