@@ -1,6 +1,7 @@
 # i18n: English and German
 
-Cloudfree Studio's interface is **English by default**; German can be selected under
+Cloudfree Studio's interface speaks **English and German**. A new Studio takes the language of the
+computer or the browser (German: German, everything else: English); it can be changed under
 Settings › "Language / Sprache". This folder is a small layer with no dependencies: no
 library, no network, typed keys.
 
