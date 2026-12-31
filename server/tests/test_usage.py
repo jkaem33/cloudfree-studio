@@ -53,7 +53,7 @@ def test_questions_answers_words_models_and_hours(client, put):
     put(2, [q("2a", noon - timedelta(weeks=2)), a("2b", noon - timedelta(weeks=2), tps=30.0)])
     put(3, [q("3a", noon - timedelta(weeks=30)), a("3b", noon - timedelta(weeks=30), stats={})])
     body = view(client)
-    assert body["totals"] == {"chats": 2, "questions": 3, "answers": 3, "images": 0, "words_asked": 8, "words_answered": 12,
+    assert body["totals"] == {"chats": 2, "questions": 3, "answers": 3, "images": 0, "videos": 0, "words_asked": 8, "words_answered": 12,
                               "answer_seconds": 15, "thinking_seconds": 6}
     assert len(body["spans"]) == 12 and sum(s["questions"] for s in body["spans"]) == 3
     assert [s["chats"] for s in body["spans"] if s["chats"]] == [1, 1]
@@ -63,6 +63,18 @@ def test_questions_answers_words_models_and_hours(client, put):
     assert body["longest"][0] == {"id": first, "title": "Chat 1", "messages": 4, "words": 13}
     everything = view(client, "all")
     assert everything["totals"]["chats"] == 3 and everything["models_unknown"] == 1 and everything["unit"] == "week"
+
+
+def test_every_finished_video_in_the_list_counts(client):
+    now = datetime.now().astimezone()
+    rows = client.app.state.studio.videos.rows
+    for number, (kind, state, deleted, weeks) in enumerate([
+            ("clip", "done", None, 0), ("film", "done", None, 3), ("file", "done", None, 40), ("clip", "failed", None, 0), ("clip", "done", now, 0)]):
+        rows[f"{number:016x}"] = {"id": f"{number:016x}", "kind": kind, "state": state, "title": "", "created_at": iso(now - timedelta(weeks=weeks)),
+                                  "deleted_at": deleted and iso(deleted)}
+    body = view(client)
+    assert body["totals"]["videos"] == 2 and [s["videos"] for s in body["spans"] if s["videos"]] == [1, 1]
+    assert view(client, "all")["totals"]["videos"] == 3
 
 
 def test_a_long_time_is_shown_by_month(client, put):

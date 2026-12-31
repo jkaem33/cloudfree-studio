@@ -1,7 +1,7 @@
 """Overview of how a person uses Studio ("Your Studio in numbers"), for that person alone.
 
 `GET /api/usage?period=weeks4|weeks12|year|all` counts when it is asked and only from what is already
-there: the saved chats and the gallery. Nothing is measured, stored or sent for it. What it read of a
+there: the saved chats, the gallery and the list of videos. Nothing is measured, stored or sent for it. What it read of a
 chat stays in memory until Studio quits or the overview is switched off (`usage_overview` in the
 settings), so that the next look does not read every file again; that memory holds times, word counts
 and names of models, no text.
@@ -11,7 +11,8 @@ What counts:
   Earlier versions of an answer do not count. A message that a branch of a chat took along counts once.
 - Messages from an import (ChatGPT, Claude …) do not count: they were not written here.
 - Temporary chats never count. They are not on the disk, and nothing about them is remembered.
-- Deleted chats and images are gone from here as well.
+- Of the videos every finished one in the list counts: clips, films and the ones that were kept there.
+- Deleted chats, images and videos are gone from here as well.
 """
 
 from __future__ import annotations
@@ -198,9 +199,12 @@ class Usage:
                 projects[chat.project] += questions
 
         images = [at for meta in self.studio.images.all() if (at := _time(meta.get("created_at"))) and inside(at)]
-        first = min((at.date() for at in [*(a for a, _ in asked), *(a for a, _ in answered), *images]), default=None)
+        videos = [at for row in list(self.studio.videos.rows.values()) if row["state"] == "done" and not row.get("deleted_at")
+                  and (at := _time(row.get("created_at"))) and inside(at)]
+        first = min((at.date() for at in [*(a for a, _ in asked), *(a for a, _ in answered), *images, *videos]), default=None)
         unit, spans = self._spans(since or first or today, today)
-        questions_in, answers_in, images_in = (self._sort(times, unit) for times in ([a for a, _ in asked], [a for a, _ in answered], images))
+        questions_in, answers_in, images_in, videos_in = (self._sort(times, unit) for times in
+                                                          ([a for a, _ in asked], [a for a, _ in answered], images, videos))
         chats_in = Counter(day for _, day in {(key, day) for key, at in used for day in self._sort([at], unit)})
         hours = Counter(at.hour for at, _ in asked)
         days = Counter(at.weekday() for at, _ in asked)
@@ -211,13 +215,13 @@ class Usage:
             "from": (since or first or today).isoformat(),
             "to": today.isoformat(),
             "totals": {
-                "chats": len(chats), "questions": len(asked), "answers": len(answered), "images": len(images),
+                "chats": len(chats), "questions": len(asked), "answers": len(answered), "images": len(images), "videos": len(videos),
                 "words_asked": sum(n for _, n in asked), "words_answered": sum(n for _, n in answered),
                 "answer_seconds": round(writing), "thinking_seconds": round(sum(thought.values())),
             },
             "unit": unit,
             "spans": [{"start": day.isoformat(), "chats": chats_in[day], "questions": questions_in[day], "answers": answers_in[day],
-                       "images": images_in[day]} for day in spans],
+                       "images": images_in[day], "videos": videos_in[day]} for day in spans],
             "hours": [hours[h] for h in range(24)],
             "weekdays": [days[d] for d in range(7)],
             "models": [{"name": name, "answers": count, "thinking_seconds": round(thought[name]),

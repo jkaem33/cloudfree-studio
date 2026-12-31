@@ -15,11 +15,11 @@ export interface UsageView {
   from: string
   to: string
   totals: {
-    chats: number; questions: number; answers: number; images: number
+    chats: number; questions: number; answers: number; images: number; videos: number
     words_asked: number; words_answered: number; answer_seconds: number; thinking_seconds: number
   }
   unit: 'week' | 'month'
-  spans: { start: string; chats: number; questions: number; answers: number; images: number }[]
+  spans: { start: string; chats: number; questions: number; answers: number; images: number; videos: number }[]
   hours: number[]
   weekdays: number[]
   models: { name: string; answers: number; thinking_seconds: number; tokens_per_second: number | null }[]
@@ -52,6 +52,9 @@ function charts(view: UsageView, tables: boolean): ChartSpec[] {
   if (view.totals.images) {
     out.push(bars(t(`appMore.usage.imagesPer.${view.unit}`), labels, [{ name: t('appMore.usage.images'), values: view.spans.map((s) => s.images) }]))
   }
+  if (view.totals.videos) {
+    out.push(bars(t(`appMore.usage.videosPer.${view.unit}`), labels, [{ name: t('appMore.usage.videos'), values: view.spans.map((s) => s.videos) }]))
+  }
   if (view.totals.questions) {
     const asked = (values: number[]) => [{ name: t('appMore.usage.questions'), values }]
     out.push(bars(t('appMore.usage.byHour'), view.hours.map((_, h) => (tables ? hour(h) : shortHour(h))), asked(view.hours)))
@@ -65,7 +68,7 @@ function openChat(id: string) {
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 
-/** Counted when it opens, from the chats and images on this computer (server: usage.py). */
+/** Counted when it opens, from the chats, images and videos on this computer (server: usage.py). */
 export function UsageOverview({ onClose }: { onClose: () => void }) {
   const tr = useT()
   const [period, setPeriod] = useState<Period>('weeks12')
@@ -84,7 +87,7 @@ export function UsageOverview({ onClose }: { onClose: () => void }) {
   const n = numberFormat({ maximumFractionDigits: 0 })
   const speed = numberFormat({ maximumFractionDigits: 1 })
   const total = view?.totals
-  const empty = !!total && !total.questions && !total.answers && !total.images
+  const empty = !!total && !total.questions && !total.answers && !total.images && !total.videos
 
   return (
     <MoreDialog wide title={tr('appMore.usage.title')} onClose={onClose}>
@@ -121,6 +124,7 @@ export function UsageOverview({ onClose }: { onClose: () => void }) {
                 <Total name={tr('appMore.usage.questions')} value={n.format(total.questions)} />
                 <Total name={tr('appMore.usage.answers')} value={n.format(total.answers)} />
                 <Total name={tr('appMore.usage.images')} value={n.format(total.images)} />
+                <Total name={tr('appMore.usage.videos')} value={n.format(total.videos)} />
                 <Total name={tr('appMore.usage.wordsAsked')} value={n.format(total.words_asked)} />
                 <Total name={tr('appMore.usage.wordsAnswered')} value={n.format(total.words_answered)} />
                 <Total name={tr('appMore.usage.answering')} value={approx(total.answer_seconds)} />
