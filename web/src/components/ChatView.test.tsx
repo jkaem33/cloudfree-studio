@@ -734,7 +734,7 @@ describe('attachments and errors of a message', () => {
     expect(button('Send')!.disabled).toBe(true)
     answer(json({ id: 'd9', name: 'scan.pdf', kind: 'pdf', pages_total: 12, page_count: 12, tokens: 900 }, 201))
     await settle()
-    expect([line(), button('Stop'), document.activeElement]).toEqual(['12 pages · ≈ 900 tokens', undefined, field()])
+    expect([line(), button('Stop'), document.activeElement]).toEqual(['12 pages', undefined, field()])
     expect(heard()).toEqual(['scan.pdf: The text was read and the document is attached.'])
     await send('What is this?')
     expect(sent(/messages$/)[0].body).toMatchObject({ documents: ['d9'] })
@@ -802,7 +802,7 @@ describe('attachments and errors of a message', () => {
     expect([why(), !!button(start)]).toEqual(['The disk is full.', true])
     model.state = 'installed'
     await click(start)
-    expect([line(), sent(/download$/).length, sent(READ).length]).toEqual(['12 pages · ≈ 900 tokens', 3, 1])
+    expect([line(), sent(/download$/).length, sent(READ).length]).toEqual(['12 pages', 3, 1])
   })
 
   it('says why a scan cannot be read here, without a button', async () => {

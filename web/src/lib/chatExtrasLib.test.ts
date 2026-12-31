@@ -118,20 +118,22 @@ describe('documents', () => {
     truncated: false,
     tokens: 9400,
   }
-  it('describes pages and tokens', () => {
-    expect(docMeta(base)).toBe('12 pages · ≈ 9.2k tokens')
-    expect(docMeta({ ...base, pages_total: 1 })).toBe('1 page · ≈ 9.2k tokens')
+  it('describes the length', () => {
+    expect(docMeta(base)).toBe('12 pages')
+    expect(docMeta({ ...base, pages_total: 1 })).toBe('1 page')
     expect(docCut(base)).toBeNull()
     expect(docCut({ ...base, truncated: true, page_count: 23, pages_total: 80 })).toBe('Only p. 1–23 of 80')
     expect(docCut({ ...base, kind: 'md', truncated: true })).toBe('Only the beginning')
-    expect(docMeta({ ...base, kind: 'md', pages_total: null, page_count: null, tokens: 300 })).toBe('≈ 300 tokens')
+    expect(docMeta({ ...base, kind: 'docx', pages_total: null, page_count: null, tokens: 1700 })).toBe('about 3 pages of text')
+    expect(docMeta({ ...base, kind: 'docx', pages_total: null, page_count: null, tokens: 360 })).toBe('about 1 page of text')
+    expect(docMeta({ ...base, kind: 'md', pages_total: null, page_count: null, tokens: 300 })).toBe('less than a page of text')
   })
-  it('describes pages and tokens in German', () => {
+  it('describes the length in German', () => {
     setLang('de', { persist: false })
     try {
-      expect(docMeta(base)).toBe('12 Seiten · ≈ 9,2k Token')
+      expect(docMeta(base)).toBe('12 Seiten')
       expect(docCut({ ...base, truncated: true, page_count: 23, pages_total: 80 })).toBe('Nur S. 1–23 von 80')
-      expect(docMeta({ ...base, kind: 'md', pages_total: null, page_count: null, tokens: 300 })).toBe('≈ 300 Token')
+      expect(docMeta({ ...base, kind: 'md', pages_total: null, page_count: null, tokens: 300 })).toBe('weniger als eine Seite Text')
     } finally {
       setLang('en', { persist: false })
     }

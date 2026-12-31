@@ -6,7 +6,7 @@ import { headersOnly, inheritHeaders, prepare, readAgain, type Section, type Wor
 
 /* Only DocumentFrame.tsx imports this file, on demand: docx-preview loads with the first Word file somebody opens. */
 
-const NS = { html: 'http://www.w3.org/1999/xhtml', svg: 'http://www.w3.org/2000/svg' }
+const NS = { html: 'http://www.w3.org/1999/xhtml', svg: 'http://www.w3.org/2000/svg', math: 'http://www.w3.org/1998/Math/MathML' }
 
 /** Pages on the ground of the panel instead of the library's own grey box. */
 const CSS = `.docx-wrapper{background:none;display:flex;flex-direction:column;align-items:center;gap:16px;width:max-content;min-width:100%;box-sizing:border-box;padding:16px}
@@ -156,7 +156,11 @@ export async function docxFrame(bytes: ArrayBuffer): Promise<WordPage> {
         Object.assign((node as HTMLElement).style, style)
         if (style['--hang']) (node as HTMLElement).style.setProperty('--hang', style['--hang'])
       }
-      for (const [key, value] of Object.entries(props)) if (value !== undefined) (node as unknown as Record<string, unknown>)[key] = value
+      for (const [key, value] of Object.entries(props)) {
+        if (value === undefined) continue
+        if (ns === NS.math) node.setAttribute(key, String(value))
+        else (node as unknown as Record<string, unknown>)[key] = value
+      }
     }
     for (const child of children ?? []) node.appendChild(h(child))
     return node

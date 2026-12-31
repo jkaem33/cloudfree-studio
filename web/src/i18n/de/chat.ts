@@ -373,7 +373,8 @@ export const chat: Shape<typeof en> = {
   },
   docs: {
     pages: { one: '{count} Seite', other: '{count} Seiten' },
-    tokens: '≈ {n} Token',
+    length: { one: 'etwa {count} Seite Text', other: 'etwa {count} Seiten Text' },
+    short: 'weniger als eine Seite Text',
     onlyPages: 'Nur S. 1–{shown} von {total}',
     onlyStart: 'Nur der Anfang',
     cutWhy: 'Zu lang für eine Nachricht: Das Chatmodell bekommt nur den Teil ab dem Anfang.',
@@ -512,6 +513,7 @@ export const chat: Shape<typeof en> = {
     removed: '{name} ist nicht mehr freigegeben.',
     removeBody: 'Deine Dateien bleiben, wie sie sind. Cloudfree Studio vergisst nur, was es in diesem Ordner gelesen hat, und nutzt ihn im Chat nicht mehr.',
     probeLabel: 'Frage ausprobieren',
+    probeAll: 'Alle Ordner',
     probeHint: 'Zeigt, welche Stellen das Chatmodell zu dieser Frage bekäme. Eine Antwort entsteht dabei nicht.',
     probePlaceholder: 'z. B. Wie hoch ist die Kaution?',
     probeFound: { one: '{count} Fundstelle', other: '{count} Fundstellen' },
@@ -555,6 +557,8 @@ export const chat: Shape<typeof en> = {
     code: 'Code, seitlich verschiebbar',
     image: '[Bild: {alt}]',
     imageNoAlt: '[Bild: ohne Beschreibung]',
+    footnotes: 'Fußnoten',
+    footnoteBack: 'Zurück zur Stelle mit Fußnote {n}',
     unformatted: 'Dieser Text lässt sich nicht mit Formatierung zeigen. Hier steht er so, wie er geschrieben wurde.',
   },
   pill: {

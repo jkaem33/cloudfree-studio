@@ -15,6 +15,16 @@ describe('chatToMarkdown in English', () => {
     expect(md).toContain('## Answer\n\nGone\n\n_(Stopped)_')
     expect(md).toContain('_Attached: Lease.pdf (1 page)_\n\n_Images: a.png, b.png_\n\nSee this')
   })
+  it('writes times as people read them, and a question that is only a picture', () => {
+    const at = new Date(2026, 11, 31, 14, 24).toISOString()
+    const messages = [{ role: 'user' as const, content: '', created_at: at, images: [{ name: 'a.png' }] }, { role: 'assistant' as const, content: 'A dog', created_at: at }]
+    expect(chatToMarkdown('Photo', messages)).toBe(
+      '# Photo\n\n## You · Dec 31, 2026, 2:24 PM\n\n_Image: a.png_\n\n## Answer · Dec 31, 2026, 2:24 PM\n\nA dog\n',
+    )
+    setLang('de', { persist: false })
+    expect(chatToMarkdown('Foto', messages)).toContain('## Du · 31.12.2026, 14:24\n')
+    setLang('en', { persist: false })
+  })
   it('a question as JSON is readable text in an answer and stays as written in your own words', () => {
     const ask = '{"question": "Tea or coffee?", "options": ["Tea", "Coffee"]}'
     const md = chatToMarkdown('Drinks', [{ role: 'user', content: ask }, { role: 'assistant', content: `Sure.\n\n${ask}` }])
@@ -64,6 +74,9 @@ describe('markdownFileName', () => {
   it('drops characters a file name cannot hold', () => {
     expect(markdownFileName('A/B: "C"?', new Date(2026, 11, 16))).toBe('A B C (2026-12-16).md')
     expect(markdownFileName('   ', new Date(2026, 0, 2))).toBe('Chat (2026-01-02).md')
+    expect(markdownFileName('Zahlt der Mieter…', new Date(2026, 0, 2))).toBe('Zahlt der Mieter (2026-01-02).md')
+    expect(markdownFileName('Wort '.repeat(30), new Date(2026, 0, 2))).toBe(`${'Wort '.repeat(16)}(2026-01-02).md`)
+    expect(markdownFileName('x'.repeat(100), new Date(2026, 0, 2))).toBe(`${'x'.repeat(80)} (2026-01-02).md`)
   })
 })
 

@@ -52,6 +52,13 @@ function useHighlight(code: string, lang: string | undefined, enabled: boolean):
   return enabled && state.key === key ? state.lines : null
 }
 
+/** From the number of a footnote to its text, and back. */
+function goToNote(href: string) {
+  const target = document.getElementById(decodeURIComponent(href.slice(1)))
+  target?.scrollIntoView({ block: 'center' })
+  ;(target?.localName === 'a' ? target : target?.querySelector<HTMLElement>('a[href^="#"]'))?.focus({ preventScroll: true })
+}
+
 /** Links of an answer: only full web and mail addresses, and marks inside the answer (footnotes). */
 export const isOutsideLink = (href?: string) => /^(https?:\/\/|mailto:|#)/i.test(href ?? '')
 
@@ -345,13 +352,13 @@ function makeComponents(opts: {
         {children}
       </CodeBlock>
     ),
-    a: ({ href, children }) => {
+    a: ({ href, id, children, 'aria-label': label }) => {
       const source = sourceFromHref(href)
       if (source != null) {
         if (!onSource) return <>[{children}]</>
-        const label = sourceLabel?.(source) ?? translate('chat.answer.showSourceBare', { n: String(source) })
+        const name = sourceLabel?.(source) ?? translate('chat.answer.showSourceBare', { n: String(source) })
         return (
-          <button type="button" className="md-source" onClick={() => onSource(source)} title={label} aria-label={label}>
+          <button type="button" className="md-source" onClick={() => onSource(source)} title={name} aria-label={name}>
             {children}
           </button>
         )
@@ -374,6 +381,13 @@ function makeComponents(opts: {
       }
       // a relative link would lead to a path of Studio itself, such as an export
       if (!isOutsideLink(href)) return <>{children}</>
+      if (href?.startsWith('#')) {
+        return (
+          <a href={href} id={id} aria-label={label} title={label} onClick={(e) => { e.preventDefault(); goToNote(href) }}>
+            {children}
+          </a>
+        )
+      }
       return (
         <a href={href} target="_blank" rel="noopener noreferrer">
           {children}
@@ -388,7 +402,7 @@ function makeComponents(opts: {
     h3: ({ children }) => <h5 className="md-h3">{children}</h5>,
     h4: ({ children }) => <h6 className="md-h4">{children}</h6>,
     h5: ({ children }) => <h6 className="md-h4">{children}</h6>,
-    h6: ({ children }) => <h6 className="md-h4">{children}</h6>,
+    h6: ({ id, children }) => <h6 id={id} className="md-h4">{children}</h6>,
     img: ({ alt }) => (
       <span className="md-img-alt">{alt ? translate('chat.md.image', { alt }) : translate('chat.md.imageNoAlt')}</span>
     ),
@@ -436,14 +450,16 @@ const Block = memo(function Block({
   components,
   remarkPlugins,
   rehypePlugins,
+  notes,
 }: {
   text: string
   components: Components
   remarkPlugins: Plugins
   rehypePlugins: Plugins
+  notes: Options['remarkRehypeOptions']
 }) {
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} skipHtml>
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} remarkRehypeOptions={notes} skipHtml>
       {text}
     </ReactMarkdown>
   )
@@ -528,6 +544,7 @@ function Formatted({
   const sources = onSource && maxSource > 0 ? maxSource : 0
   // the components carry translated fallback texts: rebuild them when the language changes
   const lang = useLang()
+  const t = useT()
   const components = useMemo(
     () =>
       makeComponents({
@@ -540,6 +557,17 @@ function Formatted({
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [onUsePrompt, onPage, pageLabel, pages, onSource, sourceLabel, sources, streaming, lang],
+  )
+  const prefix = useId()
+  const notes = useMemo(
+    () => ({
+      clobberPrefix: `${prefix}-`, // two answers with a footnote 1 stand on one page
+      footnoteLabel: t('chat.md.footnotes'),
+      footnoteLabelTagName: 'h6',
+      footnoteLabelProperties: {},
+      footnoteBackLabel: (n: number) => t('chat.md.footnoteBack', { n: n + 1 }),
+    }),
+    [prefix, t],
   )
   const math = useMath(mightHaveMath(text))
   const remarkPlugins = useMemo<Plugins>(() => {
@@ -558,7 +586,7 @@ function Formatted({
   return (
     <div className="md">
       {blocks.map((b, i) => (
-        <Block key={i} text={b} components={components} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} />
+        <Block key={i} text={b} components={components} remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} notes={notes} />
       ))}
     </div>
   )

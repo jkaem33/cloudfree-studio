@@ -303,3 +303,37 @@ it('puts notes on the page of their number and counts on', async () => {
   expect(await paged(`<article>${block(`a${note}`, 60)}${block(`b${note}`, 60)}</article><ol><li h="10">x</li><li h="10">y</li></ol>`)).toEqual(['a1x', 'b2y'])
   expect([...document.querySelectorAll('ol')].map((l) => l.start)).toEqual([1, 2])
 })
+
+it('draws every formula, also what docx-preview leaves out', async () => {
+  const M = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'
+  const r = (text: string, look = '') => `<m:r>${look && `<m:rPr>${look}</m:rPr>`}<w:rPr><w:rFonts w:ascii="Cambria Math"/></w:rPr><m:t>${text}</m:t></m:r>`
+  const e = (text: string) => `<m:e>${r(text)}</m:e>`
+  const mean = `<m:acc><m:accPr><m:chr m:val="&#x305;"/></m:accPr>${e('x')}</m:acc>${r('=')}<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub>${r('i=1')}</m:sub><m:sup>${r('n')}</m:sup><m:e><m:sSubSup>${e('x')}<m:sub>${r('i')}</m:sub><m:sup>${r('2')}</m:sup></m:sSubSup></m:e></m:nary>`
+  const { doc } = await drawn(await word(
+    p(`${run('Vorher ')}<m:oMath ${M}><m:d>${e('a+1,5')}</m:d><m:groupChr>${e('b')}</m:groupChr>${r('sin', '<m:sty m:val="p"/>')}${r('wenn x', '<m:nor/>')}</m:oMath>${run(' nachher')}`)
+    + p(`<m:oMathPara ${M}><m:oMath>${mean}</m:oMath></m:oMathPara>`)))
+  const [first, second] = doc.querySelectorAll('math')
+  const show = (el: Element): string => (el.children.length ? `${el.localName}(${[...el.children].map(show).join(' ')})` : `${el.textContent}`)
+  expect(show(first)).toBe('math(mrow(( mrow(a + 1,5) )) munder(mrow(b) ⏟) sin wenn\u00a0x)')
+  expect(first.querySelectorAll('mi[mathvariant=normal]')).toHaveLength(1)
+  expect(show(second)).toBe('math(mover(mrow(x) ¯) = munderover(∑ mrow(i = 1) mrow(n)) mrow(msubsup(mrow(x) mrow(i) mrow(2))))')
+  expect(second.getAttribute('display')).toBe('block')
+  expect(sections(doc)[0]).toMatch(/^Vorher .* nachher/)
+})
+
+it('makes a table that is wider than its page smaller until it fits', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(50)
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const letters = parseFloat(this.querySelector<HTMLElement>('td')?.style.fontSize || '16')
+    // the padding does not shrink with the letters here: it takes more than one round
+    return this.localName === 'table' ? new DOMRect(50, 0, Number(this.getAttribute('w')) * (letters / 16) + 40, 10) : new DOMRect(0, 0, 500, 100)
+  })
+  const root = document.createElement('div')
+  root.innerHTML = '<section class="docx" style="min-height:100px;padding-right:50px"><article><table w="800"><colgroup><col style="width:600pt"></colgroup><tr><td style="font-size:16px">a</td></tr></table><table w="350"><tr><td style="font-size:16px">b</td></tr></table></article></section>'
+  document.body.replaceChildren(root)
+  await layOut(root, { sections: [{}], evenAndOdd: false, saved: false, tab: 36 })
+  const [wide, narrow] = root.querySelectorAll('table')
+  expect(wide.getBoundingClientRect().right).toBeLessThanOrEqual(501)
+  expect(parseFloat(wide.querySelector('col')!.style.width)).toBeLessThan(600)
+  expect(narrow.querySelector('td')!.style.fontSize).toBe('16px')
+})

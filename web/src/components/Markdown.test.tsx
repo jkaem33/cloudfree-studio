@@ -48,3 +48,23 @@ it('extreme nesting shows as it was written, and the message beside it as usual'
   expect(host.querySelector('blockquote')).toBeNull()
   expect(host.querySelector('strong')!.textContent).toBe('two')
 })
+
+it('footnotes speak the language of the person, and each answer keeps its own', async () => {
+  setLang('de')
+  await show('Eins[^1]\n\n[^1]: Text A', 'Zwei[^1]\n\n[^1]: Text B')
+  expect([...host.querySelectorAll('h6')].map((h) => h.textContent)).toEqual(['Fußnoten', 'Fußnoten'])
+  expect(host.querySelector('section a')!.getAttribute('aria-label')).toBe('Zurück zur Stelle mit Fußnote 1')
+  const targets = [...host.querySelectorAll('sup a')].map((a) => document.getElementById(a.getAttribute('href')!.slice(1))!.textContent)
+  expect(targets.map((text) => text!.trim().slice(0, 6))).toEqual(['Text A', 'Text B'])
+  // a click stays in this window: to the note, and from there back
+  Element.prototype.scrollIntoView = vi.fn()
+  const number = host.querySelectorAll<HTMLElement>('sup a')[1]
+  expect(number.getAttribute('target')).toBeNull()
+  number.click()
+  expect(document.activeElement).toBe(host.querySelectorAll('section a')[1])
+  ;(document.activeElement as HTMLElement).click()
+  expect(document.activeElement).toBe(number)
+  setLang('en')
+  await show('One[^1]\n\n[^1]: Text')
+  expect(host.querySelector('h6')!.textContent).toBe('Footnotes')
+})

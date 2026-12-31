@@ -548,7 +548,7 @@ function ProbeRow({ folders }: { folders: KnowledgeFolder[] }) {
       </div>
       {folders.length > 1 && <select className="input" value={folder} disabled={busy}
         aria-label={t('chat.knowledge.probeLabel')} onChange={event => { setFolder(event.target.value); setHits(null) }}>
-        <option value="">{t('models.library.all')}</option>
+        <option value="">{t('chat.knowledge.probeAll')}</option>
         {folders.map(f => <option key={f.id} value={f.id}>{f.anzeige || f.name}</option>)}
       </select>}
       <form

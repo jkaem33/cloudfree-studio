@@ -392,7 +392,8 @@ export const chat = {
   /** Documents attached to a message and the page view. */
   docs: {
     pages: { one: '{count} page', other: '{count} pages' },
-    tokens: '≈ {n} tokens',
+    length: { one: 'about {count} page of text', other: 'about {count} pages of text' },
+    short: 'less than a page of text',
     onlyPages: 'Only p. 1–{shown} of {total}',
     onlyStart: 'Only the beginning',
     cutWhy: 'Too long for one message: the chat model gets only the part from the beginning.',
@@ -536,6 +537,7 @@ export const chat = {
     removed: '{name} is no longer shared.',
     removeBody: 'Your files stay as they are. Cloudfree Studio only forgets what it read in this folder and stops using it in the chat.',
     probeLabel: 'Try a question',
+    probeAll: 'All folders',
     probeHint: 'Shows which passages the chat model would get for this question. No answer is written.',
     probePlaceholder: 'e.g. How high is the deposit?',
     probeFound: { one: '{count} passage found', other: '{count} passages found' },
@@ -580,6 +582,8 @@ export const chat = {
     code: 'Code, scrolls sideways',
     image: '[Image: {alt}]',
     imageNoAlt: '[Image: no description]',
+    footnotes: 'Footnotes',
+    footnoteBack: 'Back to the place with footnote {n}',
     unformatted: 'This text cannot be shown with formatting. Here it is as it was written.',
   },
   /** The model pill in the header and its memory popover. */

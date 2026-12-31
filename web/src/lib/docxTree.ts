@@ -1,4 +1,5 @@
 import type { HElement } from 'docx-preview'
+import { mathOf } from './docxMath'
 import { isSymbolFont, realSymbols } from './docxSymbols'
 
 /* What docx-preview reads from a Word file but does not draw, or draws wrongly, is put right here, in its own tree and
@@ -74,6 +75,8 @@ export interface WordFile {
   endnotesPart?: { notes: Element[] }
   themePart?: { theme?: { fontScheme?: { minorFont?: { latinTypeface?: string } } } }
   settingsPart?: { settings?: { defaultTabStop?: string; evenAndOddHeaders?: boolean } }
+  /** Its formulas, drawn; a symbol of the "font" `math-<n>` stands in the place of each. */
+  formulas?: HElement[][]
   /** Where a picture lies in the file. */
   getPathById(part: unknown, id: string): string | null
   /** These three unpack their data anew for every place that uses it. */
@@ -112,12 +115,17 @@ export function readAgain(file: WordFile) {
     }
     const stops = all('ptab')
     for (const stop of stops) stop.replaceWith(make('sym', { font: `ptab-${stop.getAttributeNS(W, 'alignment')}-${stop.getAttributeNS(W, 'leader')}`, char: '0' }))
+    const formulas = ['oMathPara', 'oMath'].flatMap((name) => [...xml.getElementsByTagNameNS('*', name)]).filter((el) => !el.parentElement?.closest('oMathPara,oMath'))
+    for (const formula of formulas) {
+      const at = (file.formulas ??= []).push(mathOf(formula)) - 1
+      formula.replaceWith(run(make('sym', { font: `math-${at}`, char: '0' })))
+    }
     const tight = all('contextualSpacing').filter((el) => !/^(0|false|off)$/.test(el.getAttributeNS(W, 'val') ?? ''))
     for (const el of tight) el.replaceWith(make('outlineLvl', { val: `${TIGHT}` }))
     // the font of the paragraph's end is also that of its number, and is read only as a property of the paragraph
     const fonts = all('numPr').flatMap((el) => [...(el.parentElement?.children ?? [])].filter((c) => c.localName === 'rPr' && el.parentElement!.localName === 'pPr').flatMap((c) => [...c.children].filter((f) => f.localName === 'rFonts')))
     for (const font of fonts) font.parentElement!.parentElement!.append(font.cloneNode())
-    if (fields.length || stops.length || tight.length || fonts.length) part.parseXml(xml.documentElement)
+    if (fields.length || stops.length || formulas.length || tight.length || fonts.length) part.parseXml(xml.documentElement)
   }
 }
 
@@ -231,6 +239,7 @@ export function prepare(file: WordFile): Prepared {
         const [kind, at, leader] = (c.font ?? '').split('-')
         const text = realSymbols(String.fromCharCode(c.char ?? 0), c.font ?? '')
         if (kind === 'ptab') kept.push(tabStop(line, `${at === 'center' ? 50 : at === 'right' ? 100 : 0}% ${at} ${leader}`))
+        else if (kind === 'math') kept.push(...(file.formulas?.[Number(at)] ?? []).map((text): Element => ({ type: 'text', text })))
         else kept.push(text === null ? c : { type: 'text', text })
       } else if (c.type === 'text') {
         const text = realSymbols(c.text as string, font)

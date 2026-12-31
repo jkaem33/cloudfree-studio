@@ -6,7 +6,6 @@ import { sourcesApi, type SourceFile } from '../api/sources'
 import type { ChatDocument, ScanOffer } from '../api/types'
 import { RECOGNITION_EVENT, errorText } from '../state/studio'
 import { keptFiles, useKeepFiles } from '../lib/attachments'
-import { tokensShort } from '../lib/chatExport'
 import { formatBytes, formatPercent, isBusy, jobErrorText } from '../lib/models'
 import { t as translate, useT } from '../i18n'
 import { IconButton, Spinner, cx } from './ui'
@@ -26,9 +25,16 @@ export function docPages(d: ChatDocument): string | null {
   return d.kind === 'pdf' && d.pages_total ? translate('chat.docs.pages', { count: d.pages_total }) : null
 }
 
-/** "12 pages · ≈ 9.4k tokens", or for a text file just the tokens. */
+const PAGE_TOKENS = 500
+
+/** "about 4 pages of text": how much the chat model gets to read. */
+function docLength(d: ChatDocument): string {
+  return d.tokens < PAGE_TOKENS * 0.7 ? translate('chat.docs.short') : translate('chat.docs.length', { count: Math.round(d.tokens / PAGE_TOKENS) })
+}
+
+/** "12 pages", or for a file without pages how long its text is. */
 export function docMeta(d: ChatDocument): string {
-  return [docPages(d), translate('chat.docs.tokens', { n: tokensShort(d.tokens) })].filter(Boolean).join(' · ')
+  return docPages(d) ?? docLength(d)
 }
 
 /** Which pages of a cut PDF, or slides, the chat model got: 1..shown of total. null: not cut, or cut somewhere in the text. */
@@ -44,10 +50,11 @@ export function docCut(d: ChatDocument): string | null {
   return part ? translate(d.kind === 'pptx' ? 'share.slides.only' : 'chat.docs.onlyPages', part) : translate('chat.docs.onlyStart')
 }
 
-/** Chip and card line: the cut (amber) with the tokens, else pages and tokens. */
+/** Chip and card line: the cut (amber), else the length. */
 function docLine(d: ChatDocument): string {
   const cut = docCut(d)
-  return cut ? `${cut} · ${translate('chat.docs.tokens', { n: tokensShort(d.tokens) })}` : docMeta(d)
+  if (!cut) return docMeta(d)
+  return docCutPages(d) ? cut : `${cut} · ${docLength(d)}`
 }
 
 export interface DocDraft {

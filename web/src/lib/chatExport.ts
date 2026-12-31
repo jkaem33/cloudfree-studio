@@ -1,7 +1,8 @@
 /**
  * Chat as Markdown: for "Als Markdown laden" and "Ganzen Chat kopieren". Same shape as the
  * server's chat_markdown in the export ZIP (title, then "## You" / "## <model>" per message; older
- * answers without a stored model: "## Answer").
+ * answers without a stored model: "## Answer"). The server's chat_import.py reads the file back:
+ * its headings with their time are what separates the messages.
  * Thinking stays out; it is the model's scratch work, not part of the conversation.
  */
 
@@ -36,11 +37,12 @@ export interface ExportMeta {
   persona?: string | null
 }
 
+/** "31.12.2026, 14:24", in English "Dec 31, 2026, 2:24 PM": like the server's `time_text`. */
 function stamp(iso?: string): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
-  return dateFormat({ day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d)
+  return dateFormat({ dateStyle: 'medium', timeStyle: 'short' }).format(d).replace(/\u202f/g, ' ')
 }
 
 export function chatToMarkdown(title: string, messages: ExportMessage[], meta: ExportMeta = {}): string {
@@ -55,7 +57,7 @@ export function chatToMarkdown(title: string, messages: ExportMessage[], meta: E
   for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue
     const text = plainChoices((m.content ?? '').trimEnd(), m.role === 'assistant')
-    if (!text) continue
+    if (!text && !m.documents?.length && !m.images?.length) continue
     const when = stamp(m.created_at)
     lines.push(`## ${m.role === 'user' ? t('shell.export.you') : m.stats?.model || t('chat.answer.heading')}${when ? ` · ${when}` : ''}`, '')
     if (m.documents?.length) lines.push(`_${t('shell.export.attached', { list: m.documents.map(docLabel).join(', ') })}_`, '')
@@ -67,23 +69,21 @@ export function chatToMarkdown(title: string, messages: ExportMessage[], meta: E
         `_${t('shell.export.sources', { list: m.wissen.map((p) => `W${p.n} ${p.rel}${passagePlace(p) ? `, ${passagePlace(p)}` : ''}`).join('; ') })}_`,
         '',
       )
-    lines.push(text)
-    if (m.interrupted) lines.push('', `_${t('shell.export.stopped')}_`)
-    else if (m.stats?.finish_reason === 'length') lines.push('', `_${t('shell.export.truncated')}_`)
-    lines.push('')
+    if (text) lines.push(text, '')
+    if (m.interrupted) lines.push(`_${t('shell.export.stopped')}_`, '')
+    else if (m.stats?.finish_reason === 'length') lines.push(`_${t('shell.export.truncated')}_`, '')
   }
   return lines.join('\n').trimEnd() + '\n'
 }
 
 /** File name for the download: the title without characters macOS or the browser dislike. */
 export function markdownFileName(title: string, now = new Date()): string {
-  const base =
-    title
-      .replace(/[\\/:*?"<>|]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 80) || 'Chat'
+  const clean = title
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const cut = clean.length > 80 ? clean.slice(0, 80).replace(/\s\S*$/, '') : clean // not in the middle of a word
+  const base = cut.replace(/[ .…,;–-]+$/, '') || 'Chat'
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   return `${base} (${day}).md`
 }

@@ -275,10 +275,35 @@ function takeOff(page: HTMLElement, placed: Placed[], height: number, notes: Map
 
 const pause = () => new Promise((done) => setTimeout(done))
 
+/** A table wider than its page gets smaller letters and columns: what stands outside the page is lost to the reader. */
+function fitTable(table: HTMLTableElement) {
+  const page = table.closest('section')
+  if (!page) return
+  for (let round = 0; round < 4; round++) {
+    const box = table.getBoundingClientRect()
+    const edge = page.getBoundingClientRect().right
+    // into the margin a table may go, as in Word
+    if (box.right <= edge + 1) return
+    const less = Math.max(0.3, (edge - parseFloat(getComputedStyle(page).paddingRight) - box.left) / box.width)
+    if (!(less < 1)) return
+    const parts = [...table.querySelectorAll<HTMLElement>('*')].map((el) => {
+      const { fontSize, paddingLeft, paddingRight } = getComputedStyle(el)
+      return { el, size: parseFloat(fontSize) * less, sides: el.localName === 'td' ? [paddingLeft, paddingRight].map((side) => parseFloat(side) * less) : null, wide: parseFloat(el.style.width) }
+    })
+    for (const { el, size, sides, wide } of parts) {
+      el.style.fontSize = `${size}px`
+      if (sides) Object.assign(el.style, { paddingLeft: `${sides[0]}px`, paddingRight: `${sides[1]}px` })
+      if (wide && !el.style.width.endsWith('%')) el.style.width = el.style.width.replace(/^[\d.]+/, `${wide * less}`)
+    }
+    if (parseFloat(table.style.width) && !table.style.width.endsWith('%')) table.style.width = table.style.width.replace(/^[\d.]+/, (wide) => `${Number(wide) * less}`)
+  }
+}
+
 /** Ends the pages of a Word file, gives headers and footers their places, and counts. */
 export async function layOut(root: HTMLElement, plan: Plan) {
   const all = <T extends HTMLElement>(selector: string) => [...root.querySelectorAll<T>(selector)]
   const inBody = (el: HTMLElement) => !el.closest('header,footer')
+  for (const table of all<HTMLTableElement>('article>table')) fitTable(table)
   setTabs(all('w-tab').filter(inBody), plan.tab)
 
   const pages: { page: HTMLElement; section: number; number: number }[] = []
