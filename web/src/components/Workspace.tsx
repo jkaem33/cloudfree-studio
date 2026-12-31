@@ -253,6 +253,8 @@ export function Workspace() {
     // before the panel's own listener: it reads there what is wanted (FolderAgent.tsx)
     const folder = (event: Event) => { wantAgent((event as CustomEvent<string | undefined>).detail); enter('textTab', 'folder') }
     const picture = () => makeWay()
+    const help = () => setGuide(true)
+    window.addEventListener('studio:guide', help)
     window.addEventListener(OPEN_IMAGE_EVENT, picture)
     window.addEventListener('studio:clip', cut)
     window.addEventListener('studio:workspace', launch)
@@ -262,6 +264,7 @@ export function Workspace() {
     window.addEventListener(OPEN_AGENT_EVENT, folder, true)
     return () => {
       window.removeEventListener(OPEN_IMAGE_EVENT, picture)
+      window.removeEventListener('studio:guide', help)
       window.removeEventListener('studio:clip', cut)
       window.removeEventListener('studio:workspace', launch)
       window.removeEventListener(SHOW_RESULT_EVENT, result)

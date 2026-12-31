@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CircleAlert, Clapperboard, Command, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Package, Pencil, Pin, PinOff, RotateCw, Save, Settings, SquarePen, Star, Trash2, X } from 'lucide-react'
+import { CircleAlert, Clapperboard, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Package, Pencil, Pin, PinOff, RotateCw, Save, Search, Settings, SquarePen, Star, Trash2, X } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
 import { CHAT_GROUP_IDS, chatDate, chatGroupId, chatGroupLabel, dateValue, integer, isActive, type GalleryFilter } from '../lib/format'
@@ -21,6 +21,7 @@ import { ProjektPicker, ProjektSwitch, useActiveProjekt } from './Projects'
 import { Keys, useNameWithKeys } from './ShortcutKeys'
 import type { ShortcutId } from '../lib/shortcuts'
 import { BrandMark, ConfirmDialog, IconButton, cx, openPalette, openSettings, usePresence, useToast } from './ui'
+import { useChatAction } from '../lib/chatView'
 import { useT } from '../i18n'
 
 export type Mode = 'chat' | 'bild' | 'video'
@@ -74,7 +75,7 @@ export function Sidebar(props: Props) {
           </span>
           {!drawer && (
             <IconButton label={named('shell.sidebar.palette', 'app.palette')} size="sm" onClick={openPalette} className="brand__palette">
-              <Command width={15} height={15} strokeWidth={1.75} aria-hidden />
+              <Search width={15} height={15} strokeWidth={1.75} aria-hidden />
             </IconButton>
           )}
           <IconButton
@@ -265,6 +266,19 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
       ;(el ?? document.querySelector<HTMLElement>('.new-chat'))?.focus()
     })
   }
+  const showArchive = () => {
+    search.setQuery('')
+    setArchive('first')
+    requestAnimationFrame(() => {
+      const head = document.querySelector<HTMLElement>('.archive-head')
+      head?.closest('.sidebar__list')?.scrollTo?.({ top: 0 })
+      head?.focus()
+    })
+  }
+  useChatAction((action) => {
+    if (action.do === 'deleted') setTrashOpen(true)
+    else if (action.do === 'archive') showArchive()
+  })
   /** Who gets the focus once the question is gone: behind an open dialog the list takes none. */
   const afterDeleting = useRef<string | null | undefined>(undefined)
   useEffect(() => {
@@ -312,15 +326,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
         {chats.chatsLoaded && (
           <MoreChats
             archived={shelf.length}
-            onArchive={() => {
-              search.setQuery('')
-              setArchive('first')
-              requestAnimationFrame(() => {
-                const head = document.querySelector<HTMLElement>('.archive-head')
-                head?.closest('.sidebar__list')?.scrollTo?.({ top: 0 })
-                head?.focus()
-              })
-            }}
+            onArchive={showArchive}
             onDeleted={() => setTrashOpen(true)}
           />
         )}

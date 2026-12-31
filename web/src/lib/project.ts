@@ -4,6 +4,10 @@ const KEY = 'studio.projekt'
 /** Server events about projects (created, changed, chats or images moved), re-sent as a window event. */
 export const PROJEKT_EVENT = 'studio:projekt'
 
+/** Opens the dialog for a new project; the switch in the sidebar holds it (components/Projects.tsx). */
+export const NEW_PROJECT_EVENT = 'studio:new-project'
+export const newProject = () => window.dispatchEvent(new Event(NEW_PROJECT_EVENT))
+
 export function storedProjekt(): string | null {
   try {
     const v = localStorage.getItem(KEY)

@@ -841,7 +841,6 @@ export const models = {
   palette: {
     open: 'Models',
     sub: 'Download, check and switch models',
-    keywords: 'models download install llama gguf mlx qwen whisper engine hardware license',
   },
   settings: {
     title: 'Models',

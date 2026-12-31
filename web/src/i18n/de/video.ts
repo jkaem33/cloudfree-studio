@@ -251,5 +251,5 @@ export const video: Shape<typeof en> = {
     first: 'Fing mit einem Bild an',
   },
   keep: { button: 'In Videos behalten', done: 'Der Film ist jetzt bei deinen Videos.' },
-  palette: { open: 'Zu deinen Videos', openWords: 'videos liste alle ansehen', filmSub: 'Geht ohne Modell', filmWords: 'diashow film aus bildern fotos musik' },
+  palette: { open: 'Zu deinen Videos', filmSub: 'Geht ohne Modell' },
 }

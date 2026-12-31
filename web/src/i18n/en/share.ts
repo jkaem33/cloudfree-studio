@@ -152,7 +152,6 @@ export const share = {
     entry: 'Bring in chats',
     entryHint: 'from ChatGPT or Claude',
     fromApps: 'Bring your chats from ChatGPT or Claude',
-    words: 'import chats ChatGPT Claude export move bring other app take over',
     label: 'Chats from other apps',
     hint: 'Continue your chats from ChatGPT or Claude here. The file is read on this computer and sent nowhere.',
     open: 'Choose a file',

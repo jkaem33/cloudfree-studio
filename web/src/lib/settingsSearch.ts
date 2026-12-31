@@ -10,7 +10,7 @@ const has = (text: string, words: string[]) => {
 
 /**
  * Shows only what the search is about: whole sections whose name fits, otherwise their fitting rows.
- * Words may stand in any order. `alike` has other words for a section, by its name: what people type for it.
+ * Words may stand in any order. `alike` has other words for a section or a row, by its name: what people type for it.
  * True when something is left.
  */
 export function filterSettings(body: HTMLElement | null, query: string, alike: Record<string, string> = {}): boolean {
@@ -22,7 +22,8 @@ export function filterSettings(body: HTMLElement | null, query: string, alike: R
     const name = section.querySelector('h2')?.textContent?.trim() ?? ''
     const title = name + ' ' + group
     const whole = has(title, words)
-    const fits = whole ? rows : rows.filter((row) => has(title + ' ' + (row.textContent ?? ''), words))
+    const named = (row: HTMLElement) => alike[row.querySelector('.set-row__label')?.textContent?.trim() ?? ''] ?? ''
+    const fits = whole ? rows : rows.filter((row) => has(`${title} ${row.textContent ?? ''} ${named(row)}`, words))
     section.hidden = !whole && !fits.length && !has((section.textContent ?? '') + ' ' + title + ' ' + (alike[name] ?? ''), words)
     // nothing fits by itself, but the section does (an address, a list): show it as a whole
     for (const row of rows) row.hidden = !section.hidden && !!fits.length && !fits.includes(row)

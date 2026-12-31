@@ -13,7 +13,6 @@ import { useChats } from '../state/chats'
 import { QUEUE_KEY, enqueue, heldIn, queued } from '../state/queue'
 import { CHAT_EVENT } from '../state/studio'
 import { BookmarksDialog } from './BookmarksDialog'
-import { chatCommands } from './chatCommands'
 import { MannersPanel } from './Manners'
 import { Sidebar } from './Sidebar'
 import { ToastProvider } from './ui'
@@ -392,18 +391,5 @@ describe('the notification for a finished answer', () => {
     render(false)
     say({ id: 'c2', unseen: true })
     expect(shown).toEqual([])
-  })
-})
-
-describe('the command palette', () => {
-  const ids = (opts: { chat: boolean; phone: boolean }) => chatCommands(opts).map((c) => c.id)
-  it('offers what the open chat can do, and only the bookmarks elsewhere', () => {
-    expect(ids({ chat: true, phone: false })).toEqual(['lesezeichen'])
-    const main = document.createElement('main')
-    main.className = 'chat'
-    document.body.appendChild(main)
-    expect(ids({ chat: true, phone: false })).toEqual(['im-chat-suchen', 'fragen', 'chat-daneben', 'lesezeichen', 'ansicht-answers', 'ansicht-normal', 'ansicht-details'])
-    expect(ids({ chat: false, phone: true })).toEqual(['lesezeichen', 'ansicht-answers', 'ansicht-normal', 'ansicht-details'])
-    main.remove()
   })
 })

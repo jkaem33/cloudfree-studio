@@ -9,6 +9,11 @@ export const openMore = (page: MorePage) => window.dispatchEvent(new CustomEvent
 /** Opens the settings at the section with this heading. */
 export function openSettingsAt(title: string) {
   openSettings()
+  showSettingsPlace(title)
+}
+
+/** Brings the section with this heading into view, as soon as the page has it. */
+export function showSettingsPlace(title: string) {
   let tries = 20
   const find = () => {
     const heading = [...document.querySelectorAll<HTMLElement>('.set-sec__title')].find((h) => h.textContent?.trim() === title)

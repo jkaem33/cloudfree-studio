@@ -59,15 +59,8 @@ export const chatView = {
     archived: 'archived',
     remove: 'Remove the bookmark in “{title}”',
     back: 'Undo',
-    words: 'bookmarks saved answers good answers keep',
   },
   /** What people may type in the command palette (lowercase). */
-  words: {
-    find: 'find search in chat this chat text word page',
-    outline: 'questions outline list jump table of contents',
-    beside: 'two chats side by side beside second chat split',
-    view: 'view display answers only details thinking sources hide show',
-  },
   more: {
     label: 'More for this answer',
     check: 'What am I missing?',

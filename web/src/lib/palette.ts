@@ -46,6 +46,35 @@ export function rank<T>(items: readonly T[], query: string, text: (item: T) => s
     .map((x) => x.item)
 }
 
+/** Two forms of one word: "dunkler" and "dunkel", "Sicherungen" and "Sicherung", "deleting" and "delete". */
+function sameStem(a: string, b: string): boolean {
+  let n = 0
+  while (n < a.length && n < b.length && a[n] === b[n]) n++
+  return n >= Math.max(4, Math.min(a.length, b.length) - 2) && n >= Math.max(a.length, b.length) - 4
+}
+
+/**
+ * The commands that fit, best first. Its own name counts more than the other words it is known by. When nothing
+ * fits to the letter, other forms of the words do.
+ */
+export function rankCommands<T>(items: readonly T[], query: string, name: (item: T) => string, words: (item: T) => string): T[] {
+  const split = (text: string) => foldSearch(text).split(/[\s,;:()„“”"/-]+/).filter(Boolean)
+  const terms = split(query)
+  if (!terms.length) return [...items]
+  const all = items.map((item, i) => ({ item, i, name: foldSearch(name(item)), words: split(words(item)) }))
+  const by = (score: (x: (typeof all)[number], term: string) => number) =>
+    all
+      .map((x) => ({ x, scores: terms.map((term) => score(x, term)) }))
+      .filter(({ scores }) => scores.every((s) => s > 0))
+      .map(({ x, scores }) => ({ ...x, s: scores.reduce((sum, s) => sum + s, 0) }))
+      .sort((a, b) => b.s - a.s || a.i - b.i)
+      .map((x) => x.item)
+  const fits = by((x, term) =>
+    2 * matchScore(x.name, term) || Math.max(0, ...x.words.map((w) => (w === term ? 4 : w.startsWith(term) ? 3 : w.includes(term) ? 1 : 0))))
+  if (fits.length) return fits
+  return by((x, term) => (`${x.name} ${x.words.join(' ')}`.split(/\s+/).some((w) => sameStem(w, term)) ? 1 : 0))
+}
+
 /** The ids from `a` to `b` (both included) in the order the gallery shows them. */
 export function rangeIds(order: readonly string[], a: string, b: string): string[] {
   const i = order.indexOf(a)

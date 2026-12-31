@@ -1,6 +1,6 @@
 import { SecurityModes } from './SecurityModes'
 import { SettingsNav } from './SettingsNav'
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, ChevronDown, Menu, Search } from 'lucide-react'
 import type { Settings, SettingsPatch } from '../api/types'
 import { glassOff, onTheme, safeColors, setGlassOff, setSafeColors, setTheme, themePreference, type Theme } from '../lib/theme'
@@ -24,9 +24,12 @@ import { KeyboardSection } from './KeyboardSection'
 import { VoiceRow } from './VoiceRow'
 import { ChatNotifyRow, ChatViewRows, MannerRow } from './ChatViewSettings'
 import { filterSettings } from '../lib/settingsSearch'
+import { PLACES, type Place } from '../lib/settingsPlaces'
+import { inAddress } from '../lib/workspaceAddress'
+import { showSettingsPlace } from '../state/more'
 import { openModelsPage } from '../state/models'
 import '../styles/settings.css'
-import { ConfirmDialog, ErrorNote, IconButton, SETTINGS_EVENT, Segmented, Spinner, cx, useAnnounce, useToast } from './ui'
+import { ConfirmDialog, ErrorNote, IconButton, SETTINGS_EVENT, SETTINGS_FIND_EVENT, Segmented, Spinner, cx, afterwards, useAnnounce, useToast } from './ui'
 import { adoptServerLang, dateFormat, getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
 
 /**
@@ -67,8 +70,35 @@ export function SettingsPage({
   // whoever sends a person here means one place, not what was searched for last time
   useEffect(() => {
     const on = () => setFilter('')
+    const find = (e: Event) => {
+      setFilter((e as CustomEvent<string>).detail)
+      // after the heading, which takes the focus when the page opens
+      afterwards(() => settingsBody.current?.querySelector<HTMLElement>('input[type=search]')?.focus())
+    }
     window.addEventListener(SETTINGS_EVENT, on)
-    return () => window.removeEventListener(SETTINGS_EVENT, on)
+    window.addEventListener(SETTINGS_FIND_EVENT, find)
+    return () => {
+      window.removeEventListener(SETTINGS_EVENT, on)
+      window.removeEventListener(SETTINGS_FIND_EVENT, find)
+    }
+  }, [])
+
+  // the section in view stands in the address: a reload, Back or a bookmark comes to it again
+  useEffect(() => {
+    if (!active) return
+    const open = () => {
+      const place = PLACES.find((p) => location.hash === `#${p.id}`)
+      if (place) showSettingsPlace(translate(place.title))
+    }
+    open()
+    window.addEventListener('popstate', open)
+    return () => window.removeEventListener('popstate', open)
+  }, [active])
+  const inView = useCallback((title: string) => {
+    if (inAddress()) return
+    // the first one is where the page starts anyway
+    const at = PLACES.findIndex((p) => translate(p.title) === title)
+    history.replaceState(history.state, '', location.pathname + location.search + (at > 0 ? `#${PLACES[at].id}` : ''))
   }, [])
 
   // fresh values whenever the page opens (another tab may have changed them)
@@ -153,7 +183,7 @@ export function SettingsPage({
         </h1>
       </header>
       <div className="settings__scroll settings__scroll--nav">
-        <SettingsNav body={settingsBody} active={active} searching={!!filter.trim()} />
+        <SettingsNav body={settingsBody} active={active} searching={!!filter.trim()} onView={inView} />
         <div className="settings__body" ref={settingsBody}>
           <div className="library-tools settings__find">
             <Search width={16} height={16} strokeWidth={1.75} aria-hidden />
@@ -254,7 +284,11 @@ export function SettingsPage({
             {!isMacUI(status) && <PlatformSection status={status} active={active} />}
           </Group>
           <Group id="data" title={tr('look.settings.group.data')}>
-            {status?.protection?.switchable && <SecurityModes state={status.protection} />}
+            {status?.protection?.switchable ? <SecurityModes state={status.protection} /> : status && !status.enterprise && (
+              <Section title={tr('models.workspace.securityTitle')}>
+                <p className="set-sec__intro">{tr('look.settings.modesOnlyApp')}</p>
+              </Section>
+            )}
             {/* these need the server, not the settings file: shown even if settings did not load */}
             {connection !== 'offline' && <BackupSection active={active} />}
             {connection !== 'offline' && <ChatImportSection />}
@@ -390,27 +424,10 @@ export function SettingsPage({
   )
 }
 
-/** What people type for a section that is called something else ("microphone", "delete"). */
-const otherWords = (tr: typeof translate): Record<string, string> => ({
-  [tr('common.language.title')]: tr('look.settings.words.language'),
-  [tr('look.appearance.title')]: tr('look.settings.words.appearance'),
-  [tr('shell.settings.notify.title')]: tr('look.settings.words.notify'),
-  [tr('appMore.keys.section')]: tr('look.settings.words.keyboard'),
-  [tr('look.settings.answers')]: tr('look.settings.words.answers'),
-  [tr('look.settings.helpers')]: tr('look.settings.words.helpers'),
-  [tr('chat.knowledge.title')]: tr('look.settings.words.knowledge'),
-  [tr('models.settings.title')]: tr('look.settings.words.models'),
-  [tr('shell.settings.image.title')]: tr('look.settings.words.image'),
-  [tr('models.workspace.securityTitle')]: tr('look.settings.words.security'),
-  [tr('backup.title')]: tr('look.settings.words.backup'),
-  [tr('share.import.label')]: tr('look.settings.words.import'),
-  [tr('shell.settings.trash.title')]: tr('look.settings.words.trash'),
-  [tr('appMore.section')]: tr('look.settings.words.help'),
-  [tr('shell.settings.qwen.title')]: tr('look.settings.words.memory'),
-  [tr('shell.settings.later.title')]: tr('look.settings.words.later'),
-  [tr('connect.mcp.title')]: tr('look.settings.words.mcp'),
-  [tr('shell.settings.localApi.title')]: tr('look.settings.words.api'),
-})
+/** What people type for a section or a row that is called something else ("microphone", "delete"). */
+const otherWords = (tr: typeof translate): Record<string, string> => Object.fromEntries(
+  (PLACES as readonly Place[]).flatMap(({ title, words, rows = [] }) => [{ label: title, words }, ...rows]).flatMap((x) => (x.words ? [[tr(x.label), tr(x.words)]] : [])),
+)
 
 /** What people look for together. The last group is folded: few need it, and it says so. */
 function Group({ id, title, note, folded, searching, hidden, children }: {

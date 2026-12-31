@@ -221,7 +221,6 @@ export const agent = {
       show: 'Show',
     },
     palette: 'Open the agent for a folder',
-    paletteWords: 'agent folder files code change read write automatic task assistant project',
     md: {
       title: 'Agent run in {folder}',
       goal: 'Goal',

@@ -99,7 +99,8 @@ import { useNameWithKeys } from './ShortcutKeys'
 import { ChoiceContext, type ChoiceTarget } from './ChoiceBlock'
 import { useChatFlow } from './useChatFlow'
 import { useChatSurface, type ChatSurface } from './useChatSurface'
-import { useFolded } from '../lib/chatView'
+import { useChatAction, useFolded } from '../lib/chatView'
+import { useOffers } from '../lib/offers'
 import { promptLang } from '../lib/promptTools'
 import { useSteady } from '../lib/steady'
 import { t as translate, useT, type MessageKey } from '../i18n'
@@ -1193,6 +1194,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       { key: 'helper', label: t('chat.composer.helper'), hint: t('chatMore.plus.helperHint'), icon: <Sparkles {...icon} />, disabled: helper.running, onSelect: helperFromComposer },
     ] },
   ]
+  useOffers('chat', [
+    ...allHeaderItems, ...plusItems, ...styleItems,
+    { key: 'dictate', label: t('chat.composer.dictate'), onSelect: () => pane.current?.querySelector<HTMLElement>('.chip.dictate')?.click() },
+  ])
+  useChatAction((action) => { if (action.do === 'settings') openSettings(action.tab) })
   const slash = useSlashMenu({
     text,
     setText,

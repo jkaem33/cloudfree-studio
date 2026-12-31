@@ -973,6 +973,9 @@ function Shell() {
           onShortcuts={() => setKeysOpen(true)}
           onInsertPrompt={insertPrompt}
           onSettings={openSettingsPage}
+          onStoryboard={() => openStoryboard(null)}
+          onNightShift={() => openNachtschicht(null)}
+          onSidebar={() => (mobile ? openDrawer() : setCollapsed(false))}
         />
       )}
       {keysOpen && <ShortcutsDialog onClose={() => setKeysOpen(false)} />}

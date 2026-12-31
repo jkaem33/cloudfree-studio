@@ -86,6 +86,10 @@ export function useFolded(): [boolean, React.Dispatch<React.SetStateAction<boole
 
 export type ChatAction =
   | { do: 'find' | 'outline' | 'bookmarks' | 'choose-beside' }
+  /** The deleted and the archived chats, in the sidebar. */
+  | { do: 'deleted' | 'archive' }
+  /** What the chat model works with: its personas, the notes, the skills. */
+  | { do: 'settings'; tab: 'personas' | 'notizen' | 'skills' }
   /** Show this chat beside the open one. */
   | { do: 'beside'; id: string }
 

@@ -12,7 +12,13 @@ const same = (a: Part[], b: Part[]) =>
  * The groups of the settings as a list beside them; the one in view also shows its sections. It reads the
  * page instead of keeping a second list: which sections exist depends on the system, the mode and the search.
  */
-export function SettingsNav({ body, active, searching }: { body: RefObject<HTMLElement | null>; active: boolean; searching: boolean }) {
+export function SettingsNav({ body, active, searching, onView }: {
+  body: RefObject<HTMLElement | null>
+  active: boolean
+  searching: boolean
+  /** The person has moved to the section with this name. */
+  onView?: (title: string) => void
+}) {
   const tr = useT()
   const [parts, setParts] = useState<Part[]>([])
   const [current, setCurrent] = useState<HTMLElement | null>(null)
@@ -46,12 +52,18 @@ export function SettingsNav({ body, active, searching }: { body: RefObject<HTMLE
       const top = scroller.getBoundingClientRect().top + 120
       const atEnd = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4
       const passed = seen.filter((e) => e.section.getBoundingClientRect().top <= top)
-      setCurrent((atEnd ? seen.at(-1) : (passed.at(-1) ?? seen[0]))?.section ?? null)
+      const now = atEnd ? seen.at(-1) : (passed.at(-1) ?? seen[0])
+      setCurrent(now?.section ?? null)
+      return now?.title
     }
     look()
-    scroller.addEventListener('scroll', look, { passive: true })
-    return () => scroller.removeEventListener('scroll', look)
-  }, [body, parts, active])
+    const scrolled = () => {
+      const title = look()
+      if (title && !searching) onView?.(title)
+    }
+    scroller.addEventListener('scroll', scrolled, { passive: true })
+    return () => scroller.removeEventListener('scroll', scrolled)
+  }, [body, parts, active, searching, onView])
 
   const go = (place: HTMLElement, heading: HTMLElement | null) => {
     const fold = place.closest('details')

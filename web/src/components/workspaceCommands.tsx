@@ -2,7 +2,7 @@ import type { Status } from '../api/types'
 import { t } from '../i18n'
 import { canRender } from '../lib/platform'
 import { ALL_TOOLS, areaOf, openTool, type Tool } from '../lib/workspaceTools'
-import type { Cmd } from './Controls'
+import type { Cmd } from './paletteCommands'
 import { TOOL_ICONS } from './ToolChoice'
 
 /** The palette has these already: the start page offers them too, the folder agent brings its own words. */
@@ -22,7 +22,7 @@ export function workspaceCommands(status: Status | null | undefined): Cmd[] {
       icon: <Icon width={16} height={16} strokeWidth={1.75} aria-hidden />,
       label: t(`work.tool.${tool}.name`),
       sub: t(`models.workspace.${areaOf(tool)}`),
-      text: t(`work.tool.${tool}.what`),
+      words: t(`work.tool.${tool}.what`),
       run: () => requestAnimationFrame(() => openTool(tool)),
     }
   })

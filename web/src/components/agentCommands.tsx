@@ -1,7 +1,7 @@
 import { Bot } from 'lucide-react'
 import { openAgent } from '../api/agent'
 import { t } from '../i18n'
-import type { Cmd } from './Controls'
+import type { Cmd } from './paletteCommands'
 
 /** Commands of the palette for the folder agent. */
 export function agentCommands(): Cmd[] {
@@ -10,7 +10,6 @@ export function agentCommands(): Cmd[] {
     group: 'aktionen',
     icon: <Bot width={16} height={16} strokeWidth={1.75} aria-hidden />,
     label: t('agent.folder.palette'),
-    text: t('agent.folder.paletteWords'),
     run: () => requestAnimationFrame(() => openAgent()),
   }]
 }

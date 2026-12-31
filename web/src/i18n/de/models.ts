@@ -840,7 +840,6 @@ export const models: Shape<typeof en> = {
   palette: {
     open: 'Modelle',
     sub: 'Modelle laden, prüfen und wechseln',
-    keywords: 'modelle laden download installieren llama gguf mlx qwen whisper engine hardware lizenz',
   },
   settings: {
     title: 'Modelle',

@@ -6,55 +6,23 @@
  * jumps straight to that sheet. Everything runs on this Mac; nothing leaves it.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import {
-  ArrowRightLeft,
-  Clapperboard,
-  Gauge,
-  Hash,
-  History,
-  ImageIcon,
-  ImagePlus,
-  Images,
-  Keyboard,
-  MemoryStick,
-  MessageSquare,
-  Package,
-  PanelsTopLeft,
-  Pause,
-  Play,
-  Search,
-  Settings as SettingsIcon,
-  ShieldCheck,
-  SquarePen,
-  Star,
-  SunMoon,
-  Trash2,
-  X,
-} from 'lucide-react'
+import { Clapperboard, Hash, History, ImageIcon, MessageSquare, Search, Settings as SettingsIcon, X } from 'lucide-react'
 import { ApiError, api, imageThumbUrl } from '../api/client'
 import type { SearchResponse, StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
 import type { ChatsApi } from '../state/chats'
 import { focusChatMessage } from '../lib/chatSearch'
 import { shortPrompt, type GalleryFilter } from '../lib/format'
-import { promptSnippet, rank, sheetQuery } from '../lib/palette'
-import { setTheme } from '../lib/theme'
+import { promptSnippet, rank, rankCommands, sheetQuery } from '../lib/palette'
 import { SHORTCUTS, isTypingTarget, ownShortcuts, pressed, shortcut, type ShortcutId, type ShortcutScope } from '../lib/shortcuts'
 import { Keys, useOwnShortcuts } from './ShortcutKeys'
 import { ShortcutEditor } from './ShortcutEditor'
+import { paletteCommands, type Cmd, type Group } from './paletteCommands'
 import type { Mode } from './Sidebar'
-import { openModelsPage } from '../state/models'
-import { moreCommands } from './moreCommands'
-import { startCommands } from './startCommands'
-import { videoCommands } from './videoCommands'
 import { findVideos } from '../lib/videoSearch'
 import { openVideo, useVideos } from '../state/videos'
-import { workspaceCommands } from './workspaceCommands'
 import { openMore } from '../state/more'
-import { agentCommands } from './agentCommands'
-import { chatCommands } from './chatCommands'
-import { shareCommands } from './shareCommands'
-import { IconButton, Kbd, PHONE_QUERY, Spinner, cx, isMac, modKey, openBetrieb, openEngineSettings, useMediaQuery, useToast, useToastHost } from './ui'
+import { IconButton, Kbd, PHONE_QUERY, Spinner, cx, isMac, modKey, findSetting, useMediaQuery, useToast, useToastHost } from './ui'
 import { t, useLang, useT } from '../i18n'
 
 const HISTORY_KEY = 'studio.promptHistory.v1'
@@ -78,27 +46,6 @@ export function modalOpen(except?: Element | null): boolean {
 
 /* ---------- command palette ---------- */
 
-type Group = 'blatt' | 'aktionen' | 'chats' | 'bilder' | 'videos' | 'prompts'
-
-export interface Cmd {
-  id: string
-  group: Group
-  icon: ReactNode
-  /** Thumbnail instead of the icon (images). */
-  thumb?: string
-  label: ReactNode
-  /** What the query matches against. */
-  text: string
-  sub?: ReactNode
-  /** Right side: keys or a short note ("~71 s"). */
-  hint?: ReactNode
-  /** Why it cannot run right now (shown instead of running). */
-  disabled?: string | null
-  /** Shown with an empty query. */
-  primary?: boolean
-  run?: () => unknown
-}
-
 export interface PaletteProps {
   onClose: () => void
   mode: Mode
@@ -112,17 +59,13 @@ export interface PaletteProps {
   onShortcuts: () => void
   onInsertPrompt: (prompt: string) => void
   onSettings: () => void
+  onStoryboard: () => void
+  onNightShift: () => void
+  /** Brings the sidebar on the screen (it can be folded away, and on a phone it is a drawer). */
+  onSidebar: () => void
 }
 
 const ICON = { width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
-
-function hintFor(id: ShortcutId) {
-  return (
-    <span className="palette__keys" aria-hidden>
-      <Keys id={id} />
-    </span>
-  )
-}
 
 type Remote<T> = { q: string; data: T | null; error: string | null; loading: boolean }
 const idle = <T,>(): Remote<T> => ({ q: '', data: null, error: null, loading: false })
@@ -223,187 +166,18 @@ export function CommandPalette(props: PaletteProps) {
 
   /* ---------- actions ---------- */
 
-  const { status, unloadLlm, setQueuePaused } = studio
-  const queuePaused = !!status?.queue?.paused
-  const llm = status?.llm
-  const actions = useMemo<Cmd[]>(() => {
-    const goBild = (f: GalleryFilter) => () => props.onFilter(f)
-    const unloadReason = !llm
-      ? t('shell.word.serverOffline')
-      : llm.state === 'ready'
-        ? null
-        : llm.state === 'unloaded'
-          ? t('shell.palette.qwenNotLoaded')
-          : llm.state === 'loading'
-            ? t('shell.palette.qwenLoading')
-            : t('shell.palette.qwenAnswering')
-    const all: Cmd[] = [
-      {
-        id: 'neuer-chat',
-        group: 'aktionen',
-        icon: <SquarePen {...ICON} />,
-        label: t('shell.word.newChat'),
-        text: t('shell.palette.kw.newChat'),
-        hint: hintFor('app.newChat'),
-        primary: true,
-        run: props.onNewChat,
-      },
-      {
-        id: 'neues-bild',
-        group: 'aktionen',
-        icon: <ImagePlus {...ICON} />,
-        label: t('shell.word.newImage'),
-        text: t('shell.palette.kw.newImage'),
-        primary: true,
-        run: props.onNewImage,
-      },
-      ...startCommands(status),
-      ...videoCommands(status, () => props.onMode('video')),
-      {
-        id: 'qwen-entladen',
-        group: 'aktionen',
-        icon: <MemoryStick {...ICON} />,
-        label: t('shell.palette.unload'),
-        sub: unloadReason ? undefined : t('shell.palette.unloadSub'),
-        text: t('shell.palette.kw.unload'),
-        disabled: unloadReason,
-        run: async () => {
-          try {
-            await unloadLlm()
-            toast(t('shell.palette.unloaded'))
-          } catch (err) {
-            toast(t('shell.palette.unloadFailed', { error: errorText(err) }), 'error')
-          }
-        },
-      },
-      mode === 'chat'
-        ? {
-            id: 'zu-bild',
-            group: 'aktionen',
-            icon: <ArrowRightLeft {...ICON} />,
-            label: t('shell.palette.toImage'),
-            text: t('shell.palette.kw.toImage'),
-            hint: hintFor('app.image'),
-            run: () => props.onMode('bild'),
-          }
-        : {
-            id: 'zu-chat',
-            group: 'aktionen',
-            icon: <ArrowRightLeft {...ICON} />,
-            label: t('shell.palette.toChat'),
-            text: t('shell.palette.kw.toChat'),
-            hint: hintFor('app.chat'),
-            run: () => props.onMode('chat'),
-          },
-      { id: 'v-alle', group: 'aktionen', icon: <Images {...ICON} />, label: t('shell.palette.showAll'), text: t('shell.palette.kw.all'), run: goBild('alle') },
-      { id: 'v-fav', group: 'aktionen', icon: <Star {...ICON} />, label: t('shell.palette.showFavorites'), text: t('shell.palette.kw.favorites'), run: goBild('favoriten') },
-      { id: 'v-trash', group: 'aktionen', icon: <Trash2 {...ICON} />, label: t('shell.palette.openTrash'), text: t('shell.palette.kw.trash'), run: goBild('papierkorb') },
-      {
-        id: 'kuerzel',
-        group: 'aktionen',
-        icon: <Keyboard {...ICON} />,
-        label: t('shell.palette.shortcuts'),
-        text: t('shell.palette.kw.shortcuts'),
-        hint: hintFor('app.keys'),
-        run: props.onShortcuts,
-      },
-      {
-        id: 'engine',
-        group: 'aktionen',
-        icon: <ImageIcon {...ICON} />,
-        label: t('shell.palette.engine'),
-        text: t('shell.palette.kw.engine'),
-        run: () => {
-          if (mode !== 'bild') props.onMode('bild')
-          requestAnimationFrame(() => openEngineSettings())
-        },
-      },
-      {
-        id: 'betrieb',
-        group: 'aktionen',
-        icon: <Gauge {...ICON} />,
-        label: t('shell.palette.operations'),
-        text: t('shell.palette.kw.operations'),
-        run: () => requestAnimationFrame(() => openBetrieb()),
-      },
-      {
-        id: 'einstellungen',
-        group: 'aktionen',
-        icon: <SettingsIcon {...ICON} />,
-        label: t('shell.word.settings'),
-        text: t('shell.palette.kw.settings'),
-        hint: hintFor('app.settings'),
-        run: props.onSettings,
-      },
-      {
-        id: 'modelle',
-        group: 'aktionen',
-        icon: <Package {...ICON} />,
-        label: t('models.palette.open'),
-        sub: t('models.palette.sub'),
-        text: t('models.palette.keywords'),
-        run: () => openModelsPage(),
-      },
-      {
-        id: 'arbeitsbereich',
-        group: 'aktionen',
-        icon: <PanelsTopLeft {...ICON} />,
-        label: t('look.palette.workspace'),
-        text: t('look.palette.workspaceWords'),
-        primary: true,
-        run: () => requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('studio:workspace'))),
-      },
-      ...moreCommands(props, studio.settings?.usage_overview !== false),
-      ...agentCommands(),
-      ...workspaceCommands(status),
-      ...chatCommands({ chat: !!chats.activeId, phone }),
-      ...shareCommands(status),
-      ...(['light', 'dark', 'system'] as const).map((theme): Cmd => ({
-        id: `darstellung-${theme}`,
-        group: 'aktionen',
-        icon: <SunMoon {...ICON} />,
-        label: t(`look.palette.${theme}`),
-        text: t('look.palette.themeWords'),
-        run: () => setTheme(theme),
-      })),
-      ...(status?.protection?.switchable
-        ? [{
-            id: 'sicherheit',
-            group: 'aktionen',
-            icon: <ShieldCheck {...ICON} />,
-            label: t('look.palette.security'),
-            text: t('look.palette.securityWords'),
-            // the section stands at the top of the settings page
-            run: props.onSettings,
-          } satisfies Cmd]
-        : []),
-      {
-        id: 'warteschlange',
-        group: 'aktionen',
-        icon: queuePaused ? <Play {...ICON} /> : <Pause {...ICON} />,
-        label: queuePaused ? t('shell.palette.queueResume') : t('shell.palette.queuePause'),
-        sub: queuePaused || !status?.queue?.running ? undefined : t('shell.palette.queuePauseSub'),
-        text: t('shell.palette.kw.queue'),
-        primary: queuePaused,
-        run: async () => {
-          try {
-            await setQueuePaused(!queuePaused)
-            toast(queuePaused ? t('shell.palette.queueResumed') : status?.queue?.running ? t('shell.palette.queuePaused') : t('image.jobs.side.queuePaused'))
-          } catch (err) {
-            toast(errorText(err), 'error')
-          }
-        },
-      },
-    ]
-    return all
+  const { status, settings } = studio
+  const actions = useMemo(
+    () => paletteCommands({ ...props, status, settings, phone, toast, unloadLlm: studio.unloadLlm, setQueuePaused: studio.setQueuePaused }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, llm, status, unloadLlm, toast, queuePaused, lang])
+    [mode, status, settings, phone, toast, studio.unloadLlm, studio.setQueuePaused, lang],
+  )
 
   /* ---------- the list ---------- */
 
   const history = useMemo(promptHistory, [])
   const videos = useVideos((s) => s.videos)
-  const items = useMemo<Cmd[]>(() => {
+  const found = useMemo<Cmd[]>(() => {
     const out: Cmd[] = []
     if (sheet) {
       const d = sheetHit.q === sheet ? sheetHit.data : null
@@ -415,7 +189,6 @@ export function CommandPalette(props: PaletteProps) {
           thumb: imageThumbUrl(d),
           label: t('shell.palette.openSheet', { sheet: d.sheet ?? sheet }),
           sub: shortPrompt(d.prompt, 70),
-          text: sheet,
           run: () => props.onOpenImage(d),
         })
       } else if (d && 'missing' in d) {
@@ -427,7 +200,6 @@ export function CommandPalette(props: PaletteProps) {
           icon: <Hash {...ICON} />,
           label: trashed ? t('shell.palette.openTrash') : t('shell.palette.openSheet', { sheet }),
           sub: d.missing,
-          text: sheet,
           disabled: trashed ? null : d.missing,
           run: trashed ? () => props.onFilter('papierkorb') : undefined,
         })
@@ -438,14 +210,13 @@ export function CommandPalette(props: PaletteProps) {
           icon: <Hash {...ICON} />,
           label: t('shell.palette.openSheet', { sheet }),
           sub: sheetHit.error ?? t('shell.palette.searching'),
-          text: sheet,
           disabled: sheetHit.error ?? t('shell.palette.searching'),
         })
       }
     }
 
-    const shownActions = q ? rank(actions, q, (a) => `${typeof a.label === 'string' ? a.label : ''} ${a.text}`) : actions.filter((a) => a.primary)
-    out.push(...shownActions.slice(0, q ? 6 : 8))
+    const shownActions = q ? rankCommands(actions, q, (a) => String(a.label), (a) => a.words ?? '') : actions.filter((a) => a.primary)
+    out.push(...shownActions.slice(0, 8))
 
     // chats: titles right away, then full-text hits from the server that are not already listed
     const titled = q ? rank(chats.chats, q, (c) => c.title || t('shell.word.newChat')).slice(0, 5) : [...chats.chats].slice(0, 5)
@@ -455,7 +226,6 @@ export function CommandPalette(props: PaletteProps) {
         group: 'chats',
         icon: <MessageSquare {...ICON} />,
         label: c.title || t('shell.word.newChat'),
-        text: c.title,
         run: () => props.onSelectChat(c.id),
       })
     if (q && !sheet && chatHits.data && chatHits.q === slow) {
@@ -469,7 +239,6 @@ export function CommandPalette(props: PaletteProps) {
           icon: <MessageSquare {...ICON} />,
           label: r.title || t('shell.word.newChat'),
           sub: hit ? (hit.document ? `${hit.document.name}: ${hit.snippet}` : hit.snippet) : undefined,
-          text: r.title,
           run: () => {
             props.onSelectChat(r.id)
             focusChatMessage({
@@ -493,7 +262,6 @@ export function CommandPalette(props: PaletteProps) {
           label: img.sheet ?? t('shell.word.image'),
           // the part of the prompt that matched, not always its start (six watchmakers look alike)
           sub: promptSnippet(img.prompt, q, 80),
-          text: img.prompt,
           run: () => props.onOpenImage(img),
         })
 
@@ -506,7 +274,6 @@ export function CommandPalette(props: PaletteProps) {
           thumb: v.poster ?? undefined,
           label: v.title,
           sub: v.prompt ? promptSnippet(v.prompt, q, 80) : undefined,
-          text: v.title,
           run: () => openVideo(v.id),
         })
 
@@ -517,13 +284,23 @@ export function CommandPalette(props: PaletteProps) {
           group: 'prompts',
           icon: <History {...ICON} />,
           label: shortPrompt(p, 90),
-          text: p,
           hint: <span className="palette__note">{t('shell.palette.insert')}</span>,
           run: () => props.onInsertPrompt(p),
         })
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, slow, sheet, sheetHit, chatHits, imageHits, videos, actions, chats.chats, history, lang])
+
+  const searching = q.length >= 2 && !sheet && (chatHits.loading || imageHits.loading || chatHits.q !== slow || imageHits.q !== slow)
+  const nothing = !!q && !found.length && !searching
+  const items = useMemo<Cmd[]>(() => (!nothing ? found : [{
+    id: 'einstellungen-suchen',
+    group: 'aktionen',
+    icon: <SettingsIcon {...ICON} />,
+    label: t('find.settingsFor', { q }),
+    run: () => findSetting(q),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }]), [found, nothing, q, lang])
 
   // the first runnable entry is active after every new query; when late server hits arrive
   // for the same query, the entry the owner moved to stays active (Enter runs what they chose)
@@ -597,8 +374,7 @@ export function CommandPalette(props: PaletteProps) {
     else groups.push({ g: c.group, entries: [{ c, i }] })
   })
   const activeItem = items[active]
-  const searching = q.length >= 2 && !sheet && (chatHits.loading || imageHits.loading || chatHits.q !== slow || imageHits.q !== slow)
-  const announce = !q ? '' : searching ? '' : items.length ? tr('shell.palette.found', { count: items.length }) : tr('shell.palette.nothingFor', { q })
+  const announce = !q ? '' : searching ? '' : !nothing ? tr('shell.palette.found', { count: items.length }) : tr('shell.palette.nothingFor', { q })
 
   return (
     <dialog
@@ -640,7 +416,13 @@ export function CommandPalette(props: PaletteProps) {
         </IconButton>
       </div>
 
-      {/* a listbox needs options: while nothing is found, the list is a plain region with the note */}
+      {nothing && (
+        <div className="palette__empty">
+          <p className="palette__empty-title">{tr('shell.palette.nothingFor', { q })}</p>
+          <p className="palette__empty-text">{tr('shell.palette.emptyText')}</p>
+        </div>
+      )}
+      {/* a listbox needs options: while the search runs there may be none */}
       <div
         ref={list}
         className="palette__list"
@@ -682,12 +464,6 @@ export function CommandPalette(props: PaletteProps) {
             ))}
           </div>
         ))}
-        {q && !items.length && !searching && (
-          <div className="palette__empty">
-            <p className="palette__empty-title">{tr('shell.palette.nothingFor', { q })}</p>
-            <p className="palette__empty-text">{tr('shell.palette.emptyText')}</p>
-          </div>
-        )}
       </div>
 
       <div className="palette__foot">

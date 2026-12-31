@@ -62,15 +62,8 @@ export const chatView: Shape<typeof en> = {
     archived: 'archiviert',
     remove: 'Lesezeichen in „{title}“ entfernen',
     back: 'Rückgängig',
-    words: 'lesezeichen gemerkte antworten gute antworten aufheben',
   },
   /** What people may type in the command palette (lowercase). */
-  words: {
-    find: 'suchen finden in diesem chat text wort',
-    outline: 'fragen liste übersicht springen inhaltsverzeichnis',
-    beside: 'zwei chats nebeneinander daneben zweiter chat teilen',
-    view: 'ansicht anzeige nur antworten details denken quellen ausblenden einblenden',
-  },
   more: {
     label: 'Mehr zu dieser Antwort',
     check: 'Was übersehe ich?',

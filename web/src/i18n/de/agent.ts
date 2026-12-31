@@ -221,7 +221,6 @@ export const agent: Shape<typeof en> = {
       show: 'Ansehen',
     },
     palette: 'Agent für einen Ordner öffnen',
-    paletteWords: 'agent ordner dateien code ändern lesen schreiben automatisch aufgabe assistent projekt',
     md: {
       title: 'Lauf des Agenten in {folder}',
       goal: 'Ziel',

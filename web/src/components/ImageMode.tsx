@@ -50,6 +50,7 @@ import { DictateChip } from './Dictation'
 import { useDock } from '../lib/underlap'
 import { nextSelection } from '../lib/palette'
 import { gridRows } from '../lib/gridRows'
+import { useOffers } from '../lib/offers'
 import { onRevealTile, revealTile } from '../lib/revealTile'
 import { ErrorNote, IconButton, Kbd, PHONE_QUERY, Spinner, cx, modKey, openEngineSettings, useMediaQuery, useNow, useToastClearance } from './ui'
 import { t, tDynamic, useLang, useT } from '../i18n'
@@ -1276,6 +1277,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
       ...(native ? [] : [{ key: 'count', label: t('image.mode.composer.countLabel', { count: draft.variants === 4 ? 4 : 1 }), icon: <Grid2x2 {...CHIP_ICON} />, onSelect: NOTHING, items: countItems }]),
     ] : []),
   ]
+  useOffers('image', plusItems)
   const canGenerate = !!(!target || (native && approved === native.sha256 && !draft.vorlage && draft.prompt.length <= 3000)) && !!draft.prompt.trim() && !helperRunning && !submitting && !offline && !photo.busy
   // Another model always renders one picture: it can take minutes
   const variants = !native && draft.variants === 4 ? 4 : 1

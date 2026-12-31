@@ -47,6 +47,16 @@ export const SETTINGS_EVENT = 'studio:settings'
 export function openSettings() {
   window.dispatchEvent(new CustomEvent(SETTINGS_EVENT))
 }
+/** Another area comes on the screen first. */
+export const afterwards = (run: () => void) => requestAnimationFrame(() => requestAnimationFrame(run))
+
+/** Opens the settings with this in their search field. */
+export const SETTINGS_FIND_EVENT = 'studio:settings-find'
+export function findSetting(query: string) {
+  openSettings()
+  window.dispatchEvent(new CustomEvent(SETTINGS_FIND_EVENT, { detail: query }))
+}
+
 /** The palette (⌘K) opens the "Operations" dialog of the sidebar footer through this event. */
 export const BETRIEB_EVENT = 'studio:betrieb'
 export function openBetrieb() {
@@ -621,6 +631,7 @@ export function setCopyOff(off: boolean) {
   copyOff = off
   for (const listener of copyListeners) listener()
 }
+export const copyAllowed = () => !copyOff
 /** False in Enterprise: buttons and menu entries that copy are not shown then. */
 export function useCopyAllowed(): boolean {
   return useSyncExternalStore(
@@ -628,7 +639,7 @@ export function useCopyAllowed(): boolean {
       copyListeners.add(listener)
       return () => void copyListeners.delete(listener)
     },
-    () => !copyOff,
+    copyAllowed,
     () => true,
   )
 }

@@ -20,6 +20,7 @@ import { agent } from './agent'
 import { connect } from './connect'
 import { appMore } from './appMore'
 import { video } from './video'
+import { find } from './find'
 
 /** The German dictionary: the same namespaces and keys as ../en/index.ts. */
-export const de: Messages = { common, chat, image, shell, format, models, platform, backup, work, chatMore, chatTools, creative, look, flow, chatView, sources, share, agent, connect, appMore, video }
+export const de: Messages = { common, chat, image, shell, format, models, platform, backup, work, chatMore, chatTools, creative, look, flow, chatView, sources, share, agent, connect, appMore, video, find }

@@ -3,7 +3,7 @@ import { ChevronDown, FolderOpen, FolderPlus, Pencil, Trash2, X } from 'lucide-r
 import { api } from '../api/client'
 import type { Projekt, ProjektInput } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
-import { PROJEKT_EVENT } from '../lib/project'
+import { NEW_PROJECT_EVENT, PROJEKT_EVENT } from '../lib/project'
 import { integer } from '../lib/format'
 import { useUnsaved } from '../lib/unsaved'
 import { MenuButton, type MenuEntry } from './ChatExtras'
@@ -73,6 +73,11 @@ export function ProjektSwitch() {
   const { setView } = useStudio()
   const { projekt, list } = useActiveProjekt()
   const [dialog, setDialog] = useState<{ edit: Projekt | null } | null>(null)
+  useEffect(() => {
+    const on = () => setDialog({ edit: null })
+    window.addEventListener(NEW_PROJECT_EVENT, on)
+    return () => window.removeEventListener(NEW_PROJECT_EVENT, on)
+  }, [])
   const items: MenuEntry[] = [
     {
       key: 'alle',
