@@ -526,10 +526,30 @@ def test_word_excel_and_pdf_are_read_and_searched(client, papers, fake_llm):
     first, rules = fake_llm.messages[0][1]["content"], fake_llm.messages[0][0]["content"]
     assert "Mietvertrag.docx (" in first and first.count(", only read)") == 5 and first.count(", cannot be read)") == 1 and "never changed" in rules
     assert around.count(", only read)") == 4
-    assert run["files"] == {"change": 1, "read": 5, "none": 1, "more": False} and run["opened"] == 3 and run["skipped_more"] == 0
+    assert run["files"] == {"change": 1, "read": 5, "none": 1, "more": False} and run["skipped_more"] == 0
+    assert (run["opened"], run["readable"]) == (3, 4) and "unreadable" not in run  # the scan and the locked file count no more
     # and the check hears what is missing
     closed = fake_llm.messages[-1][1]["content"].partition("Files that cannot be read:\n")[2].partition("\n\n")[0]
     assert set(closed.split("\n")) == {"key.pem", "Haus.jpg", "Scan.pdf", "Alt.docx"}
+
+
+@pytest.mark.parametrize("rights", ["ask", "allow"])
+def test_the_count_at_the_end_is_about_the_files_of_the_start(client, papers, fake_llm, rights):
+    (papers / "Zugang.txt").write_text("-----BEGIN PRIVATE KEY-----\nabc\n")  # shows only when it is opened
+    run = ended(client, start(client, papers, fake_llm, [
+        '{"do":"read","path":"a.txt"}', create("Übersicht.md", "Eins"), '{"do":"read","path":"Übersicht.md"}',
+        '{"do":"rename","path":"Mietvertrag.docx","to":"Vertrag.docx"}', '{"do":"read","path":"Vertrag.docx"}',
+        '{"do":"rename","path":"a.txt","to":"b.txt"}', '{"do":"read","path":"b.txt"}',
+        '{"do":"rename","path":"Scan.pdf","to":"Bild.pdf"}', '{"do":"read","path":"Bild.pdf"}', '{"do":"search","text":"kaution"}',
+        '{"do":"read","path":"Zugang.txt"}', '{"do":"read","path":"Haus.jpg"}', '{"do":"read","path":"key.pem"}', finish(), OK], rights=rights))
+    assert [step["ok"] for step in run["steps"][:14]] == [True] * 8 + [False, True, False, False, False, True]
+    assert run["files"]["change"] + run["files"]["read"] == 7 and (run["opened"], run["readable"]) == (2, 4)
+    if rights == "ask":
+        client.post(f"{RUNS}/{run['id']}/decide", json={"accept": True, "changes": [{"id": c["id"], "rev": c["rev"]} for c in run["changes"]]})
+    fake_llm.answers = ['{"do":"read","path":"Übersicht.md"}', '{"do":"read","path":"b.txt"}', '{"do":"read","path":"Mieten.xlsx"}', finish(), OK]
+    client.post(f"{RUNS}/{run['id']}/continue", json={"text": "Lies weiter"})
+    run = ended(client, run["id"])
+    assert all(step["ok"] for step in run["steps"][-4:]) and (run["opened"], run["readable"]) == (3, 4)
 
 
 def test_word_excel_and_pdf_are_never_written(client, papers, fake_llm):

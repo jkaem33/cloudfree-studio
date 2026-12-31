@@ -176,7 +176,6 @@ export function AgentRunView({ run, live, onRun, onNew }: {
     : live?.tokens ? t('agent.folder.writing', { count: wordsIn(live.tokens) })
     : run.steps.length ? '' : t('agent.folder.begins')
   const last = run.steps.at(-1)
-  const readable = run.files ? run.files.change + run.files.read : 0
 
   return <section className="agent-run" ref={root} aria-labelledby={id + 'goal'}>
     <header className="agent-run__head">
@@ -231,7 +230,10 @@ export function AgentRunView({ run, live, onRun, onNew }: {
         <h5>{t('agent.folder.report')}</h5>
         <div className="agent-report"><Markdown text={run.report} /></div>
       </>}
-      {readable > 0 && !active && <p>{t('agent.folder.opened', { count: run.opened, total: readable })}</p>}
+      {run.files && run.readable > 0 && !active && <p>
+        {t('agent.folder.opened', { count: run.opened, total: run.readable })}
+        {run.files.more && ` ${t('agent.folder.in.more', { count: run.files.change + run.files.read + run.files.none })}`}
+      </p>}
       {changes.length > 0 && <>
         <h5>{t('agent.folder.changes')}</h5>
         {waiting.length > 1 && <>

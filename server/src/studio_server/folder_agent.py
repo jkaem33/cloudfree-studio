@@ -95,6 +95,8 @@ DOCUMENTS_KEPT = 30_000_000  # characters of all of them together
 SEARCH_DOCUMENTS_SECONDS = 120.0  # for the ones no step has read before
 LIVE_SECONDS = 1.0
 RUNNING = ("planning", "working", "checking")
+# What only shows when a file is opened; before, its name and size counted it among those the agent can read
+_NOT_READABLE = tuple(f"agent.file.{why}" for why in ("scan", "locked", "no_words", "broken", "binary", "secret", "denied"))
 _ID = re.compile(r"[0-9a-f]{12}")
 
 i18n.register({
@@ -342,6 +344,15 @@ class Job:
         """The open proposal that puts something at `path`."""
         return next((c for c in self.open if c["target"] == path), None)
 
+    def origin(self, path: str) -> str | None:
+        """The name this file had in the folder when the run began. None: the run made it."""
+        for change in reversed(self.data["changes"]):
+            if change["target"] == path and change["state"] in ("proposed", "written", "accepted"):
+                path = change["source"]
+                if path is None:
+                    break
+        return path
+
     def new_folder(self, path: str) -> bool:
         """Does an open proposal put something in this folder? It need not be on the disk yet."""
         return any(c["target"] and c["target"].startswith(path + "/") for c in self.open)
@@ -363,6 +374,28 @@ class Job:
         rows = self.data["skipped"]
         if len(rows) < SKIPPED_MAX and not any(r["path"] == path for r in rows):
             rows.append({"path": path, "why": why})
+
+    def opened(self, path: str) -> None:
+        name = self.origin(path)
+        rows = self.data.setdefault("opened", [])
+        if name and name not in rows and len(rows) < OPENED_MAX:
+            rows.append(name)
+        if name in self.data.get("unreadable", ()):
+            self.data["unreadable"].remove(name)
+
+    def unreadable(self, folder: Folder, path: str, why: str) -> None:
+        """A file that counted as one the agent can read, and is none."""
+        name, change = self.origin(path), self.at(path)
+        rows = self.data.setdefault("unreadable", [])
+        if why not in _NOT_READABLE or not name or secret_name(name.rsplit("/", 1)[-1]) or name in rows or name in self.data.get("opened", ()):
+            return
+        here = change["source"] if change else path
+        try:
+            size = (folder.root / here).lstat().st_size
+        except OSError:
+            return
+        if folder.use(here, size) in ("change", "read"):
+            rows.append(name)
 
     # ---- Conversation -----------------------------------------------------------------------
     def say(self, text: str) -> None:
@@ -462,7 +495,7 @@ class FolderAgent:
             "id": run_id, "created": now_iso(), "ended": None, "goal": body.goal.strip(), "folder": str(root), "rights": body.rights,
             "plan_first": body.plan_first, "rounds_max": body.rounds, "round": 1, "status": "planning" if body.plan_first else "working",
             "plan": "", "tasks": [], "steps": [], "budget": STEPS_MAX, "tokens": 0, "read_tokens": 0, "changes": [], "last_change": 0, "report": None,
-            "check": None, "reason": None, "skipped": [], "notes": [], "wishes": [], "seen": [], "files": None, "opened": [],
+            "check": None, "reason": None, "skipped": [], "notes": [], "wishes": [], "seen": [], "files": None, "opened": [], "unreadable": [],
         })
         self._prune()
         self.jobs[run_id] = job
@@ -880,6 +913,7 @@ class FolderAgent:
         except Refused as exc:
             if exc.key in _CLOSED:
                 job.skip(str(exc.values["path"]), exc.key)
+            await asyncio.to_thread(job.unreadable, folder, str(exc.values.get("path") or ""), exc.key)
             return False, _refused(exc), f"Error: {exc}"
         except EditError as exc:
             return False, ["agent.step.no_fit", {}], f"Error, nothing was changed. {exc}"
@@ -946,6 +980,7 @@ class FolderAgent:
         overlay, unread, until = job.overlay(), {}, time.monotonic() + SEARCH_DOCUMENTS_SECONDS
 
         def note(path: str, why: str) -> None:
+            job.unreadable(folder, path, why)
             if why in (*_CLOSED[1:], "agent.file.denied", "agent.file.not_yet"):  # that keys stay closed is no news
                 unread[path] = why
             if why not in ("agent.file.binary", "agent.file.not_yet"):
@@ -982,8 +1017,7 @@ class FolderAgent:
 
     def _read(self, job: Job, folder: Folder, action: Action) -> tuple[bool, list[Any], str]:
         path, text, file = self._look(job, folder, action.path)
-        if path not in job.data.setdefault("opened", []) and len(job.data["opened"]) < OPENED_MAX:
-            job.data["opened"].append(path)
+        job.opened(path)
         lines = lines_of(text)
         if lines and not lines[-1]:
             lines.pop()  # the line end of the last line
@@ -1334,8 +1368,8 @@ class FolderAgent:
 
     def head(self, job: Job) -> dict[str, Any]:
         """A run without its steps: for the list and for every change of state."""
-        data, files = job.data, job.data.get("files")
-        view = {k: v for k, v in data.items() if k not in ("steps", "notes", "wishes", "seen", "budget", "last_change")}
+        data, files, opened = job.data, job.data.get("files"), len(job.data.get("opened") or [])
+        view = {k: v for k, v in data.items() if k not in ("steps", "notes", "wishes", "seen", "budget", "last_change", "unreadable")}
         return {
             **view, "folder_shown": self.studio.wissen.folders.display(Path(data["folder"])),
             "folder_name": Path(data["folder"]).name, "reason": _localized(data["reason"]), "steps_n": len(data["steps"]),
@@ -1343,7 +1377,9 @@ class FolderAgent:
             "skipped": [{"path": s["path"], "why": s["why"].rsplit(".", 1)[-1]} for s in data["skipped"]],
             # files nobody can read come by the hundred: only the first ones have their names in `skipped`
             "skipped_more": max(0, (files or {}).get("none", 0) - len((files or {}).get("names", []))),
-            "files": files and {k: files[k] for k in ("change", "read", "none", "more")}, "opened": len(data.get("opened") or []),
+            "files": files and {k: files[k] for k in ("change", "read", "none", "more")}, "opened": opened,
+            # a file the person added meanwhile can be opened too
+            "readable": max(opened, files["change"] + files["read"] - len(data.get("unreadable") or [])) if files else 0,
             "changes": [{**{k: v for k, v in c.items() if k != "sha"}, "error": _localized(c["error"])} for c in data["changes"]],
         }
 

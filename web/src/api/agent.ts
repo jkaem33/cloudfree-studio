@@ -57,8 +57,9 @@ export interface AgentRun extends Head {
   skipped_more: number
   /** What was in the folder at the start; null: a run of an earlier version. */
   files: AgentFiles | null
-  /** How many of them the agent opened. */
+  /** How many of them the agent opened, and how many it can read. */
   opened: number
+  readable: number
   waiting_wishes: number
   steps: AgentStep[]
   /** The events of this run go on here, from `seq`. null: it is not at work. */
