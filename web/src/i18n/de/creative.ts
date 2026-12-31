@@ -141,6 +141,7 @@ export const creative: Shape<typeof en> = {
     needRights: 'Bestätige die Zustimmung für jedes gewählte Gesicht.',
     needPrompt: 'Schreibe oben ins Textfeld, was das Ergebnis zeigen soll.',
     needShorter: 'Der Text ist zu lang. Möglich sind bis zu 3.000 Zeichen.',
+    needFinder: 'Lade zuerst das Modell, das oben noch fehlt.',
     needLicense: 'Stimme der Lizenz des Modells zu.',
     needNumbers: 'Seed oder Schritte liegen außerhalb des erlaubten Bereichs.',
     voice: 'Die Aufnahme ist zu lang oder zu groß. Möglich sind bis zu zehn Minuten und 100 MB.',

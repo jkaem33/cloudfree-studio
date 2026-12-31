@@ -214,6 +214,7 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 .choice-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 10px; margin-bottom: 22px; }
 /* four stand in one row or in two, never three and one */
 @container work (max-width: 1140px) { .choice-row:has(> :nth-child(4):last-child) { grid-template-columns: repeat(auto-fit, minmax(max(200px, 40%), 1fr)); } }
+.guided > h4 { margin: 0 0 10px; font-size: var(--fs-md); font-weight: 600; }
 .work-choice { display: grid; gap: 3px; align-content: start; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--bg-raised); color: var(--ink); text-align: start; cursor: pointer; transition: background-color var(--dur-press), border-color var(--dur-press); }
 .work-choice strong { font-weight: 600; }
 .work-choice span { font-size: var(--fs-sm); line-height: 1.4; color: var(--ink-3); }

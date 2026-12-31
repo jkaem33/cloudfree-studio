@@ -702,7 +702,7 @@ export function Workspace() {
                 <Crash tool={t('creative.layers.title')}><div className="tool-form"><LayerEditor draft="workspace" place /></div></Crash></div>
               <div hidden={tool !== 'convert'}>
                 <ToolWindow title={t('work.tool.convert.name')} hint={t('work.tool.convert.how')} id="visual" {...frame('convert')}>
-                  {toolsReady && offered('convert') && <Crash tool={t('work.tool.convert.name')}><Guided selected={pinned} models={available} busy={busy} perform={performAt('convert')} progress={setProgress} /></Crash>}
+                  {toolsReady && offered('convert') && <Crash tool={t('work.tool.convert.name')}><Guided selected={pinned} models={available} catalog={{ list, reload }} busy={busy} perform={performAt('convert')} progress={setProgress} /></Crash>}
                 </ToolWindow></div>
               <div hidden={tool !== 'compare'}>
                 <ToolWindow title={t('work.tool.compare.name')} hint={t('work.tool.compare.how')} id="compare" {...frame('compare')}>

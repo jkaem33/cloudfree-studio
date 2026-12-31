@@ -404,7 +404,7 @@ The simple way is the area [Videos](#videos). Here you set every detail yourself
 
 ### Change a picture or clip
 
-Open **Rework a picture or clip** and choose what should happen: **Enlarge**, **Change the look**, **Keep the outline** or **Match the lips**. Then choose a file; Studio takes a model that fits, and you can choose another one. Enlarging starts with a size above the one of your file. Pictures can be PNG, JPEG or WebP, clips MP4, MOV or WebM with up to 250 MB, 10 minutes and 60 pictures a second.
+Open **Rework a picture or clip** and choose what should happen: **Enlarge**, **Change the look**, **Keep the outline** or **Match the lips**. With **Keep the outline** you also say what stays the same: the **pose** of the people, the **lines** or the **depth**. If a model is missing, Studio offers it right there, with its size and everything it needs besides. Then choose a file; Studio takes a model that fits, and you can choose another one. Enlarging starts with a size above the one of your file. Pictures can be PNG, JPEG or WebP, clips MP4, MOV or WebM with up to 250 MB, 10 minutes and 60 pictures a second.
 
 | Model | What it does |
 | --- | --- |

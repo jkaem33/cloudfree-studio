@@ -7,10 +7,12 @@ import { blobAddress } from '../lib/blobAddress'
 import {toMono16k} from '../lib/dictation'
 import {bestEdge, canvasSize, edges, exactSize, largerEdge, stillSize, type Size} from '../lib/guidedSize'
 import {refuseLong} from '../lib/mediaLength'
-import {formatBytes} from '../lib/models'
+import {editModel, formatBytes} from '../lib/models'
 import {pace, receiveRender, type RenderProgress, type RenderResult} from '../lib/renderStream'
 import {ask, useUnsaved} from '../lib/unsaved'
+import type {useModelList} from '../state/models'
 import {FileField} from './FileField'
+import {GetModel} from './GetModel'
 import {ModelsButton} from './ModelsButton'
 import {Prompt, ToTimeline} from './Creative'
 import {Go, More} from './ToolPane'
@@ -19,7 +21,7 @@ import {LayerEditor} from './LayerEditor'
 import {LipTargets, Passages, type Target} from './LipTargets'
 
 type Props = {
-  busy:boolean; models:Model[]; selected:string; progress?:(text:string)=>void
+  busy:boolean; models:Model[]; selected:string; /** What could be downloaded. */ catalog:Pick<ReturnType<typeof useModelList>,'list'|'reload'>; progress?:(text:string)=>void
   perform:(task:(signal:AbortSignal)=>Promise<void>)=>Promise<void>
 }
 type Kind = 'image'|'video'|'preview'|'faces'|'track'
@@ -38,7 +40,21 @@ const kindOf = (m:Model) => m.compatibility?.architecture||m.id
 const purposeOf = (m:Model):Purpose => m.id==='wav2lip-96'?'lips':m.role==='control'?'follow'
   :m.id==='realesrgan'||m.role==='upscale'||kindOf(m)==='seedvr2-3b'?'enlarge':'change'
 
-export function Guided({models,selected,busy,perform,progress:report=()=>{}}:Props) {
+/** What stays the same with `follow`: each has a model of its own, and on a PC a second one that finds the poses or the depth. */
+const KEEPS = ['openpose','canny','depth'] as const
+type Keep = (typeof KEEPS)[number]
+const FINDERS: Record<Keep,string> = {openpose:'dwpose-384',canny:'',depth:'depth-anything-v2-small'}
+const keepOf = (m:Model) => KEEPS.find(keep=>m.role==='control'&&(kindOf(m).endsWith('-'+keep)||m.id.includes('controlnet-'+keep)))
+/** The models to get for a purpose on this computer, all that work together. */
+function modelsFor(purpose:Purpose,keep:Keep|undefined,all:Model[]){
+  const offer=all.filter(m=>m.supported&&!m.retired)
+  const first=purpose==='follow'?offer.find(m=>keep&&keepOf(m)===keep):purpose==='lips'?offer.find(m=>m.id==='wav2lip-96')
+    :purpose==='change'?editModel(offer):offer.filter(m=>m.id==='realesrgan'||m.role==='upscale').sort((a,b)=>a.size_bytes-b.size_bytes)[0]
+  const second=purpose==='lips'?'yunet-face':purpose==='follow'&&keep&&FINDERS[keep]
+  return first?[first,...offer.filter(m=>m.id===second)]:[]
+}
+
+export function Guided({models,catalog,selected,busy,perform,progress:report=()=>{}}:Props) {
   const t=useT()
   const [source]=useDraft('work.prompt')
   const [container,setContainer]=useState(()=>document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"')?'mp4':'webm')
@@ -57,6 +73,7 @@ export function Guided({models,selected,busy,perform,progress:report=()=>{}}:Pro
   const [zoom,enlarge]=useState(2)
   const [picked,select]=useState(selected)
   const [purpose,aim]=useState<Purpose>()
+  const [wish,want]=useState<Keep>()
   const [audioGuide,lip]=useState(false)
   const [resume,keep]=useState(false)
   const [prepared,guide]=useState(false)
@@ -91,11 +108,17 @@ export function Guided({models,selected,busy,perform,progress:report=()=>{}}:Pro
   const usual=options.find(m=>m.id===picked)||options.find(m=>purposeOf(m)==='enlarge')||options[0]
   const goal:Purpose=purpose??(usual?purposeOf(usual):'enlarge')
   const fitting=options.filter(m=>purposeOf(m)===goal)
-  const model=fitting.find(m=>m.id===picked)||fitting[0]
+  // What was chosen last is not there yet: its model is offered. Once it has arrived, it is used
+  const arrived=goal==='follow'&&wish?fitting.find(m=>keepOf(m)===wish):undefined
+  if(arrived&&!busy)use(arrived.id)
+  const model=goal==='follow'&&wish?arrived:fitting.find(m=>m.id===picked)||fitting[0]
+  const same=goal!=='follow'?undefined:wish??(model?keepOf(model):'openpose')
+  const all=catalog.list?.models??[]
+  const needed=modelsFor(goal,same,all).filter(m=>m.state!=='installed'&&(!model||m.role!=='control'))
   /** Another model: what was set for the last one does not fit it, and its license is another one. */
   function use(id:string){
     select(id);setStrength(usualStrength(id));setSteps(usualSteps(id));setTargets(START);choose(0);setTracking(undefined);dub(undefined)
-    enlarge(2);approve('');guide(false);combine([]);lip(false)
+    enlarge(2);approve('');guide(false);combine([]);lip(false);want(undefined)
   }
   const video=input?.type.startsWith('video/') || /\.(webm|mov|mp4)$/i.test(input?.name||'')
   const lips=model?.id==='wav2lip-96'
@@ -149,10 +172,13 @@ export function Guided({models,selected,busy,perform,progress:report=()=>{}}:Pro
     inform('')
     approve('')
   }
+  /** The model works, but the one that finds the poses or the depth for it is missing. A finished drawing needs none. */
+  const blind=!!model&&(control||lips)&&!prepared&&needed.length>0
   const whole=control&&(special(model)||single&&prepared) // a drawn guide replaces the picture, there is nothing to mix
   const words=!!model&&!(restoration||lips||sr)
   const missing=!input?'needFile':input.size>LIMIT?'needSmaller':(temporal||wan||lips)&&!video?'needVideo':
     words&&!source.trim()?'needPrompt':words&&source.length>3000?'needShorter':
+    blind?'needFinder':
     consent!==licenseKey?'needLicense':
     lips&&!targets.every(item=>item.rights)?'needRights':
     !Number.isInteger(seed)||seed<0||seed>4294967295||!Number.isInteger(steps)||steps<5||steps>50?'needNumbers':undefined
@@ -246,7 +272,18 @@ export function Guided({models,selected,busy,perform,progress:report=()=>{}}:Pro
         onClick={()=>{aim(id);const first=options.find(m=>purposeOf(m)===id);if(first&&goal!==id)use(first.id)}}>
         <strong>{t(`work.convert.${id}.name`)}</strong><span>{t(`work.convert.${id}.what`)}</span></button>)}
     </div>
-    {!model ? <p className="tool-need">{t('work.convert.install',{what:t(`work.convert.${goal}.models`)})} <ModelsButton purpose={goal==='lips'?'video':'image'} primary/></p> : <fieldset disabled={busy} className="tool-split">
+    {goal==='follow' && <h4 id="guided-keep">{t('work.convert.keep.title')}</h4>}
+    {goal==='follow' && <div className="choice-row" role="group" aria-labelledby="guided-keep">
+      {KEEPS.map(id=>{
+        const own=fitting.find(m=>keepOf(m)===id), rest=modelsFor('follow',id,all).filter(m=>m.state!=='installed')
+        return <button type="button" key={id} aria-pressed={same===id} disabled={busy} className="work-choice" onClick={()=>own?use(own.id):want(id)}>
+          <strong>{t(`work.convert.keep.${id}.name`)}</strong><span>{t(`work.convert.keep.${id}.what`)}</span>
+          {rest.length>0 && <span>{t('work.convert.keep.load',{size:formatBytes(rest.reduce((sum,m)=>sum+m.size_bytes,0))})}</span>}
+        </button>
+      })}
+    </div>}
+    {needed.length>0 && (!model||blind) && <GetModel ids={needed.map(m=>m.id)} catalog={catalog} purpose={goal==='lips'?'video':'image'}>{t('work.convert.need',{count:needed.length})}</GetModel>}
+    {!model ? !needed.length && <p className="tool-need">{t('work.convert.install',{what:t(`work.convert.${goal}.models`)})} <ModelsButton purpose={goal==='lips'?'video':'image'} primary/></p> : <fieldset disabled={busy} className="tool-split">
       <div className="tool-form">
         <FileField label={t(wan||temporal||lips?'work.convert.clip':'models.workspace.guideFile')} files={input?[input]:[]} onFiles={([file])=>open(file)} onClear={()=>open()}
           accept={(wan||temporal||lips?'':'image/png,image/webp,image/jpeg,')+'video/mp4,video/quicktime,video/webm,.mov,.mp4,.webm'}/>

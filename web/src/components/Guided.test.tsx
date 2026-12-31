@@ -55,7 +55,7 @@ beforeEach(async()=>{
     return new Response(line({frames:5,size:3,media:h.kind==='video'?'video/mp4':'image/png',...(h.targets&&{tracking})})+'abc')
   })
   host=document.createElement('div');document.body.append(host);root=createRoot(host)
-  await act(async()=>root.render(<Guided busy={false} selected="wav2lip-96"
+  await act(async()=>root.render(<Guided catalog={{list:null,reload:async()=>null}} busy={false} selected="wav2lip-96"
     models={[model('realesrgan'),model('wav2lip-96'),model('wan-2.2-ti2v-5b',{role:'video'}),model('lineart',{role:'control',compatibility:{architecture:'sd15-controlnet-lineart'}}),
       model('canny',{role:'control',compatibility:{architecture:'sd15-controlnet-canny'}})]}
     perform={async task=>{await task(new AbortController().signal).catch(()=>{})}}/>))
@@ -154,4 +154,32 @@ it('takes the size WebKit corrects after the first picture',async()=>{
   expect(host.textContent).toContain('320 × 192')
   await film('resize',640)
   expect(host.textContent).toContain('640 × 192')
+})
+
+const choice=(name:string)=>[...host.querySelectorAll<HTMLButtonElement>('.work-choice')].find(b=>b.textContent!.startsWith(name))!
+const offered=()=>host.querySelector('.get-model__names')?.textContent
+it('offers the models for a pose, lines or depth right there, together with the one that finds them',async()=>{
+  const entry=(id:string,gb:number,extra={})=>model(id,{state:'not_installed',supported:true,edits:false,size_bytes:gb*1e9,missing_bytes:gb*1e9,license:{name:'License',requires_acceptance:false},fit:{fit:'good',reason:null},...extra})
+  const pose=entry('sd15-controlnet-openpose-sdcpp',5.7,{role:'control',backend:'sdcpp'}), lines=entry('sd15-controlnet-canny-sdcpp',5.7,{role:'control',backend:'sdcpp'})
+  const all=[entry('sd15-controlnet-openpose',2.9,{role:'control',supported:false}),pose,lines,entry('sd15-controlnet-depth-sdcpp',5.7,{role:'control',backend:'sdcpp'}),
+    entry('dwpose-384',.4,{role:'vision'}),entry('depth-anything-v2-small',.1,{role:'vision'}),entry('realesrgan-sdcpp',.1,{role:'upscale',backend:'sdcpp'})]
+  const show=(installed:string[])=>act(async()=>root.render(<Guided key="offer" busy={false} selected="" perform={async()=>{}}
+    models={all.filter(m=>installed.includes(m.id))} catalog={{reload:async()=>null,list:{models:all.map(m=>installed.includes(m.id)?{...m,state:'installed'}:m)} as never}}/>))
+  await show([])
+  expect(offered()).toBe('realesrgan-sdcpp · 100 MB')
+  await aim('Keep the outline')
+  expect(['Pose','Lines','Depth'].map(name=>choice(name).textContent)).toEqual([
+    'PoseHow the people stand and moveStill to download: 6.1 GB','LinesThe outlines and edgesStill to download: 5.7 GB','DepthWhat is near and what is farStill to download: 5.8 GB'])
+  expect([choice('Pose').ariaPressed??choice('Pose').getAttribute('aria-pressed'),offered()]).toEqual(['true','sd15-controlnet-openpose-sdcpp · 5.7 GB + dwpose-384 · 400 MB'])
+  await act(async()=>choice('Lines').click())
+  expect(offered()).toBe('sd15-controlnet-canny-sdcpp · 5.7 GB')
+  // It has arrived: the tool goes on with what was chosen
+  await show([lines.id,pose.id])
+  expect([offered(),choice('Lines').getAttribute('aria-pressed'),!!host.querySelector('.file-field')]).toEqual([undefined,'true',true])
+  // The one for poses works only with a finished stick figure as long as the second model is missing
+  await act(async()=>choice('Pose').click())
+  await file('a.png','image/png')
+  expect([offered(),reason()]).toEqual(['dwpose-384 · 400 MB','First download the model that is still missing above.'])
+  await check('is already')
+  expect([offered(),reason()]).toEqual([undefined,'Accept the license of the model.'])
 })

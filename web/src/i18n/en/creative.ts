@@ -138,6 +138,7 @@ export const creative = {
     needRights: 'Confirm the permission for every selected face.',
     needPrompt: 'Write in the text field above what the result should show.',
     needShorter: 'The text is too long. Up to 3,000 characters are possible.',
+    needFinder: 'First download the model that is still missing above.',
     needLicense: 'Accept the license of the model.',
     needNumbers: 'Seed or steps are outside the allowed range.',
     voice: 'The recording is too long or too large. Up to ten minutes and 100 MB are possible.',

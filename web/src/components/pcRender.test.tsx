@@ -72,7 +72,7 @@ it('offers clips and .safetensors styles, and no strength that has no effect',as
 })
 it('offers only what one run can do',async()=>{
   setDraft('work.prompt','blue')
-  await act(async()=>root.render(<Guided busy={false} selected="canny" models={MODELS} perform={perform}/>))
+  await act(async()=>root.render(<Guided catalog={{list:null,reload:async()=>null}} busy={false} selected="canny" models={MODELS} perform={perform}/>))
   // one model needs no choice: then only its license names it
   const offered=()=>{
     const choice=host.querySelector<HTMLSelectElement>('select[data-model]')
