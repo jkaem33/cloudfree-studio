@@ -188,6 +188,62 @@
   font-size: var(--fs-xs);
   color: var(--ink-3);
 }
+
+/* ---------- own messages ---------- */
+
+.own-text > * {
+  margin: 0;
+}
+.own-text > * + * {
+  margin-top: 0.6em;
+}
+.own-text > blockquote {
+  padding-left: 12px;
+  border-left: 2px solid var(--line-control);
+  color: var(--ink-2);
+}
+.msg__bubble.is-folded > .own-text {
+  max-height: calc(8 * 1.55em);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent);
+}
+.own-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin: 4px 0 -4px -6px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.own-more[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+@media (hover: hover) {
+  .own-more:hover {
+    background: var(--bg-hover);
+    color: var(--ink);
+  }
+}
+@media (pointer: coarse) {
+  .own-more {
+    min-height: 44px;
+  }
+}
+@media print {
+  .msg__bubble.is-folded > .own-text {
+    max-height: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .own-more {
+    display: none;
+  }
+}
 .msg__bubble:focus {
   outline: none;
 }

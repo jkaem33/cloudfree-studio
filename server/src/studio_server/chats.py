@@ -58,6 +58,7 @@ VERSIONS_MAX = 10  # previous answers kept per question
 ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
 # file in the trash: the chat id, "-2" and so on if the same chat was deleted before
 TRASH_KEY_RE = re.compile(r"^[a-f0-9]{16,32}(-[0-9]{1,4})?$")
+_QUOTED = re.compile(r"^>(?: |$)")
 
 
 def default_title(lang: str | None = None) -> str:
@@ -72,9 +73,16 @@ def display_title(title: str | None) -> str:
     return title
 
 
+def _own_words(text: str) -> str:
+    """The message without the quotes in it; if there is nothing else, those without their signs (web: lib/quotes.ts)."""
+    lines = text.split("\n")
+    own = "\n".join(line for line in lines if not _QUOTED.match(line))
+    return own if own.strip() else "\n".join(_QUOTED.sub("", line) for line in lines)
+
+
 def auto_title(text: str, limit: int = TITLE_MAX_AUTO) -> str:
     """Title from the first message: one line, at most `limit` characters."""
-    clean = " ".join(text.split())
+    clean = " ".join(_own_words(text).split())
     if not clean:
         return default_title()
     if len(clean) <= limit:

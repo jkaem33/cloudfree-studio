@@ -1,4 +1,4 @@
-import { clearView, useDock } from '../lib/underlap'
+import { clearView, hiddenBelow, useDock } from '../lib/underlap'
 import { redactDraft } from '../lib/redact'
 import { TEMPORARY_DRAFT, chatDraft, draftWriter, moveDraft, quotedIn, returnDraft, setDraft, useDraft } from '../lib/drafts'
 import { usePreload } from '../lib/preload'
@@ -82,8 +82,10 @@ import { KnowledgeChip, MessageSources, PassageDialog, sourceName, useKnowledgeT
 import { ConnectionCalls, ConnectionsChip } from './ConnectionCalls'
 import { callOpen } from '../lib/connections'
 import type { ChatImage } from '../api/types'
-import { CHAT_FOCUS_EVENT, focusChatMessage, highlightTerms, type ChatFocus } from '../lib/chatSearch'
+import { CHAT_FOCUS_EVENT, bestRange, focusChatMessage, highlightRanges, termRanges, type ChatFocus } from '../lib/chatSearch'
 import { ModelPill } from './ModelPill'
+import { OwnText } from './OwnText'
+import { openFor } from './ChatFind'
 import { ModelsButton } from './ModelsButton'
 import { ChatAuftraege } from './BigIdeas'
 import { ProjektTag, useActiveProjekt } from './Projects'
@@ -200,6 +202,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const sendNote = notes[here]
   const setSendError = useCallback((chat: string, error: string | null, again?: SendMode) => setErrors((all) => ({ ...all, [chat]: error ? { text: error, again } : null })), [])
   const setSendNote = useCallback((chat: string, note: string | null) => setNotes((all) => ({ ...all, [chat]: note })), [])
+  /** Nothing of the chat is hidden below. */
   const [atBottom, setAtBottom] = useState(true)
   /** Room below the newest question so the answer grows downward without moving the page. */
   const [tail, setTail] = useState<{ key: string; px: number } | null>(null)
@@ -208,7 +211,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const [helperFor, setHelperFor] = useState<string | null>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
-  useDock(wrapRef)
+  const dock = useDock(wrapRef)
   const pinNext = useRef(false)
   /** Documents attached in the composer (text already extracted on the server). */
   const docs = useDocumentDrafts(here)
@@ -426,9 +429,18 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         window.clearTimeout(foundMark.current.timer)
         foundMark.current.clear()
       }
-      target.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' })
+      const ranges = termRanges(target, found.terms)
+      const best = bestRange(ranges, found.terms)
+      openFor(best)
+      const behavior = reduceMotion() ? 'auto' : 'smooth'
+      requestAnimationFrame(() => {
+        const view = clearView(el)
+        // in a long message its middle is not where the words are
+        if (best && target.offsetHeight > view.height * 0.8) el.scrollBy({ top: best.getBoundingClientRect().top - view.top - view.height * 0.35, behavior })
+        else target.scrollIntoView({ block: 'center', behavior })
+      })
       target.classList.add('is-found')
-      const unmark = highlightTerms(target, found.terms)
+      const unmark = highlightRanges(ranges)
       const clear = () => {
         target.classList.remove('is-found')
         unmark()
@@ -442,13 +454,23 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
 
   /** Pixels between the end of the chat and the bottom of the screen. */
   const below = useRef(0)
-  const onScroll = () => {
+  /** `scrollTop` with the newest question at the top. Who has not scrolled since then reads the answer from its beginning. */
+  const pinnedAt = useRef<number | null>(null)
+  const measure = useCallback(() => {
+    const el = scroller.current
+    if (!el?.clientHeight) return
+    below.current = el.scrollHeight - el.scrollTop - el.clientHeight
+    setAtBottom(hiddenBelow(el) < 40)
+  }, [])
+  // the chat also grows without being scrolled: an answer comes in, a picture is there, the message field gets higher
+  useEffect(() => {
     const el = scroller.current
     if (!el) return
-    below.current = el.scrollHeight - el.scrollTop - el.clientHeight
-    const bottom = below.current < 80
-    setAtBottom((b) => (b === bottom ? b : bottom))
-  }
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    if (el.firstElementChild) watch.observe(el.firstElementChild)
+    return () => watch.disconnect()
+  }, [measure])
 
   // opening a chat shows its end
   useLayoutEffect(() => {
@@ -456,6 +478,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const el = scroller.current
     if (el) el.scrollTop = el.scrollHeight
     below.current = 0
+    pinnedAt.current = null
     setAtBottom(true)
   }, [activeId, active?.loaded])
   // the messages above the end are there now: what is being read stays where it is
@@ -469,6 +492,14 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const last = messages[messages.length - 1]
     if (tail && !pinNext.current && last?.role === 'assistant' && last.key !== tail.key && messages.some((m) => m.key === tail.key)) setTail({ ...tail, key: last.key })
   }, [messages, tail])
+
+  // autosize the composer
+  useLayoutEffect(() => {
+    const ta = inputRef.current
+    if (!ta) return
+    ta.style.height = 'auto'
+    ta.style.height = `${Math.min(ta.scrollHeight, Math.round(window.innerHeight * 0.4))}px`
+  }, [text])
 
   // a question was sent: pin it to the top and let the answer grow below it (no auto-scroll)
   useLayoutEffect(() => {
@@ -485,13 +516,18 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     // end up scrolled away under the header
     // (the sr-only "You" heading comes first but has no box of its own: skip it)
     const first = userEl.parentElement?.querySelector<HTMLElement>(':scope > :not(.sr-only)') ?? userEl
-    const turnHeight = userEl.offsetTop + userEl.offsetHeight - first.offsetTop
-    const px = Math.max(0, clearView(el).height - turnHeight - 28 - 16 - 24)
-    setTail({ key: answer.key, px })
+    dock() // the field is empty again
+    const end = userEl.offsetTop + userEl.offsetHeight
+    const view = clearView(el).height
+    // of a long question with its files only the end stays, so that the answer begins on the screen
+    const shown = Math.min(end - first.offsetTop, Math.max(96, view * 0.45))
+    setTail({ key: answer.key, px: Math.max(0, view - shown - 28 - 16 - 24) })
+    const top = Math.max(0, end - shown - 16)
+    pinnedAt.current = top
     requestAnimationFrame(() => {
-      el.scrollTo({ top: Math.max(0, first.offsetTop - 16), behavior: reduceMotion() ? 'auto' : 'smooth' })
+      el.scrollTo({ top, behavior: reduceMotion() ? 'auto' : 'smooth' })
     })
-  }, [messages])
+  }, [messages, dock])
 
   // the first message moves the composer from the centre to its place at the bottom (FLIP)
   const wasEmpty = useRef(empty)
@@ -514,14 +550,6 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   useEffect(() => {
     if (composerFocus > 0) requestAnimationFrame(() => inputRef.current?.focus())
   }, [composerFocus])
-
-  // autosize the composer
-  useLayoutEffect(() => {
-    const ta = inputRef.current
-    if (!ta) return
-    ta.style.height = 'auto'
-    ta.style.height = `${Math.min(ta.scrollHeight, Math.round(window.innerHeight * 0.4))}px`
-  }, [text])
 
   useEffect(() => {
     if (!remoteHere) setSendNote(here, null)
@@ -976,7 +1004,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const temporaryHere = !!activeId && chats.temporary
   /** Search, questions, a second chat, the view, the manner and what Studio says beside this chat. */
   const surface = useChatSurface({
-    chats, visible, phone: compact, pane, scroller, input: inputRef, home: here, text, setText, busy: streamingHere || remoteHere,
+    chats, visible, phone: compact, pane, scroller, input: inputRef, home: here, text, setText, busy: streamingHere || remoteHere, pinnedAt,
     panelOpen: !!panel, closePanel: () => setPanel(null), editManners: () => openSettings('manners'),
   })
   /** The answer to a question with buttons goes out at once; what stands in the field stays there. */
@@ -1293,7 +1321,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         {announce}
       </p>
 
-      <div className="conv-scroll" ref={scroller} onScroll={onScroll}>
+      <div className="conv-scroll" ref={scroller} onScroll={measure}>
         <div className="conv" role="log" aria-live="off" aria-label={t('chat.view.conversation')}>
           {activeId && active?.loading && !active.loaded && <ConversationSkeleton />}
           {activeId && active?.error && !active.loaded && (
@@ -1839,7 +1867,7 @@ const QuestionTurn = memo(function QuestionTurn({ m, condensed, edit, replaces, 
           <EditBox text={edit.text} replaces={replaces} onChange={(text) => act.edit(m, text)} onCancel={act.cancelEdit} onSubmit={act.submitEdit} coarse={coarse} />
         ) : (
           <>
-            <div className="msg__bubble">{m.content}</div>
+            <OwnText text={m.content} />
             <UserActions m={m} canEdit={canResend && !!m.id} onEdit={() => act.edit(m, m.content)} onRemember={() => act.remember(m)} />
           </>
         )}

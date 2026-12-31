@@ -84,12 +84,10 @@ export function markedParts(text: string, marks: [number, number][] | undefined)
 
 type HighlightRegistry = { set: (name: string, h: unknown) => void; delete: (name: string) => void }
 
-/** Paint the terms inside `root`; returns a function that removes the marks again. */
-export function highlightTerms(root: HTMLElement, terms: string[]): () => void {
-  const css = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS
-  const HighlightCtor = (globalThis as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
-  if (!css?.highlights || !HighlightCtor || terms.length === 0) return () => {}
+/** Every place of the terms in `root`, from top to bottom. */
+export function termRanges(root: HTMLElement, terms: string[]): Range[] {
   const ranges: Range[] = []
+  if (!terms.length) return ranges
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const value = node.nodeValue ?? ''
@@ -101,7 +99,34 @@ export function highlightTerms(root: HTMLElement, terms: string[]): () => void {
       ranges.push(r)
     }
   }
-  if (ranges.length === 0) return () => {}
+  return ranges
+}
+
+/** Words this close together belong to one place (chat_search.py: NEAR_CHARS). */
+const NEAR = 200
+
+/** The place where the most of the terms stand close together: the one the hit's snippet shows. */
+export function bestRange(ranges: Range[], terms: string[]): Range | undefined {
+  const words = ranges.map((r) => foldWithMap(r.toString()).folded)
+  const near = ranges.map((range, i) => {
+    const place = [words[i]]
+    for (let k = i + 1; k < ranges.length && place.length < 2 * terms.length; k++) {
+      const between = document.createRange()
+      between.setStart(range.startContainer, range.startOffset)
+      between.setEnd(ranges[k].endContainer, ranges[k].endOffset)
+      if (between.toString().length > NEAR) break
+      place.push(words[k])
+    }
+    return terms.filter((term) => place.some((w) => w.includes(term))).length
+  })
+  return ranges[near.indexOf(Math.max(...near))]
+}
+
+/** Paint the ranges; returns a function that removes the marks again. */
+export function highlightRanges(ranges: Range[]): () => void {
+  const css = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS
+  const HighlightCtor = (globalThis as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
+  if (!css?.highlights || !HighlightCtor || ranges.length === 0) return () => {}
   css.highlights.set(FOUND_HIGHLIGHT, new HighlightCtor(...ranges))
   return () => css.highlights?.delete(FOUND_HIGHLIGHT)
 }

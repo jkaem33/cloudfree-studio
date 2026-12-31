@@ -38,6 +38,11 @@ export const chatView: Shape<typeof en> = {
     closed: { one: '{count} weiterer in einem zugeklappten Teil', other: '{count} weitere in zugeklappten Teilen' },
     open: 'Aufklappen',
   },
+  /** A long message of the person's own. */
+  own: {
+    all: 'Alles anzeigen',
+    less: 'Weniger anzeigen',
+  },
   outline: {
     open: 'Fragen in diesem Chat',
     title: { one: '{count} Frage', other: '{count} Fragen' },

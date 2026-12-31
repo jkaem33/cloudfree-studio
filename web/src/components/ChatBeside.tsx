@@ -4,6 +4,7 @@ import type { ChatsApi, UiMessage } from '../state/chats'
 import { chatDate } from '../lib/format'
 import { useT } from '../i18n'
 import { Markdown } from './Markdown'
+import { OwnText } from './OwnText'
 import { ErrorNote, IconButton, Spinner, copyText, cx, useAnnounce, useCopyAllowed, usePresence, useToastHost } from './ui'
 
 /** Narrower than this the second chat lies over the first one. */
@@ -274,7 +275,7 @@ function Message({ m }: { m: UiMessage }) {
           {[...(m.documents ?? []).map((d) => d.name), ...(m.images?.length ? [t('common.count.images', { count: m.images.length })] : [])].join(', ')}
         </p>
       )}
-      <div className="msg msg--user"><div className="msg__bubble">{m.content}</div></div>
+      <div className="msg msg--user"><OwnText text={m.content} /></div>
     </div>
   )
   return (

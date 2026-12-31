@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { bestRange, termRanges } from './chatSearch'
 import { FIND_ALL, FIND_NOW, clearPaint, findAll, findHits, hitBoxes, paint } from './chatFind'
 
 const page = (html: string) => {
@@ -48,6 +49,14 @@ describe('findHits', () => {
     const el = page('<div class="msg-turn" id="a"><p>eins</p></div><div class="msg-turn" id="b"><p>eins</p></div>')
     expect(findHits(el, 'eins').map((h) => h.turn?.id)).toEqual(['a', 'b'])
   })
+})
+
+it('takes the place where the words stand together, not the first one', () => {
+  const area = page('<p>Meine Miete ist hoch.</p><p>'+'Etwas anderes. '.repeat(14)+'</p><p>Die Kaution und die Miete sind bezahlt.</p>')
+  const ranges = termRanges(area, ['miete', 'kaution'])
+  expect(ranges).toHaveLength(3)
+  expect(bestRange(ranges, ['miete', 'kaution'])!.startContainer.textContent).toContain('bezahlt')
+  expect(bestRange([], ['miete'])).toBeUndefined()
 })
 
 describe('painting', () => {

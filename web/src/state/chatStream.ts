@@ -9,6 +9,7 @@ import type { ChatAuftrag, ChatContextInfo, ChatMeterInfo, MessageStats } from '
 import type { NoteSuggestion } from '../api/sources'
 import type { ConnectionCall } from '../lib/connections'
 import { parseContext, parseMeter } from '../lib/meter'
+import { ownWords } from '../lib/quotes'
 
 // ---- numbered events (resume with ?after=n) --------------------------------------------
 
@@ -176,9 +177,9 @@ export function parseDone(data: unknown, stopping = false): DoneInfo {
   }
 }
 
-/** Same rule as the server (chats.auto_title): one line, at most 48 characters. */
+/** Same rule as the server (chats.auto_title): one line, at most 48 characters, without a quote above the own words. */
 export function autoTitle(text: string, limit = 48): string {
-  const clean = text.split(/\s+/).filter(Boolean).join(' ')
+  const clean = ownWords(text).split(/\s+/).filter(Boolean).join(' ')
   if (!clean) return t('chat.view.newChat')
   if (clean.length <= limit) return clean
   let cut = clean.slice(0, limit - 1)

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ListTree } from 'lucide-react'
 import { calm } from '../lib/chatView'
+import { ownWords } from '../lib/quotes'
 import { ariaKeys } from '../lib/shortcuts'
 import { clearView } from '../lib/underlap'
 import type { UiMessage } from '../state/chats'
@@ -23,10 +24,10 @@ export function useQuestions(scroller: React.RefObject<HTMLElement | null>, mess
   const t = useT()
   const announce = useAnnounce()
   const questions = useMemo<Question[]>(
-    () => messages.filter((m) => m.role === 'user').map((m) => ({ key: m.key, text: m.content.trim() })),
+    () => messages.filter((m) => m.role === 'user').map((m) => ({ key: m.key, text: ownWords(m.content) })),
     [messages],
   )
-  const texts = useMemo(() => questions.map((q) => q.text), [questions])
+  const texts = useMemo(() => messages.filter((m) => m.role === 'user').map((m) => m.content.trim()), [messages])
   const bubbles = useCallback(() => {
     const el = scroller.current
     return questions.map((q) => el?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(q.key)}"]`) ?? null)

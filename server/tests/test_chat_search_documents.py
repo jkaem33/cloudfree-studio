@@ -121,13 +121,16 @@ def test_a_run_of_hits_gives_a_short_snippet():
     assert snippet("Wort " * 20 + phrase + " Wort" * 20, [(100, 100 + len(phrase))])[0].count("lang") == 39
 
 
-def test_the_snippet_needs_only_the_text_around_the_first_hit(monkeypatch):
+def test_the_snippet_needs_only_the_text_around_its_hit(monkeypatch):
     monkeypatch.setattr(chat_search, "PIECE_CHARS", 200)
     for before in (0, 1, 199, 200, 201, 950):
         text = "Größe " * before + "Straße in Köln, Straße in Bonn." + " Fu\u0308ße" * 300
         folded, idx = fold(text)
-        for terms in (["strasse"], ["bonn", "koln"], ["fusse"], ["grosse", "strasse"]):
+        for terms in (["strasse"], ["bonn", "koln"], ["fusse"]):
             assert hit_snippet(text, folded, terms) == snippet(text, spans(folded, idx, terms))
+        # not the first of the words, but where they stand together
+        snip, marks = hit_snippet(text, folded, ["fusse", "bonn"])
+        assert "Bonn. Fu\u0308ße" in snip and {snip[s:e] for s, e in marks} == {"Bonn", "Fu\u0308ße"}
     # signs without a letter of their own between two letters of a hit
     text = "e" + "\u0301" * 2_000 + "r"
     assert hit_snippet(text, "er", ["er"])[0].startswith("e")
@@ -162,6 +165,24 @@ def test_search_finds_messages_titles_and_documents(client, fake_llm, settings):
     # too short: no search
     assert client.get("/api/chats/suche", params={"q": "k"}).json()["results"] == []
     assert client.get("/api/chats/suche", params={"q": "x" * 201}).status_code == 422
+
+
+def test_the_message_with_all_words_is_the_hit(tmp_path):
+    store = ChatStore(tmp_path / "chats", tmp_path / "trash")
+    store.dir.mkdir()
+    chat = store.create()
+    said = ["Wie schreibe ich an meinen Vermieter?", "Die Miete musst du nicht erwähnen.", "Was ist mit der Kaution?",
+            "Vermieter und Kautionen: ein Thema für sich.", "Miete, dann lange nichts." + " Mehr dazu." * 40 + " Die Miete ist keine Kaution.", "Danke"]
+    for number, text in enumerate(said):
+        store.append(chat["id"], {"role": "assistant" if number % 2 else "user", "content": text})
+    search = ChatSearch(store)
+    found = search.search("Miete Kaution")["results"][0]
+    # the whole words first, and only the messages with both of them count
+    assert found["hit_count"] == 2
+    assert [h["snippet"][-28:] for h in found["hits"]] == ["…Miete ist keine Kaution.", "utionen: ein Thema für sich."]
+    # words that stand only in different messages still find the chat, whole words first
+    apart = search.search("Miete Danke")["results"][0]
+    assert apart["hit_count"] == 5 and "Vermieter" not in apart["hits"][0]["snippet"]
 
 
 def test_search_cache_follows_file_changes(tmp_path):

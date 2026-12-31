@@ -184,6 +184,9 @@ def test_prompt_helper_streams_and_returns_prompt(client, fake_llm, settings):
 
 def test_auto_title():
     assert auto_title("  Hallo\n Welt ") == "Hallo Welt"
+    # a quote is not what the person asks
+    assert auto_title("> Die Miete steigt um 5 %.\n> Ab Mai.\n\nIst das erlaubt?") == "Ist das erlaubt?"
+    assert auto_title("> Die Miete steigt.\n\n") == "Die Miete steigt."
     t = auto_title("x" * 100)
     assert len(t) == 48 and t.endswith("…")
     t = auto_title("Bitte erkläre mir ausführlich wie Diffusionsmodelle funktionieren")

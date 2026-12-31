@@ -35,6 +35,11 @@ export const chatView = {
     closed: { one: '{count} more in a closed part', other: '{count} more in closed parts' },
     open: 'Open them',
   },
+  /** A long message of the person's own. */
+  own: {
+    all: 'Show all',
+    less: 'Show less',
+  },
   outline: {
     open: 'Questions in this chat',
     title: { one: '{count} question', other: '{count} questions' },

@@ -2,8 +2,9 @@
 
 Case, accents and ß/ss do not matter ("strasse" finds "Straße", "uber" finds "über").
 Several words must all occur in the chat, not in the same message; "in quotes" searches
-a phrase. Hits come with short snippets and marks (character ranges in the snippet), so
-the interface needs no search of its own.
+a phrase. The hits of a chat begin with the messages that hold the most of the words, whole
+words before parts of words. Hits come with short snippets and marks (character ranges in
+the snippet), so the interface needs no search of its own.
 
 The chats are JSON files. So that not every keystroke reads all files again, the search
 remembers read chats with their folded text until a file's size or modification time
@@ -44,6 +45,8 @@ SNIPPET_CHARS = 150
 SNIPPET_BEFORE = 48
 PIECE_CHARS = 4096
 TERMS_MAX = 8
+NEAR_CHARS = SNIPPET_CHARS - SNIPPET_BEFORE
+PLACES_MAX = 200  # places of a word that are looked at for the best snippet: a long text can hold millions
 
 
 class _FoldTable(dict):
@@ -160,10 +163,41 @@ def snippet(text: str, found: list[tuple[int, int]], size: int = SNIPPET_CHARS) 
     return lead + body + tail, marks
 
 
+def _is_word(folded: str, start: int, end: int) -> bool:
+    return not (start and folded[start - 1].isalnum()) and not folded[end:end + 1].isalnum()
+
+
+def _has_word(folded: str, term: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(term)}(?!\w)", folded) is not None
+
+
+def _best_place(folded: str, terms: list[str]) -> int:
+    """Where the most of the words stand close together, whole words before parts of words; -1 without any."""
+    counts = [(n, t) for t in terms if (n := folded.count(t))]
+    if not counts:
+        return -1
+    rarest = min(counts)[1]
+    best, place = (0, 0), -1
+    start = folded.find(rarest)
+    for _ in range(PLACES_MAX):
+        if start < 0:
+            break
+        # after this word, around it and before it: as much as one snippet shows
+        for begin in (start, start - NEAR_CHARS // 2, start + len(rarest) - NEAR_CHARS):
+            begin = max(0, min(begin, start))
+            near = {t: at for _, t in counts if (at := folded.find(t, begin, max(begin + NEAR_CHARS, start + len(t)))) >= 0}
+            score = (len(near), sum(_is_word(folded, at, at + len(t)) for t, at in near.items()))
+            if score > best:
+                best, place = score, min(near.values())
+        if best == (len(terms), len(terms)):
+            break
+        start = folded.find(rarest, start + len(rarest))
+    return place
+
+
 def hit_snippet(text: str, folded: str, terms: list[str]) -> tuple[str, list[list[int]]]:
-    """`snippet` of a text whose folded form is known. Only what stands around the first hit is worked out: a long text
-    can hold millions of hits."""
-    first = min((at for t in terms if (at := folded.find(t)) >= 0), default=-1)
+    """`snippet` of a text whose folded form is known, around the best place. Only what stands there is worked out."""
+    first = _best_place(folded, terms)
     if first < 0:
         return "", []
     # folding goes character by character: the pieces of the text give the pieces of the folded text
@@ -171,8 +205,10 @@ def hit_snippet(text: str, folded: str, terms: list[str]) -> tuple[str, list[lis
     while (more := done + len(fold_plain(text[at:at + PIECE_CHARS]))) <= first:
         at, done = at + PIECE_CHARS, more
     begin = max(0, at - PIECE_CHARS)
-    near = spans(*fold(text[begin:at + 2 * PIECE_CHARS]), terms)
-    return snippet(text, [(s + begin, e + begin) for s, e in near] or [(at, at)])
+    near = [(s + begin, e + begin) for s, e in spans(*fold(text[begin:at + 2 * PIECE_CHARS]), terms)]
+    # `done` is the folded length up to `at`: the place itself, in the original
+    place = at + next((i for i, _ in enumerate(text[at:at + PIECE_CHARS]) if done + len(fold_plain(text[at:at + i + 1])) > first), 0)
+    return snippet(text, [(s, e) for s, e in near if e > place] or [(at, at)])
 
 
 @dataclass
@@ -369,15 +405,18 @@ class ChatSearch:
             title = fold_plain(e.title)
             covered = {t for t in terms if t in title}
             title_score = len(covered)
-            matched: list[_Part] = []
+            matched: list[tuple[int, int, _Part]] = []
             for p in e.parts:
                 text = p.folded()
                 here = [t for t in terms if t in text]
                 if here:
-                    matched.append(p)
+                    matched.append((len(here), sum(_has_word(text, t) for t in here) if len(terms) > 1 else 0, p))
                     covered.update(here)
             if len(covered) == len(terms):
-                found.append(((title_score, e.updated_at), e, matched))
+                # with all words in one message, those with a part of them are no hits any more
+                whole = [m for m in matched if m[0] == len(terms)]
+                matched = sorted(whole or matched, key=lambda m: m[:2], reverse=True)
+                found.append(((title_score, e.updated_at), e, [m[2] for m in matched]))
         found.sort(key=lambda r: r[0], reverse=True)
         total = len(found)
         return {

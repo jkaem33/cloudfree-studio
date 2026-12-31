@@ -34,19 +34,29 @@ const VIEWS: Record<ViewMode, { name: MessageKey; hint?: MessageKey }> = {
 
 /**
  * What Studio says beside a chat comes a moment after the chat itself and takes room from it. Who is at the end
- * stays there, who reads further up keeps the place. `opened`: which chat, and whether it is loaded.
+ * stays there, who reads further up keeps the place, and so does who still has the newest question at the top
+ * (`pinnedAt`). `opened`: which chat, and whether it is loaded.
  */
-function useStayAtEnd(scroller: React.RefObject<HTMLElement | null>, opened: string, busy: boolean, change: string) {
+function useStayAtEnd(scroller: React.RefObject<HTMLElement | null>, opened: string, busy: boolean, change: string, pinnedAt: React.RefObject<number | null>) {
   const at = useRef(true)
   // opening a chat shows its end (ChatView)
   useLayoutEffect(() => { at.current = true }, [opened])
   useEffect(() => {
     const el = scroller.current
     if (!el) return
-    const on = () => { at.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48 }
+    const on = () => {
+      const pinned = pinnedAt.current != null && Math.abs(el.scrollTop - pinnedAt.current) < 2
+      at.current = !pinned && el.scrollHeight - el.scrollTop - el.clientHeight < 48
+    }
     el.addEventListener('scroll', on, { passive: true })
-    return () => el.removeEventListener('scroll', on)
-  }, [scroller])
+    // an answer that grows takes the end along without a scroll
+    const watch = new ResizeObserver(on)
+    if (el.firstElementChild) watch.observe(el.firstElementChild)
+    return () => {
+      el.removeEventListener('scroll', on)
+      watch.disconnect()
+    }
+  }, [scroller, pinnedAt])
   const stay = useEffectEvent(() => {
     const el = scroller.current
     if (!el || busy || !at.current) return
@@ -79,6 +89,8 @@ interface Options {
   setText: (text: string) => void
   /** An answer is being written in this chat. */
   busy: boolean
+  /** `scrollTop` with the newest question at the top (ChatView). */
+  pinnedAt: React.RefObject<number | null>
   /** A document is open at the side; there is room for one thing beside the chat. */
   panelOpen: boolean
   closePanel: () => void
@@ -105,7 +117,7 @@ export interface ChatSurface {
   answer: (m: UiMessage, last: boolean, more: AnswerMore) => { buttons: ReactNode; below: ReactNode } | null
 }
 
-export function useChatSurface({ chats, visible, phone, pane, scroller, input, home, text, setText, busy, panelOpen, closePanel, editManners }: Options): ChatSurface {
+export function useChatSurface({ chats, visible, phone, pane, scroller, input, home, text, setText, busy, pinnedAt, panelOpen, closePanel, editManners }: Options): ChatSurface {
   const t = useT()
   const toast = useToast()
   const { active, activeId, activeSummary, besideId } = chats
@@ -213,7 +225,7 @@ export function useChatSurface({ chats, visible, phone, pane, scroller, input, h
 
   /* ---------- beside the chat ---------- */
   const hints = useChatHints(activeId, visible && !!active?.loaded, busy)
-  useStayAtEnd(scroller, `${activeId} ${!!active?.loaded}`, busy, JSON.stringify([hints.follow_ups, hints.recap, hints.checks]))
+  useStayAtEnd(scroller, `${activeId} ${!!active?.loaded}`, busy, JSON.stringify([hints.follow_ups, hints.recap, hints.checks]), pinnedAt)
   const besideRow = chats.chats?.find((c) => c.id === besideId)
   useSeen(visible ? [activeSummary, besideRow].filter((c) => c?.unseen).map((c) => c!.id) : [])
   const take = (question: string) => {

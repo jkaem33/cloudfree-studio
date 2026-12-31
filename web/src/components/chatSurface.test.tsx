@@ -28,6 +28,8 @@ let host: HTMLDivElement
 let root: Root
 let current: ReturnType<typeof useChats>
 let narrow = false
+/** What the page watches for its size; jsdom has no layout that could change. */
+let resized: (() => void)[]
 
 const M = (id: string, role: string, content: string, more = {}) => ({ id, role, content, ...more })
 const chat = (id: string, title: string, messages: unknown[], more = {}) =>
@@ -86,6 +88,7 @@ beforeEach(() => {
   localStorage.clear()
   setViewMode('normal')
   narrow = false
+  resized = []
   calls = []
   hints = {}
   chats = {
@@ -102,7 +105,12 @@ beforeEach(() => {
     chatHelper: null, cancelPromptHelper: nothing, dismissHelperResult: nothing, jobs: [], images: [], view: { projekt: null }, setView: nothing, settings: {},
     status: { llm: { state: 'ready' } } as unknown as Status,
   }
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} })
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private changed: () => void) {}
+    observe() { if (!resized.includes(this.changed)) resized.push(this.changed) }
+    disconnect() { resized = resized.filter((r) => r !== this.changed) }
+    unobserve() {}
+  })
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: narrow && query.includes('max-width'), addEventListener() {}, removeEventListener() {} }))
   // jsdom has no layout: the chat is wide enough for two
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1200 })
@@ -172,6 +180,70 @@ describe('search in the open chat', () => {
     chats.c1.messages = []
     await open()
     expect(await key('f', { ctrlKey: true })).toBe(false)
+  })
+})
+
+describe('the place in the chat', () => {
+  const layout = (size: { height: number; end: number }) => {
+    const el = $('.conv-scroll')!
+    Object.defineProperty(el, 'clientHeight', { configurable: true, value: 800 })
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => size.height })
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 800 } as DOMRect)
+    vi.spyOn($('.conv')!.lastElementChild!.lastElementChild!.querySelector('.msg__body')!, 'getBoundingClientRect').mockImplementation(() => ({ bottom: size.end - el.scrollTop }) as DOMRect)
+    return el
+  }
+  const grown = () => act(async () => resized.forEach((r) => r()))
+  const next = async () => {
+    hints = { follow_ups: ['Which train?'] }
+    await news({ id: 'c1', hints: true })
+    await settle()
+    expect(document.querySelectorAll('.next-questions__item')).toHaveLength(1)
+  }
+
+  it('stays while an answer that grew below the screen is being read', async () => {
+    await open()
+    const size = { height: 800, end: 700 }
+    const el = layout(size)
+    await grown()
+    expect($('.jump')!.className).toBe('jump')
+    Object.assign(size, { height: 2000, end: 1900 })
+    await grown()
+    expect($('.jump')!.className).toContain('is-shown')
+    el.scrollTop = 0
+    await next()
+    expect(el.scrollTop).toBe(0)
+  })
+  it('stays at the end for who has gone there', async () => {
+    await open()
+    const size = { height: 2000, end: 1900 }
+    const el = layout(size)
+    el.scrollTop = 1200
+    await act(async () => el.dispatchEvent(new Event('scroll')))
+    size.height = 2100
+    await next()
+    expect(el.scrollTop).toBe(2100)
+  })
+  it('has no arrow over the free room under the last answer', async () => {
+    await open()
+    layout({ height: 2000, end: 700 })
+    await grown()
+    expect($('.jump')!.className).toBe('jump')
+  })
+})
+
+describe('a message of the person', () => {
+  it('is folded when it is long, and shows a quote as one', async () => {
+    chats.c1.messages[0].content = `> Alfama and Sintra.\n\n${'My letter. '.repeat(120)}`
+    await open()
+    const [letter, short] = [...document.querySelectorAll('.msg--user .msg__bubble')]
+    expect(letter.querySelector('blockquote')!.textContent).toBe('Alfama and Sintra.')
+    expect(letter.className).toContain('is-folded')
+    expect(short.className).not.toContain('is-folded')
+    await click('Show all')
+    expect(letter.className).not.toContain('is-folded')
+    expect(button('Show less')!.getAttribute('aria-expanded')).toBe('true')
+    await key('g', { ctrlKey: true, shiftKey: true })
+    expect($('.chat-outline__text')!.textContent).toMatch(/^My letter/)
   })
 })
 

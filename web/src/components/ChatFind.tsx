@@ -8,6 +8,7 @@ import type { UiMessage } from '../state/chats'
 import { integer } from '../lib/format'
 import { useT } from '../i18n'
 import { sourceName } from './Knowledge'
+import { unfoldOwnText } from './OwnText'
 import { IconButton } from './ui'
 
 /** The text looked for last, for the next time the bar opens. */
@@ -22,6 +23,12 @@ function selected(root: HTMLElement | null): string {
 
 /** The hit stands in thinking or sources, which can be folded. */
 const inFold = (hit: Hit) => !!hit.range.startContainer.parentElement?.closest('.think__text, .msg-source')
+
+/** A long code block or own message that is folded opens for the hit in it. */
+export function openFor(hit: Range | undefined) {
+  hit?.startContainer.parentElement?.closest('.md-code.is-folded')?.querySelector<HTMLElement>('.md-code__more')?.click()
+  unfoldOwnText(hit)
+}
 
 function bringIntoView(range: Range, scroller: HTMLElement) {
   if (typeof range.getBoundingClientRect !== 'function') return
@@ -65,8 +72,7 @@ export function ChatFind({ scroller, messages, seq, onClose }: {
     const hit = hits.current[index]
     const el = scroller.current
     if (!jump || !hit || !el) return
-    // a long code block that is folded opens for its hit
-    hit.range.startContainer.parentElement?.closest('.md-code.is-folded')?.querySelector<HTMLElement>('.md-code__more')?.click()
+    openFor(hit.range)
     requestAnimationFrame(() => bringIntoView(hit.range, el))
   }, [scroller])
 

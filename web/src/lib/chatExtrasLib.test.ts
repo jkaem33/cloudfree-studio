@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { findTerms, foldWithMap, markedParts } from './chatSearch'
 import { mightHaveMath, normalizeMath } from './math'
+import { ownWords, quoteParts } from './quotes'
 import { pageFromHref, remarkPageLinks, splitPages } from './pageLinks'
 import { resolveLang } from './highlight'
 import { isOutsideLink, previewDocument } from '../components/Markdown'
@@ -26,6 +27,15 @@ describe('chat search helpers', () => {
       { text: 'Welt', mark: true },
     ])
     expect(markedParts('abc', [[2, 9]])).toEqual([{ text: 'abc', mark: false }])
+  })
+})
+
+describe('quotes in an own message', () => {
+  it('are told apart from the own words', () => {
+    expect(quoteParts('> Alfama\n>\n> Sintra\n\nWhy?')).toEqual([{ quote: true, text: 'Alfama\n\nSintra' }, { quote: false, text: 'Why?' }])
+    expect(quoteParts('a > b\n>>> print(1)')).toEqual([{ quote: false, text: 'a > b\n>>> print(1)' }])
+    expect(ownWords('> Alfama\n\nWhy?')).toBe('Why?')
+    expect(ownWords('> Alfama')).toBe('Alfama')
   })
 })
 
