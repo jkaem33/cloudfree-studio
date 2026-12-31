@@ -124,6 +124,8 @@ DATA_NAMES: dict[str, tuple[str, str]] = {
     "backup_key": ("backup-key.json", "backup-key.json"),
     # Chats with an answer nobody has looked at yet (chat_shelf.py)
     "unseen": ("unseen.json", "unseen.json"),
+    # What the last check for a new version found, and since when this version runs (update_check.py)
+    "update_check": ("update-check.json", "update-check.json"),
     # Runs of the folder agent, and copies of the files it changed (folder_agent.py, agent_states.py)
     "agent": ("agent", "agent"),
 }

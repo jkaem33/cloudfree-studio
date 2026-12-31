@@ -10,14 +10,15 @@ import subprocess
 import sys
 import threading
 import tomllib
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from studio_server import update_check
+from studio_server import i18n, update_check
 from studio_server.update_check import (
     RELEASES_URL,
     UPDATE_REMOTES,
@@ -143,8 +144,6 @@ async def test_a_failed_check_is_never_up_to_date(tmp_path, api, code, status):
 
 @pytest.mark.anyio
 async def test_error_detail_follows_the_language(tmp_path):
-    from studio_server import i18n
-
     m = manager(tmp_path, Api(status=503))
     await m.run_check()
     with i18n.use_lang("en"):
@@ -268,7 +267,7 @@ def test_install_detection(tmp_path):
     m = UpdateManager(logs_dir=tmp_path, repo=repo, env={"CLOUDFREE_APP": "1"}, version="2.0.1")
     info = m.detect_install()
     assert info == {"kind": "git", "can_apply": True, "reason": None, "head": "v2.0.1", "shell": "mac-app",
-                    "restart": "auto"}
+                    "restart": "auto", "package": None}
     # a changed tracked file: dirty (untracked files do not count)
     (repo / "notes.txt").write_text("mine")
     assert m.detect_install()["can_apply"] is True
@@ -317,6 +316,8 @@ print("::previous v2.0.0", flush=True)
 for step in ("fetch", "checkout", "python", "web"):
     print("::step " + step, flush=True)
     print("working on " + step, flush=True)
+    if (code, step) in ((5, "fetch"), (3, "checkout")):
+        sys.exit(code)
     if code == 7 and step == "web":
         print("::error build", flush=True)
         print("git checkout v2.0.0", flush=True)
@@ -355,7 +356,7 @@ def test_apply_runs_the_setup_script_and_reports_progress(make_app, tmp_path, se
     with client_for(app) as c:
         view = c.get("/api/update").json()
         assert view["check"] is None and view["install"]["can_apply"] is True and api.requests == []
-        assert c.get("/api/status").json()["update"] == {"apply": "idle", "locked": False}
+        assert c.get("/api/status").json()["update"] == {"apply": "idle", "locked": False, "remind": False}
         # apply needs a check that found exactly this newer version
         r = c.post("/api/update/apply", json={"tag": "v2.1.0", "confirm": True})
         assert r.status_code == 409 and r.json()["code"] == "update.check_first"
@@ -378,7 +379,7 @@ def test_apply_runs_the_setup_script_and_reports_progress(make_app, tmp_path, se
         assert "::done v2.1.0" in apply["log_tail"] and "working on python" in apply["log_tail"]
         log_text = (tmp_path / "logs" / "update.log").read_text()
         assert "update to v2.1.0" in log_text and "::step fetch" in log_text
-        assert c.get("/api/status").json()["update"] == {"apply": "done", "locked": True}
+        assert c.get("/api/status").json()["update"] == {"apply": "done", "locked": True, "remind": False}
         # still only the one request of the click
         assert len(api.requests) == 1
 
@@ -400,12 +401,132 @@ def test_failed_apply_explains_the_exit_code(make_app, tmp_path, setup_script, c
         apply = view["apply"]
         assert apply["state"] == "failed" and apply["exit_code"] == code and apply["restart_needed"] is False
         if code == 7:
-            assert "interface" in apply["error"] and "git checkout v2.0.0" in apply["log_tail"]
+            assert "could not be set up completely" in apply["error"] and "git checkout v2.0.0" in apply["log_tail"]
         elif code == 9:
             assert "exit code 9" in apply["error"]
         else:
             assert apply["error"]
-        assert c.post("/api/update/restart", json={"confirm": True}).status_code == 409
+        # the same version again, and once files were replaced also the one before it and the restart
+        assert apply["retry"] == "v2.1.0"
+        assert apply["back"] == ("v2.0.0" if code in (7, 9) else None) and apply["locked"] is (code in (7, 9))
+        assert c.post("/api/update/restart", json={"confirm": True}).status_code == (202 if code in (7, 9) else 409)
+
+
+@needs_git
+def test_after_a_failure_the_same_version_and_the_one_before_can_be_installed(make_app, tmp_path, setup_script):
+    app, m = app_with(make_app, tmp_path, repo=make_repo(tmp_path), exit_code=7, setup_script=setup_script)
+    with client_for(app) as c:
+        c.post("/api/update/check")
+        def run(tag):
+            r = c.post("/api/update/apply", json={"tag": tag, "confirm": True})
+            assert r.status_code == 202, r.text
+            return wait_for(lambda: (v := c.get("/api/update").json())["apply"]["state"] != "running" and v, 20)["apply"]
+
+        assert run("v2.1.0")["state"] == "failed"
+        m.check = None  # neither needs GitHub to answer once more
+        assert run("v2.1.0")["state"] == "failed"
+        m._command = lambda tag: [sys.executable, str(setup_script), tag, "0"]
+        done = run("v2.0.0")
+        assert done["state"] == "done" and done["target"] == "v2.0.0" and done["restart_needed"] is True
+        assert done["retry"] is None and done["back"] is None
+        # after that only what a check has found
+        assert c.post("/api/update/apply", json={"tag": "v2.1.0", "confirm": True}).status_code == 409
+
+
+@needs_git
+@pytest.mark.parametrize("note, version, text, back", [
+    ("v2.1.0 v2.0.0 failed", "2.0.0", "went back to version 2.0.0 by itself", None),
+    ("v2.1.0 v2.0.0", "2.1.0", "not finished yet", "v2.0.0"),
+    ("v2.1.0 v2.0.0 ready", "2.0.0", "not finished yet", "v2.0.0"),
+    ("v2.1.0 v2.0.0 failed", "2.1.0", None, None),   # that version came another way since
+    ("v2.1.0", "2.0.0", None, None),
+    ("$(reboot) v2.0.0", "2.0.0", None, None),
+])
+def test_a_start_after_an_update_that_stopped_says_so(tmp_path, note, version, text, back):
+    repo = make_repo(tmp_path)
+    (repo / ".git" / "studio-update").write_text(note + "\n")
+    m = manager(tmp_path, repo=repo, version=version)
+    with i18n.use_lang("en"):
+        apply = asyncio.run(m.view())["apply"]
+    assert (apply["state"] == "failed") is bool(text) and (text or "") in (apply["error"] or "")
+    assert apply["retry"] == ("v2.1.0" if text else None) and apply["back"] == back
+    assert apply["locked"] is False  # Studio did start: what is there fits together
+
+
+# ---- the last check, the reminder and the file for a ready-made app -------------------------------
+def aged(store: Path, days: int, *fields: str) -> None:
+    data = json.loads(store.read_text())
+    for field in fields:
+        data[field] = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    store.write_text(json.dumps(data))
+
+
+def test_the_last_check_is_kept_without_a_network(tmp_path):
+    store, api = tmp_path / "update-check.json", Api()
+    first = manager(tmp_path, api, store=store)
+    asyncio.run(first.run_check())
+    again = manager(tmp_path, api, store=store)
+    assert again.check == first.check and again.check["newer"] is True
+    assert manager(tmp_path, api, store=store, version="2.1.0").check["newer"] is False  # installed by now
+    # a failed check does not replace the last good one
+    asyncio.run(manager(tmp_path, Api(exc=httpx.ConnectError("no")), store=store).run_check())
+    assert manager(tmp_path, api, store=store).check["tag"] == "v2.1.0"
+    for broken in ("", "[]", '{"check": {"state": "ok", "tag": "x; rm"}, "since": 5, "asked_at": "soon"}'):
+        store.write_text(broken)
+        m = manager(tmp_path, api, store=store)
+        assert m.check is None and m.remind() is False
+    assert len(api.requests) == 1
+
+
+def test_the_reminder_needs_two_months_and_no_network(tmp_path, monkeypatch):
+    store, api = tmp_path / "update-check.json", Api()
+    assert manager(tmp_path, api, store=store).remind() is False
+    aged(store, 59, "since")
+    assert manager(tmp_path, api, store=store).remind() is False
+    aged(store, 61, "since")
+    m = manager(tmp_path, api, store=store)
+    assert m.remind() is True and m.status_view()["remind"] is True
+    # another version since: its age counts from today
+    assert manager(tmp_path, api, store=tmp_path / "x.json", version="2.0.1").remind() is False
+    m.later()
+    assert m.remind() is False and manager(tmp_path, api, store=store).remind() is False
+    aged(store, 61, "asked_at")
+    m = manager(tmp_path, api, store=store)
+    assert m.remind() is True
+    monkeypatch.setattr("studio_server.enterprise.enabled", lambda: True)
+    assert m.remind() is False  # there the network is closed anyway
+    monkeypatch.undo()
+    assert api.requests == []
+    # looked, but GitHub did not answer: quiet for this run, not for two more months
+    offline = manager(tmp_path, Api(exc=httpx.ConnectError("no")), store=store)
+    asyncio.run(offline.run_check())
+    assert offline.remind() is False and manager(tmp_path, api, store=store).remind() is True
+
+
+ASSETS = [f"Cloudfree-Studio-2.1.0-{x}" for x in ("source.tar", "appimage-source.tar")] + ["SHA256SUMS.txt"] + [
+    "Cloudfree-2.1.0-macOS-arm64.zip", "Cloudfree-Studio_2.1.0_x64-setup.exe", "Cloudfree-Studio_2.1.0_x64_en-US.msi",
+    "Cloudfree-Studio_2.1.0_amd64.AppImage", "Cloudfree-Studio_2.1.0_amd64.deb"]
+
+
+@pytest.mark.parametrize("os_name, place, shell, name", [
+    ("macos", PurePosixPath("/Applications/Cloudfree.app/Contents/Resources/studio"), "1", "Cloudfree-2.1.0-macOS-arm64.zip"),
+    ("windows", PureWindowsPath(r"C:\Users\Ada\AppData\Local\Cloudfree Studio\studio"), "desktop", "Cloudfree-Studio_2.1.0_x64-setup.exe"),
+    ("windows", PureWindowsPath(r"c:\program files\Cloudfree Studio\studio"), "desktop", "Cloudfree-Studio_2.1.0_x64_en-US.msi"),
+    ("linux", PurePosixPath("/usr/lib/Cloudfree Studio/studio"), "desktop", "Cloudfree-Studio_2.1.0_amd64.deb"),
+    ("linux", PurePosixPath("/tmp/.mount_Cloudf/usr/lib/Cloudfree Studio/studio"), "desktop", "Cloudfree-Studio_2.1.0_amd64.AppImage"),
+    ("linux", PurePosixPath("/home/ada/website"), None, None),
+])
+def test_a_ready_made_app_gets_exactly_its_file(tmp_path, monkeypatch, os_name, place, shell, name):
+    monkeypatch.setattr(update_check.platform, "machine", lambda: "arm64")
+    url = f"{RELEASES_URL}/download/v2.1.0/"
+    body = release(assets=[None, {"name": 5}, *({"name": n, "browser_download_url": url + n} for n in ASSETS)])
+    m = manager(tmp_path, Api(body=body), os_name=os_name, env={"ProgramFiles": r"C:\Program Files", **({"CLOUDFREE_APP": shell} if shell else {})})
+    m.repo = place
+    assert m._parse(json.dumps(body).encode())["file"] == ({"name": name, "url": url + name} if name else None)
+    # a file that lies elsewhere is not offered
+    for asset in body["assets"][2:]:
+        asset["browser_download_url"] = "https://example.org/" + asset["name"]
+    assert m._parse(json.dumps(body).encode())["file"] is None
 
 
 @needs_git

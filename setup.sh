@@ -3,7 +3,7 @@
 # download the engines and models for this computer from the model catalog and verify them by
 # sha256. Safe to run again: anything present is skipped, interrupted downloads resume.
 #
-#   ./setup.sh                       recommended models for this computer (Mac with 32 GB: ~42 GB)
+#   ./setup.sh                       recommended models for this computer, asks first (Mac with 32 GB: ~42 GB)
 #   ./setup.sh --models minimal      only the smallest chat model that runs here
 #   ./setup.sh --models none         runtime only; choose the models later in the app (Models)
 #   ./setup.sh --models ID,ID        exactly these catalog entries (see --list), plus their engines
@@ -17,7 +17,8 @@
 #
 # --update: only for a git checkout that sits exactly on a release tag and has no local changes.
 # It runs git fetch --tags, checks out the release, then uv sync --frozen, npm ci and the interface
-# build. Data, media, models and engines are never touched. Restart Studio afterwards.
+# build. Data, media, models and engines are never touched. Restart Studio afterwards. An update that
+# stopped halfway goes on with the same command; the next start finishes it too, or goes back.
 #
 # Where: STUDIO_HOME (default: macOS ~/Projekte/studio; Linux ~/Projekte/studio if an install is
 # already there, else ${XDG_DATA_HOME:-~/.local/share}/cloudfree-studio). New installs get data/,
@@ -56,7 +57,9 @@ LIST=0
 UPDATE=0
 UPDATE_TAG=""
 ASSUME_YES=0
+FINISH=0    # only for start.sh: --update --finish
 OTHER_OPTS=0
+CALLED_WITH="$*"
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-extras|--ohne-extras) EXTRAS=0; OTHER_OPTS=1 ;;
@@ -69,7 +72,8 @@ while [ $# -gt 0 ]; do
     --tag) [ $# -ge 2 ] || { echo "--tag needs a value such as v2.1.0 (see ./setup.sh --help)" >&2; exit 2; }; UPDATE_TAG="$2"; shift ;;
     --tag=*) UPDATE_TAG="${1#--tag=}" ;;
     --yes|-y) ASSUME_YES=1 ;;
-    -h|--help|--hilfe) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --finish) FINISH=1 ;;
+    -h|--help|--hilfe) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see ./setup.sh --help)" >&2; exit 2 ;;
   esac
   shift
@@ -95,6 +99,11 @@ ERRORS=0
 # Exit codes: 0 updated or already up to date, 2 usage or confirmation needed, 3 local changes,
 # 4 not a git checkout / not exactly on a release tag / git missing, 5 fetch failed,
 # 6 release tag not found, 7 a dependency or build step failed.
+#
+# While the files are being exchanged, ".git/studio-update" says so: "<release> <last complete release>".
+# With it, the next try does every step again even though the version already fits, and start.sh first runs
+# `--update --finish`: that completes the update or goes back to the last complete release. The word "failed"
+# behind the two means that it went back; the app shows it.
 RELEASE_TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
 
 marker() { printf '%s\n' "$*"; }
@@ -130,6 +139,51 @@ highest_release() {
   grep -E "$RELEASE_TAG_RE" | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | sed 's/^/v/'
 }
 
+# read_open: is an update not finished? Sets NOTE (the file), OPEN_TARGET, OPEN_PREVIOUS and OPEN (1 = not finished).
+read_open() {
+  local state=""
+  NOTE="$(git -C "$REPO" rev-parse --absolute-git-dir)/studio-update"
+  OPEN=0 OPEN_TARGET="" OPEN_PREVIOUS=""
+  [ -f "$NOTE" ] || return 0
+  read -r OPEN_TARGET OPEN_PREVIOUS state < "$NOTE" || true
+  if [[ "$OPEN_TARGET" =~ $RELEASE_TAG_RE && "$OPEN_PREVIOUS" =~ $RELEASE_TAG_RE && -z "$state" ]]; then OPEN=1; fi
+}
+clean_tree() { [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; }
+
+# install_release TAG: the files, the packages and the interface of a release. On failure, FAILED says what did not work.
+install_release() {
+  # refs/tags/, because a local branch may have the same name
+  git -C "$REPO" -c advice.detachedHead=false checkout --quiet "refs/tags/$1" \
+    || { FAILED="git checkout $1 failed (files in the way are listed above)."; return 3; }
+  ok "Checked out $1"
+  marker "::step python"
+  (cd "$REPO/server" && uv sync --frozen) || { FAILED="uv sync failed (see above)."; return 7; }
+  ok "Python environment (server/.venv)"
+  marker "::step web"
+  (cd "$REPO/web" && npm ci --no-fund --no-audit --loglevel=error) || { FAILED="npm ci failed (see above)."; return 7; }
+  (cd "$REPO/web" && npm run build --silent) || { FAILED="Building the interface failed (see above)."; return 7; }
+  ok "Interface built (server/static)"
+}
+
+# For start.sh, before Studio starts: complete an open update, or go back. Exit code 0: start.sh starts again from the
+# beginning; anything else: nothing to do or nothing worked, and Studio starts with what is there.
+finish_update() {
+  export GIT_TERMINAL_PROMPT=0
+  command -v git >/dev/null 2>&1 || return 1
+  read_open
+  [ "$OPEN" = 1 ] || return 1
+  if ! clean_tree || ! git -C "$REPO" tag --points-at HEAD 2>/dev/null | grep -Fx -e "$OPEN_TARGET" -e "$OPEN_PREVIOUS" >/dev/null; then
+    rm -f "$NOTE"   # somebody goes on with git: the update is theirs now
+    return 1
+  fi
+  step "Finishing the update to $OPEN_TARGET"
+  if install_release "$OPEN_TARGET"; then rm -f "$NOTE"; return 0; fi
+  [ "$OPEN_TARGET" != "$OPEN_PREVIOUS" ] || return 7
+  note "$FAILED Going back to $OPEN_PREVIOUS."
+  install_release "$OPEN_PREVIOUS" || return 7
+  printf '%s %s failed\n' "$OPEN_TARGET" "$OPEN_PREVIOUS" > "$NOTE"
+}
+
 run_update() {
   export GIT_TERMINAL_PROMPT=0   # never wait for a password prompt (the app has no terminal)
   step "Updating Cloudfree Studio"
@@ -143,7 +197,12 @@ run_update() {
     update_fail 4 "this is a development checkout (not exactly on a release tag): update with git yourself."
   fi
   previous="$current"
-  if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+  read_open
+  if [ "$OPEN" = 1 ]; then
+    previous="$OPEN_PREVIOUS"   # the last release that was complete
+    note "The update to $OPEN_TARGET did not get to its end. This goes on with it."
+  fi
+  if ! clean_tree; then
     git -C "$REPO" status --short --untracked-files=no >&2 || true
     update_fail 3 "$REPO has local changes (listed above). Commit, stash or undo them first."
   fi
@@ -152,7 +211,10 @@ run_update() {
 
   # 2. fetch the release tags (the only network access of this step)
   marker "::step fetch"
-  git -C "$REPO" fetch --quiet --tags origin || update_fail 5 "git fetch failed (offline, or origin is not reachable)."
+  if ! git -C "$REPO" fetch --quiet --tags origin; then
+    # an open update names a release that is already here: going on or back must not depend on the network
+    { [ "$OPEN" = 1 ] && [ -n "$UPDATE_TAG" ]; } || update_fail 5 "git fetch failed (offline, or origin is not reachable)."
+  fi
   if [ -n "$UPDATE_TAG" ]; then
     target="$UPDATE_TAG"
     git -C "$REPO" rev-parse --quiet --verify "refs/tags/$target^{commit}" >/dev/null 2>&1 \
@@ -161,13 +223,13 @@ run_update() {
     target="$(git -C "$REPO" tag --list 'v*' | highest_release || true)"
     [ -n "$target" ] || update_fail 6 "no release tag was found in origin."
     cmp="$(version_cmp "$target" "$current")"
-    if [ "$cmp" != 1 ]; then
+    if [ "$cmp" != 1 ] && [ "$OPEN" = 0 ]; then
       ok "Already up to date ($current is the latest release)."
       marker "::uptodate $current"
       return 0
     fi
   fi
-  if [ "$target" = "$current" ]; then
+  if [ "$target" = "$current" ] && [ "$OPEN" = 0 ]; then
     ok "Already at $current."
     marker "::uptodate $current"
     return 0
@@ -178,7 +240,7 @@ run_update() {
     if [ ! -t 0 ]; then
       update_fail 2 "update from $current to $target needs a confirmation: run it in a terminal or add --yes."
     fi
-    printf '  Update Cloudfree Studio from %s to %s? Chats, images and models are not touched. [y/N] ' "$current" "$target"
+    printf '  Update Cloudfree Studio from %s to %s? Chats, images and models are not touched. [y/N] ' "$previous" "$target"
     answer=""
     read -r answer || true
     case "$answer" in
@@ -191,22 +253,19 @@ run_update() {
   answer="$(uv_too_old "$(git -C "$REPO" show "refs/tags/$target:server/pyproject.toml" 2>/dev/null || true)")"
   [ -z "$answer" ] || update_fail 7 "uv $answer. Nothing was changed. Update uv first: brew upgrade uv, or uv self update."
 
-  # 4. check out the release (fails without touching anything if untracked files are in the way);
-  #    refs/tags/, because a local branch may have the same name
+  # 4. the release itself. A checkout that files stand in the way of fails without touching anything.
   marker "::step checkout"
-  git -C "$REPO" -c advice.detachedHead=false checkout --quiet "refs/tags/$target" \
-    || update_fail 3 "git checkout $target failed (files in the way are listed above)."
-  ok "Checked out $target"
-
-  # 5. dependencies and the interface, exactly as the release pins them
-  local back="To go back: ./setup.sh --update --tag $previous --yes (or: git checkout refs/tags/$previous)"
-  marker "::step python"
-  (cd "$REPO/server" && uv sync --frozen) || update_fail 7 "uv sync failed (see above). $back"
-  ok "Python environment (server/.venv)"
-  marker "::step web"
-  (cd "$REPO/web" && npm ci --no-fund --no-audit --loglevel=error) || update_fail 7 "npm ci failed (see above). $back"
-  (cd "$REPO/web" && npm run build --silent) || update_fail 7 "Building the interface failed (see above). $back"
-  ok "Interface built (server/static)"
+  local code=0
+  printf '%s %s\n' "$target" "$previous" > "$NOTE"
+  install_release "$target" || code=$?
+  if [ "$code" = 3 ]; then
+    if [ "$OPEN" = 1 ]; then printf '%s %s\n' "$OPEN_TARGET" "$OPEN_PREVIOUS" > "$NOTE"; else rm -f "$NOTE"; fi
+    update_fail 3 "$FAILED"
+  fi
+  if [ "$code" != 0 ]; then
+    update_fail 7 "$FAILED Try again with ./setup.sh --update --tag $target --yes. To go back: ./setup.sh --update --tag $previous --yes"
+  fi
+  rm -f "$NOTE"
 
   marker "::done $target"
   printf '\n%sUpdated to %s.%s Restart Cloudfree Studio to use it (./start.sh, or quit and open the app).\n' "$G" "$target" "$N"
@@ -219,8 +278,8 @@ if [ "$UPDATE" = 1 ]; then
     echo "--tag needs a release tag such as v2.1.0 (got: $UPDATE_TAG)" >&2; marker "::error 2"; exit 2
   fi
   # One line on purpose: bash has read it completely before git checkout replaces this file.
-  run_update; exit $?
-elif [ -n "$UPDATE_TAG" ] || [ "$ASSUME_YES" = 1 ]; then
+  if [ "$FINISH" = 1 ]; then finish_update; exit $?; else run_update; exit $?; fi
+elif [ -n "$UPDATE_TAG" ] || [ "$ASSUME_YES" = 1 ] || [ "$FINISH" = 1 ]; then
   echo "--tag and --yes only work together with --update (see ./setup.sh --help)" >&2; exit 2
 fi
 
@@ -283,15 +342,24 @@ if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
   NODE_MAJOR="$(node --version | sed 's/^v//; s/\..*//')"
   if [ "$NODE_MAJOR" -ge 20 ]; then ok "Node.js $(node --version)"; else fail "Node.js 20 or later required (found $(node --version)): brew install node"; missing=1; fi
 else fail "Node.js/npm missing: brew install node (Linux: your package manager or https://nodejs.org)"; missing=1; fi
-[ "$missing" = 0 ] || die_with "Please install the missing tools and run ./setup.sh again."
+if [ "$missing" != 0 ]; then
+  again="./setup.sh${CALLED_WITH:+ $CALLED_WITH}"
+  [ "$STUDIO_HOME" = "$DEFAULT_HOME" ] || again="STUDIO_HOME=\"$STUDIO_HOME\" $again"
+  die_with "Please install the missing tools. Then open a new terminal and run: cd \"$REPO\" && $again"
+fi
 
 # ---------------------------------------------------------------- 3. dependencies
 if [ "$VERIFY_ONLY" = 0 ] && [ "$LIST" = 0 ]; then
   step "Installing dependencies"
-  (cd "$REPO/server" && uv sync --frozen) && ok "Python environment (server/.venv)"
-  (cd "$REPO/web" && npm ci --no-fund --no-audit --loglevel=error) && ok "Interface: npm packages"
+  again="Check the internet connection, then run this again: it goes on where it stopped."
+  (cd "$REPO/server" && uv sync --frozen) || die_with "uv sync failed (see above). $again"
+  ok "Python environment (server/.venv)"
+  (cd "$REPO/web" && npm ci --no-fund --no-audit --loglevel=error) || die_with "npm ci failed (see above). $again"
+  ok "Interface: npm packages"
   (cd "$REPO/web" && npm ci --prefix tools/eslint --no-fund --no-audit --loglevel=error) && ok "ESLint (for the checks before each commit)"
-  (cd "$REPO/web" && npm run build --silent) >/dev/null && ok "Interface built (server/static)"
+  (cd "$REPO/web" && npm run build --silent) >/dev/null || die_with "Building the interface failed (see above)."
+  ok "Interface built (server/static)"
+  if [ -d "$REPO/.git" ]; then rm -f "$REPO/.git/studio-update"; fi   # everything an open update still had to do is done
   if [ -d "$REPO/.git" ] && [ -x "$REPO/scripts/install-hooks.sh" ]; then
     "$REPO/scripts/install-hooks.sh" >/dev/null && ok "Git hook: checks before every commit"
   fi

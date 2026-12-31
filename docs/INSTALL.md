@@ -78,7 +78,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1 | iex
 ```
 
-Read a script before you run it like this: [install.sh](../install.sh), [install.ps1](../install.ps1). [Node.js](#2-install-the-tools) must already be there, and on a Mac the Command Line Tools.
+Read a script before you run it like this: [install.sh](../install.sh), [install.ps1](../install.ps1). [Node.js](#2-install-the-tools) must already be there, and on a Mac the Command Line Tools. The installer checks this first; if something is missing, install it and run the same line again.
 
 The program goes to `STUDIO_HOME/website` (Mac `~/Projekte/studio/website`, Windows `%LOCALAPPDATA%\CloudfreeStudio\website`, Linux `~/.local/share/cloudfree-studio/website`). Options for setup go after `sh -s --`, for example `| sh -s -- --models recommended`. On Windows: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/jkaem33/cloudfree-studio/main/install.ps1))) -Models recommended`.
 
@@ -128,7 +128,7 @@ Then open a **new** PowerShell window, so the new programs are on the `PATH`.
 
 **Linux:** install uv from [its website](https://docs.astral.sh/uv/getting-started/installation/), Node.js 20 or later from your package manager or [nodejs.org](https://nodejs.org), and git. For graphics cards, also the Vulkan loader (`sudo apt install libvulkan1` on Debian/Ubuntu).
 
-You don't need to install Python yourself: uv fetches the right version (`server/.python-version`). `setup.sh` and `setup.ps1` check every tool and print the install command if one is missing; they never install system tools by themselves.
+You don't need to install Python yourself: uv fetches the right version (`server/.python-version`). `setup.sh`, `setup.ps1` and the one-line installer check the tools first and print the install command if one is missing; they never install system tools by themselves.
 
 ## 3. Get the repo
 
@@ -207,7 +207,7 @@ Setup
 1. checks the system and the tools,
 2. installs the Python environment and the npm packages and builds the interface (on Mac and Linux also the git hook for the code checks),
 3. on Windows and Linux, writes `STUDIO_HOME/desktop.json`,
-4. picks the **recommended** engines and models for your hardware,
+4. picks the **recommended** engines and models for your hardware, shows the size and asks once before it downloads more than 1 GB (not with `--models` / `-Models`, and not without a terminal),
 5. asks you to accept each license that needs it,
 6. downloads the files and checks each one by sha256.
 
@@ -246,7 +246,7 @@ Every download is pinned to one revision or release. You need no account.
 
 | `setup.sh` (Mac, Linux) | `setup.ps1` (Windows) | Effect |
 |---|---|---|
-| no option | no option | recommended models for this computer |
+| no option | no option | recommended models for this computer, after a question |
 | `--models minimal` | `-Models minimal` | only a small chat model |
 | `--models none` | `-Models none` | runtime only; choose the models in the app |
 | `--models ID,ID` | `-Models ID,ID` | exactly these entries, plus the engines they need. The ids are in the list and in [LICENSES.md](LICENSES.md) |
@@ -286,9 +286,9 @@ Then open `http://localhost:8790`. `Ctrl+C` stops Studio.
 
 The interface is in English. You can switch to German at the top of Settings, under "Language / Sprache".
 
-Without a chat model, a **welcome screen** opens. It shows your hardware and up to three sets: *Recommended*, *Without extras* (hidden where it is the same as *Minimal*) and *Minimal*, each with its models, download size and fit. Without a suitable graphics card, or on a Mac with little memory, no set contains an image model; the screen says so. Where a license needs your consent, you tick a box first. **Download** starts and shows the progress and the time left. The chat model comes first: **Start chatting** opens the chat as soon as it is ready, and the rest goes on in the background. **Choose models individually** opens the Models page, and **Later** closes the screen.
+Without a chat model, a **welcome screen** opens. It shows your hardware and up to three sets: *Recommended*, *Without extras* (hidden where it is the same as *Start small*) and *Start small*, each with its models, download size and fit. Without a suitable graphics card, or on a Mac with little memory, no set contains an image model; the screen says so. Where a license needs your consent, you tick a box first. **Download** starts and shows the progress and the time left. The chat model comes first: **Start chatting** opens the chat as soon as it is ready, and the rest goes on in the background. **Choose models individually** opens the Models page, and **Later** closes the screen.
 
-**Models** in the sidebar lists everything you can add, in five groups: chat, images, video, extras and engines. The [manual](MANUAL.md#models) explains it.
+**Models** in the sidebar lists everything you can add, in groups: chat, images, videos, voice and music, knowledge, and the programs behind the models. The [manual](MANUAL.md#models) explains it.
 
 ### When Studio uses the network
 
@@ -301,7 +301,7 @@ Only after a click, and never in the Offline mode:
 
 ## 7. Check that everything works
 
-- The bottom of the sidebar shows the image engine with a green dot.
+- The line at the bottom left says **All ready, local only**. Without an image model it says **Chat ready, local only**.
 - Send a chat message. The first answer takes longer, because the model loads first.
 - Create an image.
 - `./setup.sh --verify` / `.\setup.ps1 -Verify` checks every installed file and changes nothing.
@@ -337,17 +337,24 @@ Studio never uses a `llama-server` or `sd-cli` from your `PATH` by itself.
 
 ## Updating
 
-Studio never looks for updates by itself. **Settings › About & updates › Check for updates** asks GitHub once and shows the notes of the latest release.
+Studio never looks for updates by itself. **Settings › About & updates › Check for updates** asks GitHub once and shows the notes of the latest release. If nobody has looked for two months, Studio reminds you once; it asks GitHub only when you click **Look now**.
 
 ### Mac app and desktop app
 
-They do not update themselves. Make a [backup](MANUAL.md#backup) first. Then quit Studio, download the new file, check it against `SHA256SUMS.txt`, and replace the app or run the new installer. Your data stays where it is.
+They do not update themselves. After the check, Studio names the file for your computer and what to do with it:
+
+1. Make a [backup](MANUAL.md#backup).
+2. Download the new file and check it against `SHA256SUMS.txt`.
+3. Quit Studio. Replace the app, or run the new installer. Your data stays where it is.
+4. Open Studio. Your system does not know the new version yet and blocks it once more, as after the first installation:
+   - **Mac:** go to **System Settings › Privacy & Security**, scroll down and click **Open Anyway**. macOS may also ask again about the microphone and notifications.
+   - **Windows:** the blue SmartScreen window appears when you open the installer. Click "More info", then "Run anyway".
 
 ### Git installs (the one-line installer, or a clone on a release)
 
 If your copy is a git checkout that sits exactly on a release tag and has no local changes, Studio offers **Update** after the check. It asks twice: once before it downloads and installs the new release, once before it restarts. The Mac app and the desktop app restart the server by themselves; in a terminal, start it again with `./start.sh` / `.\start.ps1`.
 
-The same from a terminal (Studio may keep running, restart it afterwards):
+The same from a terminal. Studio may keep running; restart it afterwards. On Windows a running program cannot be replaced, so the last step happens when Studio starts again:
 
 ```bash
 ./setup.sh --update                  # asks, then updates to the latest release
@@ -368,7 +375,7 @@ It does exactly this and nothing else:
 4. `git checkout <tag>`;
 5. `uv sync --frozen` in `server/`, `npm ci` and the interface build in `web/`.
 
-Chats, images, settings, models, engines and `desktop.json` are never touched, and no models are downloaded. If a step fails, the message says how to go back (`./setup.sh --update --tag <previous release>`). New models of a release, if any, appear on the Models page.
+Chats, images, settings, models, engines and `desktop.json` are never touched, and no models are downloaded. If a step fails, for example because the internet connection is gone, nothing is lost: run the same command again, or click **Try again** in Settings. You can also go back (`./setup.sh --update --tag <previous release>`, in Settings **Back to the previous version**). If you just start Studio, it completes the update first; if that does not work, it goes back to the previous version by itself. New models of a release, if any, appear on the Models page.
 
 | Exit code | Meaning |
 |---|---|
@@ -416,7 +423,7 @@ To remove only a model, use **Move to Trash** on the Models page. On Windows, it
 | download stops | run it again (or Resume on the Models page); it continues where it stopped |
 | "Not enough free space: … needed, … free" | free space on the drive of `STUDIO_HOME`, or choose a smaller set |
 | "A server already answers on port 8790" | another Studio is still running: quit it there |
-| image engine red in the sidebar | `./setup.sh --verify` / `.\setup.ps1 -Verify` shows what is missing |
+| the line at the bottom left says "Chat ready, local only" although you have an image model | click it: the row of the image engine names the cause. `./setup.sh --verify` / `.\setup.ps1 -Verify` shows what is missing |
 | Linux: stable-diffusion.cpp says glibc is too old | the builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer |
 | Linux: images or chat run on the processor despite a graphics card | click the model display above the chat: it names the cause (see [HARDWARE.md](HARDWARE.md#which-engine-build-studio-picks)). Install the GPU driver and, for the Vulkan builds, the Vulkan loader (`libvulkan1`). Then delete the engine on the Models page and download it again |
 | Windows: "DLL not found" from an engine | update the graphics driver; for NVIDIA CUDA builds, Studio installs the CUDA runtime next to the engine itself |

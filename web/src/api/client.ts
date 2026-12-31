@@ -366,6 +366,7 @@ export const api = {
   /** One request to GitHub's releases API, only because the person clicked. 409/429 when too soon. */
   checkUpdate: () => json<UpdateView>('/api/update/check', { method: 'POST' }),
   /** Runs setup --update for the checked tag (git installs on a release tag with a clean tree). */
+  updateLater: () => json<void>('/api/update/later', { method: 'POST' }),
   applyUpdate: (tag: string) => json<UpdateView>('/api/update/apply', body({ tag, confirm: true })),
   /** Ends the server so the app (or the person) starts the new version. */
   restartForUpdate: () => json<{ restarting: boolean; mode: 'auto' | 'manual' }>('/api/update/restart', body({ confirm: true })),

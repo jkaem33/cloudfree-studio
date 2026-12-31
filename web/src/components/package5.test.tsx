@@ -256,7 +256,7 @@ describe('UpdateSection', () => {
     click([...host.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Download and install'))
     await settle()
     expect(calls.find((c) => c.url === '/api/update/apply')?.body).toEqual({ tag: 'v2.1.1', confirm: true })
-    expect(host.textContent).toContain('Step 3 of 4: updating the server packages')
+    expect(host.textContent).toContain('Step 3 of 4: loading the packages')
     expect(host.querySelector('[role="log"]')?.textContent).toContain('Resolved 40 packages')
 
     // the server finishes: the poll (GET once a second) sees it
@@ -308,8 +308,73 @@ describe('UpdateSection', () => {
     })
     act(() => root.render(<UpdateSection active key="again" />))
     await settle()
-    expect(host.textContent).toContain('names the command to go back')
+    expect(host.textContent).toContain('Some of the files are already new')
     expect(host.textContent).not.toContain('keeps running with the version it had')
+  })
+
+  it('offers three ways on after a failure: once more, back, restart', async () => {
+    const failed = { state: 'failed' as const, target: 'v2.1.1', previous: 'v2.1.0', step: 'python' as const, started_at: null, finished_at: null, log_tail: [], error: 'No internet.', exit_code: 7, restart_needed: false, locked: true, retry: 'v2.1.1', back: 'v2.1.0' }
+    let state = updateView({ check: newer(), apply: failed })
+    routes['GET /api/update'] = () => ({ json: state })
+    routes['POST /api/update/apply'] = () => {
+      state = { ...state, apply: { ...failed, state: 'running' } }
+      return { status: 202, json: state }
+    }
+    routes['POST /api/update/restart'] = () => ({ status: 202, json: { restarting: true, mode: 'manual' } })
+    act(() => root.render(<UpdateSection active />))
+    await settle()
+    // not a second, different button for the same thing
+    expect(button('Download and install …')).toBeUndefined()
+
+    click(button('Restart Studio …'))
+    expect(host.querySelector('dialog[open]')?.textContent).toContain('goes back to the previous version by itself')
+    click([...host.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Cancel'))
+    click(button('Back to the previous version …'))
+    expect(host.querySelector('dialog[open]')?.textContent).toContain('Go back to version 2.1.0?')
+    click([...host.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Go back'))
+    await settle()
+    expect(calls.filter((c) => c.url === '/api/update/apply').at(-1)?.body).toEqual({ tag: 'v2.1.0', confirm: true })
+
+    state = updateView({ apply: failed })
+    act(() => root.render(<UpdateSection active key="again" />))
+    await settle()
+    click(button('Try again'))
+    await settle()
+    expect(calls.filter((c) => c.url === '/api/update/apply').at(-1)?.body).toEqual({ tag: 'v2.1.1', confirm: true })
+  })
+
+  it('offers no way back when nothing was replaced', async () => {
+    routes['GET /api/update'] = () => ({
+      json: updateView({ apply: { state: 'failed', target: 'v2.1.1', previous: 'v2.1.0', step: 'fetch', started_at: null, finished_at: null, log_tail: [], error: 'Offline.', exit_code: 5, restart_needed: false, locked: false, retry: 'v2.1.1', back: null } }),
+    })
+    act(() => root.render(<UpdateSection active />))
+    await settle()
+    expect(button('Try again')).toBeDefined()
+    expect(button('Back to the previous version …')).toBeUndefined()
+    expect(button('Restart Studio …')).toBeUndefined()
+    expect(host.textContent).toContain('keeps running with the version it had')
+  })
+
+  it.each([
+    ['mac', 'mac-app', 'macos', 'Cloudfree-2.1.1-macOS-arm64.zip', 'Dennoch öffnen'],
+    ['exe', 'desktop', 'windows', 'Cloudfree-Studio_2.1.1_x64-setup.exe', 'Trotzdem ausführen'],
+    ['deb', 'desktop', 'linux', 'Cloudfree-Studio_2.1.1_amd64.deb', 'sudo apt install ./Cloudfree-Studio_2.1.1_amd64.deb'],
+    ['appimage', 'desktop', 'linux', 'Cloudfree-Studio_2.1.1_amd64.AppImage', 'Als Programm ausführen'],
+  ] as const)('names the one file and three steps for a ready-made app: %s', async (kind, shell, os, name, hint) => {
+    const url = `https://github.com/jkaem33/cloudfree-studio/releases/download/v2.1.1/${name}`
+    const install = { kind: 'archive' as const, can_apply: false, reason: 'not_git' as const, head: null, shell, restart: 'auto' as const, package: kind }
+    routes['GET /api/update'] = () => ({ json: updateView({ install, check: newer({ file: { name, url } }) }) })
+    setLang('de', { persist: false })
+    act(() => root.render(<UpdateSection active os={os} />))
+    await settle()
+    expect(host.querySelectorAll('.upd__steps li')).toHaveLength(3)
+    expect(host.querySelector('.upd__steps')!.textContent).toContain(hint)
+    const link = host.querySelector<HTMLAnchorElement>('.upd__steps a')!
+    expect(link.href).toBe(url)
+    expect(link.textContent).toBe(name)
+    // nothing about Git for somebody who never used it
+    expect(host.textContent).not.toContain('Git ')
+    expect(/\bMac\b/.test(host.textContent!)).toBe(os === 'macos')
   })
 })
 

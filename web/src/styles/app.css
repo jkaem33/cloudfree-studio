@@ -9741,6 +9741,9 @@ textarea {
 .upd__line + .upd__line {
   margin-top: 2px;
 }
+.upd__line + .upd__actions {
+  margin-top: var(--s-3);
+}
 .upd__muted {
   margin: 0;
   font-size: var(--fs-sm);
@@ -9797,6 +9800,23 @@ textarea {
 .lapi__pre:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+.upd__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  max-width: 62ch;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.upd__steps ol {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin: 0;
+  padding-left: 1.5em;
+  overflow-wrap: anywhere;
 }
 .upd__actions {
   display: flex;

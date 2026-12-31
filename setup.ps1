@@ -6,7 +6,7 @@ then download the engines and models for this computer from the model catalog an
 by sha256. Safe to run again: anything present is skipped, interrupted downloads resume.
 
 .DESCRIPTION
-  .\setup.ps1                        recommended models for this computer
+  .\setup.ps1                        recommended models for this computer (asks first)
   .\setup.ps1 -Models minimal        only the smallest chat model that runs here
   .\setup.ps1 -Models none           runtime only; choose the models later in the app (Models)
   .\setup.ps1 -Models ID,ID          exactly these catalog entries (see -List), plus their engines
@@ -39,6 +39,7 @@ param(
     [switch]$Update,
     [string]$Tag = '',
     [switch]$Yes,
+    [switch]$Finish,   # only for start.ps1: -Update -Finish
     # setup.sh style options (--models X, --no-extras, ...) for people and agents used to it
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Rest = @()
@@ -52,7 +53,7 @@ $Repo = $PSScriptRoot
 $Usage = @'
 Set up Cloudfree Studio on Windows (PowerShell 5.1 or later, no admin rights needed).
 
-  .\setup.ps1                        recommended models for this computer
+  .\setup.ps1                        recommended models for this computer (asks first)
   .\setup.ps1 -Models minimal        only the smallest chat model that runs here
   .\setup.ps1 -Models none           runtime only; choose the models later in the app (Models)
   .\setup.ps1 -Models ID,ID          exactly these catalog entries (see -List), plus their engines
@@ -69,7 +70,8 @@ If PowerShell refuses to run scripts:  powershell -ExecutionPolicy Bypass -File 
 
 -Update works only in a git checkout that sits exactly on a release tag and has no local changes:
 git fetch --tags, checkout of the release, uv sync --frozen, npm ci and the interface build. Data,
-media, models and engines are never touched. Restart Studio afterwards.
+media, models and engines are never touched. Restart Studio afterwards. An update that stopped
+halfway goes on with the same command; the next start finishes it too, or goes back.
 
 Where: STUDIO_HOME (default %LOCALAPPDATA%\CloudfreeStudio). The model catalog with every file,
 size and sha256 is server\src\studio_server\catalog.json. Only setup and downloads started in the
@@ -96,6 +98,12 @@ $script:Errors = 0
 $ModelSpec = (@($Models) | Where-Object { $_ }) -join ','
 # Any option besides -Update/-Tag/-Yes (those cannot be combined with -Update)
 $OtherOptions = [bool]($ModelSpec -or $NoExtras -or $Verify -or $AcceptLicenses -or $List)
+$CalledWith = ''
+foreach ($pair in $PSBoundParameters.GetEnumerator()) {
+    if ($pair.Key -eq 'Rest') { $CalledWith += " $($pair.Value -join ' ')" }
+    elseif ($pair.Value -is [switch]) { $CalledWith += " -$($pair.Key)" }
+    else { $CalledWith += " -$($pair.Key) $($pair.Value -join ',')" }
+}
 for ($i = 0; $i -lt $Rest.Count; $i++) {
     $arg = $Rest[$i]
     switch -Regex ($arg) {
@@ -120,6 +128,7 @@ for ($i = 0; $i -lt $Rest.Count; $i++) {
             continue
         }
         '^(--yes|-y)$' { $Yes = [switch]$true; continue }
+        '^--finish$' { $Finish = [switch]$true; continue }
         '^(--help|-h|/\?|--hilfe)$' { $Help = [switch]$true; continue }
         default { Write-Host "Unknown option: $arg (see .\setup.ps1 -Help)"; exit 2 }
     }
@@ -267,6 +276,15 @@ function Get-Gpus {
 # Exit codes: 0 updated or already up to date, 2 usage or confirmation needed, 3 local changes,
 # 4 not a git checkout / not exactly on a release tag / git missing, 5 fetch failed,
 # 6 release tag not found, 7 a dependency or build step failed.
+#
+# While the files are being exchanged, ".git\studio-update" says so: "<release> <last complete release>".
+# With it, the next try does every step again even though the version already fits, and start.ps1 first runs
+# `-Update -Finish`: that completes the update or goes back to the last complete release. The word "failed"
+# behind the two means that it went back; the app shows it.
+#
+# Windows neither replaces nor deletes a program that runs, nor the libraries it has loaded. While Studio runs
+# (always, when the app updates), its Python packages are therefore only downloaded. The word "ready" behind the
+# two says that the next start has only these left to put in place.
 $ReleaseTagPattern = '^v[0-9]+\.[0-9]+\.[0-9]+\z'   # \z: $ would accept a line break at the end
 $ReleasesUrl = 'https://github.com/jkaem33/cloudfree-studio/releases'
 
@@ -321,6 +339,130 @@ function Get-HighestRelease([string[]]$Tags) {
     return $best
 }
 
+function Read-OpenUpdate {
+    # Is an update not finished? Sets $script:NoteFile, $script:OpenTarget and $script:OpenPrevious ('' = none), and
+    # $script:OnlyPackages.
+    $script:NoteFile = Join-Path (@(Invoke-Git @('rev-parse', '--absolute-git-dir'))[0]) 'studio-update'
+    $script:OpenTarget = ''
+    $script:OpenPrevious = ''
+    $script:OnlyPackages = $false
+    if (-not (Test-Path -LiteralPath $script:NoteFile -PathType Leaf)) { return }
+    $words = @([IO.File]::ReadAllText($script:NoteFile).Trim() -split '\s+')
+    if ($words.Count -lt 2 -or $words[0] -notmatch $ReleaseTagPattern -or $words[1] -notmatch $ReleaseTagPattern) { return }
+    if ($words.Count -eq 2 -or $words[2] -eq 'ready') {
+        $script:OpenTarget = $words[0]
+        $script:OpenPrevious = $words[1]
+        $script:OnlyPackages = $words.Count -gt 2
+    }
+}
+
+function Save-OpenUpdate([string]$Text) { [IO.File]::WriteAllText($script:NoteFile, "$Text`n") }
+
+function Remove-OpenUpdate { Remove-Item -LiteralPath $script:NoteFile -Force -ErrorAction SilentlyContinue }
+
+function Test-StudioRunning {
+    $exe = Join-Path $Repo 'server\.venv\Scripts\studio-server.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $false }
+    try {
+        [IO.File]::Open($exe, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None).Dispose()
+        return $false
+    } catch [System.IO.IOException] {
+        return $true   # in use
+    } catch {
+        return $false  # not allowed to write there: uv says so
+    }
+}
+
+function Install-Release([string]$TagName, [string]$UvExe, [switch]$OnlyPackages) {
+    # The files, the packages and the interface of a release. $script:InstallCode is 0 when all of it worked,
+    # otherwise the exit code; $script:InstallProblem then says what did not. $script:Postponed: Studio runs, the next start
+    # puts the packages in place. (Not a return value: the output of the programs would be part of it.)
+    $script:InstallCode = 7
+    $script:InstallProblem = ''
+    $script:Postponed = $false
+    # refs/tags/, because a local branch may have the same name
+    $checkoutOut = @(Invoke-Git @('-c', 'advice.detachedHead=false', 'checkout', '--quiet', "refs/tags/$TagName"))
+    if ($LASTEXITCODE -ne 0) {
+        foreach ($line in $checkoutOut) { Write-Host "  $line" }
+        $script:InstallCode = 3
+        $script:InstallProblem = "git checkout $TagName failed (files in the way are listed above)."
+        return
+    }
+    Write-Ok "Checked out $TagName"
+
+    Write-Marker '::step python'
+    if (-not $UvExe) { $script:InstallProblem = 'uv is missing.'; return }
+    $serverDir = Join-Path $Repo 'server'
+    $script:Postponed = Test-StudioRunning
+    if ($script:Postponed) {
+        $spare = Join-Path ([IO.Path]::GetTempPath()) "cloudfree-update-$PID"
+        $env:UV_PROJECT_ENVIRONMENT = $spare
+        try {
+            Invoke-Tool $UvExe @('sync', '--frozen') $serverDir
+        } finally {
+            Remove-Item Env:UV_PROJECT_ENVIRONMENT -ErrorAction SilentlyContinue
+        }
+        $syncCode = $LASTEXITCODE
+        Remove-Item -LiteralPath $spare -Recurse -Force -ErrorAction SilentlyContinue
+        if ($syncCode -ne 0) { $script:InstallProblem = 'uv sync failed (see above).'; return }
+        Write-Ok 'Python packages downloaded'
+    } else {
+        for ($try = 1; $true; $try++) {
+            Invoke-Tool $UvExe @('sync', '--frozen') $serverDir
+            if ($LASTEXITCODE -eq 0) { break }
+            # At a restart, helpers of the Studio that just ended may still hold a file for a moment
+            if (-not $Finish -or $try -ge 3) { $script:InstallProblem = 'uv sync failed (see above).'; return }
+            Start-Sleep -Seconds 3
+        }
+        Write-Ok 'Python environment (server\.venv)'
+    }
+    if ($OnlyPackages) { $script:InstallCode = 0; return }
+
+    Write-Marker '::step web'
+    $npmExe = Find-Tool 'npm.cmd' @((Join-EnvPath 'ProgramFiles' 'nodejs\npm.cmd'))
+    if (-not $npmExe) { $script:InstallProblem = 'npm is missing.'; return }
+    $webDir = Join-Path $Repo 'web'
+    Invoke-Tool $npmExe @('ci', '--no-fund', '--no-audit', '--loglevel=error') $webDir
+    if ($LASTEXITCODE -ne 0) { $script:InstallProblem = 'npm ci failed (see above).'; return }
+    Invoke-Tool $npmExe @('run', 'build', '--silent') $webDir
+    if ($LASTEXITCODE -ne 0) { $script:InstallProblem = 'Building the interface failed (see above).'; return }
+    Write-Ok 'Interface built (server\static)'
+    $script:InstallCode = 0
+}
+
+function Complete-Update {
+    # For start.ps1, before Studio starts: complete an open update, or go back. Exit code 0: start.ps1 starts again
+    # from the beginning; 9: Studio still runs; anything else: nothing to do or nothing worked, and Studio starts with what is there.
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $script:GitExe = Find-Tool 'git.exe' @((Join-EnvPath 'ProgramFiles' 'Git\cmd\git.exe'))
+    if (-not $script:GitExe) { exit 1 }
+    Read-OpenUpdate
+    if (-not $script:OpenTarget) { exit 1 }
+    $changes = (@(Invoke-Git @('status', '--porcelain', '--untracked-files=no')) -join '').Trim()
+    $atHead = @(Invoke-Git @('tag', '--points-at', 'HEAD'))
+    if ($changes -or -not ($atHead -contains $script:OpenTarget -or $atHead -contains $script:OpenPrevious)) {
+        Remove-OpenUpdate   # somebody goes on with git: the update is theirs now
+        exit 1
+    }
+    for ($i = 0; Test-StudioRunning; $i++) {
+        if ($i -ge 10) {
+            Write-Note 'Cloudfree Studio is still running. Close it, then start it again: the update is finished then.'
+            exit 9
+        }
+        Start-Sleep -Seconds 1
+    }
+    Write-Step "Finishing the update to $($script:OpenTarget)"
+    $uvExe = Find-Tool 'uv.exe' @((Join-Path $HOME '.local\bin\uv.exe'), (Join-Path $HOME '.cargo\bin\uv.exe'))
+    Install-Release $script:OpenTarget $uvExe -OnlyPackages:$script:OnlyPackages
+    if ($script:InstallCode -eq 0) { Remove-OpenUpdate; exit 0 }
+    if ($script:OpenTarget -eq $script:OpenPrevious) { exit 7 }
+    Write-Note "$($script:InstallProblem) Going back to $($script:OpenPrevious)."
+    Install-Release $script:OpenPrevious $uvExe
+    if ($script:InstallCode -ne 0) { exit 7 }
+    Save-OpenUpdate "$($script:OpenTarget) $($script:OpenPrevious) failed"
+    exit 0
+}
+
 function Invoke-Update {
     $env:GIT_TERMINAL_PROMPT = '0'   # never wait for a password prompt (the app has no terminal)
     Write-Step 'Updating Cloudfree Studio'
@@ -336,6 +478,11 @@ function Invoke-Update {
     if ($LASTEXITCODE -eq 0) { $current = Get-HighestRelease $atHead }
     if (-not $current) { Stop-Update 4 'This is a development checkout (not exactly on a release tag): update with git yourself.' }
     $previous = $current
+    Read-OpenUpdate
+    if ($script:OpenTarget) {
+        $previous = $script:OpenPrevious   # the last release that was complete
+        Write-Note "The update to $($script:OpenTarget) did not get to its end. This goes on with it."
+    }
     $changes = @(Invoke-Git @('status', '--porcelain', '--untracked-files=no'))
     if ($LASTEXITCODE -ne 0) { Stop-Update 4 "git status failed in $Repo." }
     if ((($changes | Where-Object { $_ }) -join '').Trim()) {
@@ -348,7 +495,8 @@ function Invoke-Update {
     # 2. fetch the release tags (the only network access of this step)
     Write-Marker '::step fetch'
     $fetchOut = @(Invoke-Git @('fetch', '--quiet', '--tags', 'origin'))
-    if ($LASTEXITCODE -ne 0) {
+    # An open update names a release that is already here: going on or back must not depend on the network
+    if ($LASTEXITCODE -ne 0 -and -not ($script:OpenTarget -and $Tag)) {
         foreach ($line in $fetchOut) { Write-Host "  $line" }
         Stop-Update 5 'git fetch failed (offline, or origin is not reachable).'
     }
@@ -359,13 +507,13 @@ function Invoke-Update {
     } else {
         $target = Get-HighestRelease @(Invoke-Git @('tag', '--list', 'v*'))
         if (-not $target) { Stop-Update 6 'No release tag was found in origin.' }
-        if ((Get-ReleaseVersion $target) -le (Get-ReleaseVersion $current)) {
+        if (-not $script:OpenTarget -and (Get-ReleaseVersion $target) -le (Get-ReleaseVersion $current)) {
             Write-Ok "Already up to date ($current is the latest release)."
             Write-Marker "::uptodate $current"
             return
         }
     }
-    if ($target -eq $current) {
+    if ($target -eq $current -and -not $script:OpenTarget) {
         Write-Ok "Already at $current."
         Write-Marker "::uptodate $current"
         return
@@ -376,9 +524,9 @@ function Invoke-Update {
         $interactive = $true
         try { $interactive = -not [Console]::IsInputRedirected } catch { $interactive = $false }
         if (-not $interactive) {
-            Stop-Update 2 "Update from $current to $target needs a confirmation: run it in a PowerShell window or add -Yes."
+            Stop-Update 2 "Update from $previous to $target needs a confirmation: run it in a PowerShell window or add -Yes."
         }
-        $answer = Read-Host "  Update Cloudfree Studio from $current to $target? Chats, images and models are not touched. [y/N]"
+        $answer = Read-Host "  Update Cloudfree Studio from $previous to $target? Chats, images and models are not touched. [y/N]"
         if ("$answer".Trim() -notmatch '^(y|yes|j|ja)$') {
             Write-Note 'Nothing changed.'
             Write-Marker '::error 2'
@@ -393,34 +541,26 @@ function Invoke-Update {
         if ($uvProblem) { Stop-Update 7 "uv $uvProblem. Nothing was changed. Update uv first: winget upgrade --id=astral-sh.uv -e, or uv self update." }
     }
 
-    # 4. check out the release (fails without touching anything if untracked files are in the way);
-    #    refs/tags/, because a local branch may have the same name
+    # 4. the release itself. A checkout that files stand in the way of fails without touching anything.
     Write-Marker '::step checkout'
-    $checkoutOut = @(Invoke-Git @('-c', 'advice.detachedHead=false', 'checkout', '--quiet', "refs/tags/$target"))
-    if ($LASTEXITCODE -ne 0) {
-        foreach ($line in $checkoutOut) { Write-Host "  $line" }
-        Stop-Update 3 "git checkout $target failed (files in the way are listed above)."
+    Save-OpenUpdate "$target $previous"
+    Install-Release $target $uvExe
+    if ($script:InstallCode -eq 3) {
+        if ($script:OpenTarget) { Save-OpenUpdate "$($script:OpenTarget) $($script:OpenPrevious)" } else { Remove-OpenUpdate }
+        Stop-Update 3 $script:InstallProblem
     }
-    Write-Ok "Checked out $target"
-
-    # 5. dependencies and the interface, exactly as the release pins them
-    $back = "To go back: .\setup.ps1 -Update -Tag $previous -Yes (or: git checkout refs/tags/$previous)"
-    $npmExe = Find-Tool 'npm.cmd' @((Join-EnvPath 'ProgramFiles' 'nodejs\npm.cmd'))
-    Write-Marker '::step python'
-    if (-not $uvExe) { Stop-Update 7 "uv is missing. $back" }
-    Invoke-Tool $uvExe @('sync', '--frozen') (Join-Path $Repo 'server')
-    if ($LASTEXITCODE -ne 0) { Stop-Update 7 "uv sync failed (see above). $back" }
-    Write-Ok 'Python environment (server\.venv)'
-    Write-Marker '::step web'
-    if (-not $npmExe) { Stop-Update 7 "npm is missing. $back" }
-    Invoke-Tool $npmExe @('ci', '--no-fund', '--no-audit', '--loglevel=error') (Join-Path $Repo 'web')
-    if ($LASTEXITCODE -ne 0) { Stop-Update 7 "npm ci failed (see above). $back" }
-    Invoke-Tool $npmExe @('run', 'build', '--silent') (Join-Path $Repo 'web')
-    if ($LASTEXITCODE -ne 0) { Stop-Update 7 "Building the interface failed (see above). $back" }
-    Write-Ok 'Interface built (server\static)'
+    if ($script:InstallCode -ne 0) {
+        Stop-Update 7 "$($script:InstallProblem) Try again with .\setup.ps1 -Update -Tag $target -Yes. To go back: .\setup.ps1 -Update -Tag $previous -Yes"
+    }
+    if ($script:Postponed) { Save-OpenUpdate "$target $previous ready" } else { Remove-OpenUpdate }
 
     Write-Marker "::done $target"
     Write-Host ''
+    if ($script:Postponed) {
+        Write-Host "$target is ready. " -ForegroundColor Green -NoNewline
+        Write-Host 'Restart Cloudfree Studio: it puts the last files in place when it starts (.\start.ps1, or quit and open the app).'
+        return
+    }
     Write-Host "Updated to $target. " -ForegroundColor Green -NoNewline
     Write-Host 'Restart Cloudfree Studio to use it (.\start.ps1, or quit and open the app).'
 }
@@ -432,9 +572,10 @@ if ($Update) {
         Write-Marker '::error 2'
         exit 2
     }
+    if ($Finish) { Complete-Update }
     Invoke-Update
     exit 0
-} elseif ($Tag -or $Yes) {
+} elseif ($Tag -or $Yes -or $Finish) {
     Write-Host '-Tag and -Yes only work together with -Update (see .\setup.ps1 -Help)'
     exit 2
 }
@@ -574,7 +715,9 @@ if ($missing) {
     if (-not $winget) {
         Write-Note 'winget (App Installer from the Microsoft Store) makes these installs one command each.'
     }
-    Stop-Setup 'Please install the missing tools, open a new PowerShell window (so PATH is updated) and run .\setup.ps1 again.'
+    $again = "powershell -ExecutionPolicy Bypass -File `"$Repo\setup.ps1`"$CalledWith"
+    if ($StudioHome.TrimEnd('\', '/') -ne (Get-DefaultHome)) { $again = "`$env:STUDIO_HOME = '$StudioHome'; $again" }
+    Stop-Setup "Please install the missing tools. Then open a new PowerShell window (so PATH is updated) and run: $again"
 }
 
 # ---------------------------------------------------------------- 3. dependencies
@@ -594,6 +737,8 @@ if (-not $Verify -and -not $List) {
     Invoke-Tool $npm @('run', 'build', '--silent') $webDir
     if ($LASTEXITCODE -ne 0) { Stop-Setup 'Building the interface failed (see the messages above).' }
     Write-Ok 'Interface built (server\static)'
+    # Everything an open update still had to do is done
+    Remove-Item -LiteralPath (Join-Path $Repo '.git\studio-update') -Force -ErrorAction SilentlyContinue
 
     # Pointer for the desktop app: which repo, which port (keeps other keys of the file)
     $pointer = Join-Path $StudioHome 'desktop.json'

@@ -616,12 +616,13 @@ jobs:
     # setup.ps1 / start.ps1 were written on a Mac without PowerShell: this job is their first real
     # parse and run. Windows PowerShell 5.1 (what the desktop app uses) and PowerShell 7 parse both
     # files; setup.ps1 installs the runtime only (no models), with its output redirected like under
-    # the desktop app; start.ps1 starts the server and stops it through /api/app/shutdown.
+    # the desktop app; start.ps1 starts the server and stops it through /api/app/shutdown. Then an update
+    # while Studio runs, in a temporary copy with releases of its own.
     name: setup.ps1 / start.ps1 (Windows PowerShell 5.1)
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -634,7 +635,7 @@ jobs:
       - name: Parse (Windows PowerShell 5.1), ASCII only
         shell: powershell
         run: |
-          foreach ($f in 'setup.ps1', 'start.ps1', 'studio.ps1', 'install.ps1') {
+          foreach ($f in 'setup.ps1', 'start.ps1', 'studio.ps1', 'install.ps1', 'scripts\ci\setup_update_windows.ps1') {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$tokens, [ref]$errors)
             if ($errors) { $errors | Format-List; throw "$f does not parse" }
@@ -643,7 +644,7 @@ jobs:
       - name: Parse (PowerShell 7)
         shell: pwsh
         run: |
-          foreach ($f in 'setup.ps1', 'start.ps1', 'studio.ps1', 'install.ps1') {
+          foreach ($f in 'setup.ps1', 'start.ps1', 'studio.ps1', 'install.ps1', 'scripts\ci\setup_update_windows.ps1') {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$tokens, [ref]$errors)
             if ($errors) { $errors | Format-List; throw "$f does not parse" }
@@ -708,3 +709,8 @@ jobs:
           if (-not $p.WaitForExit(30000)) { Get-Content start.out, start.err; throw 'start.ps1 did not end within 30 s' }
           Get-Content start.out, start.err
           if ($p.ExitCode -ne 0) { throw "start.ps1 exited with $($p.ExitCode)" }
+      - name: setup.ps1 -Update while Studio runs, and a release that cannot be installed
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci\setup_update_windows.ps1 -Work "$env:RUNNER_TEMP\update"
+          exit $LASTEXITCODE

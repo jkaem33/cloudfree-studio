@@ -9,7 +9,7 @@ import { ScheduleCards, useSchedules } from './Automations'
 import { BackupSection } from './BackupSection'
 import { BetriebRow } from './Operations'
 import { PersistNotice } from './PersistNotice'
-import { ToastProvider } from './ui'
+import { SETTINGS_EVENT, ToastProvider } from './ui'
 
 const studio = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
 vi.mock('../state/studio', () => ({
@@ -165,6 +165,27 @@ it('announces that the trash deadline deletes images, and keeps them on request'
   studio.value = { connection: 'online', status: { trash_due: { ...due, count: 3 } } }
   await show(<ToastProvider><PersistNotice /></ToastProvider>)
   expect(document.querySelector('.notice')!.textContent).toContain('3 images')
+})
+
+it('reminds quietly of a new version after two months, and asks GitHub only on the click', async () => {
+  studio.value = { connection: 'online', status: { update: { apply: 'idle', remind: true } } }
+  await show(<PersistNotice />)
+  const notice = document.querySelector('.notice')!
+  expect(notice.getAttribute('role')).toBe('status')
+  expect(notice.textContent).toContain('You have not looked for more than two months')
+  expect(calls.some((c) => c.url.startsWith('/api/update'))).toBe(false)
+  const opened = vi.fn()
+  window.addEventListener(SETTINGS_EVENT, opened)
+  await click('Look now')
+  expect(calls.at(-1)!.url).toBe('/api/update/check')
+  expect(opened).toHaveBeenCalledOnce()
+  expect(document.querySelector('.notice')).toBeNull()
+  window.removeEventListener(SETTINGS_EVENT, opened)
+
+  await show(<PersistNotice key="again" />)
+  await click('Later')
+  expect(calls.at(-1)!.url).toBe('/api/update/later')
+  expect(document.querySelector('.notice')).toBeNull()
 })
 
 it('shows a damaged schedule with its content and offers only to remove it', async () => {

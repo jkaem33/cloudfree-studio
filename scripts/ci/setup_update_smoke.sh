@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Smoke test of `./setup.sh --update` and of the download step of install.sh without network, uv or npm.
+# Smoke test of `./setup.sh --update`, of start.sh after an update that stopped halfway, and of the download step of
+# install.sh, without network, uv or npm.
 #
 # Builds a throwaway "origin" (bare repo) and a clone in a temp folder, both holding this repo's
 # setup.sh, with two release tags. uv and npm are stubs on PATH that only record their arguments.
 # Then it checks the marker lines and exit codes of setup.sh --update:
 #   0 updated, 0 already up to date, 2 confirmation needed (no tty, no --yes), 3 local changes,
 #   4 not exactly on a release tag / not a git checkout, 6 unknown tag, 7 a build step failed.
-# At the end install.sh gets a release from an origin that also has a branch of the same name.
+# An update that stopped halfway must go on, go back without a network, and be finished or undone by the next start.
+# At the end install.sh gets a release from an origin that also has a branch of the same name, and both scripts say what
+# to do when Node.js is too old.
 #
 # Usage: scripts/ci/setup_update_smoke.sh            (temp folder is removed at the end)
 #        SMOKE_WORK=<dir> scripts/ci/setup_update_smoke.sh   (use and keep this folder)
@@ -44,7 +47,10 @@ for tool in uv npm; do
 #!/usr/bin/env bash
 if [ "\$*" = "--version" ]; then echo "$tool \${SMOKE_UV_VERSION:-0.13.7} (stub)"; exit 0; fi
 echo "$tool \$* (in \$(basename "\$(pwd)"))" >> "$CALLS"
-if [ -n "\${SMOKE_FAIL_TOOL:-}" ] && [ "\$SMOKE_FAIL_TOOL" = "$tool" ]; then echo "$tool failed (stub)" >&2; exit 1; fi
+if [ "\${SMOKE_FAIL_TOOL:-}" = "$tool" ] && [ "\${SMOKE_FAIL_AT:-\$(cat ../VERSION)}" = "\$(cat ../VERSION)" ]; then
+  echo "$tool failed (stub)" >&2; exit 1
+fi
+case "\$*" in *"run build"*) mkdir -p ../server/static; cp ../VERSION ../server/static/index.html ;; esac
 exit 0
 EOF
   chmod +x "$STUBS/$tool"
@@ -54,11 +60,11 @@ export PATH="$STUBS:$PATH"
 # ---- origin with two releases ----------------------------------------------------------------
 SEED="$WORK/seed"
 mkdir -p "$SEED/server" "$SEED/web"
-cp "$SETUP" "$SEED/setup.sh"
-chmod +x "$SEED/setup.sh"
+cp "$SETUP" "$SOURCE_REPO/start.sh" "$SEED/"
+chmod +x "$SEED/setup.sh" "$SEED/start.sh"
 echo '[project]' > "$SEED/server/pyproject.toml"
 echo '{"name": "web"}' > "$SEED/web/package.json"
-printf 'node_modules/\n' > "$SEED/.gitignore"
+printf 'node_modules/\nserver/static/\n' > "$SEED/.gitignore"
 echo "1.0.0" > "$SEED/VERSION"
 git -C "$SEED" init -q
 git -C "$SEED" add -A
@@ -70,6 +76,7 @@ git -C "$SEED" add -A
 git -C "$SEED" commit -q -m "Release 1.1.0"
 git -C "$SEED" tag v1.1.0   # a lightweight tag counts too
 echo "1.2.0-dev" > "$SEED/VERSION"
+echo '{"name": "web", "version": "1.2.0"}' > "$SEED/web/package.json"
 git -C "$SEED" commit -q -am "Work after 1.1.0"
 git -C "$SEED" tag v1.2.0-rc1   # not a release tag: must be ignored
 git clone -q --bare "$SEED" "$WORK/origin.git"
@@ -152,13 +159,80 @@ unset SMOKE_UV_VERSION
 expect_version "1.0.0"
 
 # A failing build step -> 7, with the way back printed.
+NOTE="$CLONE/.git/studio-update"
+expect_note() {   # expect_note "text", empty: no file
+  local got
+  got="$(cat "$NOTE" 2>/dev/null || true)"
+  [ "$got" = "$1" ] || { echo "FAIL: the file about the open update says '$got', expected '$1'"; FAILS=$((FAILS + 1)); }
+}
 export SMOKE_FAIL_TOOL=npm
 if run_update 7 --yes; then
   expect_line "::step web"
   expect_line "::error 7"
   grep -q -- "--tag v1.0.0" "$OUT" || { echo "FAIL: no way back printed"; FAILS=$((FAILS + 1)); }
 fi
+expect_note "v1.1.0 v1.0.0"
 unset SMOKE_FAIL_TOOL
+
+# The version fits now, but the update is not finished: the next try does every step again.
+if run_update 0 --yes; then
+  expect_line "::previous v1.0.0"
+  expect_line "::done v1.1.0"
+  grep -Fxq "uv sync --frozen (in server)" "$CALLS" || { echo "FAIL: the second try did not install the packages"; FAILS=$((FAILS + 1)); }
+  grep -Fxq "npm run build --silent (in web)" "$CALLS" || { echo "FAIL: the second try did not build the interface"; FAILS=$((FAILS + 1)); }
+fi
+expect_note ""
+
+# Back to the release before it, also without a network.
+git -C "$CLONE" checkout -q v1.0.0
+export SMOKE_FAIL_TOOL=uv
+run_update 7 --yes || true
+unset SMOKE_FAIL_TOOL
+mv "$WORK/origin.git" "$WORK/origin.away"
+run_update 5 --yes || true
+if run_update 0 --tag v1.0.0 --yes; then expect_line "::done v1.0.0"; fi
+expect_version "1.0.0"
+expect_note ""
+mv "$WORK/origin.away" "$WORK/origin.git"
+
+# start.sh after an update that stopped halfway. (On a Mac it looks for the engine, which the stand-ins do not name.)
+start_studio() {   # start_studio EXPECTED_VERSION
+  : > "$CALLS"
+  (cd "$CLONE" && ./start.sh) > "$OUT" 2>&1 < /dev/null || true
+  expect_version "$1"
+  if [ "$(cat "$CLONE/server/static/index.html")" = "$1" ] && [ "$(tail -n 1 "$CALLS")" = "uv run --quiet studio-server (in server)" ]; then
+    echo "ok:   start.sh -> $1"
+  else
+    echo "FAIL: start.sh did not start $1"
+    sed 's/^/    | /' "$OUT" "$CALLS"
+    FAILS=$((FAILS + 1))
+  fi
+}
+if [ "$(uname -s)" = Linux ]; then
+  export SMOKE_FAIL_TOOL=uv
+  run_update 7 --yes || true
+  unset SMOKE_FAIL_TOOL
+  start_studio 1.1.0
+  expect_note ""
+  # The new release cannot be installed at all: Studio goes back and starts.
+  run_update 0 --tag v1.0.0 --yes || true
+  export SMOKE_FAIL_TOOL=uv SMOKE_FAIL_AT=1.1.0
+  run_update 7 --yes || true
+  start_studio 1.0.0
+  expect_note "v1.1.0 v1.0.0 failed"
+  start_studio 1.0.0   # and does not try again by itself
+  unset SMOKE_FAIL_TOOL SMOKE_FAIL_AT
+  # Somebody went on with git: the start leaves the files alone.
+  git -C "$CLONE" checkout -q main
+  echo "v1.1.0 v1.0.0" > "$NOTE"
+  start_studio 1.2.0-dev
+  expect_note ""
+  # The file is older than the release that is here now (a release before 4.1 does not know it): never back to it.
+  git -C "$CLONE" checkout -q v1.1.0
+  echo "v1.0.0 v1.0.0" > "$NOTE"
+  start_studio 1.1.0
+  expect_note ""
+fi
 git -C "$CLONE" checkout -q v1.0.0
 
 # The update itself: v1.0.0 -> v1.1.0 (v1.2.0-rc1, the branch tip and a local branch named like the release are ignored).
@@ -247,6 +321,22 @@ expect_install v9.9.9 1 nothing
 expect_install v1.0.0 0 1.0.0
 git -C "$WORK/installed/website" branch -q v1.1.0 origin/main
 expect_install v1.1.0 0 1.1.0
+
+# ---- a tool is missing: said before anything is loaded, with a command that works as it stands ----
+mkdir -p "$WORK/old-node"
+printf '#!/bin/sh\necho v18.19.0\n' > "$WORK/old-node/node"
+chmod +x "$WORK/old-node/node"
+(
+  export PATH="$WORK/old-node:$PATH"
+  rm -rf "$WORK/installed"
+  expect_install v1.0.0 1 nothing
+  grep -q "Node.js 20 or later" "$OUT" && grep -q "run the same line again" "$OUT" && [ ! -e "$WORK/installed" ] || {
+    echo "FAIL: install.sh without Node.js"; exit 1; }
+  (cd / && STUDIO_HOME="$WORK/my home" "$CLONE/setup.sh" --models none) > "$OUT" 2>&1 < /dev/null || true
+  grep -Fq "cd \"$CLONE\" && STUDIO_HOME=\"$WORK/my home\" ./setup.sh --models none" "$OUT" || {
+    echo "FAIL: setup.sh does not name the whole command"; sed 's/^/    | /' "$OUT"; exit 1; }
+  echo "ok:   a missing tool is named first"
+) || FAILS=$((FAILS + 1))
 
 if [ "$FAILS" -gt 0 ]; then
   echo "setup --update smoke test: $FAILS failure(s)"

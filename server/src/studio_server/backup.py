@@ -69,6 +69,7 @@ EXCLUDED = {
     "knowledge": "index, built again from the shared folders", "idle": "built again when idle",
     "render_cache": "unfinished work", "films": "on the way to the window", "broken": "damaged files", "restored": "note about a restore",
     "backup_auto": "about this computer's drives",
+    "update_check": "about the version on this computer",
     "unseen": "about the windows of this computer",
     "skill_usage": "about this computer",
     "pack_undo": "undo of the last import",

@@ -546,13 +546,13 @@ Set `STUDIO_MODELS_DIR` to an existing folder before you start Studio ([environm
 | Models | opens the [Models page](#models) |
 | Images | the format for new images |
 | **Your data** | |
-| Security & privacy | the [security mode](MODES.md) of the Mac app |
+| Security & privacy | the [security mode](MODES.md) of the ready-made apps for Mac, Windows and Linux |
 | Backup | see [below](#backup) |
 | Chats from other apps | bring in chats from ChatGPT, Claude or a file, see [Chat](#chat) |
 | Trash | whether and when deleted images are removed for good |
 | **Help and updates** | |
 | Help and overview | the tour, [Check Studio](#check-studio), [Your Studio in numbers](#your-studio-in-numbers), [packages](#packages) |
-| About & updates | version and **Check for updates** |
+| About & updates | version and **Check for updates**. Studio never looks by itself; if you have not looked for two months, it reminds you once |
 | **For advanced users** | |
 | Memory | when the chat model leaves memory; on battery after 3 minutes at the latest, and after 30 seconds without use when memory is critically low. If you only typed and sent nothing, it leaves after 3 minutes |
 | Create later | start of the night, pause to cool down |

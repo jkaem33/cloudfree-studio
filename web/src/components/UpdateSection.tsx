@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ExternalLink, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Download, ExternalLink, RefreshCw } from 'lucide-react'
 import { api } from '../api/client'
 import type { UpdateReason, UpdateStep, UpdateView } from '../api/types'
 import { errorText } from '../state/studio'
@@ -40,18 +40,23 @@ function plainVersion(v: string | null | undefined): string {
  * GET /api/update, which never touches the network. Only the button "Check for updates" asks
  * GitHub (POST /api/update/check): never on opening the page, on an interval or on focus.
  * A failed check shows the error, never "up to date". A git install on a release tag with a
- * clean tree can update itself in two confirmed steps: install, then restart.
+ * clean tree can update itself in two confirmed steps: install, then restart. After a failure
+ * there are three ways on: once more, back, or the restart, which completes it or goes back.
+ * A ready-made app gets its one file of the release and the steps for this system.
  */
 export function UpdateSection({
   active,
   version,
   applyState: statusApply,
+  os,
 }: {
   active: boolean
   /** status.version, shown until /api/update answered. */
   version?: string | null
   /** status.update.apply: an update started elsewhere (another tab) shows up here too. */
   applyState?: string | null
+  /** status.features.platform.os */
+  os?: string | null
 }) {
   const tr = useT()
   const announce = useAnnounce()
@@ -59,7 +64,8 @@ export function UpdateSection({
   const [loadFailed, setLoadFailed] = useState(false)
   const [checking, setChecking] = useState(false)
   const [checkError, setCheckError] = useState<string | null>(null)
-  const [askApply, setAskApply] = useState(false)
+  /** The version a dialog asks about: the new one, or the one to go back to. */
+  const [askApply, setAskApply] = useState<string | null>(null)
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
   const [askRestart, setAskRestart] = useState(false)
@@ -133,14 +139,13 @@ export function UpdateSection({
     }
   }
 
-  const apply = async () => {
-    const tag = view?.check?.tag
+  const apply = async (tag: string | null | undefined) => {
     if (!tag || applying) return
     setApplying(true)
     setApplyError(null)
     try {
       setView(await api.applyUpdate(tag))
-      setAskApply(false)
+      setAskApply(null)
       announce(tr('shell.settings.about.running', { version: plainVersion(tag) }))
     } catch (err) {
       setApplyError(errorText(err))
@@ -173,7 +178,10 @@ export function UpdateSection({
   const run = view?.apply
   const latest = plainVersion(check_?.latest)
   const busyApplying = run?.state === 'running'
-  const canOffer = !!install?.can_apply && check_?.state === 'ok' && check_.newer && !!check_.tag
+  const canOffer = !!install?.can_apply && check_?.state === 'ok' && check_.newer && !!check_.tag && check_.tag !== run?.retry
+  const back = install?.can_apply ? run?.back : null
+  const again = install?.package === 'mac' || install?.shell === 'mac-app' ? tr('shell.settings.about.again.mac') : os === 'windows' ? tr('shell.settings.about.again.windows') : ''
+  const goingBack = askApply !== null && askApply === back
   const notesId = `${id}-notes`
 
   const installText = !install
@@ -248,9 +256,11 @@ export function UpdateSection({
         {!checkError && check_?.state === 'ok' && check_.newer && (
           <div className="upd__new">
             <p className="upd__title">{tr('shell.settings.about.newer', { version: latest })}</p>
-            {check_.published_at && (
-              <p className="upd__muted">{tr('shell.settings.about.published', { date: formatDate(check_.published_at) })}</p>
-            )}
+            <p className="upd__muted">
+              {check_.published_at && `${tr('shell.settings.about.published', { date: formatDate(check_.published_at) })} `}
+              {tr('shell.settings.about.checkedAt', { when: formatRelativeTime(check_.checked_at) })}
+            </p>
+            {install?.package && <PackageSteps kind={install.package} version={latest} file={check_.file ?? null} again={again} />}
             <h3 className="upd__notes-title" id={`${notesId}-t`}>
               {tr('shell.settings.about.notes')}
             </h3>
@@ -266,7 +276,7 @@ export function UpdateSection({
             </div>
             <div className="upd__actions">
               {canOffer && !busyApplying && run?.state !== 'done' && (
-                <button type="button" className="btn btn--primary btn--sm" onClick={() => setAskApply(true)}>
+                <button type="button" className="btn btn--primary btn--sm" onClick={() => setAskApply(check_.tag)}>
                   {tr('shell.settings.about.applyButton')}
                 </button>
               )}
@@ -279,13 +289,13 @@ export function UpdateSection({
         {install && !install.can_apply && install.reason && !busyApplying && (
           <div className="upd__cannot">
             <p className="upd__muted upd__reason">
-              {tr('shell.settings.about.cannotApply', { reason: tr(REASON[install.reason]) })}
+              {install.package ? tr('shell.settings.about.packageNote') : tr('shell.settings.about.cannotApply', { reason: tr(REASON[install.reason]) })}
             </p>
             {!releaseUrl && releases && <ReleaseLink href={releases} label={tr('shell.settings.about.releasesPage')} />}
           </div>
         )}
 
-        {install?.shell && check_?.state === 'ok' && <p className="upd__muted upd__shell">{tr('shell.settings.about.shellNote')}</p>}
+        {install?.shell && !install.package && check_?.state === 'ok' && <p className="upd__muted upd__shell">{tr('shell.settings.about.shellNote', { again })}</p>}
 
         {run && run.state !== 'idle' && (
           <div className="upd__run">
@@ -324,8 +334,26 @@ export function UpdateSection({
                 <p className="upd__line">{tr('shell.settings.about.failed')}</p>
                 {run.error && <p className="upd__line">{run.error}</p>}
                 <p className="upd__line upd__muted">
-                  {run.locked ? tr('shell.settings.about.lockedFailedNote') : tr('shell.settings.about.failedHint')}
+                  {tr(run.locked ? 'shell.settings.about.lockedFailedNote' : run.back ? 'shell.settings.about.unfinishedNote' : 'shell.settings.about.failedHint')}
                 </p>
+                {applyError && !askApply && <p className="upd__line">{applyError}</p>}
+                <div className="upd__actions">
+                  {install?.can_apply && run.retry && (
+                    <button type="button" className="btn btn--primary btn--sm" aria-disabled={applying || undefined} onClick={() => void apply(run.retry)}>
+                      {tr('shell.settings.about.retry')}
+                    </button>
+                  )}
+                  {back && (
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => setAskApply(back)}>
+                      {tr('shell.settings.about.back')}
+                    </button>
+                  )}
+                  {run.locked && !restarted && (
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => setAskRestart(true)}>
+                      {tr('shell.settings.about.restartFailed')}
+                    </button>
+                  )}
+                </div>
               </ErrorNote>
             )}
             {run.log_tail.length > 0 && (
@@ -344,18 +372,18 @@ export function UpdateSection({
       </div>
 
       <ConfirmDialog
-        open={askApply}
-        title={tr('shell.settings.about.applyTitle', { version: latest })}
-        confirmLabel={tr('shell.settings.about.applyConfirm')}
+        open={askApply !== null}
+        title={tr(goingBack ? 'shell.settings.about.backTitle' : 'shell.settings.about.applyTitle', { version: plainVersion(askApply) })}
+        confirmLabel={tr(goingBack ? 'shell.settings.about.backConfirm' : 'shell.settings.about.applyConfirm')}
         busy={applying}
         error={applyError}
         onCancel={() => {
-          setAskApply(false)
+          setAskApply(null)
           setApplyError(null)
         }}
-        onConfirm={() => void apply()}
+        onConfirm={() => void apply(askApply)}
       >
-        <p>{tr('shell.settings.about.applyBody')}</p>
+        <p>{tr(goingBack ? 'shell.settings.about.backBody' : 'shell.settings.about.applyBody')}</p>
         <p>{tr('shell.settings.about.applyNet')}</p>
       </ConfirmDialog>
       <ConfirmDialog
@@ -371,8 +399,45 @@ export function UpdateSection({
         onConfirm={() => void restart()}
       >
         <p>{install?.restart === 'auto' ? tr('shell.settings.about.restartAuto') : tr('shell.settings.about.restartManual')}</p>
+        {run?.state === 'failed' && <p>{tr('shell.settings.about.restartFinish')}</p>}
       </ConfirmDialog>
     </Section>
+  )
+}
+
+/** What a person does with the file, per system. */
+function PackageSteps({ kind, version, file, again }: {
+  kind: NonNullable<UpdateView['install']['package']>
+  version: string
+  file: { name: string; url: string } | null
+  again: string
+}) {
+  const tr = useT()
+  const id = useId()
+  const steps: ReactNode[] =
+    kind === 'mac' ? [tr('shell.settings.about.steps.mac'), tr('shell.settings.about.steps.macOpen', { again })]
+    : kind === 'deb' ? [tr('shell.settings.about.steps.deb', { command: `sudo apt install ./${file?.name ?? 'Cloudfree-Studio_….deb'}` }), tr('shell.settings.about.steps.open')]
+    : kind === 'appimage' ? [tr('shell.settings.about.steps.appimage'), tr('shell.settings.about.steps.appimageOpen')]
+    : [tr('shell.settings.about.steps.windows', { again }), tr('shell.settings.about.steps.open')]
+  return (
+    <div className="upd__steps">
+      <h3 className="upd__notes-title" id={id}>{tr('shell.settings.about.steps.title', { version })}</h3>
+      <ol aria-labelledby={id}>
+        <li>
+          {file ? (
+            <>
+              {tr('shell.settings.about.steps.load')}{' '}
+              <a className="mm-link upd__link" href={file.url} target="_blank" rel="noopener noreferrer" aria-label={tr('shell.settings.about.opensInBrowser', { label: file.name })}>
+                <Download width={13} height={13} strokeWidth={1.75} aria-hidden />
+                {file.name}
+              </a>
+            </>
+          ) : tr('shell.settings.about.steps.loadAny')}
+        </li>
+        {steps.map((text, i) => <li key={i}>{text}</li>)}
+      </ol>
+      <p className="upd__muted">{tr('shell.settings.about.steps.keep')}</p>
+    </div>
   )
 }
 

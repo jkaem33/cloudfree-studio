@@ -89,11 +89,34 @@ function Test-WebChanged([string]$WebDir, [datetime]$Stamp) {
     return $false
 }
 
+function Test-PackagesOld([string]$WebDir) {
+    # npm writes the hidden file at the end of an installation: older than the lock file means that the packages
+    # belong to an earlier release (an update that stopped before this step)
+    $done = Join-Path $WebDir 'node_modules\.package-lock.json'
+    if (-not (Test-Path -LiteralPath $done -PathType Leaf)) { return $true }
+    $lock = Join-Path $WebDir 'package-lock.json'
+    return (Get-Item -LiteralPath $lock).LastWriteTimeUtc -gt (Get-Item -LiteralPath $done -Force).LastWriteTimeUtc
+}
+
 $uvCandidates = @((Join-Path $HOME '.local\bin\uv.exe'), (Join-Path $HOME '.cargo\bin\uv.exe'))
 $uv = Find-Tool 'uv.exe' $uvCandidates
 if (-not $uv) {
     Write-Problem "'uv' is missing. Install it with: winget install --id=astral-sh.uv -e  (then run .\setup.ps1)"
     exit 1
+}
+
+# ---- An update that did not get to its end --------------------------------
+# setup.ps1 leaves this file while it exchanges the files. It completes the update now or goes back to the release before
+# it. Then the start script of that release takes over. (The word "failed": it already went back.)
+$openUpdate = Join-Path $Repo '.git\studio-update'
+if ((Test-Path -LiteralPath $openUpdate -PathType Leaf) -and
+    -not (Select-String -LiteralPath $openUpdate -Pattern 'failed' -SimpleMatch -Quiet)) {
+    try { & (Join-Path $Repo 'setup.ps1') -Update -Finish } catch { Write-Problem "$_"; $global:LASTEXITCODE = 1 }
+    if ($LASTEXITCODE -eq 9) { exit 1 }
+    if ($LASTEXITCODE -eq 0) {
+        & $PSCommandPath
+        exit $LASTEXITCODE
+    }
 }
 
 # ---- Frontend (web\ -> server\static) -------------------------------------
@@ -108,14 +131,19 @@ if (Test-Path -LiteralPath (Join-Path $webDir 'package.json') -PathType Leaf) {
         Write-Problem "'npm' is missing (install Node.js 20 or newer: winget install --id=OpenJS.NodeJS.LTS -e)."
         exit 1
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $webDir 'node_modules') -PathType Container)) {
+    $index = Join-Path $Repo 'server\static\index.html'
+    $keepInterface = $false
+    if (Test-PackagesOld $webDir) {
         Write-Host 'Installing interface dependencies ...'
         Invoke-Tool $npm @('ci', '--no-fund', '--no-audit', '--loglevel=error') $webDir
-        if ($LASTEXITCODE -ne 0) { Write-Problem 'npm ci failed (see above). Run .\setup.ps1'; exit 1 }
+        if ($LASTEXITCODE -ne 0) {
+            if (-not (Test-Path -LiteralPath $index -PathType Leaf)) { Write-Problem 'npm ci failed (see above). Run .\setup.ps1'; exit 1 }
+            Write-Host 'Note: the packages of the interface could not be installed. Studio starts with the interface it has.'
+            $keepInterface = $true
+        }
     }
-    $index = Join-Path $Repo 'server\static\index.html'
-    $needsBuild = $true
-    if (Test-Path -LiteralPath $index -PathType Leaf) {
+    $needsBuild = -not $keepInterface
+    if ($needsBuild -and (Test-Path -LiteralPath $index -PathType Leaf)) {
         $stamp = (Get-Item -LiteralPath $index).LastWriteTimeUtc
         $needsBuild = Test-WebChanged $webDir $stamp
     }

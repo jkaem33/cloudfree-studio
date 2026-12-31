@@ -781,7 +781,8 @@ class Studio:
         self._tasks: list[asyncio.Task] = []
         self._embedding_support: tuple[float, dict[str, Any]] | None = None
         # Update check and update: only on a click (update_check.py)
-        self.updates = updates or UpdateManager(logs_dir=settings.logs_dir, version=self.version)
+        self.updates = updates or UpdateManager(logs_dir=settings.logs_dir, version=self.version,
+                                                store=settings.data_path("update_check"))
         if self.updates.busy is None:
             self.updates.busy = self._update_busy
         self.updates.before_busy = self.assistant.preload_ended
@@ -2063,6 +2064,11 @@ def create_app(
     async def check_update():
         """The person clicked "Check for updates": one request to the GitHub releases API."""
         return await studio.updates.run_check()
+
+    @app.post("/api/update/later", status_code=204)
+    async def remind_later():
+        """The notice "nobody has looked for a new version for two months" was closed."""
+        studio.updates.later()
 
     @app.post("/api/update/apply", status_code=202)
     async def apply_update(body: UpdateApplyIn):

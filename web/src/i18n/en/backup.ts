@@ -129,6 +129,10 @@ export const backup = {
     trashKept: { one: '{count} image stays in the trash for {days} more days', other: '{count} images stay in the trash for {days} more days' },
     trashKeepFailed: 'Keeping failed: {error}',
     reload: 'Reload',
+    updateTitle: 'Is there a new version?',
+    updateText: 'You have not looked for more than two months. Studio never looks by itself: one click asks GitHub once.',
+    updateLook: 'Look now',
+    updateLater: 'Later',
   },
   files: {
     row: 'Damaged files',

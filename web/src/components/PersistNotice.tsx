@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { CircleAlert, CircleCheck } from 'lucide-react'
+import { CircleAlert, CircleCheck, Info } from 'lucide-react'
 import { backupApi, type RestoreResult } from '../api/backup'
 import { api } from '../api/client'
 import { useT } from '../i18n'
 import { fullDate } from '../lib/format'
 import { onPersistProblem, persistProblem } from '../lib/persist'
+import { openSettingsAt } from '../state/more'
 import { errorText, useStudio } from '../state/studio'
 import { useToast } from './ui'
 import './backup.css'
@@ -16,7 +17,7 @@ const pageStart = Date.now()
 const topmost = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body
 
 function Notice({ tone, title, children, action, onAction, second, onSecond }: {
-  tone: 'ok' | 'warn'
+  tone: 'ok' | 'warn' | 'info'
   title?: string
   children: ReactNode
   action?: string
@@ -30,9 +31,9 @@ function Notice({ tone, title, children, action, onAction, second, onSecond }: {
     const timer = window.setInterval(() => setHost(topmost()), 1000)
     return () => window.clearInterval(timer)
   }, [])
-  const Icon = tone === 'ok' ? CircleCheck : CircleAlert
+  const Icon = tone === 'ok' ? CircleCheck : tone === 'info' ? Info : CircleAlert
   return createPortal(
-    <div className={`notice notice--${tone}`} role="alert">
+    <div className={`notice notice--${tone}`} role={tone === 'info' ? 'status' : 'alert'}>
       <Icon width={18} height={18} aria-hidden className="notice__icon" />
       <div className="notice__text">
         {title && <strong>{title}</strong>}
@@ -55,8 +56,8 @@ function Notice({ tone, title, children, action, onAction, second, onSecond }: {
 
 /**
  * What a person must know about their saved content: it arrived late, it was replaced by a
- * restore, a change is not saved, how the restore at the last start went, or that the trash
- * deadline is about to delete images for good.
+ * restore, a change is not saved, how the restore at the last start went, that the trash
+ * deadline is about to delete images for good, or that nobody has looked for a new version for long.
  */
 export function PersistNotice() {
   const t = useT()
@@ -113,7 +114,7 @@ export function PersistNotice() {
           )}
         </Notice>
       )}
-      {!problem && !restored && <TrashNotice due={status?.trash_due ?? null} />}
+      {!problem && !restored && (status?.trash_due ? <TrashNotice due={status.trash_due} /> : status?.update?.remind && <UpdateNotice />)}
     </>
   )
 }
@@ -163,6 +164,35 @@ function TrashNotice({ due }: { due: { count: number; at: string; days: number }
       }}
     >
       <p>{t('backup.notice.trashText', { date: fullDate(due.at) })}</p>
+    </Notice>
+  )
+}
+
+/** Studio never asks GitHub by itself: this only says that it has been long, and the button is the click. */
+function UpdateNotice() {
+  const t = useT()
+  const [busy, setBusy] = useState(false)
+  const [gone, setGone] = useState(false)
+  if (gone) return null
+  return (
+    <Notice
+      tone="info"
+      title={t('backup.notice.updateTitle')}
+      action={busy ? t('shell.settings.about.checking') : t('backup.notice.updateLook')}
+      onAction={async () => {
+        if (busy) return
+        setBusy(true)
+        await api.checkUpdate().catch(() => undefined) // the settings show how it went, and offer to try again
+        setGone(true)
+        openSettingsAt(t('shell.settings.about.title'))
+      }}
+      second={t('backup.notice.updateLater')}
+      onSecond={() => {
+        setGone(true)
+        void api.updateLater().catch(() => undefined)
+      }}
+    >
+      <p>{t('backup.notice.updateText')}</p>
     </Notice>
   )
 }

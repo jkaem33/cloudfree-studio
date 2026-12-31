@@ -15,6 +15,10 @@ self-test counts it as the person's action, not as a finding.
 A failed check is never "up to date": `check.state` is "error" with a code
 (`offline`, `timeout`, `rate_limited`, `http`, `bad_response`) and `newer` is false.
 
+The last check that worked is kept in `data/update-check.json` with the day this version first ran. After
+`REMIND_AFTER` without a look, `status_view()` says so and the page asks once, without a network: only the
+button in that notice asks GitHub. A ready-made app also gets the one file of the release that fits it.
+
 Updating (`POST /api/update/apply`, only for git installs that sit exactly on a release tag
 with a clean work tree) runs `setup.sh --update --tag vX.Y.Z --yes` (Windows:
 `setup.ps1 -Update -Tag vX.Y.Z -Yes`) as a child process. The script fetches the tags,
@@ -24,6 +28,10 @@ comes from marker lines (`::step fetch|checkout|python|web`, `::previous <ref>`,
 `::done <tag>`, `::uptodate <tag>`, `::error <code>`). Afterwards the server must restart:
 `POST /api/update/restart` stops it gracefully and `main()` exits with `RESTART_EXIT_CODE`
 (75), which the Mac app and the desktop shell take as "start me again".
+
+While the script exchanges the files, `.git/studio-update` says so (see setup.sh). After a failure the page
+offers the same version again, the one before it, and the restart: the start script completes the update or
+goes back. If it went back, or could not do either, the file is still there and this module reports it.
 """
 
 from __future__ import annotations
@@ -31,14 +39,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import platform
 import re
 import shutil
 import subprocess
 import time
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from importlib import metadata
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Awaitable, Callable
 
 import httpx
@@ -46,6 +55,7 @@ import httpx
 from . import i18n, platform_support
 from .i18n import msg
 from .model_download import ActiveRemotes
+from .storage import read_json, write_json
 
 log = logging.getLogger("studio.update")
 
@@ -54,6 +64,10 @@ REPO_URL = f"https://github.com/{REPO_SLUG}"
 RELEASES_URL = f"{REPO_URL}/releases"
 API_URL = f"https://api.github.com/repos/{REPO_SLUG}/releases/latest"
 RELEASE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+REMIND_AFTER = timedelta(days=60)
+# How a ready-made app was installed -> the end of its file name on the release page (release.yml, desktop.yml)
+PACKAGES = {"mac": "-macOS-arm64.zip", "exe": "_x64-setup.exe", "msi": "_x64_en-US.msi",
+            "appimage": "_amd64.AppImage", "deb": "_amd64.deb"}
 CHECK_TIMEOUT = 10.0
 MAX_BODY_BYTES = 1024 * 1024
 MIN_CHECK_INTERVAL = 10.0
@@ -105,10 +119,10 @@ i18n.register({
         "de": "Es gibt kein fertiges Update, das einen Neustart braucht.",
     },
     "update.locked": {
-        "en": "An update changed Studio's files. Restart Studio (Settings › About & updates) before starting "
-              "new work; if the update failed, see logs/update.log first.",
-        "de": "Ein Update hat die Dateien von Studio geändert. Starte Studio neu (Einstellungen › Über & Updates), "
-              "bevor du Neues startest; ist das Update fehlgeschlagen, sieh zuerst in logs/update.log nach.",
+        "en": "An update changed Studio's files. Restart Studio before you start something new: "
+              "Settings › About & updates.",
+        "de": "Ein Update hat die Dateien von Studio geändert. Starte Studio neu, bevor du etwas Neues beginnst: "
+              "Einstellungen › Über & Updates.",
     },
     "update.locked_short": {
         "en": "Waiting for the restart after the update",
@@ -190,10 +204,21 @@ i18n.register({
         "de": "Diese Version wurde auf GitHub nicht gefunden. Nichts wurde geändert.",
     },
     "update.apply.exit.7": {
-        "en": "The new version is checked out, but installing its dependencies or building the interface failed. "
-              "See logs/update.log; the log names the command to go back.",
-        "de": "Die neue Version ist ausgecheckt, aber Abhängigkeiten oder Oberfläche ließen sich nicht bauen. "
-              "Details in logs/update.log; dort steht auch der Befehl zum Zurückgehen.",
+        "en": "The new version could not be set up completely, often because the internet connection was gone for a moment.",
+        "de": "Die neue Version ließ sich nicht fertig einrichten, oft weil kurz das Internet weg war.",
+    },
+    "update.apply.tools": {
+        "en": "A helper program (uv) is too old for the new version. Nothing was changed. The log below says how to update it.",
+        "de": "Ein Hilfsprogramm (uv) ist zu alt für die neue Version. Nichts wurde geändert. Im Protokoll unten "
+              "steht, wie du es aktualisierst.",
+    },
+    "update.apply.rolled_back": {
+        "en": "The update to version {version} did not work. Studio went back to version {previous} by itself.",
+        "de": "Das Update auf Version {version} hat nicht geklappt. Studio ist von selbst zu Version {previous} zurückgegangen.",
+    },
+    "update.apply.unfinished": {
+        "en": "The update to version {version} is not finished yet.",
+        "de": "Das Update auf Version {version} ist noch nicht fertig.",
     },
 })
 
@@ -247,8 +272,29 @@ def shell_kind(env: dict[str, str] | None = None) -> str | None:
     return SHELLS.get((value or "").strip())
 
 
+def package_kind(os_name: str, shell: str | None, place: PurePath, env: Any) -> str | None:
+    """How this ready-made app was installed (a key of PACKAGES), by the folder its server lies in."""
+    if shell is None:
+        return None
+    if os_name == "macos":
+        return "mac" if platform.machine() == "arm64" else None
+    if os_name == "windows":
+        roots = [env.get(name) for name in ("ProgramFiles", "ProgramW6432")]
+        return "msi" if any(root and place.is_relative_to(root) for root in roots) else "exe"
+    return "deb" if place.is_relative_to("/usr") else "appimage"
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _past(value: Any) -> datetime | None:
+    """A moment from the file. None for nonsense and for a moment still to come (the clock was wrong then)."""
+    try:
+        moment = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo and moment <= datetime.now(timezone.utc) + timedelta(minutes=5) else None
 
 
 def _resolve(url: str) -> list[str]:
@@ -299,6 +345,7 @@ class UpdateManager:
         command: Callable[[str], list[str]] | None = None,
         version: str | None = None,
         resolver: Callable[[str], list[str]] | None = None,
+        store: Path | None = None,
     ) -> None:
         # server/src/studio_server/update_check.py -> the repository (or unpacked archive)
         self.repo = Path(repo) if repo is not None else Path(__file__).resolve().parents[3]
@@ -319,17 +366,91 @@ class UpdateManager:
         self.check: dict[str, Any] | None = None
         self._checking = False
         self._last_started: float | None = None
+        self.store = store
+        self._since = _now_iso()        # when this version first ran
+        self._asked_at: str | None = None  # the last check that worked, or "Later"
+        self._quiet = False             # a check failed: enough for this run
+        self._load()
         self._install: dict[str, Any] | None = None
         self._install_at = 0.0
         self.apply_state: dict[str, Any] = self._idle_apply()
         self._tail: deque[str] = deque(maxlen=LOG_TAIL)
         self._task: asyncio.Task | None = None
         self._proc: Any = None
+        self._read_open_update()
+
+    # ---- the last check ----------------------------------------------------------------------
+    def _load(self) -> None:
+        raw = read_json(self.store) if self.store is not None else None
+        data = raw if isinstance(raw, dict) else {}
+        check = data.get("check")
+        if isinstance(check, dict) and check.get("state") == "ok" and is_release_tag(check.get("tag")) \
+                and _past(check.get("checked_at")):
+            self.check = {**check, "newer": self._newer(check["tag"]), "file": self._own_file(check.get("file"))}
+        self._asked_at = data.get("asked_at") if _past(data.get("asked_at")) else None
+        if data.get("version") == self.version and _past(data.get("since")):
+            self._since = data["since"]
+        elif self.store is not None:
+            self._save()
+
+    def _save(self) -> None:
+        if self.store is None:
+            return
+        check = self.check if self.check and self.check["state"] == "ok" else None
+        try:
+            write_json(self.store, {"version": self.version, "since": self._since, "asked_at": self._asked_at, "check": check})
+        except OSError:
+            log.warning("The result of the update check could not be saved")
+
+    def _newer(self, tag: str) -> bool:
+        current = version_tuple(self.version)
+        return bool(current is not None and version_tuple(tag) > current)  # type: ignore[operator]
+
+    @property
+    def package(self) -> str | None:
+        return package_kind(self.os_name, shell_kind(self.env), self.repo, os.environ if self.env is None else self.env)
+
+    def _own_file(self, file: Any) -> dict[str, Any] | None:
+        """The file of a release if it fits this app and lies at GitHub, else None (then the release page helps)."""
+        end = PACKAGES.get(self.package or "")
+        if not end or not isinstance(file, dict):
+            return None
+        name, url = file.get("name"), file.get("url")
+        if not isinstance(name, str) or not name.endswith(end) or len(name) > NAME_MAX or not isinstance(url, str) \
+                or not url.startswith(f"{RELEASES_URL}/download/") or any(c.isspace() for c in url):
+            return None
+        return {"name": name, "url": url}
+
+    def remind(self) -> bool:
+        """Nobody has looked for a new version for a long time (or this one is that old). No network."""
+        from . import enterprise
+        if enterprise.enabled() or self._quiet or self.apply_state["state"] != "idle":
+            return False
+        last = max((m for m in (_past(self._since), _past(self._asked_at)) if m), default=None)
+        return last is not None and datetime.now(timezone.utc) - last > REMIND_AFTER
+
+    def later(self) -> None:
+        self._asked_at = _now_iso()
+        self._save()
+
+    # ---- an update that did not get to its end -------------------------------------------------
+    def _read_open_update(self) -> None:
+        """`<release> <last complete release> [failed|ready]`, left by setup and the start script."""
+        try:
+            words = (self.repo / ".git" / "studio-update").read_text(encoding="utf-8").split()
+        except (OSError, UnicodeDecodeError):  # none, or .git is a file (a second checkout)
+            return
+        if len(words) < 2 or not all(is_release_tag(tag) for tag in words[:2]):
+            return
+        went_back = words[2:] == ["failed"]
+        if went_back and not self._newer(words[0]):
+            return  # that version, or a later one, came another way
+        self.apply_state.update(state="failed", target=words[0], previous=words[1], open="back" if went_back else "unfinished")
 
     @staticmethod
     def _idle_apply() -> dict[str, Any]:
         return {"state": "idle", "target": None, "previous": None, "step": None, "started_at": None,
-                "finished_at": None, "error": None, "exit_code": None, "restart_needed": False}
+                "finished_at": None, "error": None, "exit_code": None, "restart_needed": False, "open": None}
 
     # ---- install ---------------------------------------------------------------------------
     def _git(self, *args: str) -> subprocess.CompletedProcess[str] | None:
@@ -353,9 +474,10 @@ class UpdateManager:
         """Install kind and whether "Update" may run (git calls, no network; call in a thread)."""
         shell = shell_kind(self.env)
         info: dict[str, Any] = {"kind": "archive", "can_apply": False, "reason": None, "head": None,
-                                "shell": shell, "restart": "auto" if shell else "manual"}
+                                "shell": shell, "restart": "auto" if shell else "manual", "package": None}
         if not (self.repo / ".git").exists():
             info["reason"] = "not_git"
+            info["package"] = self.package
             return info
         info["kind"] = "git"
         if self.os_name not in ("macos", "linux", "windows"):
@@ -392,7 +514,7 @@ class UpdateManager:
             self._install_at = self.clock()
         assert self._install is not None or self.apply_state["state"] == "running"
         return dict(self._install or {"kind": "git", "can_apply": False, "reason": None, "head": None,
-                                      "shell": shell_kind(self.env), "restart": "manual"})
+                                      "shell": shell_kind(self.env), "restart": "manual", "package": None})
 
     # ---- views -----------------------------------------------------------------------------
     async def view(self, refresh: bool = False) -> dict[str, Any]:
@@ -404,12 +526,12 @@ class UpdateManager:
             "install": install,
             "check": self._check_view(),
             "apply": {**self.apply_state, "log_tail": list(self._tail),
-                      "error": self._apply_error(), "locked": self.locked},
+                      "error": self._apply_error(), "locked": self.locked, "retry": self.retry, "back": self.back},
         }
 
     def status_view(self) -> dict[str, Any]:
         """Cheap block for /api/status (no git, no network)."""
-        return {"apply": self.apply_state["state"], "locked": self.locked}
+        return {"apply": self.apply_state["state"], "locked": self.locked, "remind": self.remind()}
 
     def _check_view(self) -> dict[str, Any] | None:
         if self.check is None:
@@ -423,9 +545,15 @@ class UpdateManager:
         return out
 
     def _apply_error(self) -> str | None:
-        code = self.apply_state.get("exit_code")
-        if self.apply_state["state"] != "failed":
+        state = self.apply_state
+        code = state.get("exit_code")
+        if state["state"] != "failed":
             return None
+        if state["open"]:
+            return msg("update.apply.rolled_back" if state["open"] == "back" else "update.apply.unfinished",
+                       version=state["target"][1:], previous=state["previous"][1:])
+        if code == 7 and not self.locked:
+            return msg("update.apply.tools")
         if isinstance(code, int) and i18n.has(f"update.apply.exit.{code}"):
             return msg(f"update.apply.exit.{code}")
         return msg("update.apply.failed", code=code if code is not None else "?")
@@ -446,13 +574,17 @@ class UpdateManager:
         finally:
             self._checking = False
         state = self.check["state"]
+        if state == "ok":
+            self.later()
+        else:
+            self._quiet = True
         code = (self.check.get("error") or {}).get("code")
         log.info("Update check: %s%s", state, f" ({code})" if code else f", latest {self.check.get('latest')}")
         return await self.view()
 
     def _error(self, code: str, status: int | None = None) -> dict[str, Any]:
         return {"state": "error", "checked_at": _now_iso(), "latest": None, "tag": None, "name": None,
-                "published_at": None, "url": None, "notes": "", "newer": False,
+                "published_at": None, "url": None, "notes": "", "newer": False, "file": None,
                 "error": {"code": code, "status": status}}
 
     async def _fetch(self) -> dict[str, Any]:
@@ -520,19 +652,20 @@ class UpdateManager:
         name = data.get("name")
         published = data.get("published_at")
         notes = data.get("body")
-        latest = tag[1:]
-        current = version_tuple(self.version)
-        newer = bool(current is not None and version_tuple(latest) > current)  # type: ignore[operator]
+        assets = data.get("assets")
+        files = (self._own_file({"name": a.get("name"), "url": a.get("browser_download_url")})
+                 for a in (assets if isinstance(assets, list) else ()) if isinstance(a, dict))
         return {
             "state": "ok",
             "checked_at": _now_iso(),
-            "latest": latest,
+            "latest": tag[1:],
             "tag": tag,
             "name": name[:NAME_MAX] if isinstance(name, str) else None,
             "published_at": published if isinstance(published, str) and len(published) <= 40 else None,
             "url": url,
             "notes": notes[:NOTES_MAX] if isinstance(notes, str) else "",
-            "newer": newer,
+            "newer": self._newer(tag),
+            "file": next((f for f in files if f), None),
             "error": None,
         }
 
@@ -565,6 +698,19 @@ class UpdateManager:
             return bool(state.get("restart_needed"))
         return state["state"] == "failed" and state.get("step") in ("python", "web")
 
+    @property
+    def retry(self) -> str | None:
+        """After a failure: the version to try once more."""
+        return self.apply_state["target"] if self.apply_state["state"] == "failed" else None
+
+    @property
+    def back(self) -> str | None:
+        """After a failure that left files of the new version: the last version that was complete."""
+        state = self.apply_state
+        previous = state["previous"]
+        left = self.locked or state["open"] == "unfinished"
+        return previous if self.retry and left and is_release_tag(previous) and previous != state["target"] else None
+
     async def start_apply(self, tag: str) -> dict[str, Any]:
         from . import enterprise
         enterprise.require_online()
@@ -580,7 +726,8 @@ class UpdateManager:
         if not install.get("can_apply"):
             raise UpdateError(409, "update.cannot_apply")
         check = self.check
-        if check is None or check.get("state") != "ok" or check.get("tag") != tag or not check.get("newer"):
+        found = check is not None and check.get("state") == "ok" and check.get("tag") == tag and check.get("newer")
+        if not found and tag not in (self.retry, self.back):
             raise UpdateError(409, "update.check_first")
         if self.busy is not None and self.busy():
             raise UpdateError(409, "update.busy")
@@ -712,7 +859,7 @@ class UpdateManager:
 
     def request_restart(self) -> str:
         """Mark the restart; the caller stops the server. Returns "auto" or "manual"."""
-        if self.apply_state["state"] != "done":
+        if self.apply_state["state"] != "done" and not self.locked or self.running:
             raise UpdateError(409, "update.nothing_to_restart")
         mode = "auto" if shell_kind(self.env) else "manual"
         _set_restart(True)

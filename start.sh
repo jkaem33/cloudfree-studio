@@ -26,6 +26,13 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
+# ---- An update that did not get to its end ---------------------------------
+# setup.sh leaves this file while it exchanges the files. It completes the update now or goes back to the release before
+# it. Then the start script of that release takes over. (The word "failed": it already went back.)
+if [ -f "$REPO/.git/studio-update" ] && ! grep -q failed "$REPO/.git/studio-update"; then
+  if bash "$REPO/setup.sh" --update --finish; then exec bash "$REPO/start.sh" "$@"; fi
+fi
+
 # ---- Frontend (web/ -> server/static) ------------------------------------
 if [ -f "$REPO/web/package.json" ]; then
   if ! command -v npm >/dev/null 2>&1; then
@@ -36,18 +43,24 @@ if [ -f "$REPO/web/package.json" ]; then
     fi
     exit 1
   fi
-  if [ ! -d "$REPO/web/node_modules" ]; then
-    echo "Installing interface dependencies …"
-    (cd "$REPO/web" && npm ci --no-fund --no-audit)
-  fi
   INDEX="$REPO/server/static/index.html"
+  # npm writes the hidden file at the end of an installation: older than the lock file means that the packages belong
+  # to an earlier release (an update that stopped before this step)
+  if [ ! -d "$REPO/web/node_modules" ] || [ "$REPO/web/package-lock.json" -nt "$REPO/web/node_modules/.package-lock.json" ]; then
+    echo "Installing interface dependencies …"
+    if ! (cd "$REPO/web" && npm ci --no-fund --no-audit); then
+      [ -f "$INDEX" ] || exit 1
+      echo "Note: the packages of the interface could not be installed. Studio starts with the interface it has." >&2
+      KEEP_INTERFACE=1
+    fi
+  fi
   NEEDS_BUILD=0
   if [ ! -f "$INDEX" ]; then
     NEEDS_BUILD=1
   elif [ -n "$(find "$REPO/web" \( -name node_modules -o -path "$REPO/web/tools" \) -prune -o -type f -newer "$INDEX" -print 2>/dev/null | head -n 1)" ]; then
     NEEDS_BUILD=1
   fi
-  if [ "$NEEDS_BUILD" = "1" ]; then
+  if [ "$NEEDS_BUILD" = "1" ] && [ -z "${KEEP_INTERFACE:-}" ]; then
     echo "Building the interface …"
     (cd "$REPO/web" && npm run build)
   fi

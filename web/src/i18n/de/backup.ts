@@ -132,6 +132,10 @@ export const backup: Shape<typeof en> = {
     trashKept: { one: '{count} Bild bleibt noch {days} Tage im Papierkorb', other: '{count} Bilder bleiben noch {days} Tage im Papierkorb' },
     trashKeepFailed: 'Behalten fehlgeschlagen: {error}',
     reload: 'Neu laden',
+    updateTitle: 'Gibt es eine neue Version?',
+    updateText: 'Du hast seit über zwei Monaten nicht nachgesehen. Studio sucht nie von selbst: Ein Klick fragt einmal bei GitHub nach.',
+    updateLook: 'Jetzt nachsehen',
+    updateLater: 'Später',
   },
   files: {
     row: 'Beschädigte Dateien',

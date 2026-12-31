@@ -281,7 +281,7 @@ export function SettingsPage({
                 </div>
               </Section>
             ) :
-              <UpdateSection active={active} version={status?.version} applyState={status?.update?.apply} />}
+              <UpdateSection active={active} version={status?.version} applyState={status?.update?.apply} os={status?.features?.platform.os} />}
           </Group>
           <Group id="expert" title={tr('look.settings.group.expert')} note={tr('look.settings.group.expertNote')} folded searching={!!filter.trim()}>
             {s && (

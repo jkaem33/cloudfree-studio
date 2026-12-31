@@ -349,7 +349,7 @@ export interface Status {
   /** Programs connected over MCP: how many, and the names of those that run. */
   connections?: { enabled: boolean; servers: number; running: string[] }
   /** State of an update being applied (2.1). Cheap, never touches the network. */
-  update?: { apply: UpdateApplyState; locked?: boolean }
+  update?: { apply: UpdateApplyState; locked?: boolean; /** nobody looked for a new version for two months */ remind?: boolean }
 }
 
 /**
@@ -1227,6 +1227,8 @@ export interface UpdateCheck {
   /** False whenever state is "error": a failed check never means "up to date". */
   newer: boolean
   error: { code: UpdateErrorCode; status: number | null; detail: string } | null
+  /** The one file of the release that replaces this ready-made app. */
+  file?: { name: string; url: string } | null
 }
 
 export interface UpdateApply {
@@ -1243,6 +1245,9 @@ export interface UpdateApply {
   restart_needed: boolean
   /** 2.1: files changed on disk; Studio starts no new work until the restart. */
   locked?: boolean
+  /** After a failure: the version to install once more, and the one to go back to. */
+  retry?: string | null
+  back?: string | null
 }
 
 /** GET /api/update, POST /api/update/check, POST /api/update/apply. */
@@ -1258,6 +1263,8 @@ export interface UpdateView {
     /** Started by the Mac app or the desktop app (they update from the release page themselves). */
     shell: 'mac-app' | 'desktop' | null
     restart: 'auto' | 'manual'
+    /** How the ready-made app was installed; null: from source. */
+    package?: 'mac' | 'exe' | 'msi' | 'appimage' | 'deb' | null
   }
   check: UpdateCheck | null
   apply: UpdateApply
