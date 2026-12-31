@@ -7,6 +7,7 @@ import io
 import json
 import time
 import zipfile
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -133,7 +134,32 @@ def test_studios_own_markdown_comes_back(client, fake_llm):
     back = markdown(chat_markdown(chat))
     assert back["title"] == chat["title"] and back["source"] == "file"
     assert [(m["role"], m["content"]) for m in back["messages"]] == [(m["role"], m["content"]) for m in chat["messages"]]
-    assert back["messages"][0]["created_at"] == chat["messages"][0]["created_at"]
+    assert back["messages"][0]["created_at"][:16] == chat["messages"][0]["created_at"][:16]  # a file for people has no seconds
+
+
+@pytest.mark.parametrize("you, answer, asked, answered", [
+    ("Du", "Antwort", "31.12.2026, 14:24", "01.01.2027, 00:05"), ("You", "Answer", "Dec 31, 2026, 2:24\u202fPM", "Jan 1, 2027, 12:05 AM"),
+    ("You", "Answer", "12/31/2026, 02:24 PM", "01/01/2027, 12:05 AM"), ("Du", "qwen3_6:35b", "31.12.2026, 14:24", "01.01.2027, 00:05"),
+])
+def test_the_markdown_of_one_chat_comes_back(you, answer, asked, answered):
+    """The file of "Export as Markdown" (web/src/lib/chatExport.ts), also from older versions."""
+    said = "# Plan\n\n**Frage:** Was nun?\n\n## Antwort\n\nJa.\n\n```\nnie zu"
+    chat = markdown(f"# Hilfe mit C#\n\n_Rolle: Coder_\n\n## {you} · {asked}\n\n_Angehängt: a.pdf_\n\nErste\n\n## {answer} · {answered}\n\n{said}\n\n"
+                    f"## {you} · {answered}\n\nZweite\n\n## {answer} · {answered}\n\nEnde\n")
+    assert chat["title"] == "Hilfe mit C#"
+    assert [(m["role"], m["content"]) for m in chat["messages"]] == [
+        ("user", "_Angehängt: a.pdf_\n\nErste"), ("assistant", said), ("user", "Zweite"), ("assistant", "Ende")]
+    times = [datetime.fromisoformat(m["created_at"]).astimezone().replace(tzinfo=None) for m in chat["messages"]]
+    assert times[:2] == [datetime(2026, 12, 31, 14, 24), datetime(2027, 1, 1, 0, 5)]
+    assert chat["messages"][1].get("model") == (answer if "qwen" in answer else None)
+
+
+def test_dates_in_other_headings_are_no_speakers():
+    with pytest.raises(Skip):
+        markdown("# Protokolle\n\n## Besprechung · 31.12.2026, 14:24\n\nText")
+    # brought in without times and gone on with in Studio
+    chat = markdown("# T\n\n## Du\n\nAlt\n\n## Antwort\n\nJa\n\n## Du · 31.12.2026, 14:24\n\nNeu\n\n## Antwort · 99.99.2026, 14:24\n\nGut")
+    assert [m["content"] for m in chat["messages"]] == ["Alt", "Ja", "Neu", "Gut"] and chat["messages"][3]["created_at"] is None
 
 
 def test_markdown_of_other_apps():

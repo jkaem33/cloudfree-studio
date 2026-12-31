@@ -349,27 +349,46 @@ def convert(data: Any, fallback: str = "") -> Chat:
 _YOU = {"you", "du", "user", "nutzer", "human", "me", "ich", "frage", "question", "prompt"}
 _MODEL = {"answer", "antwort", "assistant", "assistent", "ai", "ki", "bot", "chatgpt", "claude", "gemini", "copilot", "model", "modell",
           "response", "mistral", "le chat", "perplexity", "deepseek", "grok"}
-_STAMP = re.compile(r"\s+·\s+(\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-]\d\d:?\d\d)?)\s*$")
+_NO_NAME = {"answer", "antwort", "assistant", "assistent"}
+# The heading of a message in the files of Studio: "## You · Dec 31, 2026, 2:24 PM", "## Du · 31.12.2026, 14:24" and as
+# versions up to 4.0 wrote the time: "2026-12-31T13:24:05.123Z", "12/31/2026, 02:24 PM"
+_OWN = re.compile(r"(?P<level>#{1,6})\s+(?P<name>.+?)\s+·\s+(?P<time>\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-]\d\d:?\d\d)?|\d\d?\.\d\d?\.\d{4}, \d\d?:\d\d|"
+                  r"(?:[A-Z][a-z][a-z] \d\d?, |\d\d?/\d\d?/)\d{4}, \d\d?:\d\d\s[AP]M)\s*")
+_FORMS = ("%d.%m.%Y, %H:%M", "%b %d, %Y, %I:%M %p", "%m/%d/%Y, %I:%M %p")
+_PERSONA = re.compile(r"_(?:Persona|Rolle): .*_")
+
+Speaker = tuple[str, str | None, str | None]  # role, model, time
 
 
-def _speaker(text: str) -> tuple[str, str | None, str | None] | None:
-    """(role, model, time) when a heading names who speaks: "## You", "## Answer · 2026-05-04T10:00:00.000Z"."""
-    stamp = _STAMP.search(text)
-    name = text[: stamp.start()] if stamp else text
-    plain = re.sub(r"[*_:#]", "", name).strip()
+def _own_speaker(heading: re.Match[str]) -> Speaker:
+    name, at = heading["name"], " ".join(heading["time"].split())
+    for form in _FORMS:
+        try:
+            at = datetime.strptime(at, form).isoformat()  # the time of this computer, see `when`
+            break
+        except ValueError:
+            continue
+    known = name.lower()
+    return ("user", None, at) if known in _YOU else ("assistant", None if known in _NO_NAME else name, at)
+
+
+def _speaker(text: str) -> Speaker | None:
+    """When a heading or a bold word names who speaks: "## You", "**ChatGPT:**"."""
+    plain = re.sub(r"[*_:#]", "", text).strip()
     known = re.sub(r"^\W+", "", plain).lower()  # "🧑 You"
     if known in _YOU:
-        return "user", None, stamp and stamp[1]
-    if known in _MODEL or stamp:
-        return "assistant", None if known in {"answer", "antwort", "assistant", "assistent"} else plain, stamp and stamp[1]
-    return None
+        return "user", None, None
+    return ("assistant", None if known in _NO_NAME else plain, None) if known in _MODEL else None
 
 
 def markdown(text: str, fallback: str = "", day: str | None = None) -> Chat:
-    """A chat as Markdown: Studio's own export, or any text where headings or bold names say who speaks."""
+    """A chat as Markdown: Studio's own export, or any text where headings or bold names say who speaks.
+
+    In a file of Studio only the headings with a time separate the messages, so an answer may contain anything,
+    also "**Question:**" or a code block that was never closed. Messages from before Studio noted times come first."""
     talk = Talk()
     title, head = "", []
-    role: tuple[str, str | None, str | None] | None = None
+    role: Speaker | None = None
     body: list[str] = []
     fence = ""
 
@@ -382,7 +401,21 @@ def markdown(text: str, fallback: str = "", day: str | None = None) -> Chat:
             head.extend([*body, ""])  # before the first speaker: the summary of an earlier chat
         body = []
 
-    for row in text.replace("\r\n", "\n").split("\n"):
+    rows = text.replace("\r\n", "\n").split("\n")
+    own = {at: found for at, row in enumerate(rows) if (found := _OWN.fullmatch(row))}
+    level = next((found["level"] for found in own.values() if found["name"].lower() in _YOU), None)  # None: dates in any other text
+    own = {at: found for at, found in own.items() if found["level"] == level}
+    start = min(own, default=len(rows))
+    for at, row in enumerate(rows):
+        if at >= start:
+            if at in own:
+                close()
+                role = _own_speaker(own[at])
+            else:
+                body.append(row)
+            continue
+        if own and role is None and _PERSONA.fullmatch(row):
+            continue
         mark = re.match(r"\s{0,3}(`{3,}|~{3,})", row)
         if fence:
             if mark and mark[1].startswith(fence) and not row.strip(" `~"):
@@ -390,7 +423,7 @@ def markdown(text: str, fallback: str = "", day: str | None = None) -> Chat:
         elif mark:
             fence = mark[1]
         else:
-            heading = re.fullmatch(r"(#{1,6})\s+(.+?)\s*#*", row)
+            heading = re.fullmatch(r"(#{1,6})\s+(.+?)(?:\s+#+)?\s*", row)
             bold = re.fullmatch(r"\s*(?:\*\*|__)([^*_]{1,40}?):?(?:\*\*|__)\s*:?\s*(.*)", row)
             found = _speaker(heading[2]) if heading else _speaker(bold[1]) if bold else None
             if found:
