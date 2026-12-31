@@ -8,7 +8,7 @@
 
 import { plainChoices } from './choice'
 import { passagePlace } from './knowledgeLinks'
-import { dateFormat, formatNumber, t } from '../i18n'
+import { dateFormat, t } from '../i18n'
 
 export interface ExportMessage {
   role: 'user' | 'assistant'
@@ -225,9 +225,3 @@ export function noteDraftFrom(content: string): string {
   return clip(content.replace(/\s+/g, ' ').trim())
 }
 
-/** "12k" for 12 345 tokens, "3.4k" / "3,4k" (decimal mark of the UI language); under 1000 the exact number. */
-export function tokensShort(n: number): string {
-  if (n < 1000) return String(n)
-  const k = n / 1024
-  return `${formatNumber(k >= 10 ? Math.round(k) : Math.round(k * 10) / 10, { maximumFractionDigits: 1, useGrouping: false })}k`
-}

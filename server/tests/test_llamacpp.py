@@ -786,7 +786,7 @@ def test_context_full_message(setup):
     backend = make(ctx_size=8)
     backend.load()
     try:
-        with i18n.use_lang("en"), pytest.raises(ContextFull, match="longer than the model's context") as full:
+        with i18n.use_lang("en"), pytest.raises(ContextFull, match="longer than what the model can keep in view") as full:
             list(backend.stream("x" * 400, 10))
         assert full.value.tokens == (100, 8)
     finally:

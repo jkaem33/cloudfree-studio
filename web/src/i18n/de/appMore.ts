@@ -168,7 +168,6 @@ export const appMore: Shape<typeof en> = {
     models: 'Modelle',
     model: 'Modell',
     speed: 'Übliches Tempo',
-    tokens: '{n} Token/s',
     unknown: { one: 'Eine Antwort sagt nicht, welches Modell sie geschrieben hat.', other: '{count} Antworten sagen nicht, welches Modell sie geschrieben hat.' },
     skills: 'Skills',
     personas: 'Rollen',

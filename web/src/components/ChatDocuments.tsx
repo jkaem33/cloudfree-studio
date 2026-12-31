@@ -5,6 +5,7 @@ import { modelsApi } from '../api/models'
 import { sourcesApi, type SourceFile } from '../api/sources'
 import type { ChatDocument, DocumentPart, ScanOffer } from '../api/types'
 import { RECOGNITION_EVENT, errorText } from '../state/studio'
+import { PAGE_TOKENS } from '../lib/amount'
 import { keptFiles, useKeepFiles } from '../lib/attachments'
 import { SAVE_AS_FILES } from '../lib/readFiles'
 import { formatBytes, formatPercent, isBusy, jobErrorText } from '../lib/models'
@@ -27,7 +28,6 @@ export function docPages(d: ChatDocument): string | null {
   return d.kind === 'pdf' && d.pages_total ? translate('chat.docs.pages', { count: d.pages_total }) : null
 }
 
-const PAGE_TOKENS = 500
 /** As in documents.py. */
 const CHARS_PER_TOKEN = 3.2
 

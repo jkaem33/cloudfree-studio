@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { NOTE_MAX, chatToMarkdown, markdownFileName, noteDraftFrom, rememberDraft, tokensShort } from './chatExport'
+import { NOTE_MAX, chatToMarkdown, markdownFileName, noteDraftFrom, rememberDraft } from './chatExport'
 import { setLang } from '../i18n'
 
 describe('chatToMarkdown in English', () => {
@@ -142,23 +142,6 @@ describe('rememberDraft', () => {
     expect(rememberDraft('Kannst du dir Dinge merken?')).toBeNull()
     expect(rememberDraft('Merk dir das.')).toBeNull()
     expect(rememberDraft('Merkwürdig, dir fehlt was')).toBeNull()
-  })
-})
-
-describe('tokensShort', () => {
-  it('shows thousands as k like "12k / 64k"', () => {
-    expect(tokensShort(640)).toBe('640')
-    expect(tokensShort(12345)).toBe('12k')
-    expect(tokensShort(65536)).toBe('64k')
-    expect(tokensShort(3500)).toBe('3.4k')
-  })
-  it('uses the decimal mark of the UI language', () => {
-    setLang('de', { persist: false })
-    try {
-      expect(tokensShort(3500)).toBe('3,4k')
-    } finally {
-      setLang('en', { persist: false })
-    }
   })
 })
 

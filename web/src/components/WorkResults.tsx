@@ -1,4 +1,5 @@
 import { formatNumber, useT } from '../i18n'
+import { wordRate } from '../lib/amount'
 import { downloadText } from '../lib/chatExport'
 import type { StepRequest, StepResult } from '../lib/step'
 import { ResultActions, ResultText } from './ResultActions'
@@ -54,7 +55,7 @@ export function WorkResults({ cards, busy, use, resume, clear, proposed = false 
         {card.truncated && card.step && <button type="button" className="btn btn--primary btn--sm" disabled={busy} onClick={() => resume(card)}>{t('work.cut.go')}</button>}
       </ResultActions>}
       {card.stats && <details className="result-stats"><summary>{card.task ? card.label : t('models.workspace.measured')}</summary><p>{[
-        card.stats.tokens_per_second != null && t('chat.answer.tokensPerSecond', { n: formatNumber(card.stats.tokens_per_second, { maximumFractionDigits: 1 }) }),
+        card.stats.tokens_per_second != null && t('chat.answer.rate', { n: wordRate(card.stats.tokens_per_second) }),
         card.stats.first_token_seconds != null && `${t('chat.meter.firstToken')} ${formatNumber(card.stats.first_token_seconds)} s`,
         card.stats.available_before != null && card.stats.available_after != null && `${t('models.workspace.memory')} ${gib(card.stats.available_before)} / ${gib(card.stats.available_after)} GiB`,
       ].filter(Boolean).join(' · ')}</p></details>}

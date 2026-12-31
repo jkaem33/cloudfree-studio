@@ -6,8 +6,8 @@ The API is **off by default**. You turn it on in **Settings › Local API**. In 
 
 ## Quick start
 
-1. Open Settings › Local API and switch on **Allow programs on this computer**. Studio creates a token (`cfs_…`).
-2. Click **Show** and **Copy** to get the token. Treat it like a password.
+1. Open Settings › Local API and switch on **Allow programs on this computer**. Studio creates a key (`cfs_…`), called token below.
+2. Click **Show** and **Copy** to get it. Treat it like a password.
 3. Use the base URL shown there, normally `http://127.0.0.1:8790/v1` (8790 is Studio's default port; if you start Studio with `./start.sh` or `start.ps1`, `STUDIO_PORT` changes it).
 
 ```bash

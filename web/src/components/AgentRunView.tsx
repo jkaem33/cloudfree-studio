@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Check, CheckCircle2, Circle, CircleDot, CircleSlash, Download, Eye, FilePen, FilePlus, FileX, FolderPen, HelpCircle, MessageCircleQuestion, Square } from 'lucide-react'
 import { agentApi, type AgentChange, type AgentLive, type AgentRun, type Rights } from '../api/agent'
 import { useT } from '../i18n'
+import { wordsIn } from '../lib/amount'
 import { runMarkdown, stepMeta, toolText, verdict } from '../lib/agentLog'
 import { downloadText } from '../lib/chatExport'
 import type { LineComment } from '../lib/codeFiles'
@@ -172,7 +173,7 @@ export function AgentRunView({ run, live, onRun, onNew }: {
     : live?.phase === 'loading' ? t('agent.folder.loading')
     : live?.phase === 'reading' ? `${toolText('read', live.target)} …`
     : live?.tool ? `${toolText(live.tool, live.target)} …`
-    : live?.tokens ? t('agent.folder.writing', { count: live.tokens })
+    : live?.tokens ? t('agent.folder.writing', { count: wordsIn(live.tokens) })
     : run.steps.length ? '' : t('agent.folder.begins')
   const last = run.steps.at(-1)
   const readable = run.files ? run.files.change + run.files.read : 0

@@ -83,9 +83,9 @@ describe('ChatMeter', () => {
     expect(m.getAttribute('aria-valuemin')).toBe('0')
     expect(m.getAttribute('aria-valuemax')).toBe('65536')
     expect(m.getAttribute('aria-valuenow')).toBe('12288')
-    expect(m.getAttribute('aria-valuetext')).toBe('Context: 12,288 of 65,536 tokens (19%)')
-    expect(m.getAttribute('aria-label')).toBe('Context')
-    expect(host.textContent).toContain('12k of 64k')
+    expect(m.getAttribute('aria-valuetext')).toBe('Room in the chat: 19% full, about 25 of 131 pages of text.')
+    expect(m.getAttribute('aria-label')).toBe('Room in the chat')
+    expect(host.textContent).toContain('19% full')
     // no warning at this level, but the icon keeps its box (no shift when it appears)
     expect(host.querySelector('.chat-meter__icon svg')).toBeNull()
     expect(host.querySelector('.chat-meter__icon')).not.toBeNull()
@@ -106,21 +106,21 @@ describe('ChatMeter', () => {
 
   it('marks an estimate', () => {
     act(() => root.render(<ChatMeter ctx={ctx(2048, { estimated: true })} meter={meter} />))
-    expect(host.textContent).toContain('~2k of 64k')
-    expect(host.querySelector('[role="meter"]')!.getAttribute('aria-valuetext')).toContain('about 2,048')
+    expect(host.textContent).toContain('~3% full')
+    expect(host.querySelector('[role="meter"]')!.getAttribute('aria-valuetext')).toContain('about 3% full, 4 of 131 pages')
   })
 
   it('opens the details with the keyboard button and closes with Escape', () => {
     act(() => root.render(<ChatMeter ctx={ctx(12288)} meter={meter} />))
     const more = host.querySelector<HTMLButtonElement>('.chat-meter__more')!
-    expect(more.getAttribute('aria-label')).toBe('Context, speed and time')
+    expect(more.getAttribute('aria-label')).toBe('Room, speed and time')
     expect(more.getAttribute('aria-expanded')).toBe('false')
     click(more)
     expect(more.getAttribute('aria-expanded')).toBe('true')
     const dialog = host.querySelector('[role="dialog"]')!
     expect(dialog.id).toBe(more.getAttribute('aria-controls'))
     const text = dialog.textContent ?? ''
-    expect(text).toContain('42.5 tokens/s · 812 tokens')
+    expect(text).toContain('about 26 words per second, 490 words')
     expect(text).toContain('19.3 s')
     expect(text).toContain('0.8 s')
     expect(text).toContain('3 min 12 s for 7 answers')
@@ -132,7 +132,7 @@ describe('ChatMeter', () => {
   it('says when nothing was measured, in German too', () => {
     setLang('de', { persist: false })
     act(() => root.render(<ChatMeter ctx={ctx(null)} meter={{ last: null, total_seconds: 0, answers: 0 }} />))
-    expect(host.textContent).toContain('0 von 64k')
+    expect(host.textContent).toContain('0\u00a0% voll')
     click(host.querySelector('.chat-meter__more'))
     expect(host.querySelector('[role="dialog"]')!.textContent).toContain('In diesem Chat ist noch keine Antwort gemessen.')
   })
@@ -433,10 +433,10 @@ describe('LocalApiSection', () => {
     click(button('Hide'))
     expect(host.textContent).not.toContain('cfs_secret')
 
-    click(button('New token …'))
+    click(button('New key …'))
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
     expect(host.querySelector('dialog[open]')?.textContent).toContain('stops working at once')
-    click([...host.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Make new token'))
+    click([...host.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Make new key'))
     await settle()
     expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/local-api/token')).toHaveLength(1)
     // it was hidden, so the new one stays hidden too

@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ChevronDown, TriangleAlert } from 'lucide-react'
 import type { ChatContextInfo, ChatMeterInfo } from '../api/types'
-import { tokensShort } from '../lib/chatExport'
-import { decimal, duration, integer } from '../lib/format'
+import { pagesIn, wordRate, wordsIn } from '../lib/amount'
+import { duration, integer } from '../lib/format'
 import { meterLevel, meterPercent, meterShare } from '../lib/meter'
 import { numberFormat, useT } from '../i18n'
 import { ChatFill } from './ChatFill'
@@ -14,7 +14,7 @@ function percentText(n: number): string {
 }
 
 /**
- * The chat meter in the chat header (2.1): how full Qwen's context is ("12k of 64k" with a bar,
+ * The chat meter in the chat header (2.1): how full the chat is ("19% full" with a bar,
  * a real `role="meter"`), and behind the chevron the speed and time of the answers. Fixed widths
  * and tabular numbers, so a new answer never moves the header. Near the limit the meter turns
  * amber, at the limit red, each with a warning icon and words (never colour alone).
@@ -73,10 +73,8 @@ export function ChatMeter({ ctx, meter, chat = null, onCondense = null, asked = 
   if (!mounted && (never || (quiet && level !== 'warn' && level !== 'full'))) return null
   const tokens = ctx.tokens ?? 0
   const about = ctx.estimated === true
-  const used = tokensShort(tokens)
-  const limit = tokensShort(ctx.limit)
   const percent = percentText(meterPercent(ctx))
-  const vars = { used: integer(tokens), limit: integer(ctx.limit), percent }
+  const vars = { used: integer(pagesIn(tokens)), limit: integer(pagesIn(ctx.limit)), percent }
   const state = level === 'full' ? ` ${t('chat.meter.stateFull')}` : level === 'warn' ? ` ${t('chat.meter.stateWarn')}` : ''
   const valueText = (about ? t('chat.meter.valueAbout', vars) : t('chat.meter.value', vars)) + state
   const last = meter.last
@@ -103,7 +101,7 @@ export function ChatMeter({ ctx, meter, chat = null, onCondense = null, asked = 
           <i style={{ transform: `scaleX(${meterShare(ctx)})` }} />
         </span>
         <span className="chat-meter__text" aria-hidden>
-          {about ? t('chat.meter.shortAbout', { used, limit }) : t('chat.meter.short', { used, limit })}
+          {about ? t('chat.meter.shortAbout', { percent }) : t('chat.meter.short', { percent })}
         </span>
       </div>
       <button
@@ -143,7 +141,7 @@ export function ChatMeter({ ctx, meter, chat = null, onCondense = null, asked = 
               <>
                 <div>
                   <dt>{t('chat.meter.speed')}</dt>
-                  <dd>{t('chat.meter.speedValue', { tps: decimal(last.tokens_per_second), tokens: integer(last.tokens) })}</dd>
+                  <dd>{t('chat.meter.speedValue', { rate: wordRate(last.tokens_per_second), words: integer(wordsIn(last.tokens)) })}</dd>
                 </div>
                 <div>
                   <dt>{t('chat.meter.answerTime')}</dt>

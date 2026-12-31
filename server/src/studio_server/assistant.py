@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import secrets
 import threading
 import time
@@ -95,25 +96,30 @@ DOCS_RESERVE_TOKENS = 1024
 THINKING_NOTES = ("thinking_cut", "thinking_unlimited")
 # Room for an answer that must stay free after a fetched skill
 SKILL_ROOM_TOKENS = 2048
+# About one page of text (web: lib/amount.ts)
+PAGE_TOKENS = 500
 
 i18n.register({
     "assistant.full": {
-        "en": "This chat is full ({limit} tokens). Summarize it and continue in a new chat.",
-        "de": "Dieser Chat ist voll ({limit} Token). Fass ihn zusammen und mach in einem neuen Chat weiter.",
+        "en": "This chat is full: the model can keep about {limit} pages of text in view. Summarize it and continue in a new chat.",
+        "de": "Dieser Chat ist voll: Das Modell behält etwa {limit} Seiten Text im Blick. Fass ihn zusammen und mach in einem neuen Chat weiter.",
     },
     "assistant.docs_too_big": {
-        "en": "That no longer fits into this chat: your attachments need ≈ {need}k tokens, ≈ {free}k are free.",
-        "de": "Das passt nicht mehr in diesen Chat: Deine Anhänge brauchen ≈ {need}k Token, frei sind ≈ {free}k.",
+        "en": "That no longer fits into this chat: your attachments need room for about {need}, and there is room for {free}.",
+        "de": "Das passt nicht mehr in diesen Chat: Deine Anhänge brauchen Platz für etwa {need}, frei ist Platz für {free}.",
     },
     "assistant.text_too_big": {
-        "en": "Your message is too long for this chat: it needs ≈ {need}k tokens, ≈ {free}k are free.",
-        "de": "Deine Nachricht ist zu lang für diesen Chat: Sie braucht ≈ {need}k Token, frei sind ≈ {free}k.",
+        "en": "Your message is too long for this chat: it is about {need} long, and there is room for {free}.",
+        "de": "Deine Nachricht ist zu lang für diesen Chat: Sie ist etwa {need} lang, Platz ist noch für {free}.",
     },
     # Appended to the two above: what helps in this situation
     "assistant.room.think": {
-        "en": "Without “Think”, {more}k more are free.",
-        "de": "Ohne „Nachdenken“ sind {more}k mehr frei.",
+        "en": "Without “Think”, there is room for {more} more.",
+        "de": "Ohne „Nachdenken“ ist Platz für {more} mehr.",
     },
+    "assistant.pages.none": {"en": "less than a page", "de": "weniger als eine Seite"},
+    "assistant.pages.one": {"en": "one page", "de": "eine Seite"},
+    "assistant.pages.many": {"en": "{n} pages", "de": "{n} Seiten"},
     "assistant.room.new_chat": {
         "en": "Shorten it, or summarize this chat and continue in a new one.",
         "de": "Kürze sie, oder fass diesen Chat zusammen und mach in einem neuen weiter.",
@@ -365,6 +371,12 @@ class ChatPrompt:
 
 class LoadBlocked(Exception):
     """Qwen may not be loaded right now (engine check running, for example)."""
+
+
+def pages(tokens: int, *, up: bool = False) -> str:
+    """An amount of text as people know it: "12 pages". What is needed is rounded up, what is free down."""
+    n = math.ceil(tokens / PAGE_TOKENS) if up else max(0, tokens) // PAGE_TOKENS
+    return msg("assistant.pages.none" if n < 1 else "assistant.pages.one" if n == 1 else "assistant.pages.many", n=n)
 
 
 def can_continue(answer: dict[str, Any]) -> bool:
@@ -840,7 +852,7 @@ class Assistant:
         """
         limit = min(CONTEXT_LIMIT, self.llm.context_limit)
         base = self._used(chat, before)
-        full = AssistantError(409, msg("assistant.full", limit=f"{limit // 1024}k"))
+        full = AssistantError(409, msg("assistant.full", limit=limit // PAGE_TOKENS))
         if base >= limit:
             raise full
         documents = question.get("documents") or []
@@ -878,10 +890,10 @@ class Assistant:
         if not attached and free <= 0:
             raise full  # not even a short text would fit: that is not about the message
         parts = [msg("assistant.docs_too_big" if attached else "assistant.text_too_big",
-                     need=max(1, round(need([]) / 1000)), free=max(0, free // 1000))]
+                     need=pages(need([]), up=True), free=pages(free))]
         more = max_tokens_for(level) - max_tokens_for("off")
         if attached and level != "off" and need([]) <= free + more:
-            parts.append(msg("assistant.room.think", more=more // 1000))
+            parts.append(msg("assistant.room.think", more=pages(more)))
         elif attached:
             parts.append(msg("assistant.room.docs_new_chat" if before else "assistant.room.fewer_docs"))
         else:

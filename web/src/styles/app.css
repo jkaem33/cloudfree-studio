@@ -5690,9 +5690,9 @@ textarea {
   transform-origin: left center;
   transition: transform 600ms var(--ease-out);
 }
-/* room for "128k of 256k" / "~128k von 256k": a new answer never moves the header */
+/* room for "~100% full" / "~100 % voll": a new answer never moves the header */
 .chat-meter__text {
-  min-width: 12.5ch;
+  min-width: 11ch;
   text-align: start;
 }
 /* a narrow window with the sidebar open: the bar stays (its popover has the numbers), so the model pill fits */
@@ -5739,6 +5739,16 @@ textarea {
   transform-origin: top right;
   white-space: normal;
   color: var(--ink);
+}
+/* the meter is not at the edge of a narrow window: the popover starts from the header instead */
+@media (max-width: 560px) {
+  .chat-meter {
+    position: static;
+  }
+  .chat-meter__pop {
+    top: calc(100% + 2px);
+    right: 8px;
+  }
 }
 .chat-meter__pop-bar {
   width: 100%;

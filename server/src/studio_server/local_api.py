@@ -118,8 +118,8 @@ i18n.register({
         "de": "Das Modell hat auch im zweiten Versuch kein gültiges JSON-Objekt geliefert. Wiederhole die Anfrage "
               "oder wechsle das Modell.",
     },
-    "localapi.no_token": {"en": "No token exists yet. Switch the local API on first.",
-                          "de": "Es gibt noch keinen Token. Schalte die lokale API zuerst ein."},
+    "localapi.no_token": {"en": "There is no key yet. Switch the local API on first.",
+                          "de": "Es gibt noch keinen Schlüssel. Schalte die lokale API zuerst ein."},
     "localapi.invalid_key": {
         "en": "Missing or wrong token. Send it as “Authorization: Bearer <token>” (Settings › Local API).",
         "de": "Token fehlt oder ist falsch. Schick ihn als „Authorization: Bearer <token>“ (Einstellungen › Lokale API).",

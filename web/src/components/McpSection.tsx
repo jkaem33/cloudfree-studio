@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { Check, ClipboardPaste, Pencil, Play, Plus, Square, Trash2, Zap } from 'lucide-react'
 import { useT, type MessageKey } from '../i18n'
 import { ApiError } from '../api/client'
+import { wordsIn } from '../lib/amount'
 import { commandLine, connectionsApi, plain, type Connection, type ConnectionInput, type ConnectionTool, type ConnectionsView } from '../lib/connections'
 import { decimal, integer } from '../lib/format'
 import { errorText } from '../state/studio'
@@ -189,7 +190,7 @@ function Server({ server, busy, limits, run, onEdit, onRemove, onTool, onSeen }:
     {running && <p className="set-row__hint">{t('connect.mcp.idle', { minutes: Math.round(limits.idle_seconds / 60) })}</p>}
     {!server.tools.length ? <p className="set-row__hint">{t(server.seen_at ? 'connect.mcp.noTools' : 'connect.mcp.unseen')}</p>
       : <details className="conn__more">
-        <summary ref={summary}>{t('connect.mcp.tools', { on, count: server.tools.length })} · {t('connect.mcp.tokens', { n: integer(server.tokens) })}
+        <summary ref={summary}>{t('connect.mcp.tools', { on, count: server.tools.length })} · {t('connect.mcp.weight', { count: wordsIn(server.tokens) })}
           {changed.length > 0 && <span className="cs-badge">{t('connect.mcp.changed', { count: changed.length })}</span>}</summary>
         <p className="set-row__hint">{t('connect.mcp.toolsHint')}</p>
         {changed.length > 0 && <div className="conn__seen">

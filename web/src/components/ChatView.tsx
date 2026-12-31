@@ -1,3 +1,4 @@
+import { wordRate, wordsIn } from '../lib/amount'
 import { clearView, hiddenBelow, useDock } from '../lib/underlap'
 import { redactDraft } from '../lib/redact'
 import { TEMPORARY_DRAFT, chatDraft, draftWriter, moveDraft, quotedIn, returnDraft, setDraft, useDraft } from '../lib/drafts'
@@ -2467,9 +2468,9 @@ function AssistantMessage({
   const broken = !m.pending && (!!m.interrupted || (!!m.error && (!!m.content || hasThinking)))
   /** For people who want to know how fast it was: in the view "All details", and at the end of the menu. */
   const numbers = [
-    stats?.tokens_per_second != null && t('chat.answer.tokensPerSecond', { n: decimal(stats.tokens_per_second) }),
+    stats?.tokens_per_second != null && t('chat.answer.rate', { n: wordRate(stats.tokens_per_second) }),
     stats?.seconds != null && t('common.unit.seconds', { n: decimal(stats.seconds) }),
-    stats?.tokens != null && t('chat.answer.tokens', { count: stats.tokens }),
+    stats?.tokens != null && t('chat.answer.amount', { count: wordsIn(stats.tokens) }),
   ].filter(Boolean).join(' · ')
   const state = [cut && !onContinue && t('chat.answer.cut'), m.stopped && t('chat.answer.stopped'), m.edited_at && t('chat.user.edited')].filter(Boolean).join(' · ')
   const done = !live && !m.pending && (!!m.content || !!m.stopped || broken || cut || !!m.auftraege?.length)

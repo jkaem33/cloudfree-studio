@@ -131,7 +131,7 @@ export const agent = {
     unsure: 'Not checked',
     waits: { one: '1 change waits for you', other: '{count} changes wait for you' },
     begins: 'The agent is starting …',
-    writing: { one: 'The model is writing … 1 token', other: 'The model is writing … {count} tokens' },
+    writing: { one: 'The model is writing … about 1 word', other: 'The model is writing … about {count} words' },
     loading: 'The model is loading …',
     wait: 'Waiting for another answer …',
     stop: 'Stop',
@@ -193,7 +193,6 @@ export const agent = {
     log: 'Every step ({count})',
     saveLog: 'Save as Markdown',
     seconds: '{n} s',
-    tokens: { one: '1 token', other: '{count} tokens' },
     result: 'Result',
     tool: {
       list: 'Look into {target}',

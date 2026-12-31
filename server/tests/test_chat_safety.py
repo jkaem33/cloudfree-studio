@@ -6,6 +6,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import threading
 
 import pytest
@@ -513,11 +514,14 @@ def test_the_last_tokens_of_a_chat_are_called_full(client, fake_llm, monkeypatch
 def test_documents_that_only_fit_without_thinking_say_so(client, fake_llm, monkeypatch):
     from studio_server import assistant
 
-    monkeypatch.setattr(assistant, "CONTEXT_LIMIT", 25000)
+    monkeypatch.setattr(assistant, "CONTEXT_LIMIT", 20000)  # with thinking not even a part of it has room
     doc = upload(client, "lang.txt", ("Wort " * 7680).encode()).json()["id"]
     chat = client.post("/api/chats").json()["id"]
     r = client.post(f"/api/chats/{chat}/messages", json={"content": "Und?", "documents": [doc], "thinking": True})
-    assert r.status_code == 409 and "Ohne „Nachdenken“" in r.json()["detail"]
+    assert r.status_code == 409
+    # amounts as people know them, no tokens
+    assert re.fullmatch(r"Das passt nicht mehr in diesen Chat: Deine Anhänge brauchen Platz für etwa \d+ Seiten, frei ist Platz für .*Seiten?\. "
+                        r"Ohne „Nachdenken“ ist Platz für 16 Seiten mehr\.", r.json()["detail"])
     assert send(client, chat, "Und?", documents=[doc])[-1][0] == "done"
 
 

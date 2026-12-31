@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import type { LocalApiView } from '../api/types'
 import { errorText } from '../state/studio'
 import { formatMemory } from '../lib/models'
+import { wordsIn } from '../lib/amount'
 import { integer } from '../lib/format'
 import { formatRelativeTime, useT } from '../i18n'
 import { ConfirmDialog, ErrorNote, Spinner, copyText, useAnnounce, useToast } from './ui'
@@ -245,7 +246,7 @@ export function LocalApiSection({ active, blocked }: {
                   {tr('shell.settings.localApi.limits', {
                     rpm: limits.requests_per_minute,
                     size: formatMemory(limits.max_body_bytes),
-                    tokens: integer(limits.max_tokens),
+                    words: integer(wordsIn(limits.max_tokens)),
                   })}
                 </p>
               )}

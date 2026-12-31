@@ -3,7 +3,7 @@ import { ChevronRight, FoldVertical, Pencil, Square, Undo2 } from 'lucide-react'
 import { flowApi, type CondensedPart } from '../api/flow'
 import type { CondenseRun } from '../state/condense'
 import { errorText } from '../state/studio'
-import { integer } from '../lib/format'
+import { pagesIn } from '../lib/amount'
 import { useT } from '../i18n'
 import { Markdown } from './Markdown'
 import { ErrorNote, Spinner, cx, useToast } from './ui'
@@ -35,7 +35,7 @@ export function CondensedCard({ chat, part, disabled, onChanged }: { chat: strin
         <FoldVertical width={15} height={15} strokeWidth={1.75} aria-hidden />
         <strong>{t(part.auto ? 'flow.condense.cardAuto' : 'flow.condense.card', { count: part.messages })}</strong>
       </div>
-      <p className="condensed__note">{t('flow.condense.cardNote', { tokens: integer(part.saved) })}</p>
+      <p className="condensed__note">{t('flow.condense.cardNote', { count: pagesIn(part.saved) })}</p>
       <div className="condensed__actions">
         <button type="button" className="btn btn--ghost btn--xs" aria-expanded={open} onClick={() => { setOpen(!open); setEdit(null) }}>
           <ChevronRight width={13} height={13} aria-hidden className={cx('condensed__chev', open && 'is-open')} />

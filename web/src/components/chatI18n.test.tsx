@@ -46,9 +46,9 @@ describe('chat texts', () => {
       ),
     )
     const text = host.textContent ?? ''
-    expect(meterText()).toBe('Context: 50,000 of 65,536 tokens (76%) Nearly full.')
-    expect(text).toContain('49k of 64k')
-    expect(text).toContain('The chat is long: 49k of 64k tokens.')
+    expect(meterText()).toBe('Room in the chat: 76% full, about 100 of 131 pages of text. Nearly full.')
+    expect(text).toContain('76% full')
+    expect(text).toContain('The chat is long: about 100 of 131 pages of text.')
     expect(text).toContain('Go on in a new chat')
     expect(text).toContain('Continued in “Continuation”')
     expect(text).toContain('2 sources from your folders')
@@ -66,8 +66,8 @@ describe('chat texts', () => {
       ),
     )
     let text = host.textContent ?? ''
-    expect(meterText()).toBe('Kontext: 50.000 von 65.536 Token (76\u00a0%) Fast voll.')
-    expect(text).toContain('49k von 64k')
+    expect(meterText()).toBe('Platz im Chat: 76\u00a0% voll, etwa 100 von 131 Seiten Text. Fast voll.')
+    expect(text).toContain('76\u00a0% voll')
     expect(text).toContain('Als Notiz merken?')
     expect(text).toContain('1 Fundstelle aus deinen Ordnern')
     // what the person wrote is never translated

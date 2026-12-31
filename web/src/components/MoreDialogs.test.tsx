@@ -148,7 +148,7 @@ const usage = {
 it('counts when it opens, draws or lists, and opens a long chat', async () => {
   answers['/api/usage?period=weeks12'] = answers['/api/usage?period=year'] = usage
   await open('usage')
-  for (const part of ['1,200', 'Wednesday', 'Qwen', '21.5', 'Minutes', 'Nothing is sent']) expect(text()).toContain(part)
+  for (const part of ['1,200', 'Wednesday', 'Qwen', '13 words per second', 'Minutes', 'Nothing is sent']) expect(text()).toContain(part)
   expect(document.querySelectorAll('dialog .chart').length).toBe(4) // no images, so no chart about them, but one about videos
   await click(document.querySelector<HTMLInputElement>('.us-bar input[type=checkbox]')!)
   expect(document.querySelectorAll('dialog .chart').length).toBe(0)

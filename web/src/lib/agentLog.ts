@@ -1,3 +1,4 @@
+import { wordsIn } from './amount'
 import type { AgentRun, AgentStep } from '../api/agent'
 import { formatDate, formatNumber, t } from '../i18n'
 import { plain } from './plainText'
@@ -10,7 +11,7 @@ export function toolText(tool: string | null | undefined, target = ''): string {
   return t(`agent.folder.tool.${tool as (typeof TOOLS)[number]}`, { target: target && target !== '.' ? plain(target) : t('agent.folder.here') })
 }
 export const secondsText = (seconds: number) => t('agent.folder.seconds', { n: formatNumber(seconds, { maximumFractionDigits: seconds < 10 ? 1 : 0 }) })
-export const stepMeta = (step: AgentStep) => [secondsText(step.seconds), step.tokens ? t('agent.folder.tokens', { count: step.tokens }) : ''].filter(Boolean).join(' · ')
+export const stepMeta = (step: AgentStep) => [secondsText(step.seconds), step.tokens ? t('chat.answer.amount', { count: wordsIn(step.tokens) }) : ''].filter(Boolean).join(' · ')
 
 /** A fence longer than every run of backticks in the text. */
 const fence = (text: string) => '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map(m => m[0].length + 1)))

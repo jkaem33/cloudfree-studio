@@ -2,7 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, FoldVertical, ScrollText, Square } from 'lucide-react'
 import type { NoteChoice } from '../api/sources'
 import type { ChatContextInfo, Note } from '../api/types'
-import { tokensShort } from '../lib/chatExport'
+import { pagesIn } from '../lib/amount'
+import { integer } from '../lib/format'
 import { meterLevel, type MeterLevel } from '../lib/meter'
 import { useUnsaved } from '../lib/unsaved'
 import { getLocale, useT } from '../i18n'
@@ -370,17 +371,18 @@ export function LongChatNote({
   const level = contextLevel(ctx)
   const lowMemory = memoryShort && level !== 'full' && (ctx.tokens ?? 0) >= LONG_FOR_SHORT_MEMORY
   if (level !== 'warn' && level !== 'full' && !lowMemory) return null
+  const vars = { used: integer(pagesIn(ctx.tokens ?? 0)), limit: integer(pagesIn(ctx.limit)) }
   return (
     // no live region: the text changes after every answer; ChatView announces level changes once
     <div className={cx('long-note', level === 'full' && 'is-full')}>
       <span className="long-note__text">
         {ctx.condenses && !lowMemory
-          ? t(level === 'full' ? 'flow.condense.fullAuto' : 'flow.condense.longAuto', { used: tokensShort(ctx.tokens ?? 0), limit: tokensShort(ctx.limit) })
+          ? t(level === 'full' ? 'flow.condense.fullAuto' : 'flow.condense.longAuto', vars)
           : level === 'full'
-          ? t('chat.context.longFull', { limit: tokensShort(ctx.limit) })
+          ? t('chat.context.longFull', vars)
           : lowMemory
-            ? t('chat.context.lowMemory', { used: tokensShort(ctx.tokens ?? 0) })
-            : t('chat.context.longWarn', { used: tokensShort(ctx.tokens ?? 0), limit: tokensShort(ctx.limit) })}
+            ? t('chat.context.lowMemory', vars)
+            : t('chat.context.longWarn', vars)}
       </span>
       <span className="long-note__actions">
         {onCondense && (

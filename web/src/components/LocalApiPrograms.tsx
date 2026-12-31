@@ -2,6 +2,7 @@ import { useId, type ReactNode } from 'react'
 import { Copy } from 'lucide-react'
 import type { LocalApiView } from '../api/types'
 import { formatNumber, useT } from '../i18n'
+import { pagesIn } from '../lib/amount'
 
 /** Lines that set variables, in the shell of this computer. */
 export function variables(shell: LocalApiView['shell'], values: Record<string, string>): string {
@@ -40,7 +41,7 @@ export function LocalApiPrograms({ view, token, copy }: { view: LocalApiView; to
       <Snippet label={t('connect.programs.agents')} text={variables(view.shell, { CFS_TOKEN: key, DSH_TELEMETRY_MODE: 'DISABLED' })} copy={copy} />
       {!token && <p>{t('connect.programs.placeholder')}</p>}
     </Program>
-    <p className="set-row__hint">{t('connect.programs.honest', { tokens: formatNumber(view.context_length) })}</p>
+    <p className="set-row__hint">{t('connect.programs.honest', { pages: formatNumber(pagesIn(view.context_length)) })}</p>
   </div>
 }
 

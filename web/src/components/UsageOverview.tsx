@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { json } from '../api/client'
+import { wordRate } from '../lib/amount'
 import type { ChartSpec } from '../lib/chart'
 import { approx, hourStyle } from '../lib/format'
 import { dateFormat, numberFormat, t, useT } from '../i18n'
@@ -85,7 +86,6 @@ export function UsageOverview({ onClose }: { onClose: () => void }) {
   }, [period, turn])
   const drawn = useMemo(() => (view ? charts(view, tables) : []), [view, tables])
   const n = numberFormat({ maximumFractionDigits: 0 })
-  const speed = numberFormat({ maximumFractionDigits: 1 })
   const total = view?.totals
   const empty = !!total && !total.questions && !total.answers && !total.images && !total.videos
 
@@ -162,7 +162,7 @@ export function UsageOverview({ onClose }: { onClose: () => void }) {
                           <tr key={m.name}>
                             <th scope="row">{m.name}</th>
                             <td>{n.format(m.answers)}</td>
-                            <td>{m.tokens_per_second === null ? '–' : tr('appMore.usage.tokens', { n: speed.format(m.tokens_per_second) })}</td>
+                            <td>{m.tokens_per_second === null ? '–' : tr('chat.answer.rate', { n: wordRate(m.tokens_per_second) })}</td>
                             <td>{m.thinking_seconds ? approx(m.thinking_seconds) : '–'}</td>
                           </tr>
                         ))}

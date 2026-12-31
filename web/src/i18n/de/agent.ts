@@ -131,7 +131,7 @@ export const agent: Shape<typeof en> = {
     unsure: 'Nicht geprüft',
     waits: { one: '1 Änderung wartet auf dich', other: '{count} Änderungen warten auf dich' },
     begins: 'Der Agent legt los …',
-    writing: { one: 'Das Modell schreibt … 1 Token', other: 'Das Modell schreibt … {count} Token' },
+    writing: { one: 'Das Modell schreibt … etwa 1 Wort', other: 'Das Modell schreibt … etwa {count} Wörter' },
     loading: 'Das Modell wird geladen …',
     wait: 'Wartet auf eine andere Antwort …',
     stop: 'Stoppen',
@@ -193,7 +193,6 @@ export const agent: Shape<typeof en> = {
     log: 'Alle Schritte ({count})',
     saveLog: 'Als Markdown sichern',
     seconds: '{n} s',
-    tokens: { one: '1 Token', other: '{count} Token' },
     result: 'Ergebnis',
     tool: {
       list: 'In {target} umsehen',

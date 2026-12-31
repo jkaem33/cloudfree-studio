@@ -87,8 +87,8 @@ i18n.register({
         "de": "Für Bilder muss das Chatmodell im Bildmodus geladen sein.",
     },
     "llm.llama.context_full": {
-        "en": "The chat is longer than the model's context. Summarize it and continue in a new chat.",
-        "de": "Der Chat ist länger als der Kontext des Modells. Fass ihn zusammen und mach in einem neuen Chat weiter.",
+        "en": "The chat is longer than what the model can keep in view. Summarize it and continue in a new chat.",
+        "de": "Der Chat ist länger, als das Modell im Blick behalten kann. Fass ihn zusammen und mach in einem neuen Chat weiter.",
     },
 })
 

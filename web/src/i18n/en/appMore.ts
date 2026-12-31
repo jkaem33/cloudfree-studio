@@ -165,7 +165,6 @@ export const appMore = {
     models: 'Models',
     model: 'Model',
     speed: 'Usual speed',
-    tokens: '{n} tokens/s',
     unknown: { one: 'One answer does not say which model wrote it.', other: '{count} answers do not say which model wrote them.' },
     skills: 'Skills',
     personas: 'Personas',

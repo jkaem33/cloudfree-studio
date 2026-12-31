@@ -4,6 +4,7 @@ import { BatteryCharging, BatteryLow, BatteryMedium, Check, CircleAlert, Copy, D
 import { api, exportUrl } from '../api/client'
 import type { BetriebStatus, Diagnose, RenderMetric, Status } from '../api/types'
 import { useStudio } from '../state/studio'
+import { wordRate } from '../lib/amount'
 import { approx, hourStyle, parseDate } from '../lib/format'
 import { BETRIEB_EVENT, ErrorNote, IconButton, Spinner, copyText, cx, useCopyAllowed, useToastHost } from './ui'
 import { dateFormat, formatList, numberFormat, t, useLang, useT } from '../i18n'
@@ -368,7 +369,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
                           ? tr('shell.ops.withLoaded', { s: seconds(data.metrics.chat.median_first_token_seconds, 2) })
                           : tr('shell.ops.noLoaded')}
                         {data.metrics.chat.median_tokens_per_second != null &&
-                          ` · ${tr('shell.ops.tokensPerSecond', { n: nf1().format(data.metrics.chat.median_tokens_per_second) })}`}
+                          ` · ${tr('chat.answer.rate', { n: wordRate(data.metrics.chat.median_tokens_per_second) })}`}
                       </span>
                       <span className="bt-sub">
                         {data.metrics.chat.median_first_token_seconds_with_load != null &&
