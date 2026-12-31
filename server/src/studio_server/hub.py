@@ -727,9 +727,11 @@ LAYERS = 1000  # the largest models have about 100
 
 def too_many_layers(config):
     """MLX builds every layer the file names before it looks at the weights, and that in the server."""
-    parts = [config, config.get("text_config"), config.get("vision_config")]
-    return any(isinstance(part, dict) and isinstance(part.get(key), (int, float)) and part[key] > LAYERS
-               for part in parts for key in ("num_hidden_layers", "num_layers", "n_layers", "n_layer", "depth"))
+    parts = [part for part in (config, config.get("text_config"), config.get("vision_config")) if isinstance(part, dict)]
+    return (any(isinstance(part.get(key), (int, float)) and part[key] > LAYERS
+                for part in parts for key in ("num_hidden_layers", "num_layers", "n_layers", "n_layer", "depth"))
+            or any(isinstance(part.get(key), (str, list)) and len(part[key]) > LAYERS  # one sign or word for each layer
+                   for part in parts for key in ("hybrid_override_pattern", "layers_block_type", "layer_types", "block_types")))
 
 
 def mlx_bundle(repo, info, license_id, fmt):
@@ -782,7 +784,9 @@ def mlx_bundle(repo, info, license_id, fmt):
                     config = json.loads(raw)
                 except (ValueError, RecursionError):
                     return None
-                if not isinstance(config, dict) or too_many_layers(config) or any(k in config for k in ("auto_map", "model_file")):
+                if not isinstance(config, dict) or too_many_layers(config):
+                    return None
+                if compatibility.foreign_code(config) if name == "config.json" else any(k in config for k in ("auto_map", "model_file")):
                     return None
                 if name == "config.json":
                     architecture = "Whisper" if whisper else config.get("model_type")

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Undo2, X } from 'lucide-react'
 import { errorText } from '../state/studio'
-import { newNumbers, passageAt, passageCompared, passageFits, passageFrom, passageRequest, turned } from '../lib/passage'
+import { lostConditions, newNumbers, passageAt, passageCompared, passageFits, passageFrom, passageRequest, turned } from '../lib/passage'
 import { runStep, STEP_CHARS } from '../lib/step'
 import { useUnsaved } from '../lib/unsaved'
 import { useT } from '../i18n'
@@ -94,18 +94,23 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
     const added = newNumbers(next, text + '\n' + said)
     const lost = said ? [] : newNumbers(passage, next)
     const not = said ? {} : turned(passage, next)
+    const ifs = said ? [] : lostConditions(passage, next)
     return [
       ...(added.length ? [t('chatTools.editor.numbers', { numbers: list(added) })] : []),
       ...(lost.length ? [t('chatTools.editor.numbersLost', { numbers: list(lost) })] : []),
       ...(not.gone ? [t('chatTools.editor.notGone', { word: not.gone })] : []),
       ...(not.added ? [t('chatTools.editor.notAdded', { word: not.added })] : []),
+      ...(ifs.length ? [t('chatTools.editor.ifGone', { words: ifs.slice(0, 3).join(' · ') })] : []),
     ]
   }
 
   /** The suggestion after the model has compared it with the passage and corrected it. The passage itself: it found no other words
    * with the same meaning. '': it did not get that far in `limit` milliseconds (a model can go on listing differences). */
   const compared = async (next: string, limit: number, signal: AbortSignal): Promise<string> => {
-    const step = { instruction: t('chatTools.editor.compare'), text: t('chatTools.editor.versions', { before: passage, after: next }), profile: 'praezise' }
+    const ifs = lostConditions(passage, next)
+    const versions = [t('chatTools.editor.versions', { before: passage, after: next })]
+    if (ifs.length) versions.push(t('chatTools.editor.conditions', { list: ifs.map((clause) => `- ${clause}`).join('\n') }))
+    const step = { instruction: t('chatTools.editor.compare'), text: versions.join('\n'), profile: 'praezise' }
     if (step.text.length > STEP_CHARS) return ''
     const late = new AbortController()
     const stop = () => late.abort()

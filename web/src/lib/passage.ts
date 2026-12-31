@@ -48,6 +48,26 @@ export function turned(before: string, after: string): { gone?: string; added?: 
   return was && !is ? { gone: was } : is && !was ? { added: is } : {}
 }
 
+/** "sofern", "if", "unless": words that make a condition. Not "auch wenn" and "even if", which mean "although". */
+const IF = /(?<!\p{L})(?<!(?:auch|selbst|als|wie|even|as)\s)(?:(?:nur|erst|außer|only|except)\s)?(?:wenn|falls|sofern|soweit|sobald|solange|vorausgesetzt|vorbehaltlich|es sei denn|unter der (?:Voraussetzung|Bedingung)|im Falle?|if|unless|provid(?:ed|ing) that|(?:as|so) long as|on (?:the )?condition|in case|in the event|subject to|assuming)(?!\p{L})/giu
+/** What a simpler sentence can say instead: "Wer zahlt, darf …", "Ohne Antrag …", "Bei Regen …", "Sollten Sie …", "Regnet es? Dann …". */
+const ELSE = /(?<!\p{L})(?:wer|whoever|anyone who|when|once|whether|ob|sonst|otherwise|ohne|without|beim?|außer(?! wenn)|except(?! if)|(?:nur|erst|only) (?:mit|nach|with|after|by))(?!\p{L})|(?:^|[.!?:;,]\s+)(?:sollten?|should)(?!\p{L})|[?,]\s+(?:dann|then)(?!\p{L})/gimu
+
+/** The conditions of a passage that may be gone: a new version often makes a duty of one ("The landlord must agree."). [] as long as
+ * there are as many as before, in whatever words. It can only count them, so it may name one that is still there in other words. */
+export function lostConditions(before: string, after: string): string[] {
+  const all = (text: string) => [...text.matchAll(IF)].map((found) => {
+    const clause = found[0] + /^,?[^.,;:!?\n]{0,80}/.exec(text.slice(found.index + found[0].length, found.index + found[0].length + 100))![0]
+    return { word: found[0].toLowerCase().replace(/^(?:nur|erst|außer|only|except)\s/, ''), clause: clause.length > 80 ? clause.slice(0, 80).replace(/\s+\S*$/, ' …') : clause.trim() }
+  }).filter(({ clause }) => !/\b(?:Fragen|questions?)\b/i.test(clause)) // "if you have any questions" becomes "with questions"
+  const others = (text: string) => text.match(ELSE)?.length ?? 0
+  const [was, is] = [all(before), all(after)]
+  if (is.length >= was.length || is.length + others(after) >= was.length + others(before)) return []
+  const kept = new Set(is.map(({ word }) => word))
+  const gone = was.filter(({ word }) => !kept.has(word))
+  return [...new Set((gone.length ? gone : was).map(({ clause }) => clause))]
+}
+
 /** The answer of the model as a passage: without the marks, and without a code fence the passage did not have. */
 export function passageFrom(answer: string, before: string): string {
   let out = answer.trim()

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chatTools as de } from '../i18n/de/chatTools'
 import { chatTools as en } from '../i18n/en/chatTools'
-import { newNumbers, passageAt, passageCompared, passageFrom, passageRequest, turned } from './passage'
+import { lostConditions, newNumbers, passageAt, passageCompared, passageFrom, passageRequest, turned } from './passage'
 
 const text = '# Title\n\nThe first sentence. The second one.\n'
 
@@ -68,6 +68,39 @@ it('sees when a passage lost its only negation, or got one', () => {
   expect(turned('Vernichten Sie die Niederschrift No. 5 im Norden.', 'Weg damit.')).toEqual({})
 })
 
+describe('conditions that may be gone', () => {
+  const lease = 'Der Mieter darf untervermieten, sofern der Vermieter zustimmt.'
+
+  it('sees one that became a duty, and names it as it stands in the text', () => {
+    expect(lostConditions(lease, 'Der Vermieter muss zustimmen. Dann darf der Mieter untervermieten.')).toEqual(['sofern der Vermieter zustimmt'])
+    expect(lostConditions('You may leave, provided that you have paid.', 'You must pay. You may leave.')).toEqual(['provided that you have paid'])
+    expect(lostConditions('Unless you object, we renew.', 'We renew. You can object.')).toEqual(['Unless you object'])
+    // of two it names those whose word is gone; which one became the "wenn" it cannot tell
+    expect(lostConditions('Wir zahlen, wenn Belege da sind, es sei denn, die Frist ist um.', 'Belege müssen da sein. Wir zahlen nicht, wenn die Frist um ist.')).toEqual(['es sei denn, die Frist ist um'])
+    expect(lostConditions(`Wir zahlen, wenn ${'alles und '.repeat(20)}passt.`, 'Wir zahlen.')[0]).toMatch(/^wenn alles .{50,75} …$/)
+  })
+
+  it('takes other words for the same', () => {
+    for (const same of ['Der Mieter darf nur untervermieten, wenn der Vermieter zustimmt.', 'Stimmt der Vermieter zu? Dann darf der Mieter untervermieten.', 'Ohne Zustimmung darf der Mieter nicht untervermieten.']) {
+      expect(lostConditions(lease, same)).toEqual([])
+    }
+    expect(lostConditions('Falls Sie krank sind, melden Sie sich.', 'Sollten Sie krank sein, melden Sie sich.')).toEqual([])
+    expect(lostConditions('If you have paid, you may leave.', 'Whoever has paid may leave.')).toEqual([])
+  })
+
+  it('leaves alone what is no condition', () => {
+    expect(lostConditions('Even if it rains, we go. Wir gehen auch wenn es regnet.', 'We go. Wir gehen.')).toEqual([])
+    expect(lostConditions('Wenn Sie Fragen haben, rufen Sie an.', 'Rufen Sie an.')).toEqual([])
+    expect(lostConditions('Die Wennigser Halle ist der Notfallsanitäter Ziel.', 'Ein Ziel.')).toEqual([])
+  })
+
+  it('stays fast with a long text', () => {
+    const start = performance.now()
+    for (const long of ['wenn '.repeat(40_000), 'provided '.repeat(20_000), ' '.repeat(200_000), '.'.repeat(200_000)]) lostConditions(long, long.slice(9))
+    expect(performance.now() - start).toBeLessThan(5000)
+  })
+})
+
 describe.each([['en', en.editor], ['de', de.editor]] as const)('what the model is asked (%s)', (lang, editor) => {
   const has = (text: string, ...words: [string, string][]) => words.forEach(([inEnglish, inGerman]) => expect(text).toContain(lang === 'en' ? inEnglish : inGerman))
 
@@ -95,6 +128,13 @@ describe.each([['en', en.editor], ['de', de.editor]] as const)('what the model i
     for (const ask of [editor.ask.shorter, editor.ask.simpler]) {
       has(ask, ['stays the same person', 'bleibt dieselbe Person'], ['“not”, “only”, “if”', '„nicht“, „nur“, „wenn“'], ['do not guess', 'rate nicht'])
     }
+  })
+
+  it('keeps a condition and what depends on it in one sentence, against the wish for one thought per sentence', () => {
+    has(editor.ask.simpler, ['a condition and what depends on it are one thought', 'eine Bedingung und das, was von ihr abhängt, sind ein Gedanke'], ['Never make a duty', 'Mach nie eine Pflicht'])
+    has(editor.compare, ['between <conditions> and </conditions>', 'zwischen <bedingungen> und </bedingungen>'], ['into the same sentence', 'in denselben Satz'])
+    has(editor.conditions, ['<conditions>\n{list}\n</conditions>', '<bedingungen>\n{list}\n</bedingungen>'])
+    expect(editor.compare.length).toBeLessThan(4000)
   })
 
   it('keeps the greeting and the closing of a letter in the wishes that cut or split sentences', () => {

@@ -4,7 +4,8 @@
 
 Uses a new home folder for every start. WebKit and the settings of macOS do not look at it: they take the ones of the
 account. So the app is told to keep nothing (`CLOUDFREE_TRIAL`), and one that does not know that word (up to 4.0.0) is
-not started: its page would write into the browser store of the person's own Studio.
+not started: its page would write into the browser store of the person's own Studio. After every start the test looks
+whether the app has written there after all.
 Standard needs port 8790, so do not test it where a Studio is running.
 Enterprise is left out: it needs a passphrase that only a person types.
 """
@@ -21,6 +22,7 @@ from pathlib import Path
 
 PORTS = {"standard": 8790, "offline": 8886}
 STAY = 20  # seconds the app must go on running after the first answer
+KEPT = ("Application Support", "Caches", "HTTPStorages", "Preferences", "Saved Application State", "WebKit")
 
 
 def answer(port, path):
@@ -48,6 +50,23 @@ def wait(check, seconds, what):
             pass
         time.sleep(0.3)
     raise SystemExit(f"{what}: no result after {seconds} s")
+
+
+def kept(app_id, library=None):
+    """{file: (size, time)} of what the account keeps for this app. The home folder of the test does not count here."""
+    if library is None:
+        import pwd  # not on Windows, where the tests of this file run too
+        library = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library"
+    found = {}
+    for place in KEPT:
+        for top in (library / place).glob(app_id + "*"):
+            for path in (top, *top.rglob("*")):
+                try:
+                    if path.is_file():
+                        found[path.relative_to(library).as_posix()] = (path.stat().st_size, path.stat().st_mtime_ns)
+                except FileNotFoundError:
+                    pass  # gone in the meantime
+    return found
 
 
 def start(app, mode, home):
@@ -88,11 +107,17 @@ def start(app, mode, home):
 
 def main():
     app = Path(sys.argv[1]).resolve(strict=True)
-    if not plistlib.loads((app / "Contents/Info.plist").read_bytes()).get("CloudfreeTrial"):
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    if not info.get("CloudfreeTrial"):
         raise SystemExit("This app cannot be tried without writing into the browser store of this account. Nothing was started.")
     for mode in sys.argv[2:]:
+        before = kept(info["CFBundleIdentifier"])
         with tempfile.TemporaryDirectory() as home:
             start(app, mode, Path(home))
+        after = kept(info["CFBundleIdentifier"])
+        if new := sorted(name for name in after if after[name] != before.get(name)):
+            raise SystemExit(f"{mode}: the app wrote into the Library of this account: {', '.join(new)}")
+        print(f"{mode}: nothing kept in the Library")
 
 
 if __name__ == "__main__":

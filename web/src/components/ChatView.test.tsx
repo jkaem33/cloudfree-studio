@@ -1185,7 +1185,7 @@ describe('an answer as a document', () => {
   describe('has the model compare its simpler version with the passage', () => {
     const [passage, first] = ['Pay Ann only if Ben agrees.', 'Pay Ann. Ben must agree.']
     const notes = () => [...host.querySelectorAll('.answer-editor__check p')].map((p) => p.textContent)
-    const unsure = 'Check the meaning. The chat model could not confirm that the suggestion says the same.'
+    const unsure = ['Check the meaning. The chat model could not confirm that the suggestion says the same.', 'Check the meaning. Perhaps no longer a condition: “only if Ben agrees”']
     const taken = async () => {
       await chip('Use this change')
       return area().value
@@ -1200,7 +1200,7 @@ describe('an answer as a document', () => {
     it('and takes the corrected one', async () => {
       answers(() => json({ text: 'The condition is a duty now: <passage> marks it.\n<passage>Pay Ann if Ben agrees, not before.</passage>', truncated: false }))
       await chip('Simpler')
-      expect(sent(/workspace\/step$/)[1].body).toMatchObject({ text: `<old>${passage}</old>\n<new>${first}</new>`, profile: 'praezise' })
+      expect(sent(/workspace\/step$/)[1].body).toMatchObject({ text: `<old>${passage}</old>\n<new>${first}</new>\n<conditions>\n- only if Ben agrees\n</conditions>`, profile: 'praezise' })
       expect(notes()).toEqual(['Check the meaning. A negation is new: “not”'])
       expect(await taken()).toBe('Pay Ann if Ben agrees, not before.')
     })
@@ -1213,7 +1213,7 @@ describe('an answer as a document', () => {
       ]) {
         answers(reply)
         await chip('Simpler')
-        expect(notes()).toEqual([unsure])
+        expect(notes()).toEqual(unsure)
         expect(text()).not.toContain('busy')
         expect(await taken()).toBe(first)
       }
@@ -1241,7 +1241,7 @@ describe('an answer as a document', () => {
       } finally {
         vi.useRealTimers()
       }
-      expect([gone, notes()]).toEqual([1, [unsure]])
+      expect([gone, notes()]).toEqual([1, unsure])
       expect(await taken()).toBe(first)
       answers(() => json({}))
       await chip('Simpler')

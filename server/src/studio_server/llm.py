@@ -268,6 +268,8 @@ class ContextFull(RuntimeError):
 
 
 IM_END = "<|im_end|>"
+# Said outright: without it the library asks in the terminal whether it may run the program a model names in `auto_map`
+NO_FOREIGN_CODE = {"trust_remote_code": False}
 
 
 def append_suffix(user_text: str, thinking: bool, closed: bool) -> str:
@@ -443,7 +445,7 @@ class MlxBackend:
         if self.tokenizer is None:
             from mlx_lm.utils import load_tokenizer
 
-            self.tokenizer = load_tokenizer(self.model_dir)
+            self.tokenizer = load_tokenizer(self.model_dir, NO_FOREIGN_CODE)
 
     def load(self, vision: bool = False) -> None:
         if not platform_support.mlx_supported():
@@ -476,7 +478,7 @@ class MlxBackend:
         from mlx_lm import load
 
         with self._templates_beside("text"):
-            model, tokenizer = load(str(self.model_dir))
+            model, tokenizer = load(str(self.model_dir), NO_FOREIGN_CODE)
         self.model = model
         self.tokenizer = tokenizer
         self.processor = None

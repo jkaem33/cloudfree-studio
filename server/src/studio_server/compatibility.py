@@ -71,6 +71,16 @@ def vision_architectures():
     return {path.parent.name for path in (Path(spec.origin).parent/"models").glob("*/__init__.py")}
 
 
+def foreign_code(config):
+    """Does this config.json lead to program code of the author? Studio neither downloads nor runs such a file.
+
+    MLX runs the file that `model_file` names. `auto_map` names the program behind the model for another library: MLX
+    has its own one for every architecture it knows, so there the entry means nothing. Models with pictures are loaded
+    by mlx-vlm and by processors of that other library, so there it stays a reason to refuse."""
+    return "model_file" in config or "auto_map" in config and (
+        "vision_config" in config or str(config.get("model_type")) not in mlx_architectures())
+
+
 def not_chat(architecture):
     return str(architecture or "").lower().replace("_", "-") in NOT_CHAT
 
@@ -206,7 +216,7 @@ def inspect_files(manager, entry):
                 if part.size > 24_000_000:
                     raise ValueError
                 config = json.load(stream)
-                if not isinstance(config, dict) or any(k in config for k in ("auto_map", "model_file")):
+                if not isinstance(config, dict) or foreign_code(config):
                     raise ValueError
                 architecture = entry.raw.get("workspace_profile") or str(config.get("model_type") or "Whisper")[:80]
             elif path.suffix == ".safetensors":
