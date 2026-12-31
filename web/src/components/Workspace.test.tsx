@@ -1036,9 +1036,9 @@ it('remembers where the columns stand and how wide it is', async () => {
 
 it('names the explained differences, not the instruction that Studio wrote itself', async () => {
   await tool('diff')
-  const pane = all('[data-pane=diff]')[0]
-  await type(pane.querySelectorAll('textarea')[0], 'before')
-  await type(pane.querySelectorAll('textarea')[1], 'after')
+  const pair = all<HTMLTextAreaElement>('.text-pair textarea')
+  await type(pair[0], 'before')
+  await type(pair[1], 'after')
   await click(button('Let the model explain the differences'))
   const results = all('.work-results')[0].textContent!
   expect(results).toContain('What the differences mean')
