@@ -198,6 +198,7 @@ def test_what_counts_as_the_same_note(old, new, same):
     ("Ich trinke Kaffee ohne Milch", "Ich trinke Kaffee mit Milch"),
     ("Ich wohne in Berlin", "Ich wohne in Hamburg"),
     ("I live in Berlin", "I moved to Hamburg"),
+    ("I live and work in Berlin", "I live in Hamburg"),
     ("Ich wohne in Hamburg und arbeite bei Siemens", "Ich wohne in Kiel"),
     ("Antworte immer auf Deutsch", "Antworte immer auf Englisch"),
     ("Ich mag kurze Antworten", "Antworte bitte ausführlich"),
@@ -205,6 +206,9 @@ def test_what_counts_as_the_same_note(old, new, same):
     ("Meine Schuhgröße: 44", "Meine Schuhgröße: 45"),
     ("Unsere Vermieterin ist Frau Brandt", "Unsere Vermieterin ist Frau Kock"),
     ("Ich bin Lehrer", "Ich bin Lehrer und wohne in Kiel"),
+    ("Ich mag Emojis in Antworten", "Ich mag keine Emojis in Antworten"),
+    ("Ich schlafe gut", "Ich schlafe nicht gut"),
+    ("Ich habe ein altes Auto", "Ich habe kein Auto mehr"),
 ])
 def test_what_the_person_has_to_decide(old, new):
     assert note_match.against(old, new) and not note_match.covers(old, new) and not note_match.covers(old, new, note_match.SAME_SHARE)
@@ -215,6 +219,10 @@ def test_what_the_person_has_to_decide(old, new):
     ("Meine Tochter heißt Ida", "Meine Tochter heißt Lea"), ("Meine Tochter ist 6 Jahre alt", "Ich bin 40 Jahre alt"),
     ("Meine Tochter mag Käse", "Ich mag keinen Käse"), ("Answer in German", "I speak English"), ("I love hiking", "I love sailing"),
     ("Ich arbeite in der IT", "Ich arbeite viel"), ("Ich fahre gern Rad", "Ich fahre nicht gern Auto"),
+    # a word that goes with everything is no subject
+    ("Antworte immer auf Deutsch", "Ich mag keine langen Antworten"), ("Antworte immer mit Beispielen", "Ich mag keine langen Antworten"),
+    ("Ich mag lange Reisen", "Ich mag keine langen Antworten"), ("Ich esse viel Obst", "Ich esse nicht viel Fleisch"),
+    ("I like long walks", "I do not like long answers"),
 ])
 def test_what_stands_side_by_side(old, new):
     assert not note_match.against(old, new) and not note_match.covers(old, new)
@@ -236,6 +244,20 @@ def test_saving_asks_before_it_stands_beside_another_note(client):
     assert notes(client) == ["Ich wohne in Hamburg", "Ich mag Kaffee"]
     assert add(client, "Ich wohne in Kiel").status_code == 201  # "Keep both", and every program from before that does not ask
     assert notes(client) == ["Ich wohne in Hamburg", "Ich mag Kaffee", "Ich wohne in Kiel"]
+
+
+def test_only_notes_about_the_same_thing_are_asked_about_and_only_the_chosen_ones_go(client):
+    pid = client.post("/api/projekte", json={"name": "Umzug"}).json()["id"]
+    long = add(client, "Ich mag lange Antworten").json()
+    add(client, "Antworte immer auf Deutsch")
+    add(client, "Antworte immer auf Englisch", pid)
+    add(client, "Antworte ausführlich", pid)
+    assert [n["id"] for n in add(client, "Ich mag keine langen Antworten", ask=True).json()["notes"]] == [long["id"]]
+    short = add(client, "Antworte kurz").json()
+    assert len(add(client, "Ich mag keine langen Antworten", ask=True).json()["notes"]) == 2
+    new = add(client, "Ich mag keine langen Antworten", ask=True, replaces=[long["id"]])
+    assert new.status_code == 201 and [b["text"] for b in new.json()["before"]] == ["Ich mag lange Antworten"]
+    assert short["text"] in notes(client) and "Antworte immer auf Deutsch" in notes(client) and len(notes(client)) == 5
 
 
 def test_a_replaced_note_comes_back_and_that_can_be_undone_too(client, settings):

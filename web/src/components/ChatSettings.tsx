@@ -689,7 +689,7 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
         </form>
       )}
       {known && (
-        <KnownNotes notes={known} wide={!!projektIdOf(place)} busy={busy} onReplace={() => void add({ replaces: known.map((n) => n.id) })} onKeep={() => void add({})} />
+        <KnownNotes notes={known} wide={!!projektIdOf(place)} busy={busy} onReplace={(replaces) => void add({ replaces })} onKeep={() => void add({})} />
       )}
     </section>
   )

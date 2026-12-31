@@ -52,7 +52,7 @@ export function NoteCard({ initial, projekt, suggested, onSave, onDismiss, focus
       hint={projekt ? t('sources.notes.hintProject') : suggested ? t('sources.notes.suggestedHint') : undefined}
       place={place}
       question={(known, busy, save) => (
-        <KnownNotes notes={known} wide={!!place} busy={busy} onReplace={() => save({ replaces: known.map((n) => n.id) })} onKeep={() => save({})} />
+        <KnownNotes notes={known} wide={!!place} busy={busy} onReplace={(replaces) => save({ replaces })} onKeep={() => save({})} />
       )}
     >
       {projekt && <NotePlace projekt={projekt} only={only} onChange={setOnly} />}

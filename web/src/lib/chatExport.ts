@@ -116,7 +116,7 @@ export function downloadLink(href: string): void {
 
 // ---- "Remember this" ("Merk dir das") -------------------------------------------------
 
-const REMEMBER_RE = /^\s*(?:bitte\s+|und\s+)?merk(?:e)?\s+dir(?:\s+bitte)?(?:\s*(?:,|:|–|-)\s*|\s+)(?:(?:dass|das|folgendes)\b\s*(?:,|:|–|-)?\s*)?/i
+const REMEMBER_RE = /^\s*(?:bitte\s+|und\s+)?merk(?:e)?\s+dir(?:\s+bitte)?(?:\s*(?:,|:|–|-)\s*|\s+)(?:(?:dass|daß|das|folgendes)(?!\p{L})\s*(?:,|:|–|-)?\s*)?/iu
 
 /** English: "Remember that I live in Hamburg", "Please remember: …", "Remember this: …". */
 const REMEMBER_EN_RE = /^\s*(?:please\s+|and\s+)?remember(?:\s+please)?(?:\s+(?:that|this)\b\s*(?:,|:|–|-)?|\s*(?:,|:|–|-))\s*/i
@@ -141,7 +141,7 @@ export function rememberDraft(text: string): string | null {
   }
   const m = REMEMBER_RE.exec(text)
   if (!m) return null
-  const dass = /\bdass\s*(?:,|:|–|-)?\s*$/i.test(m[0])
+  const dass = /\bda(?:ss|ß)\s*(?:,|:|–|-)?\s*$/i.test(m[0])
   let rest = text.slice(m[0].length).trim()
   rest = withoutDots(rest.replace(/^(?:bitte\s+)/i, '')).trim()
   if (!rest) return null
@@ -168,7 +168,7 @@ const ARTICLE = /^(?:(?:k|m|d|s)?ein|unser|der|die|das|den|dem|dies|jede|viel|al
  * put words into the person's mouth.
  */
 function mainClause(clause: string): string | null {
-  if (/[;:()"„“]|\b(?:weil|wenn|dass|ob|falls|damit|obwohl|sobald|bevor|nachdem)\b/i.test(clause)) return null
+  if (/[;:()"„“]|\b(?:weil|wenn|dass|ob|falls|damit|obwohl|sobald|bevor|nachdem)\b|\bdaß/i.test(clause)) return null
   const said = clause.split(/(,?\s+(?:und|aber|oder|sowie)\s+)/)
   const out: string[] = []
   let words: string[] = []

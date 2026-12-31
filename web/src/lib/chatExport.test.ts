@@ -99,6 +99,9 @@ describe('rememberDraft', () => {
   it.each([
     ['Merk dir bitte, dass ich Vegetarier bin und in Köln wohne.', 'Ich bin Vegetarier und wohne in Köln'],
     ['merk dir dass ich in Hamburg wohne und Rad fahre', 'Ich wohne in Hamburg und fahre Rad'],
+    ['Merk dir, daß ich Vegetarier bin', 'Ich bin Vegetarier'],
+    ['Merk dir: Daß mir Pünktlichkeit wichtig ist', 'Denk daran, dass mir Pünktlichkeit wichtig ist'],
+    ['Merk dir, daß ich weiß, daß du ein Programm bist', 'Denk daran, dass ich weiß, daß du ein Programm bist'],
     ['Merk dir, dass ich in Köln wohne, aber in Bonn arbeite', 'Ich wohne in Köln, aber arbeite in Bonn'],
     ['Merk dir, dass ich Hunde und Katzen mag', 'Ich mag Hunde und Katzen'],
     ['Merk dir, dass ich montags und mittwochs arbeite', 'Ich arbeite montags und mittwochs'],

@@ -372,6 +372,27 @@ describe('a note the model suggests', () => {
     expect(sent('POST', /restore$/)[0].path).toBe('/api/notizen/n7/restore')
   })
 
+  it('replaces only those of several notes that are ticked', async () => {
+    chat = { ...chat, messages: [Q('q1', 'Remember that I live in Kiel.'), A('a1', 'Done.')] } as unknown as Chat
+    const several = { ...KNOWN, notes: [{ ...KNOWN.notes[0], id: 'n9', text: 'I live in Hamburg.' }, { ...KNOWN.notes[0], text: 'I live and work in Berlin.' }] }
+    on('POST', /^\/api\/notizen$/, (c) => (c.body!.ask ? json(several, 409) : json({ id: 'n7', text: 'I live in Kiel' })))
+    await show()
+    await click('Remember')
+    const question = card()!.querySelector('.note-known')!
+    const replace = [...question.querySelectorAll('button')].at(-1)!
+    const boxes = question.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
+    expect([...boxes].map((box) => box.checked)).toEqual([false, false])
+    expect(document.activeElement!.textContent).toBe('Keep all')
+    expect(replace.textContent).toBe('Replace the ticked notes')
+    expect(replace.disabled).toBe(true)
+    expect(question.textContent).not.toContain('Add above')
+    await act(async () => boxes[1].click())
+    expect(boxes[1].closest('label')!.textContent).toContain('“I live and work in Berlin.”')
+    expect(question.textContent).toContain('Add above')
+    await click('Replace the ticked notes')
+    expect(sent('POST', /notizen$/).at(-1)!.body).toEqual({ text: 'I live in Kiel', projekt_id: null, replaces: ['n7'] })
+  })
+
   it('keeps both on request, also for a suggestion in a project', async () => {
     chat = WITH({ projekt_id: 'p-1' })
     on('POST', /note-suggestions/, (c) => (c.body!.ask ? json(KNOWN, 409) : json({ note: { id: 'n8', text: 'x' }, note_suggestions: [] })))

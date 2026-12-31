@@ -37,6 +37,10 @@ have has do does did m s t don doesn didn isn ve re ll
 now again really very always please actually anymore longer not no never neither nor was were had formerly used
 """.split())
 
+# Words that go with every subject, as stems: "keine langen Antworten" does not deny "Antworte auf Deutsch" or "lange Reisen"
+_GENERAL = re.compile(r"(?:antwort|answer|repl(?:y|ies)|respon[ds]|text|satz|satze|sentence|lang|kurz|gross|klein|gut|schlecht|viel|wenig|oft|"
+                      r"selten|neu|alt|long|short|big|small|good|bad|much|many|few|often|new|old)(?:e[mnrs]?|s)?")
+
 
 class _Word(NamedTuple):
     word: str
@@ -109,7 +113,7 @@ _LANGUAGE = ("deutsch|englisch|franzosisch|spanisch|italienisch|turkisch|polnisc
 _ANSWER = r"(?=.*\b(?:antwort\w*|answer\w*|reply|replies|respond)\b|(?:bitte |please )?(?:schreib|sprich|write|speak)\b)"
 _ONE_OF_A_KIND: tuple[tuple[str, re.Pattern[str]], ...] = tuple((name, re.compile(p)) for name, p in (
     ("home", r"\b(?:wohne|lebe) (?:\w+ ){0,4}?in (?!ein)|\bin (?!ein)\w+ (?:wohne|lebe)\b|\bnach \w+ (?:um)?gezogen\b|"
-             r"\bi (?:\w+ )?live in (?!an? )|\b(?:i'm|i am) (?:\w+ )?living in (?!an? )|\bmoved to\b"),
+             r"\bi (?:\w+ )?live (?:\w+ ){0,3}?in (?!an? )|\b(?:i'm|i am) (?:\w+ )?living in (?!an? )|\bmoved to\b"),
     ("name", r"\bich heisse\b|\bheisse ich\b|\bmein name ist\b|\bmy name is\b|\bmy name's\b"),
     ("called", r"\bnenne? mich\b|\bcall me\b"),
     ("age", r"\b(?:ich bin|i am|i'm) (?:\w+ )?\d{1,3}\b(?: jahre alt| years old| ?$)"),
@@ -149,11 +153,12 @@ def against(old: str, new: str) -> bool:
     if {w.word for w in words if not w.word.isdigit()} == {w.word for w in before if not w.word.isdigit()} and not _otherwise(core, before):
         return True  # only a number changed
     shared, back = len(_shared(words, before)), len(_shared(before, words))
+    core, before_core = ([w for w in part if not _GENERAL.fullmatch(w.word)] for part in (core, before_core))
     if (_otherwise(core, before) or _otherwise(before_core, words)) and max(shared / len(words), back / len(before)) >= 0.5:
         return True
     return back == len(before) or shared / len(words) >= SAME_SHARE
 
 
 def is_rule(text: str) -> bool:
-    """How the person wants things ("Answer in English"), not something about them: a project may have its own."""
-    return _RULE.match(_folded(text)) is not None
+    """How the person wants things ("Answer in English", "I like short answers"), not something about them: a project may have its own."""
+    return _RULE.match(_folded(text)) is not None or bool(_kinds(text) & {"language", "length"})

@@ -237,6 +237,16 @@
   list-style: none;
   overflow-wrap: anywhere;
 }
+.note-known label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 24px;
+  cursor: pointer;
+}
+.note-known label input {
+  margin: 2px 0 0;
+}
 .note-known__acts {
   display: flex;
   flex-wrap: wrap;
