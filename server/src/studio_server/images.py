@@ -19,10 +19,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from . import platform_support
 from .image_tools import PHOTO_MAX_PIXELS, PICTURE_FORMATS, fold, search_text
 from .storage import file_time, fitting, mend, name_damaged, now_iso, read_json, unique_target, write_json
 
 log = logging.getLogger("studio.images")
+
+log = logging.getLogger(__name__)
 
 SHEET_IN_NAME_RE = re.compile(r"B-(\d{1,9})(?![0-9])")
 THUMB_SIZE = 512
@@ -670,6 +673,56 @@ class ImageStore:
         if removed:
             self._trash_cache = None
         return removed
+
+    def hand_over(self, entry_ids: list[str], name: str) -> tuple[int, Path | None]:
+        """These images of the Trash leave Studio, into the Trash of the computer: nothing is deleted here.
+
+        They go together, each with its note, in a folder called `name`; in several where one would be too
+        large for the Recycle Bin of Windows. Returns their number and, if this drive has no Trash, the
+        folder they are in instead. Raises OSError if none could be moved.
+        """
+        entries = dict(self._trash_entries())
+        parts: list[list[tuple[str, str]]] = []
+        size = 0
+        for entry_id in dict.fromkeys(entry_ids):
+            if (meta := entries.get(entry_id)) is None:
+                continue
+            file = meta.get("trash_file") or meta["file"]
+            with contextlib.suppress(OSError):
+                size += (more := (self.trash / file).stat().st_size)
+                if not parts or size > platform_support.RECYCLE_MAX_BYTES * 0.9:
+                    parts.append([])
+                    size = more
+                parts[-1].append((entry_id, file))
+        gone, beside = 0, None
+        for part in parts:
+            folder = unique_target(self.trash, name)
+            files = [f for entry_id, file in part for f in (file, f"{entry_id}.json")]
+            moved: list[str] = []
+            try:
+                folder.mkdir()
+                for file in files:
+                    platform_support.rename(self.trash / file, folder / file)
+                    moved.append(file)
+                target = platform_support.move_to_trash(folder)
+            except OSError:
+                for file in moved:
+                    with contextlib.suppress(OSError):
+                        os.replace(folder / file, self.trash / file)
+                with contextlib.suppress(OSError):
+                    folder.rmdir()
+                if not gone:
+                    raise
+                log.exception("Some images could not go to the Trash of the computer")
+                break
+            if target is not None and target.parent == self.trash / ".trash":
+                beside = target.parent
+            gone += len(part)
+            for _, file in part:
+                with contextlib.suppress(OSError):
+                    (self.trash_thumbs / _thumb_name(file)).unlink(missing_ok=True)
+        self._trash_cache = None
+        return gone, beside
 
     # Deadline with notice. `.auto-delete.json` in the Trash remembers per entry when the notice
     # came ("noticed") and when the person chose to keep it ("kept": the deadline starts over then).

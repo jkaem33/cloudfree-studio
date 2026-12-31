@@ -183,6 +183,11 @@ i18n.register({
         "en": "This image is not in the trash (anymore).",
         "de": "Dieses Bild liegt nicht (mehr) im Papierkorb.",
     },
+    "app.trash_folder": {"en": "Images from Cloudfree Studio", "de": "Bilder aus Cloudfree Studio"},
+    "app.trash_in_use": {
+        "en": "The images could not be moved to the Trash of this computer. If one is still open somewhere, close it and try again.",
+        "de": "Die Bilder ließen sich nicht in den Papierkorb dieses Computers legen. Falls eins noch irgendwo offen ist, schließ es und versuch es noch einmal.",
+    },
     "app.file_not_found": {"en": "File not found.", "de": "Datei nicht gefunden."},
     "app.vorlage_missing": {
         "en": "This reference image does not exist (anymore).",

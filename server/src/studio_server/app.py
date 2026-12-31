@@ -411,6 +411,11 @@ class SammelIn(BaseModel):
     aktion: Literal["papierkorb", "favorit", "kein_favorit", "wiederherstellen"]
 
 
+class LeerenIn(BaseModel):
+    """Images that leave the Trash of Studio: one, or all of them."""
+    ids: list[str] = Field(min_length=1, max_length=100_000)
+
+
 class UpscaleIn(BaseModel):
     faktor: Literal[2, 4] = 2
     spaeter: Literal["netzteil", "nacht"] | None = None
@@ -3473,6 +3478,19 @@ def create_app(
         count = await asyncio.to_thread(studio.images.keep_trash) + studio.videos.keep_deleted()
         studio.publish_status()
         return {"count": count}
+
+    @app.post("/api/papierkorb/leeren")
+    async def empty_trash(body: LeerenIn):
+        """These images go to the Trash of the computer. The page named their number and size and asked before."""
+        try:
+            count, folder = await asyncio.to_thread(studio.images.hand_over, body.ids, msg("app.trash_folder"))
+        except OSError as exc:
+            log.exception("The images could not go to the Trash of the computer")
+            raise HTTPException(409, msg("app.trash_in_use")) from exc
+        if not count:
+            raise HTTPException(404, msg("app.trash_missing"))
+        studio.publish_status()
+        return {"count": count, "folder": str(folder) if folder else None}
 
     @app.post("/api/papierkorb/{entry_id}/wiederherstellen")
     async def restore_image(entry_id: str):

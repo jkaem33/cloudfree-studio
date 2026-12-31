@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 from PIL import ExifTags, Image
 
-from studio_server import image_tools
+from studio_server import image_tools, platform_support
 from studio_server.engine import SIZES, UPSCALERS, RunOptions, build_argv, offline_violation
 from studio_server.images import ImageStore
 
@@ -238,6 +238,50 @@ def test_trash_lists_and_restores_under_the_same_id(client, settings):
     assert client.get(restored["url"]).status_code == 200
     assert client.post(f"/api/papierkorb/{trash[0]['id']}/wiederherstellen").status_code == 404
     assert "trashed_at" not in json.loads((settings.bilder_dir / f"{image['id']}.json").read_text())
+
+
+def test_the_trash_is_emptied_into_the_trash_of_the_computer(client, settings, tmp_path, monkeypatch):
+    bin_ = tmp_path / "bin"
+    monkeypatch.setenv("STUDIO_TRASH_DIR", str(bin_))
+    for prompt in ("a fox", "a bridge", "a cake"):
+        assert client.delete(f"/api/images/{draft(client, prompt=prompt)['image_id']}").status_code == 204
+    rows = client.get("/api/papierkorb").json()["items"]
+    files = {r["id"]: (settings.images_trash_dir / r["url"].rsplit("/", 1)[1]).read_bytes() for r in rows}
+    assert client.get(rows[0]["thumb_url"]).status_code == 200 and rows[0]["bytes"] == len(files[rows[0]["id"]])
+    # one, or all that the page named: the picture and its note go together
+    assert client.post("/api/papierkorb/leeren", json={"ids": [rows[0]["id"]]}).json() == {"count": 1, "folder": None}
+    assert {r["id"] for r in client.get("/api/papierkorb").json()["items"]} == {r["id"] for r in rows[1:]}
+    assert client.get(rows[0]["thumb_url"]).status_code == 404
+    left = [r["id"] for r in rows]
+    assert client.post("/api/papierkorb/leeren", json={"ids": left}).json()["count"] == 2
+    assert client.post("/api/papierkorb/leeren", json={"ids": left}).status_code == 404
+    assert client.get("/api/images").json()["counts"]["papierkorb"] == 0
+    assert len(list(bin_.iterdir())) == 2 and {p.read_bytes() for p in bin_.rglob("*.png")} == set(files.values())
+    assert len(list(bin_.rglob("*.json"))) == 3
+    assert not [p for p in settings.images_trash_dir.iterdir() if p.suffix in (".png", ".json") and p.name[0] != "."]
+
+
+def test_emptying_the_trash_puts_everything_back_when_it_fails_and_says_where_it_went_without_one(tmp_path, monkeypatch):
+    store, recs = make_store(tmp_path, 4)
+    store.delete_many([r["id"] for r in recs])
+    ids = [r["id"] for r in store.trash_list()]
+    before = sorted(p.name for p in store.trash.iterdir())
+
+    def refuse(path):
+        raise PermissionError(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(platform_support, "move_to_trash", refuse)
+        with pytest.raises(OSError):
+            store.hand_over(ids, "Images")
+    assert sorted(p.name for p in store.trash.iterdir()) == before and store.trash_count() == 4
+    # a drive without a Trash, and more than one folder may hold on Windows
+    monkeypatch.setattr(platform_support, "move_to_trash", platform_support._trash_beside)
+    size = max((store.trash / f"{i}.png").stat().st_size for i in ids)
+    monkeypatch.setattr(platform_support, "RECYCLE_MAX_BYTES", size * 2.5)
+    assert store.hand_over(ids, "Images") == (4, store.trash / ".trash")
+    assert [len(list(p.glob("*.png"))) for p in (store.trash / ".trash").iterdir()] == [2, 2]
+    assert store.trash_count() == 0
 
 
 def test_restore_by_old_image_id_after_a_name_clash(tmp_path):
