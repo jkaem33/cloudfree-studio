@@ -265,6 +265,13 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
       ;(el ?? document.querySelector<HTMLElement>('.new-chat'))?.focus()
     })
   }
+  /** Who gets the focus once the question is gone: behind an open dialog the list takes none. */
+  const afterDeleting = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    if (deleting || afterDeleting.current === undefined) return
+    focusChat(afterDeleting.current)
+    afterDeleting.current = undefined
+  }, [deleting])
   /** Undo of a deletion; if that does not work, the deleted chats open. */
   const bringBack = async (id: string) => {
     try {
@@ -503,20 +510,19 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
         danger
         busy={busy}
         onCancel={() => {
-          focusChat(deleting)
+          afterDeleting.current = deleting
           setDeleting(null)
         }}
         onConfirm={async () => {
           if (!deleting) return
           setBusy(true)
-          const next = neighbour(deleting)
+          afterDeleting.current = neighbour(deleting)
           try {
             await chats.remove(deleting)
             if (deletingChat?.temporary) toast(tr('chatTools.temporary.deleted'))
             else toast(tr('shell.sidebar.deleted'), 'neutral', { label: tr('common.action.undo'), onClick: () => void bringBack(deleting) })
-            focusChat(next)
           } catch (err) {
-            focusChat(deleting)
+            afterDeleting.current = deleting
             toast(tr('shell.sidebar.deleteFailed', { error: errorText(err) }), 'error')
           } finally {
             setBusy(false)

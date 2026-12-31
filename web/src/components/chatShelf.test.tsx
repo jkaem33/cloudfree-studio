@@ -200,6 +200,20 @@ describe('the chat list', () => {
     expect($('dialog[open]')!.textContent).toContain('Deleted chats')
   })
 
+  it('gives the focus to the neighbour of a deleted chat, once the question no longer covers the list', async () => {
+    await show(<Shelf />)
+    const focused: string[] = []
+    const watch = () => focused.push(`${document.activeElement?.closest('.chat-item')?.querySelector('.chat-item__title')?.textContent} ${!$('dialog[open]')}`)
+    await menuLine('Offer', 'Delete …')
+    // the browser may draw before React has closed the question
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { run(0); return 0 })
+    document.addEventListener('focusin', watch)
+    await act(async () => [...$('dialog[open]')!.querySelectorAll('button')].find((b) => b.textContent === 'Delete')!.click())
+    await settle()
+    document.removeEventListener('focusin', watch)
+    expect(focused).toEqual(['Lisbon true'])
+  })
+
   it('deletes after a question, forgets what waited there, and brings all of it back with Undo', async () => {
     enqueue('c1', 'stays', {})
     enqueue('c2', 'goes', {})
