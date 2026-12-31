@@ -31,6 +31,9 @@ import { useChatNotice } from './state/chatNotice'
 import { useVideoNotice } from './state/videoNotice'
 import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
 import { useSavedFiles } from './lib/savedFiles'
+import { CHAT_WITH_EVENT } from './state/area'
+import { quoted } from './components/useChatFlow'
+import { chatDraft, setDraft } from './lib/drafts'
 import { notifyMac, studioInBackground, useNotifyPrefs } from './lib/notify'
 import { t, useT } from './i18n'
 
@@ -241,6 +244,25 @@ function Shell() {
     setDrawerOpen(false)
     setComposerFocus((n) => n + 1)
   }, [chats, navigate])
+
+  /** From the workspace: a result goes into a new chat, as a quote above the question. It is not cut like a marked passage. */
+  const discussText = useEffectEvent((text: string) => {
+    document.querySelectorAll<HTMLDialogElement>('dialog.workspace[open]').forEach((dialog) => dialog.close())
+    newChat()
+    chats.setDraftTemporary(false)
+    setDraft(chatDraft(null), (now) => `${now.trim() ? `${now.trimEnd()}\n\n` : ''}${quoted(text, 90_000)}`)
+    toast(t('flow.topic.started'))
+    requestAnimationFrame(() => {
+      const field = document.getElementById(INPUT_OF.chat) as HTMLTextAreaElement | null
+      field?.focus()
+      field?.setSelectionRange(field.value.length, field.value.length)
+    })
+  })
+  useEffect(() => {
+    const on = (e: Event) => discussText((e as CustomEvent<string>).detail)
+    window.addEventListener(CHAT_WITH_EVENT, on)
+    return () => window.removeEventListener(CHAT_WITH_EVENT, on)
+  }, [])
 
   /** From the viewer: the image goes into a new chat (critique: with the question, sent at once). */
   const [incoming, setIncoming] = useState<{ seq: number; images: ChatImage[]; text?: string | null } | null>(null)

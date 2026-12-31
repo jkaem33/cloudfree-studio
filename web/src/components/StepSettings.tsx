@@ -7,7 +7,7 @@ import { More } from './ToolPane'
 export interface StepOptions { profile: string; knowledge: boolean; folders?: string[]; choice: Choice; selection: string[]; /** How often an agent checks its goal and goes on. */ rounds: number }
 
 /** What only some people need for steps, goals and workflows: the style, the folders and which model works. */
-export function StepSettings({ options, change, open, onToggle, busy, installed, canSwitch, picked, measured, refresh, compares, conditions, checks }: {
+export function StepSettings({ options, change, open, onToggle, busy, installed, canSwitch, picked, measured, refresh, compares, checks }: {
   options: StepOptions
   change: (part: Partial<StepOptions>) => void
   open: boolean
@@ -21,8 +21,6 @@ export function StepSettings({ options, change, open, onToggle, busy, installed,
   refresh: () => void
   /** Several models may run the same steps. */
   compares: boolean
-  /** Steps can have a condition at their beginning. */
-  conditions: boolean
   /** The work ends with a check of the goal. */
   checks: boolean
 }) {
@@ -74,6 +72,5 @@ export function StepSettings({ options, change, open, onToggle, busy, installed,
       })}
       <button type="button" disabled={busy} className="btn btn--secondary btn--sm" onClick={() => { clearTimings(); refresh() }}>{t('models.workspace.resetMetrics')}</button>
     </details>}
-    {conditions && <p>{t('work.steps.only')}</p>}
   </More>
 }

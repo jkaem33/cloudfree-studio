@@ -79,7 +79,7 @@ texts({
     "pack.section.instruction": {"en": "Base instruction", "de": "Grundanweisung"},
     "pack.section.prompts": {"en": "Saved texts", "de": "Gespeicherte Texte"},
     "pack.section.workflows": {"en": "Workflows", "de": "Abläufe"},
-    "pack.section.tools": {"en": "Own tools", "de": "Eigene Werkzeuge"},
+    "pack.section.tools": {"en": "Workflows with branches", "de": "Abläufe mit Verzweigungen"},
     "pack.section.layouts": {"en": "Layouts of the workspace", "de": "Anordnungen des Arbeitsbereichs"},
     "pack.section.settings": {"en": "Settings", "de": "Einstellungen"},
     "pack.section.shortcuts": {"en": "Keyboard shortcuts", "de": "Tastenkürzel"},

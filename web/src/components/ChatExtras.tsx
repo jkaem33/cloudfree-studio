@@ -83,7 +83,10 @@ export function MenuButton({
   }
 
   useEffect(() => {
-    if (!open) return
+    const t = trigger.current
+    if (!open || !t) return
+    // a tool of the workspace can stand in a window of its own
+    const doc = t.ownerDocument
     setPage(null)
     requestAnimationFrame(() => {
       const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
@@ -107,9 +110,11 @@ export function MenuButton({
         e.preventDefault()
         return back.current()
       }
-      if (e.key === 'ArrowRight' && document.activeElement instanceof HTMLButtonElement && document.activeElement.getAttribute('aria-haspopup') === 'menu' && menu.current?.contains(document.activeElement)) {
+      const at = doc.activeElement as HTMLButtonElement | null
+      const inside = !!menu.current?.contains(at)
+      if (e.key === 'ArrowRight' && inside && at?.getAttribute('aria-haspopup') === 'menu') {
         e.preventDefault()
-        document.activeElement.click()
+        at.click()
         return
       }
       if (e.key === 'Tab') {
@@ -120,9 +125,9 @@ export function MenuButton({
         return
       }
       // typeahead: a letter jumps to the next item whose label starts with it
-      if (e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey && !e.altKey && menu.current?.contains(document.activeElement)) {
+      if (e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey && !e.altKey && inside) {
         const list = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
-        const i = list.indexOf(document.activeElement as HTMLButtonElement)
+        const i = list.indexOf(at!)
         const locale = getLocale()
         const k = e.key.toLocaleLowerCase(locale)
         const hit = [...list.slice(i + 1), ...list.slice(0, i + 1)].find((b) =>
@@ -138,7 +143,7 @@ export function MenuButton({
         const list = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
         if (!list.length) return
         e.preventDefault()
-        const i = list.indexOf(document.activeElement as HTMLButtonElement)
+        const i = list.indexOf(at!)
         const next =
           e.key === 'Home'
             ? 0
@@ -149,14 +154,14 @@ export function MenuButton({
       }
     }
     // a floating menu does not move along with its trigger
-    const onScroll = (e: Event) => { if (e.target instanceof Node && e.target.contains(trigger.current)) setOpen(false) }
-    document.addEventListener('pointerdown', onDown)
-    document.addEventListener('keydown', onKey, true)
-    if (float) document.addEventListener('scroll', onScroll, true)
+    const onScroll = (e: Event) => { if ((e.target as Node).contains(t)) setOpen(false) }
+    doc.addEventListener('pointerdown', onDown)
+    doc.addEventListener('keydown', onKey, true)
+    if (float) doc.addEventListener('scroll', onScroll, true)
     return () => {
-      document.removeEventListener('pointerdown', onDown)
-      document.removeEventListener('keydown', onKey, true)
-      document.removeEventListener('scroll', onScroll, true)
+      doc.removeEventListener('pointerdown', onDown)
+      doc.removeEventListener('keydown', onKey, true)
+      doc.removeEventListener('scroll', onScroll, true)
     }
   }, [open, multi, float])
 
@@ -165,13 +170,14 @@ export function MenuButton({
     const el = menu.current
     const t = trigger.current
     if (!mounted || !el || !t) return
+    const view = t.ownerDocument.defaultView ?? window
     if (float && !el.matches(':popover-open')) el.showPopover?.()
     el.style.translate = ''
     el.style.maxHeight = ''
     const pad = 8
     const tr = t.getBoundingClientRect()
     const above = tr.top - 6 - pad
-    const below = window.innerHeight - tr.bottom - 6 - pad
+    const below = view.innerHeight - tr.bottom - 6 - pad
     const wanted = placement === 'up' ? above : below
     const other = placement === 'up' ? below : above
     const fits = !el.scrollHeight || el.scrollHeight + 2 <= wanted || other <= wanted
@@ -182,13 +188,13 @@ export function MenuButton({
       return
     }
     if (float) {
-      el.style.right = `${Math.max(pad, window.innerWidth - tr.right)}px`
+      el.style.right = `${Math.max(pad, view.innerWidth - tr.right)}px`
       el.style.top = side === 'up' ? '' : `${tr.bottom + 4}px`
-      el.style.bottom = side === 'up' ? `${window.innerHeight - tr.top + 4}px` : ''
+      el.style.bottom = side === 'up' ? `${view.innerHeight - tr.top + 4}px` : ''
     }
     const r = el.getBoundingClientRect()
     let dx = 0
-    if (r.right > window.innerWidth - pad) dx = window.innerWidth - pad - r.right
+    if (r.right > view.innerWidth - pad) dx = view.innerWidth - pad - r.right
     if (r.left + dx < pad) dx = pad - r.left
     if (dx) el.style.translate = `${Math.round(dx)}px 0`
     el.style.maxHeight = `${Math.max(120, Math.floor(side === 'up' ? above : below))}px`

@@ -23,8 +23,8 @@ const NONE: UiMessage[] = []
 const QUOTE_MOST = 6_000
 
 /** Text as a quote, with an empty line below it for the own words. */
-export const quoted = (text: string) => {
-  const short = text.trim().length > QUOTE_MOST ? `${text.trim().slice(0, QUOTE_MOST)} …` : text.trim()
+export const quoted = (text: string, most = QUOTE_MOST) => {
+  const short = text.trim().length > most ? `${text.trim().slice(0, most)} …` : text.trim()
   return `${short.split('\n').map((line) => (line.trim() ? `> ${line}` : '>')).join('\n')}\n\n`
 }
 

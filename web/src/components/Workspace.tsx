@@ -10,9 +10,10 @@ import { keepGraph, openGraph } from '../lib/flow'
 import { setDraft, useDraft } from '../lib/drafts'
 import { Crash } from './Crash'
 import { FlowEditor } from './FlowEditor'
+import { FlowWords } from './FlowNodes'
 import { Timeline } from './Timeline'
 import { Composer } from './Composer'
-import { NewSchedule, Review, ScheduleCards, useSchedules } from './Automations'
+import { NewSchedule, ScheduleCards, useSchedules } from './Automations'
 import { newSchedule } from './ScheduleForm'
 import { SHOW_RESULT_EVENT, useScheduleNotices } from '../lib/schedules'
 import { CompareSettings, RenderModels, ToTimeline } from './Creative'
@@ -21,6 +22,8 @@ import { runStep, withPassages } from '../lib/step'
 import { toolBlocked } from '../lib/policy'
 import { formatJson } from '../lib/jsonFormat'
 import { WorkResults, type Card } from './WorkResults'
+import { keepResults, KEPT_TOOLS, lastResults, type Made } from '../lib/results'
+import { useUndoable } from '../lib/undoable'
 import { CompareTexts } from './CompareTexts'
 import { LearnArea } from './LearnArea'
 import { CodeArea } from './CodeArea'
@@ -33,7 +36,7 @@ import { ColumnDivider } from './ColumnDivider'
 import { GoalAgent, type GoalRun } from './GoalAgent'
 import { StepsEditor } from './StepsEditor'
 import { StepSettings, type StepOptions } from './StepSettings'
-import { MAX_STEPS } from './StepList'
+import { MAX_STEPS, readStep } from './StepList'
 import { ReadAloud, SplitMusic, SYSTEM_VOICE, Talk, Transcribe, type Recognition, type Voices } from './SoundTools'
 import { WorkspaceGuide } from './WorkspaceGuide'
 import { WorkspaceOverview } from './WorkspaceOverview'
@@ -107,6 +110,8 @@ export function Workspace() {
   const installed = list?.models.filter(m => m.roles.includes('chat') && m.verified && m.supported &&
     !m.retired && m.state === 'installed' && m.requires.every(r => r.installed)) ?? []
   const available = list?.models.filter(m => m.verified && m.supported && !m.retired && m.compatibility?.level !== 'incompatible' && (!m.license.requires_acceptance || m.license.accepted) && m.state === 'installed') ?? []
+  /** The name of a model as the chat shows it. */
+  const nameOf = (id: string) => list?.models.find(m => m.id === id)?.name ?? id
   const songModel = available.find(m => m.backend === 'acestep')
   /** Tools this computer cannot run at all are not offered. Songs need a model that Studio does not offer for download at present. */
   const offered = (id: Tool) => id === 'song' ? !!songModel : id === 'convert' ? canRender(status) || available.some(m => ['wav2lip-96', 'realesrgan'].includes(m.id))
@@ -114,6 +119,13 @@ export function Workspace() {
   // a layout from another time can name a tool that is not here now
   const tool = tab === 'overview' ? undefined : offered(chosen[tab]) ? chosen[tab] : FIRST[tab]
   const [source, setSource] = useDraft('work.input')
+  const undoable = useUndoable()
+  /** A result takes the place of the input. What stood there can come back, in front of what was written since. */
+  function takeAsInput(text: string) {
+    const before = source
+    setSource(text)
+    if (before.trim() && before !== text) undoable('replaced', t('work.input.text'), () => setSource(now => now === text || !now ? before : `${before}\n\n${now}`))
+  }
   const [customSteps, keepSteps] = useDraft('work.steps')
   // the example stands there until the first change, not again in a field somebody has just emptied
   const [ownSteps, own] = useState(false)
@@ -229,7 +241,7 @@ export function Workspace() {
   useScheduleNotices()
   useAgentNotices()
 
-  /* What runs and what came of it. A result stands at the tool that made it. */
+  /* What runs and what came of it. Every result stands at the tool that made it. */
   const [controller, setController] = useState<AbortController>()
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
@@ -238,8 +250,23 @@ export function Workspace() {
   const [done, finish] = useState<'' | 'done' | 'result' | 'own'>('')
   const [ranAt, setRanAt] = useState<Tool>()
   const [talking, setTalking] = useState(false)
-  const [results, setResults] = useState<Card[]>([])
-  const [proposal, setProposal] = useState<Plan>()
+  const [made, setMade] = useState(lastResults)
+  const { cards: results = [], proposal } = (tool && made[tool]) ?? {}
+  /** The tool that runs now: what comes of it belongs there, wherever the person looks meanwhile. */
+  const maker = useRef<Tool>('steps')
+  const change = (at: Tool, part: (old: Made) => Partial<Made>) => setMade(all => { const old = all[at] ?? { cards: [] }; return { ...all, [at]: { ...old, ...part(old) } } })
+  const setResults = (next: Card[] | ((old: Card[]) => Card[])) => change(maker.current, old => ({ cards: typeof next === 'function' ? next(old.cards) : next }))
+  const setProposal = (proposal: Plan | undefined, at = maker.current) => change(at, () => ({ proposal }))
+  function clearResults(at: Tool) {
+    const old = made[at]
+    change(at, () => ({ cards: [], proposal: undefined }))
+    undoable('gone', t('models.workspace.output'), () => change(at, now => now.cards.length ? {} : { ...old }))
+  }
+  const kept = useRef(made)
+  useEffect(() => {
+    for (const id of KEPT_TOOLS) if (made[id] !== kept.current[id]) keepResults(id, made[id])
+    kept.current = made
+  }, [made])
   const [produced, deliver] = useState<Blob>()
   const [madeBy, setMadeBy] = useState<Tool>()
   const [mediaUrl, display] = useState('')
@@ -304,7 +331,7 @@ export function Workspace() {
     setNotice('')
     finish('')
     setRanAt(tool)
-    if (result === true) setMadeBy(tool)
+    if (result === true && tool) maker.current = tool
     // Speech, vocals and songs take minutes and have no steps of their own to show
     setProgress(t('creative.tool.running'))
     const began = Date.now()
@@ -337,29 +364,31 @@ export function Workspace() {
     const { rounds } = options
     setResults([])
     setProposal(undefined)
-    let n = 0, label = ''
+    let n = 0
     if (source.length > PLAN_CHARS) setNotice(t('work.agent.source', { chars: formatNumber(PLAN_CHARS) }))
     const result = await agent(goal, source, signal, (item, done) => {
       if (!done) {
-        label = t('models.workspace.step') + ' ' + (++n) + ' · ' + t(`models.workspace.tool_${item.action}`)
-        return setProgress(label)
+        return setProgress(t('models.workspace.step') + ' ' + (++n) + ' · ' + t(`models.workspace.tool_${item.action}`))
       }
       const shortened = done.text.length > OBSERVED_CHARS
-      setResults(old => [...old, { model: '', label, text: done.text, task: item.value,
+      const what = t(`models.workspace.tool_${item.action}`)
+      setResults(old => [...old, { model: '', label: what, part: true, text: done.shown ?? done.text, lines: done.lines,
+        title: item.action === 'find' ? t('work.agent.searched', { what: item.value }) : item.action === 'knowledge' ? t('work.agent.searchedFolders', { what: item.value })
+          : ['math', 'lookup', 'write'].includes(item.action) ? `${what}: ${item.value}` : what,
         note: shortened ? t('work.agent.shortened', { chars: formatNumber(OBSERVED_CHARS) }) : undefined,
         truncated: !!done.cut, step: done.cut?.step }])
     }, t('models.workspace.agentError'), { knowledge, folders, model: model?.id, rounds, memory,
       checked: (round, verdict, answer) => {
         if (!verdict) setProgress(t('agent.text.checking', { n: round, total: rounds }))
         // an answer that was not enough stays to be read, with the reason
-        else setResults(old => [...old, { model: '', label: t('agent.text.round', { n: round }),
+        else setResults(old => [...old, { model: '', part: true, label: '', title: t('agent.text.round', { n: round }),
           text: answer!.text, note: t('agent.text.again', { reason: verdict.reason }) }])
       } })
     signal.throwIfAborted()
     const note = result.check && (result.check.reached === null ? t('agent.text.unsure')
       : t(result.check.reached ? 'agent.text.reached' : 'agent.text.missing', { reason: result.check.reason })).trim()
-    if (['draft', 'export', 'video', 'speech'].includes(result.action)) { setProposal(result); if (note) setNotice(note) }
-    else setResults(old => [...old, { text: result.value, model: '', label: t('models.workspace.agent'), note, truncated: !!result.cut, step: result.cut?.step }])
+    if (['draft', 'export', 'video', 'speech'].includes(result.action)) { setProposal({ action: result.action, value: result.value }); if (note) setNotice(note) }
+    else setResults(old => [...old, { text: result.value, model: '', label: t('models.workspace.agent'), title: '', note, truncated: !!result.cut, step: result.cut?.step }])
   }
 
   /** The input, with matching passages from the shared folders when the person allowed it. */
@@ -379,7 +408,7 @@ export function Workspace() {
     if (models.length < 2) return runSteps(signal, text, instructions, models[0])
     for (const model of models) {
       const group = model.name + ' · ' + model.variant
-      try { await runSteps(signal, text, instructions, model, group) }
+      try { await runSteps(signal, text, instructions, model, { group }) }
       catch (e) {
         signal.throwIfAborted()
         // one model that cannot run must not cost the results of the others
@@ -390,11 +419,11 @@ export function Workspace() {
 
   /** Each step works on the result of the one before. A cut-off answer stops here; its card keeps the rest.
    *  `cut`: the card to go on with. Its whole run keeps the style it began with. */
-  async function runSteps(signal: AbortSignal, input: string, todo: string[], model?: { id: string; name?: string; variant?: string }, group?: string, cut?: Card) {
+  async function runSteps(signal: AbortSignal, input: string, todo: string[], model?: { id: string }, { group, cut, title }: { group?: string; cut?: Card; title?: string } = {}) {
     let text = input
     for (const [index, instruction] of todo.entries()) {
       signal.throwIfAborted()
-      setProgress([group, t('work.running', { n: index + 1, total: todo.length }), instruction].filter(Boolean).join(' · '))
+      setProgress([group, t('work.running', { n: index + 1, total: todo.length }), title ?? instruction].filter(Boolean).join(' · '))
       const start = performance.now()
       const step = { instruction, text, profile: cut?.step?.profile ?? profile, ...(model && { model: model.id }) }
       const result = await runStep(step, signal, index ? '' : cut?.text)
@@ -403,15 +432,15 @@ export function Workspace() {
         continue
       }
       recordTiming(result.model, result.stats?.tokens_per_second, result.stats?.first_token_seconds)
-      const label = (group || result.model) + ' · ' + formatNumber((performance.now() - start) / 1000, { maximumFractionDigits: 1 }) + ' s'
-      const card: Card = { ...result, label, task: instruction, group, ...(result.truncated && { step, rest: todo.slice(index) }) }
+      const label = (group || nameOf(result.model)) + ' · ' + formatNumber((performance.now() - start) / 1000, { maximumFractionDigits: 1 }) + ' s'
+      const card: Card = { ...result, label, task: instruction, title, group, ...(result.truncated && { step, rest: todo.slice(index) }) }
       setResults(old => cut && !index ? old.map(item => item === cut ? card : item) : [...old, card])
       if (result.truncated) return
       text = result.text
     }
   }
   const resume = (card: Card) => void perform(signal => runSteps(signal, card.step!.text, card.rest ?? [card.step!.instruction],
-    card.step!.model ? { id: card.step!.model } : undefined, card.group, card), true)
+    card.step!.model ? { id: card.step!.model } : undefined, { group: card.group, cut: card, title: card.title }), true)
 
   /** Reads the files one after another into a text. One that cannot be read does not cost the others: it is named with the reason. */
   function take(files: File[], put: Put, { named = false } = {}) {
@@ -460,10 +489,10 @@ export function Workspace() {
   // also while a tool works or the window is closed: a dictation that is still running ends by itself and is written down
   const listen = !noAudio
   const why = needsChat || !source.trim() && t('work.steps.needText') || source.length > 100_000 && t('work.steps.longText') ||
-    !instructions.length && t('work.steps.needStep') || instructions.length > MAX_STEPS && t('work.steps.tooMany') || instructions.some(s => s.length > 4000) && t('work.steps.tooLong')
+    (!instructions.length || instructions.some(s => !readStep(s).text.trim())) && t('work.steps.needStep') || instructions.length > MAX_STEPS && t('work.steps.tooMany') || instructions.some(s => s.length > 4000) && t('work.steps.tooLong')
   const flows = tab === 'workflowTab', flow = chosen.workflowTab, planning = flow === 'schedule'
   const settings = <StepSettings options={options} change={part => setOptions(old => ({ ...old, ...part }))} open={expert} onToggle={unfold} busy={busy} installed={installed} canSwitch={canSwitch}
-    picked={picked} measured={measured} refresh={() => void reload()} checks={flow === 'goal'} compares={flow === 'steps'} conditions={flow === 'steps' || planning && !planGraph} />
+    picked={picked} measured={measured} refresh={() => void reload()} checks={flow === 'goal'} compares={flow === 'steps'} />
   const area = (id: Area) => ({ className: 'work-area', hidden: tab !== id, 'data-area': id })
   const pane = (id: Tool) => ({ className: 'tool-pane', hidden: tool !== id, 'data-pane': id })
   const tools = (id: Area) => <ToolChoice area={id} value={tab === id && tool ? tool : chosen[id]} offered={offered} needs={needs} disabled={busy} onChoose={wanted => wanted === 'clip' ? go('clip') : show(id, wanted)} />
@@ -522,7 +551,8 @@ export function Workspace() {
           {busy && <button ref={stop} type="button" className="btn btn--secondary btn--sm" onClick={() => controller?.abort()}>{t('models.workspace.cancel')}</button>}
           {(done === 'result' || done === 'own') && !busy && tool === ranAt && <button type="button" className="btn btn--secondary btn--sm" onClick={() => {
             const places = dialog.current!.querySelectorAll<HTMLElement>(done === 'own' ? '.work-area [data-result]' : '.action-preview, .work-results')
-            const place = [...places].filter(e => !e.closest('[hidden]')).at(-1)
+            const seen = [...places].filter(e => !e.closest('[hidden]'))
+            const place = done === 'own' ? seen.at(-1) : seen[0]
             place?.scrollIntoView({ block: 'start' })
             place?.focus({ preventScroll: true })
           }}>{t('work.toResult')}</button>}
@@ -562,7 +592,7 @@ export function Workspace() {
                     <Segmented name="schedule-what" label={t('work.schedule.what')} value={planGraph ? 'graph' : 'steps'} onChange={value => setPlanGraph(value === 'graph')}
                       options={[{ value: 'steps', label: t('work.schedule.whatSteps') }, { value: 'graph', label: t('work.schedule.whatGraph') }]} />
                     {plan.kind === 'file' && <p>{t('work.schedule.fromFile')}</p>}
-                    {planGraph && <><Review nodes={nodes} /><button type="button" className="btn btn--secondary btn--sm" onClick={() => show('workflowTab', 'graph')}>{t('work.schedule.toGraph')}</button></>}
+                    {planGraph && <><FlowWords nodes={nodes} /><p>{t('models.workspace.graphResults')}</p><button type="button" className="btn btn--secondary btn--sm" onClick={() => show('workflowTab', 'graph')}>{t('work.schedule.toGraph')}</button></>}
                   </div>
                   <div hidden={flow !== 'steps' && (!planning || planGraph)}>
                     <StepsEditor value={steps} onChange={setSteps} example={example} busy={busy} fail={fail}>
@@ -570,7 +600,7 @@ export function Workspace() {
                     </StepsEditor>
                   </div>
                   <div hidden={flow !== 'goal'}>
-                    <GoalAgent busy={busy} blocked={needsChat} tooLong={source.length > 100_000} fail={fail} changed={() => setProposal(undefined)}
+                    <GoalAgent busy={busy} blocked={needsChat} tooLong={source.length > 100_000} fail={fail} changed={() => { if (proposal) setProposal(undefined, 'goal') }}
                       run={wanted => void perform(signal => pursue(signal, wanted, picked), true)} />
                   </div>
                   <div hidden={flow !== 'batch'}>
@@ -578,9 +608,9 @@ export function Workspace() {
                   </div>
                   <div hidden={flow !== 'graph'}>
                     <ToolWindow title={t('work.tool.graph.name')} open={open} id="flow" reveal={() => visit('workflowTab', 'graph')} run={running}>
-                      <Crash tool={t('work.tool.graph.name')}><FlowEditor models={installed} nodes={nodes} set={setNodes} busy={busy} source={source} steps={instructions} onOutput={setSource}
+                      <Crash tool={t('work.tool.graph.name')}><FlowEditor models={installed} model={picked?.id} nodes={nodes} set={setNodes} busy={busy} source={source} steps={instructions} onOutput={takeAsInput}
                         profile={profile} perform={perform} material={material} progress={setProgress} blocked={needsChat} propose={wanted => {
-                          setProposal(wanted); setMadeBy('graph')
+                          setProposal(wanted, 'graph')
                           requestAnimationFrame(() => dialog.current?.querySelector<HTMLElement>('.action-preview')?.focus())
                         }} /></Crash>
                     </ToolWindow>
@@ -602,7 +632,7 @@ export function Workspace() {
               <ReadAloud voices={voices} take={(files, put) => take(files, put)} busy={busy} blocked={noAudio} listen={listen} perform={perform} progress={setProgress} /></div>
             <div {...pane('transcribe')}><ToolHead tool="transcribe" />
               <Transcribe recognition={recognition} take={(files, put) => take(files, put)} busy={busy} blocked={noAudio} listen={listen && canTranscribe}
-                use={text => { setSource(text); visit('workflowTab', 'steps') }} /></div>
+                use={text => { takeAsInput(text); visit('workflowTab', 'steps') }} /></div>
             <div {...pane('talk')}><ToolHead tool="talk" />
               <Talk voices={voices} missing={noAudio ? [] : missingForTalk} busy={busy} blocked={noAudio ?? needsChat} start={() => void perform(conversation, true)} /></div>
             <div {...pane('song')}>
@@ -653,7 +683,7 @@ export function Workspace() {
             {toolsReady && <>
               <div {...pane('folder')}><Crash tool={t('agent.folder.title')}><FolderAgent enterprise={status?.protection?.mode === 'enterprise'} blocked={noSteps ?? noChat} canInstall={canInstall} /></Crash></div>
               <div {...pane('diff')}><Crash tool={t('work.texts.title')}><CompareTexts source={source} busy={busy} blocked={noSteps ?? noChat} read={readText} fail={fail}
-                explain={text => void perform(signal => { setResults([]); return runSteps(signal, text, [t('work.texts.explainPrompt')], picked) }, true)} /></Crash></div>
+                explain={text => void perform(signal => { setResults([]); return runSteps(signal, text, [t('work.texts.explainPrompt')], picked, { title: t('work.texts.explained') }) }, true)} /></Crash></div>
               <div {...pane('code')}><Crash tool={t('work.code.title')}><CodeArea busy={busy} blocked={noSteps ?? noChat} canInstall={canInstall} model={picked?.id} perform={perform} progress={setProgress} /></Crash></div>
             </>}
           </div>
@@ -667,13 +697,13 @@ export function Workspace() {
           </div>
 
           {/* What came of it, below the tool that made it */}
-          <div className="workspace-made" hidden={!tool || tool !== madeBy}>
+          <div className="workspace-made" hidden={!results.length && !proposal && !(produced && tool === madeBy)}>
             {proposal && <section className="action-preview" tabIndex={-1}>
               <p>{t('models.workspace.flowReview')}</p>
               <pre>{proposal.value}</pre>
               {(proposal.action === 'video' && canRender(status) || proposal.action === 'speech' && !!speech.length) &&
                 <ApprovedOutput key={proposal.action + proposal.value} video={proposal.action === 'video'} text={proposal.value}
-                  voices={speech} perform={perform} progress={setProgress} deliver={blob => { deliver(blob); setProposal(undefined) }} busy={busy} />}
+                  voices={speech} perform={perform} progress={setProgress} deliver={blob => { deliver(blob); setMadeBy(tool); setProposal(undefined, tool) }} busy={busy} />}
               <div className="library-tools">
                 <button type="button" className="btn btn--primary" disabled={busy || proposal.action === 'draft' && !!off('image')} onClick={() => void perform(async () => {
                   if (proposal.action === 'speech') { setDraft('work.speech', proposal.value); visit('soundTab', 'speak') }
@@ -681,16 +711,16 @@ export function Workspace() {
                   if (proposal.action === 'export') downloadText('Studio.txt', proposal.value, 'text/plain')
                   if (proposal.action === 'draft') {
                     const job = await api.createJob({ prompt: proposal.value, preset: 'entwurf', width: 1216, height: 896 })
-                    setResults(old => [...old, { model: '', label: job.sheet, text: job.prompt }])
+                    change(tool!, old => ({ cards: [...old.cards, { model: '', label: job.sheet, text: job.prompt }] }))
                   }
                   // only now: after an error the proposal is still there
-                  setProposal(undefined)
+                  setProposal(undefined, tool)
                 })}>{proposal.action === 'video' ? t('models.workspace.toVideo') : proposal.action === 'speech' ? t('models.workspace.toSpeech') : proposal.action === 'draft' ? t('models.workspace.approveImage') : t('models.workspace.approveExport')}</button>
-                <button type="button" className="btn btn--ghost" onClick={() => setProposal(undefined)}>{t('models.workspace.dismiss')}</button>
+                <button type="button" className="btn btn--ghost" onClick={() => setProposal(undefined, tool)}>{t('models.workspace.dismiss')}</button>
               </div>
               {proposal.action === 'draft' && off('image') && <p>{off('image')}</p>}
             </section>}
-            {produced && mediaUrl && open && <section className="generated-output">
+            {produced && mediaUrl && open && tool === madeBy && <section className="generated-output">
               {produced.type.startsWith('video/') ? <video controls src={mediaUrl} className="timeline-view" /> : <audio controls src={mediaUrl} />}
               <div className="library-tools">
                 <a className="btn btn--secondary btn--sm" href={mediaUrl} download={produced.type.startsWith('video/') ? 'Studio.mp4' : 'Studio.wav'}>{t('models.workspace.download')}</a>
@@ -698,7 +728,7 @@ export function Workspace() {
                 <button type="button" className="btn btn--ghost btn--sm" onClick={() => { deliver(undefined); display('') }}>{t('models.workspace.dismiss')}</button>
               </div>
             </section>}
-            <Crash tool={t('models.workspace.output')}><WorkResults cards={results} busy={busy} use={flows ? setSource : undefined} resume={resume} /></Crash>
+            <Crash tool={t('models.workspace.output')}><WorkResults cards={results} busy={busy} use={flows ? takeAsInput : undefined} resume={resume} clear={() => clearResults(tool!)} proposed={!!proposal} /></Crash>
           </div>
         </div>
       </div>

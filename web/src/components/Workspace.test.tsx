@@ -172,6 +172,7 @@ it('compares models without switching the chosen one, and one that fails does no
   answer = call => call.body.model === 'beta'
     ? Response.json({ detail: 'broken model' }, { status: 500 })
     : { text: 'from ' + call.body.model, model: call.body.model, stats: {} }
+  await tool('steps')
   await type(input(), 'source')
   await writeSteps('one\ntwo')
   for (const id of ['ALPHA', 'BETA', 'GAMMA']) await click(all<HTMLLabelElement>('label', id + ' ·')[0].querySelector('input')!)
@@ -187,6 +188,7 @@ it('compares models without switching the chosen one, and one that fails does no
 it('marks a cut answer, holds the later steps back and continues where it stopped', async () => {
   answer = call => call.body.so_far ? { text: 'half and whole', model: 'alpha' }
     : call.body.text === 'source' ? { text: 'half', model: 'alpha', truncated: true } : { text: 'list', model: 'alpha' }
+  await tool('steps')
   await type(input(), 'source')
   await writeSteps('one\ntwo')
   await click(button('Run steps'))
@@ -330,6 +332,7 @@ it('brings back the graph on screen after a saved run took its place', async () 
 
 it('continues a cut answer with its own style, whatever the field says now', async () => {
   answer = call => call.body.so_far ? { text: 'half and whole', model: 'alpha' } : { text: 'half', model: 'alpha', truncated: true }
+  await tool('steps')
   await type(input(), 'source')
   await writeSteps('first\nsecond')
   await type(field('Response style'), 'praezise')
@@ -499,6 +502,159 @@ it('brings back a removed or replaced workflow, without losing what was saved si
   expect(stored().map(w => w.name)).toEqual(['Week', 'Month'])
 })
 
+/* Workflows with branches: every one has a name, and one never takes the place of another in silence */
+
+const pane = () => all('.flow-editor')[0]
+const inFlow = (text: string) => [...pane().querySelectorAll('button')].find(e => e.textContent!.includes(text))!
+const flowsKept = () => (JSON.parse(localStorage.getItem('studio.localTools.v1') || '[]') as { name: string; nodes: { instruction: string }[] }[]).map(v => [v.name, v.nodes[0].instruction])
+async function keepFlow(name: string, text: string) {
+  await type(all('.flow-node')[0].querySelector('textarea')!, text)
+  await type(pane().querySelector('input[aria-label="Workflow name"]')!, name)
+  await click(inFlow('Save workflow'))
+}
+
+it('keeps several workflows with branches by name, and brings a replaced one back', async () => {
+  await tool('graph')
+  await keepFlow('Letters', 'one')
+  expect(all('.toast').at(-1)!.textContent).toContain('“Letters” is saved.')
+  await keepFlow('Invoices', 'two')
+  expect(flowsKept()).toEqual([['Letters', 'one'], ['Invoices', 'two']])
+  await keepFlow('Letters', 'three')
+  expect(flowsKept()).toEqual([['Letters', 'three'], ['Invoices', 'two']])
+  await click(all('.toast button', 'Undo').at(-1)!)
+  expect(flowsKept()).toEqual([['Letters', 'one'], ['Invoices', 'two']])
+  // what it does stands there in words before it is opened
+  const entry = [...pane().querySelectorAll('details')].find(e => e.querySelector(':scope > summary')?.textContent === 'Invoices')!
+  expect(entry.querySelector('.flow-words')!.textContent).toBe('twoworks with: Your text')
+  await click([...entry.querySelectorAll('button')].find(e => e.textContent === 'Open')!)
+  expect(flowTexts()).toEqual(['two'])
+  await click(inFlow('Bring back the previous workflow'))
+  expect(flowTexts()).toEqual(['three'])
+})
+
+it('shows the workflow an earlier version saved without a name, until it is removed', async () => {
+  const old = JSON.stringify([{ id: 1, kind: 'infer', instruction: 'from before', parents: [], condition: '', invert: false, repeat: 1, retries: 0 }])
+  localStorage.setItem('studio.graph.v1', old)
+  await reopen()
+  await tool('graph')
+  expect(flowTexts()).toEqual(['from before'])
+  await keepFlow('New', 'something else')
+  const entry = () => [...pane().querySelectorAll('details')].find(e => e.querySelector(':scope > summary')?.textContent === 'Workflow saved earlier')
+  const press = (text: string) => click([...entry()!.querySelectorAll('button')].find(e => e.textContent === text)!)
+  await press('Open')
+  expect(flowTexts()).toEqual(['from before'])
+  await press('Remove')
+  expect(entry()).toBeUndefined()
+  expect(flowTexts()).toEqual(['from before'])
+  await click(all('.toast button', 'Undo').at(-1)!)
+  expect(localStorage.getItem('studio.graph.v1')).toBe(old)
+  expect(entry()).toBeDefined()
+})
+
+it('runs a workflow with branches with the model of the settings', async () => {
+  models = [chat('alpha'), chat('beta', { recommended: true })]
+  await reopen()
+  await tool('graph')
+  await type(input(), 'source')
+  await type(all('.flow-node')[0].querySelector('textarea')!, 'one')
+  await type(visible<HTMLLabelElement>('label', 'Model for steps')[0].querySelector('select')!, 'quality')
+  await click(button('Run workflow'))
+  expect(steps().at(-1)!.body.model).toBe('beta')
+})
+
+it('has the results of the steps and of a workflow again after a new start of the page', async () => {
+  await tool('steps')
+  await type(input(), 'source')
+  await writeSteps('one')
+  await click(button('Run steps'))
+  await tool('graph')
+  await type(all('.flow-node')[0].querySelector('textarea')!, 'two')
+  await click(button('Run workflow'))
+  await reopen()
+  await tool('graph')
+  expect(all('.flow-node > .flow-result').map(e => e.textContent)).toEqual(['answer'])
+  expect(visible('.work-results')).toHaveLength(0)
+  await tool('steps')
+  expect(visible('.result-card__text').map(e => e.textContent)).toEqual(['answer'])
+  // removing them can be undone, and they stay away afterwards
+  await click(visible('button', 'Remove the results')[0])
+  expect(visible('.work-results')).toHaveLength(0)
+  await click(all('.toast button', 'Undo').at(-1)!)
+  expect(visible('.work-results')).toHaveLength(1)
+  await click(visible('button', 'Remove the results')[0])
+  await reopen()
+  await tool('steps')
+  expect(visible('.work-results')).toHaveLength(0)
+})
+
+it('says in words when a step runs, and keeps the way it is stored', async () => {
+  const kept = () => localStorage.getItem('studio.text.work.steps')
+  const menu = async (item: string) => { await click(all('.step-list [aria-haspopup=menu]')[0]); await click(all('[role=menuitem]', item)[0]) }
+  await tool('steps')
+  await writeSteps('[unless:Invoice] Shorten it\nTranslate it')
+  expect(stepTexts()).toEqual(['Shorten it', 'Translate it'])
+  const word = () => dialog().querySelector<HTMLInputElement>('.step-list .only-if input')!
+  const kind = () => dialog().querySelector<HTMLSelectElement>('.step-list .only-if select')!
+  expect([word().value, kind().value]).toEqual(['Invoice', 'not'])
+  await type(kind(), 'has')
+  await type(word(), 'Order')
+  await type(all<HTMLTextAreaElement>('.step-list textarea')[0], 'Answer it')
+  expect(kept()).toBe('[if:Order] Answer it\nTranslate it')
+  await menu('Always run')
+  expect(kept()).toBe('Answer it\nTranslate it')
+  expect(word()).toBeNull()
+  // a condition without a word is none
+  await menu('Run only sometimes')
+  await type(kind(), 'not')
+  expect(kept()).toBe('Answer it\nTranslate it')
+  await type(word(), 'Bill')
+  expect(kept()).toBe('[unless:Bill] Answer it\nTranslate it')
+})
+
+it('gives back the typed text after a result took its place', async () => {
+  await tool('steps')
+  await type(input(), 'my own words')
+  await click(button('Run steps'))
+  await click(visible('button', 'Use as input')[0])
+  expect(input().value).toBe('answer')
+  await click(all('.toast button', 'Undo').at(-1)!)
+  expect(input().value).toBe('my own words')
+})
+
+it('saves a result as Word or text and goes on with it in a chat', async () => {
+  let words = ''
+  const hear = (event: Event) => { words = (event as CustomEvent<string>).detail }
+  window.addEventListener('studio:chat-with', hear)
+  Object.assign(URL, { createObjectURL: () => 'blob:file', revokeObjectURL: () => {} })
+  await tool('steps')
+  await type(input(), 'source')
+  await click(button('Run steps'))
+  await click(visible('.result-actions button', 'Save')[0])
+  await click(all('[role=menuitem]', 'Word')[0])
+  expect(sent.find(call => call.path === '/api/workspace/document')!.body).toEqual({ text: 'answer', title: 'Result', format: 'docx' })
+  await click(visible('.result-actions button', 'Go on in the chat')[0])
+  expect(words).toBe('answer')
+  window.removeEventListener('studio:chat-with', hear)
+})
+
+it('shows the answer to a goal first and the way there in words', async () => {
+  const said = [{ action: 'count', value: '' }, { action: 'find', value: 'May' }, { action: 'finish', value: 'Two dates.' }, { reached: true, reason: '' }]
+  answer = () => ({ text: JSON.stringify(said.shift()), model: 'alpha', stats: {} })
+  await tool('goal')
+  await type(input(), 'On 3 May we eat.\nOn 9 May we sing.\nThen we rest.')
+  await type(all<HTMLTextAreaElement>('[data-area=workflowTab] textarea').find(e => e.placeholder.startsWith('For example: Find'))!, 'Find the dates')
+  await click(button('Run agent'))
+  const results = visible('.work-results')[0]
+  expect(results.querySelector('h3')!.textContent).toBe('Result')
+  expect(results.querySelector('.result-card__text')!.textContent).toBe('Two dates.')
+  const parts = results.querySelector<HTMLDetailsElement>('.result-parts')!
+  expect(parts.open).toBe(false)
+  expect([...parts.querySelectorAll('header strong')].map(e => e.textContent)).toEqual(['1. Count', '2. Searched for “May”'])
+  expect(parts.textContent).toContain('13 words, ')
+  expect(results.textContent).not.toContain('{"')
+  expect(parts.querySelectorAll('.result-card')[1].querySelectorAll('br')).toHaveLength(1)
+})
+
 it('opens from the command palette, which knows no model', async () => {
   await act(async () => dialog().close())
   expect(dialog().open).toBe(false)
@@ -660,9 +816,9 @@ it('keeps what was typed over a new start of the page', async () => {
   await type(input(), 'my notes')
   await type(all<HTMLTextAreaElement>('.step-list textarea')[0], 'one step\nand one more')
   await type(field('What should the model'), 'rename it')
-  const small = (label: string) => dialog().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
-  const names = { 'Workflow name': 'Week', 'Layout name': 'Wide', 'Tool name': 'Letters' }
-  for (const [label, text] of Object.entries(names)) await type(small(label), text)
+  // the steps, the view and the workflow with branches have a name each
+  const names = () => all<HTMLInputElement>('input[aria-label="Workflow name"], input[aria-label="Layout name"]')
+  for (const [index, text] of ['Wide', 'Week', 'Letters'].entries()) await type(names()[index], text)
   const compared = () => [...all('[data-pane=diff]')[0].querySelectorAll('textarea')].slice(0, 2)
   await type(compared()[0], 'before'); await type(compared()[1], 'after')
   const graph = () => dialog().querySelector<HTMLTextAreaElement>('.flow-node textarea')!
@@ -673,7 +829,7 @@ it('keeps what was typed over a new start of the page', async () => {
   // several lines in one step have become steps of their own
   expect(stepTexts()).toEqual(['one step', 'and one more', ...stepTexts().slice(2)])
   expect(field('What should the model').value).toBe('rename it')
-  expect(Object.keys(names).map(label => small(label).value)).toEqual(Object.values(names))
+  expect(names().map(e => e.value)).toEqual(['Wide', 'Week', 'Letters'])
   expect(compared().map(e => e.value)).toEqual(['before', 'after'])
   expect(graph().value).toBe('my step')
   // emptied steps stay empty while the window is open

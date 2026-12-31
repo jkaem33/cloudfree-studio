@@ -1,34 +1,53 @@
 import type {Model} from '../api/models'
 import { FileField } from './FileField'
-import {FlowMap} from './FlowMap'
+import { FlowNodes, FlowWords } from './FlowNodes'
 import { Markdown } from './Markdown'
 import { Go, More } from './ToolPane'
+import { ResultActions } from './ResultActions'
+import { useToast } from './ui'
+import { lineByLine } from '../lib/results'
 import { useUndoable } from '../lib/undoable'
 import { FlowDraft } from './FlowDraft'
-import {restoreFlow,recoveryKey,unchanged,type Roles,type Snapshot} from '../lib/flow'
+import {earlierGraph,FLOWS_MAX,keepGraph,keepValues,keptValues,LINE_KINDS,restoreFlow,recoveryKey,savedFlows,setEarlierGraph,storeFlows,unchanged,type Roles,type SavedFlow,type Snapshot} from '../lib/flow'
 import {CutOff,runStep} from '../lib/step'
 import {useDraft} from '../lib/drafts'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useT } from '../i18n'
-import { executeFlow, node, validFlow, graphKey, type FlowNode } from '../lib/flow'
+import { executeFlow, node, validFlow, type FlowNode } from '../lib/flow'
 import { downloadText } from '../lib/chatExport'
 
-type Tool={name:string;nodes:FlowNode[]}
-const toolKey='studio.localTools.v1'
-function readTools():Tool[]{
-  try {
-    const data=JSON.parse(localStorage.getItem(toolKey)||'[]')
-    return data.filter((v:Tool)=>typeof v?.name==='string' && v.name.length<=60 && validFlow(v.nodes)).slice(0,24)
-  }catch{return []}
-}
-
+/** The same object when nothing falls away: moving a step must not save every result again. */
 const only=<T,>(values:Record<number,T>,ids:Set<number>):Record<number,T>=>
-  Object.fromEntries(Object.entries(values).filter(([id])=>ids.has(+id)))
+  Object.keys(values).every(id=>ids.has(+id))?values:Object.fromEntries(Object.entries(values).filter(([id])=>ids.has(+id)))
 
 /** What a step came to. The bar leads to the last one. */
-const Result=({text}:{text:string})=><div className="flow-result result-card__text md" data-result tabIndex={-1}><Markdown text={text}/></div>
+const Result=({n,text}:{n:FlowNode;text:string})=><div className="flow-result result-card__text md" data-result tabIndex={-1}><Markdown text={LINE_KINDS.includes(n.kind)?lineByLine(text):text}/></div>
 
-type Props = {models:Model[]; propose:(plan:{action:NonNullable<FlowNode['output']>;value:string})=>void; nodes:FlowNode[]; set:(nodes:FlowNode[])=>void; source:string; steps:string[]; profile:string; busy:boolean; onOutput:(text:string)=>void
+/** What one place for a workflow without a name held until 4.0.1. It stays in the list until it has a name or is removed. */
+function earlier(flows:SavedFlow[]):FlowNode[]|undefined{
+  try{
+    const text=earlierGraph(),nodes:unknown=JSON.parse(text||'null')
+    if(validFlow(nodes)&&!flows.some(v=>JSON.stringify(v.nodes)===text))return nodes
+  }catch{ /* damaged: there is nothing to show */ }
+}
+
+/** A saved workflow: what it does, in words, before it takes the place of the one on screen. */
+function Saved({name,nodes,open,drop}:{name:string;nodes:FlowNode[];open:()=>void;drop:()=>void}){
+  const t=useT()
+  return <details>
+    <summary>{name}</summary>
+    <FlowWords nodes={nodes}/>
+    <div className="library-tools">
+      <button type="button" className="btn btn--secondary btn--sm" onClick={open}>{t('work.flow.openSaved')}</button>
+      <button type="button" className="btn btn--ghost btn--sm" onClick={drop}>{t('models.library.remove')}</button>
+    </div>
+  </details>
+}
+
+type Props = {models:Model[]
+  /** What the settings picked for this tool; without it the chosen chat model works. */
+  model?:string
+  propose:(plan:{action:NonNullable<FlowNode['output']>;value:string})=>void; nodes:FlowNode[]; set:(nodes:FlowNode[])=>void; source:string; steps:string[]; profile:string; busy:boolean; onOutput:(text:string)=>void
   /** The input with passages from the shared folders, when the person allowed it. */
   material:()=>Promise<string>
   progress:(text:string)=>void
@@ -36,18 +55,33 @@ type Props = {models:Model[]; propose:(plan:{action:NonNullable<FlowNode['output
   blocked:ReactNode
   /** 'own': the tool shows the result itself, the bar leads there. */
   perform:(task:(signal:AbortSignal)=>Promise<void>,result?:'own')=>Promise<void>}
-export function FlowEditor({models,propose,nodes,set,source,steps,profile,busy,onOutput,perform,material,progress,blocked}:Props) {
+export function FlowEditor({models,model,propose,nodes,set,source,steps,profile,busy,onOutput,perform,material,progress,blocked}:Props) {
   const t = useT()
   const undoable=useUndoable()
-  const [tools,save]=useState(readTools)
-  const [tool,title]=useDraft('work.tool')
+  const toast=useToast()
+  const [flows,listFlows]=useState(savedFlows)
+  const [name,setName]=useDraft('work.tool')
+  const old=earlier(flows)
   const [roles,assign]=useState<Roles>({})
   const roleOptions=models.filter(m=>!m.retired&&m.compatibility?.level!=='incompatible'&&m.compatibility?.check!=='failed'&&
     (!m.license.requires_acceptance||m.license.accepted))
-  function store(data:Tool[]){
-    void perform(async()=>{localStorage.setItem(toolKey,JSON.stringify(data));save(data);title('')})
+  /** One entry changes; the others stay as they are stored now, another window may have added some. */
+  const store=(entry:SavedFlow|undefined,gone=entry?.name)=>void perform(async()=>{
+    const list=savedFlows(),at=list.findIndex(v=>v.name===gone),next=list.filter(v=>v.name!==gone)
+    if(entry)next.splice(at<0?next.length:at,0,entry)
+    storeFlows(next);listFlows(next)
+  })
+  function saveFlow(){
+    const entry={name:name.trim(),nodes},before=savedFlows().find(v=>v.name===entry.name)
+    store(entry)
+    if(before&&JSON.stringify(before.nodes)!==JSON.stringify(nodes))undoable('replaced',entry.name,()=>store(before))
+    else toast(t('work.flow.kept',{name:entry.name}))
   }
-  const [values,update] = useState<Record<number,string|undefined>>({})
+  const [values,update] = useState(()=>keptValues(nodes))
+  const current=useRef(nodes)
+  useEffect(()=>{current.current=nodes},[nodes])
+  // the steps they belong to are saved with them: that is enough when only the steps change
+  useEffect(()=>keepValues(current.current,values),[values])
   const [recover,enable]=useState(false)
   const [saved,refresh]=useState(()=>restoreFlow())
   const [reports,show]=useState<Record<number,string[]>>({})
@@ -64,7 +98,7 @@ export function FlowEditor({models,propose,nodes,set,source,steps,profile,busy,o
   /** `snapshot`: a saved run, which brings its own graph. With `goOn` the cut run: it goes on with the graph
    *  on screen, because steps after the cut one may have changed since; input and style stay as they were. */
   async function run(signal:AbortSignal,snapshot?:Snapshot,goOn=false){
-    const state:Snapshot=!snapshot?{nodes,source:await material(),profile,values:{},roles}
+    const state:Snapshot=!snapshot?{nodes,source:await material(),profile,values:{},roles,...(model&&{model})}
       :goOn?{...snapshot,nodes,roles,values:only(snapshot.values,unchanged(snapshot.nodes,nodes))}
       :{...snapshot,values:{...snapshot.values}}
     if(!goOn){
@@ -86,8 +120,10 @@ export function FlowEditor({models,propose,nodes,set,source,steps,profile,busy,o
     persist()
     try{
       await executeFlow(state.nodes,state.source,signal,async(instruction,text,role)=>{
-        const picked=role&&state.roles?.[role]
-        if(picked&&!models.some(m=>m.id===picked))throw Error(t('work.flow.roleGone',{role:t(`models.workspace.${role}`)}))
+        const own=role&&state.roles?.[role]
+        if(own&&!models.some(m=>m.id===own))throw Error(t('work.flow.roleGone',{role:t(`models.workspace.${role}`)}))
+        // a saved run can be older than what is installed now
+        const picked=own||(models.some(m=>m.id===state.model)?state.model:undefined)
         const key=JSON.stringify([instruction,text,picked])
         const before=answers.current.get(key)
         if(goOn&&before?.whole)return before.text
@@ -123,6 +159,7 @@ export function FlowEditor({models,propose,nodes,set,source,steps,profile,busy,o
     set(list);update({});show({});stopAt(undefined)
   }
   const empty=nodes.find(n=>['infer','team'].includes(n.kind)&&!n.instruction.trim())
+  const full=flows.length>=FLOWS_MAX&&!flows.some(v=>v.name===name.trim())
   const roleChoice=nodes.some(n=>n.kind==='team')&&roleOptions.length>1
   return <div className="flow-editor">
     <fieldset disabled={busy} className="tool-form">
@@ -133,100 +170,61 @@ export function FlowEditor({models,propose,nodes,set,source,steps,profile,busy,o
         <button type="button" className="btn btn--ghost btn--sm" disabled={!steps.length || steps.length>16}
           onClick={() => replace(steps.map((instruction,i) => ({...node(i+1,i?[i]:[]),instruction})))}>
           {t('models.workspace.fromSteps')}</button></div>
-      {nodes.length>1&&<FlowMap nodes={nodes} set={change}/>}
-      {nodes.map((n,i)=>{
-        const patch=(changes:Partial<FlowNode>)=>change(nodes.map(v=>v===n?{...v,...changes}:v))
-        const special=[n.condition&&t(n.invert?'work.flow.unless':'work.flow.onlyIf',{text:n.condition}),n.repeat>1&&t('work.flow.rounds',{count:n.repeat}),
-          n.output&&t(`models.workspace.tool_${n.output}`)].filter(Boolean).join(' · ')
-        return <section className="flow-node" key={n.id} aria-label={t('models.workspace.step')+' '+n.id}>
-          <div className="tool-row">
-            <strong>{t('models.workspace.step')} {n.id}</strong>
-            <span className="tool-note">{t('work.flow.uses',{what:n.parents.length?n.parents.map(id=>t('models.workspace.step')+' '+id).join(' + '):t('work.input.text')})}</span>
-            <button type="button" disabled={nodes.length===1 || nodes.some(v=>v.parents.includes(n.id))} title={nodes.some(v=>v.parents.includes(n.id))?t('work.flow.inUse'):undefined}
-              className="btn btn--ghost btn--sm" onClick={()=>change(nodes.filter(v=>v!==n))}>{t('models.library.remove')}</button>
-          </div>
-          <select aria-label={t('models.workspace.step')+' '+n.id} value={n.kind} onChange={e=>patch({kind:e.target.value as FlowNode['kind']})}>
-            {(['infer','team','unique','sortLines','mergeText','substitute'] as const).map(k=><option key={k} value={k}>{t(`models.workspace.${k}`)}</option>)}
-          </select>
-          {n.kind==='team' && <p>{t('models.workspace.teamHint')}</p>}
-          {['infer','team','substitute'].includes(n.kind) && <textarea rows={2} aria-label={'#'+n.id} placeholder={n.kind==='substitute'?undefined:t('work.steps.placeholder')} maxLength={4000} value={n.instruction} onChange={e=>patch({instruction:e.target.value})}/>}
-          <More title="work.flow.when" state={special}>
-            {i>0&&<fieldset className="tool-group">
-              <legend>{t('work.flow.from')}</legend>
-              <div className="library-tools">
-                {nodes.slice(0,i).map(p=><label key={p.id}><input type="checkbox" checked={n.parents.includes(p.id)}
-                  onChange={e=>patch({parents:e.target.checked?[...n.parents,p.id]:n.parents.filter(id=>id!==p.id)})}/> {t('models.workspace.step')} {p.id}</label>)}
-              </div>
-            </fieldset>}
-            <div className="form-row">
-              <label>{t('models.workspace.contains')} <input maxLength={200} value={n.condition} onChange={e=>patch({condition:e.target.value})}/></label>
-              <label>{t('models.workspace.repeat')} <select value={n.repeat} onChange={e=>patch({repeat:+e.target.value})}>{[1,2,3,4].map(v=><option key={v}>{v}</option>)}</select></label>
-              {n.kind==='infer' && <label>{t('models.workspace.retries')} <select value={n.retries} onChange={e=>patch({retries:+e.target.value})}>{[0,1,2].map(v=><option key={v}>{v}</option>)}</select></label>}
-            </div>
-            <label><input type="checkbox" checked={n.invert} onChange={e=>patch({invert:e.target.checked})}/> {t('models.workspace.invert')}</label>
-            <label>{t('models.workspace.attachFlow')}
-              <select value={n.output||''} onChange={e=>patch({output:e.target.value as FlowNode['output']||undefined})}>
-                <option value="">{t('models.workspace.toolNone')}</option>
-                {(['speech','draft','video','export'] as const).map(k=><option key={k} value={k}>{t(`models.workspace.tool_${k}`)}</option>)}
-              </select>
-            </label>
-          </More>
-          {reports[n.id]?.map((text,index)=>{
-            // "Stage · what it wrote"
-            const at=text.indexOf(' · ')
-            return <details className="flow-report" key={index}><summary>{text.slice(0,at)}</summary><div className="result-card__text md"><Markdown text={text.slice(at+3)}/></div></details>
-          })}
-          {!!values[n.id]&&n.output&&<button type="button" className="btn btn--secondary btn--sm" disabled={values[n.id]!.length>(n.output==='export'?100000:2000)}
-            onClick={()=>propose({action:n.output!,value:values[n.id]!})}>{t('models.workspace.approveFlow')}</button>}
-          {cut?.node===n.id&&<><Result text={cut.text}/><p className="result-cut">{t('work.cut.note')} {nodes.some(v=>v!==n&&!Object.hasOwn(values,v.id))&&t('work.cut.chain')}</p>
-            <button type="button" className="btn btn--primary btn--sm" onClick={()=>void perform(signal=>run(signal,cut.state,true),'own')}>{t('work.cut.go')}</button></>}
-          {Object.hasOwn(values,n.id) && (values[n.id]==null ? <p className="tool-note">{t('models.workspace.skipped')}</p> : values[n.id] && <Result text={values[n.id]!}/>)}
-          {values[n.id] && <button type="button" className="btn btn--secondary btn--sm flow-take" onClick={()=>onOutput(values[n.id]!)}>{t('models.workspace.takeOutput')}</button>}
-        </section>
-      })}
-      <button type="button" className="btn btn--ghost btn--sm step-list__add" disabled={nodes.length>=16} onClick={()=>change([...nodes,node(Math.max(...nodes.map(n=>n.id))+1,[nodes.at(-1)!.id])])}>+ {t('models.workspace.step')}</button>
-      <Go label={t('models.workspace.runGraph')} disabled={busy} why={blocked||!source.trim()&&t('work.flow.needsInput')||empty&&t('work.flow.needsStep',{n:empty.id})} onClick={()=>void perform(signal=>run(signal),'own')}/>
+      <FlowNodes nodes={nodes} set={change}>{n=><>
+        {reports[n.id]?.map((text,index)=>{
+          // "Stage · what it wrote"
+          const at=text.indexOf(' · ')
+          return <details className="flow-report" key={index}><summary>{text.slice(0,at)}</summary><div className="result-card__text md"><Markdown text={text.slice(at+3)}/></div></details>
+        })}
+        {!!values[n.id]&&n.output&&<button type="button" className="btn btn--secondary btn--sm" disabled={values[n.id]!.length>(n.output==='export'?100000:2000)}
+          onClick={()=>propose({action:n.output!,value:values[n.id]!})}>{t('models.workspace.approveFlow')}</button>}
+        {cut?.node===n.id&&<><Result n={n} text={cut.text}/><p className="result-cut">{t('work.cut.note')} {nodes.some(v=>v!==n&&!Object.hasOwn(values,v.id))&&t('work.cut.chain')}</p>
+          <button type="button" className="btn btn--primary btn--sm" onClick={()=>void perform(signal=>run(signal,cut.state,true),'own')}>{t('work.cut.go')}</button></>}
+        {Object.hasOwn(values,n.id) && (values[n.id]==null ? <p className="tool-note">{t('models.workspace.skipped')}</p> : values[n.id] && <Result n={n} text={values[n.id]!}/>)}
+        {values[n.id] && <ResultActions text={values[n.id]!} title={t('work.result.one')} lines={LINE_KINDS.includes(n.kind)} busy={busy} use={onOutput}/>}
+      </>}</FlowNodes>
+      <Go label={t('models.workspace.runGraph')} disabled={busy} why={blocked||!source.trim()&&t('work.flow.needsInput')||empty&&t('work.flow.needsStep',{n:empty.id})} onClick={()=>void perform(signal=>run(signal),'own')}>
+        {Object.keys(values).length>0&&<button type="button" className="btn btn--ghost btn--sm" onClick={()=>{
+          const before=values
+          update({});show({});stopAt(undefined)
+          undoable('gone',t('models.workspace.output'),()=>update(now=>Object.keys(now).length?now:only(before,unchanged(nodes,current.current))))
+        }}>{t('work.batch.clear')}</button>}
+      </Go>
       {saved && <details className="tool-more">
         <summary><span>{t('models.workspace.resumeFlow')} · {Object.keys(saved.values).length} / {saved.nodes.length}</span></summary>
         <div className="tool-more__body">
           <pre>{saved.source}</pre>
-          <pre>{saved.nodes.map(n=>'#'+n.id+' '+n.kind+' '+n.instruction).join('\n')}</pre>
+          <FlowWords nodes={saved.nodes}/>
           <div className="library-tools">
             <button type="button" className="btn btn--secondary btn--sm" disabled={!!blocked} onClick={()=>void perform(signal=>run(signal,saved),'own')}>{t('models.workspace.resumeFlow')}</button>
             <button type="button" className="btn btn--ghost btn--sm" onClick={()=>{localStorage.removeItem(recoveryKey);refresh(undefined)}}>{t('models.workspace.forgetFlow')}</button>
           </div>
         </div>
       </details>}
-      <More title="work.flow.keep" state={tools.length?t('work.steps.saved',{count:tools.length}):undefined}>
+      <More title="work.flow.keep" state={flows.length||old?t('work.steps.saved',{count:flows.length+(old?1:0)}):undefined}>
+        {flows.map(v=><Saved key={v.name} name={v.name} nodes={v.nodes} open={()=>{replace(v.nodes);setName(v.name)}} drop={()=>{
+          store(undefined,v.name)
+          undoable('gone',v.name,()=>store(v))
+        }}/>)}
+        {old&&<Saved name={t('work.flow.earlier')} nodes={old} open={()=>replace(old)} drop={()=>{
+          const text=earlierGraph()
+          const put=(value:string|null)=>void perform(async()=>{setEarlierGraph(value);keepGraph(current.current);listFlows(savedFlows())})
+          put(null)
+          undoable('gone',t('work.flow.earlier'),()=>put(text))
+        }}/>}
+        <div className="tool-row">
+          <input type="text" value={name} placeholder={t('models.workspace.name')} aria-label={t('models.workspace.name')} maxLength={60} onChange={e=>setName(e.target.value)}/>
+          <button type="button" className="btn btn--secondary btn--sm" disabled={!name.trim()||full} onClick={saveFlow}>{t('models.workspace.save')}</button>
+        </div>
+        {full&&<p>{t('work.flow.full',{max:FLOWS_MAX})}</p>}
         <div className="library-tools">
-          <button type="button" className="btn btn--secondary btn--sm" onClick={() => void perform(async () => {
-            localStorage.setItem(graphKey,JSON.stringify(nodes))
-          })}>{t('models.workspace.save')}</button>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={() => downloadText('Studio-flow.json',JSON.stringify(nodes,null,2),'application/json')}>{t('work.flow.save')}</button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => downloadText('Studio-flow.json',JSON.stringify(nodes,null,2),'application/json')}>{t('work.flow.save')}</button>
           <FileField label={t('work.flow.open')} accept=".json" onFiles={([file])=>void perform(async ()=>{
             let data:unknown
             try{data=JSON.parse(await file.text())}catch{throw Error(t('work.error.json'))}
             if(file.size>500000||!validFlow(data)) throw Error(t('work.flow.notFlow'))
             replace(data)
           })}/>
-        </div>
-        <h5>{t('models.workspace.toolsGuide')}</h5>
-        <p>{t('models.workspace.toolsHint')}</p>
-        {tools.map(v=><details key={v.name}>
-          <summary>{v.name}</summary>
-          <pre>{v.nodes.map(n=>'#'+n.id+' '+n.kind+' '+n.instruction).join('\n')}</pre>
-          <div className="library-tools">
-            <button type="button" className="btn btn--secondary btn--sm" onClick={()=>replace(v.nodes)}>{t('models.workspace.previewTool')}</button>
-            <button type="button" className="btn btn--ghost btn--sm" onClick={()=>{
-              store(tools.filter(k=>k!==v))
-              undoable('gone',v.name,()=>store([v,...readTools().filter(k=>k.name!==v.name)]))
-            }}>{t('models.library.remove')}</button>
-          </div>
-        </details>)}
-        <div className="tool-row">
-          <input type="text" value={tool} placeholder={t('models.workspace.toolTitle')} aria-label={t('models.workspace.toolTitle')} maxLength={60} onChange={e=>title(e.target.value)}/>
-          <button type="button" className="btn btn--secondary btn--sm" disabled={!tool.trim()||tools.length>=24||tools.some(v=>v.name===tool.trim())}
-            onClick={()=>store([...tools,{name:tool.trim(),nodes}])}>{t('models.workspace.addTool')}</button>
         </div>
         <label><input type="checkbox" checked={recover} onChange={e=>enable(e.target.checked)}/> {t('models.workspace.rememberFlow')}</label>
       </More>

@@ -6,6 +6,7 @@ import { validFlow, type FlowNode } from '../lib/flow'
 import { SCHEDULE_EVENT, SHOW_RESULT_EVENT, takeWanted, when, type Scheduled, type ScheduleRun } from '../lib/schedules'
 import { errorText } from '../state/studio'
 import { scheduleBody, ScheduleForm, scheduleGap, type ScheduleDraft } from './ScheduleForm'
+import { FlowWords, StepWords } from './FlowNodes'
 import { Markdown } from './Markdown'
 import { Go } from './ToolPane'
 import { useToast } from './ui'
@@ -196,7 +197,7 @@ function Entry({ item, act }: { item: Scheduled; act: (action: Action) => void }
       </button>}
       {remove}
     </div>
-    <details><summary>{t('work.schedule.content')}</summary>{item.graph?<Review nodes={item.graph}/>:<pre>{item.steps.join('\n')}</pre>}{item.text && <pre>{item.text}</pre>}</details>
+    <details><summary>{t('work.schedule.content')}</summary>{item.graph ? <><FlowWords nodes={item.graph} /><p>{t('models.workspace.graphResults')}</p></> : <StepWords steps={item.steps} />}{item.text && <pre>{item.text}</pre>}</details>
     {item.history.map(h => <details key={h.at} id={place(item, h)}>
       <summary>{[date(h.at), t(h.error ? 'work.schedule.failed' : 'work.schedule.result'), h.file, h.model].filter(Boolean).join(' · ')}</summary>
       {h.late && <p>{t('connect.schedule.late', { date: date(h.late) })}</p>}
@@ -211,19 +212,4 @@ function Entry({ item, act }: { item: Scheduled; act: (action: Action) => void }
       {h.empty ? <p>{t('work.schedule.empty')}</p> : h.text && <div className="result-card__text md"><Markdown answer text={h.text} /></div>}
     </details>)}
   </article>
-}
-
-/** The steps of a workflow in words. */
-export function Review({nodes}:{nodes:FlowNode[]}) {
-  const t=useT()
-  return <>
-    <p>{t('models.workspace.graphResults')}</p>
-    {nodes.map(n=><div key={n.id}>
-      <strong>{t('models.workspace.step')} {n.id} · {t(`models.workspace.${n.kind}`)}</strong>
-      <p>{t('work.flow.uses',{what:n.parents.length?n.parents.map(id=>t('models.workspace.step')+' '+id).join(' + '):t('work.input.text')})}</p>
-      {n.condition && <p>{n.invert?t('models.workspace.invert')+' · ':''}{t('models.workspace.contains')} · {n.condition}</p>}
-      <p>{t('models.workspace.repeat')} · {n.repeat} {n.kind==='infer' && t('models.workspace.retries')+' · '+n.retries}</p>
-      {(n.kind==='infer'||n.kind==='substitute') && <pre>{n.instruction}</pre>}
-    </div>)}
-  </>
 }

@@ -65,7 +65,9 @@ export async function review(goal:string,source:string,infer:(instruction:string
 
 /** Models of the review roles, by id; a role without one uses the chosen model. */
 export type Roles=Partial<Record<ReviewStage,string>>
-export type Snapshot={nodes:FlowNode[];source:string;profile:string;values:Record<number,string|null>;roles?:Roles}
+export type Snapshot={nodes:FlowNode[];source:string;profile:string;values:Record<number,string|null>;roles?:Roles
+  /** The model a setting picked for this run; without it the chosen chat model. */
+  model?:string}
 export const recoveryKey='studio.flow.recovery.v1'
 export function restoreFlow():Snapshot|undefined{
   try {
@@ -73,6 +75,7 @@ export function restoreFlow():Snapshot|undefined{
     if(!data || !validFlow(data.nodes) || typeof data.source!=='string' || data.source.length>100000 ||
       !['normal','praezise','kreativ'].includes(data.profile) || !data.values || typeof data.values!=='object' ||
       !Object.values(data.values).every(v=>v===null||typeof v==='string'&&v.length<=100000) ||
+      (data.model!==undefined && typeof data.model!=='string') ||
       (data.roles!==undefined && (!data.roles || typeof data.roles!=='object' || !Object.values(data.roles).every(v=>typeof v==='string'))))return
     return data
   }catch{return}
@@ -160,7 +163,22 @@ export async function executeFlow(nodes: FlowNode[], source: string, signal: Abo
   finally { stopped = true; await Promise.allSettled(pending.values()) }
 }
 
-export const graphKey = 'studio.graph.v1'
+/** Named workflows. Until 4.0.1 the page called them tools. */
+export type SavedFlow = { name: string; nodes: FlowNode[] }
+const flowsKey = 'studio.localTools.v1'
+export const FLOWS_MAX = 24
+export function savedFlows(): SavedFlow[] {
+  try {
+    const data = JSON.parse(localStorage.getItem(flowsKey) || '[]')
+    return data.filter((v: SavedFlow) => typeof v?.name === 'string' && v.name.length <= 60 && validFlow(v.nodes)).slice(0, FLOWS_MAX)
+  } catch { return [] }
+}
+export const storeFlows = (flows: SavedFlow[]) => localStorage.setItem(flowsKey, JSON.stringify(flows))
+
+/** The one place for a workflow without a name that Studio had until 4.0.1. Nothing writes there any more. */
+const graphKey = 'studio.graph.v1'
+export const earlierGraph = () => localStorage.getItem(graphKey)
+export const setEarlierGraph = (text: string | null) => text === null ? localStorage.removeItem(graphKey) : localStorage.setItem(graphKey, text)
 export function initialGraph() {
   try {
     const value = JSON.parse(localStorage.getItem(graphKey) || 'null')
@@ -179,4 +197,18 @@ export function openGraph() {
 export function keepGraph(nodes: FlowNode[]) {
   const text = JSON.stringify(nodes)
   setDraft('work.graph', text === JSON.stringify(initialGraph()) ? '' : text)
+}
+
+/** The results of the last run, as long as their steps are the same. */
+export function keptValues(nodes: FlowNode[]): Record<number, string | undefined> {
+  try {
+    const kept = JSON.parse(draftOf('work.flowResults') || 'null')
+    if (!validFlow(kept?.nodes) || !kept.values || !Object.values(kept.values).every(v => v === null || typeof v === 'string')) return {}
+    const same = unchanged(kept.nodes, nodes)
+    return Object.fromEntries(Object.entries(kept.values as Record<string, string | null>).filter(([id]) => same.has(+id)).map(([id, v]) => [id, v ?? undefined]))
+  } catch { return {} }
+}
+export function keepValues(nodes: FlowNode[], values: Record<number, string | undefined>) {
+  const text = Object.keys(values).length ? JSON.stringify({ nodes, values: Object.fromEntries(Object.entries(values).map(([id, v]) => [id, v ?? null])) }) : ''
+  setDraft('work.flowResults', text.length <= 200_000 ? text : '') // too large to keep: only this page has them
 }

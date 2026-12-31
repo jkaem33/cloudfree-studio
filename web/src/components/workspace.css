@@ -275,6 +275,9 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 .step-list__no { display: grid; place-items: center; width: 26px; height: 26px; margin-top: 7px; border-radius: 50%; background: var(--bg-muted); color: var(--ink-2); font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
 .workspace .step-list textarea { min-height: 40px; padding: 8px 12px; resize: none; field-sizing: content; }
 .step-list .icon-btn { margin-top: 2px; }
+.step-list__only { grid-column: 2; }
+.workspace .only-if select { flex: 1 1 210px; width: auto; }
+.workspace .only-if input { flex: 2 1 140px; width: auto; }
 .workspace .step-list > .step-list__add { margin-inline-start: 24px; }
 .step-list__ideas { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: 34px; }
 
@@ -319,8 +322,8 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 .flow-node > .tool-row > strong { color: var(--accent-ink); overflow-wrap: anywhere; }
 .flow-result { padding: 14px 16px; border-radius: var(--r-md); background: var(--bg-inset); }
 .flow-result:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
-.flow-node .flow-take { justify-self: start; }
 .flow-node .tool-more { border-top: 0; }
+.workspace .flow-node fieldset .library-tools { margin: 0; gap: 4px 16px; }
 .flow-node .tool-more > summary { padding-block: 2px; }
 .flow-node .tool-more__body { padding-block: 10px 0; }
 .flow-node input, .media-track input { max-width: 100%; }
@@ -329,9 +332,15 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 .timeline-track span {background:var(--accent-ink);height:12px;border-radius:4px;}
 .timeline-view { max-height:40vh; width:100%; object-fit:contain; background:#141414; }
 .flow-map {overflow:auto;max-height:380px;border:1px solid var(--line);border-radius:var(--r-md);margin-top:12px;background:radial-gradient(var(--line-control) 1px, transparent 1px) 0 0/18px 18px var(--bg-inset)}
-.flow-map button {position:absolute;width:150px;min-height:48px;touch-action:none;white-space:normal;cursor:grab}
+.flow-map button.btn {position:absolute;width:168px;height:60px;padding:0 10px;gap:8px;justify-content:start;touch-action:none;white-space:normal;text-align:start;cursor:grab}
+.flow-map button b {flex:none;color:var(--accent-ink)}
+.flow-map button span {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:var(--fs-sm);font-weight:400;line-height:1.35}
+/* the steps of a workflow to read, in a saved one or a schedule */
+.flow-words {display:grid;gap:10px;margin:0;padding-inline-start:26px}
+.flow-words li::marker {font-weight:600;color:var(--accent-ink)}
+.flow-words p {margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .flow-map button:active {cursor:grabbing}
-.flow-map button[aria-pressed=true] {border-color:var(--accent-ink);color:var(--accent-ink);background:var(--accent-soft)}
+.flow-map button.btn[aria-pressed=true] {border-color:var(--accent-ink);color:var(--accent-ink);background:var(--accent-soft)}
 .control-track { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-block: 12px; }
 
 /* ---------- overview ---------- */
