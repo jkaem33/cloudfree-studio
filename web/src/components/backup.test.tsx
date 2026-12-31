@@ -6,6 +6,7 @@ import type { BackupView } from '../api/backup'
 import type { Status } from '../api/types'
 import { setLang } from '../i18n'
 import { ScheduleCards, useSchedules } from './Automations'
+import type { ScheduleTools } from './ScheduleEdit'
 import { BackupSection } from './BackupSection'
 import { BetriebRow } from './Operations'
 import { PersistNotice } from './PersistNotice'
@@ -190,7 +191,7 @@ it('reminds quietly of a new version after two months, and asks GitHub only on t
 
 it('shows a damaged schedule with its content and offers only to remove it', async () => {
   answers['/api/workspace/schedules'] = [{ id: 'x', name: 'Odd', steps: [], text: '', minutes: 60, enabled: false, running: false, next: 0, history: [], damaged: { foo: 'bar' } }]
-  const Cards = () => <ScheduleCards schedules={useSchedules(true)} busy={false} />
+  const Cards = () => <ScheduleCards schedules={useSchedules(true)} tools={{} as ScheduleTools} busy={false} />
   await show(<Cards />)
   const article = host.querySelector('article')!
   expect(article.textContent).toContain('damaged and switched off')

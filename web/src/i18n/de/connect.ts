@@ -13,7 +13,7 @@ export const connect: Shape<typeof en> = {
     date: 'Datum und Uhrzeit',
     timeHint: 'Es gilt die Uhrzeit dieses Computers. War Studio dann geschlossen oder konnte nicht starten, holt es den Lauf einmal nach, sobald es geht.',
     onceHint: 'Nach dem Lauf schaltet sich der Eintrag selbst aus. War Studio dann geschlossen oder konnte nicht starten, holt es den Lauf nach, sobald es geht.',
-    fileHint: 'Studio schaut etwa einmal pro Minute in den Ordner, solange es nichts anderes tut und am Strom hängt. Jede neue Datei geht einmal durch die Schritte, und die Datei selbst bleibt immer unverändert. Dateien, die jetzt schon da sind, zählen nicht, und Unterordner bleiben außen vor. Die Liste behält die letzten 20 Ergebnisse.',
+    fileHint: 'Studio schaut etwa einmal pro Minute in den Ordner, solange es nichts anderes tut und am Strom hängt. Jede neue Datei geht einmal durch die Schritte. Kommen mehrere zusammen an, sind sie direkt nacheinander dran. Die Dateien selbst bleiben immer unverändert. Dateien, die jetzt schon da sind, zählen nicht, und Unterordner bleiben außen vor. Die Liste behält die letzten 20 Ergebnisse.',
     fileInput: 'Die Eingabe ist jeweils der Text der neuen Datei.',
     types: 'Dateiarten',
     type: { pdf: 'PDF', word: 'Word (.docx)', excel: 'Excel (.xlsx)', powerpoint: 'PowerPoint (.pptx)', text: 'Text und Markdown', csv: 'CSV' },

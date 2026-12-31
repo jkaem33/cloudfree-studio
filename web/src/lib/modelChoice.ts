@@ -1,6 +1,7 @@
 import type { Model } from '../api/models'
 
-export type Choice = 'manual' | 'auto' | 'speed' | 'quality'
+/** 'kept': the model a schedule has already; only the form that changes it knows which one. */
+export type Choice = 'manual' | 'auto' | 'speed' | 'quality' | 'kept'
 
 const key = 'studio.chatTimings.v1'
 type Timing = { id: string; seconds: number; at: number }
@@ -28,7 +29,7 @@ export function clearTimings() { localStorage.removeItem(key) }
 
 /** Compare measured candidates only when at least two models have run on this device. */
 export function chooseChat(models: Model[], choice: Choice, complex: boolean, rows = timings()) {
-  if (choice === 'manual') return
+  if (choice === 'manual' || choice === 'kept') return
   const suitable = models.filter(m => m.state === 'installed' && m.verified && m.supported &&
     !m.retired && m.compatibility?.level !== 'incompatible' && m.compatibility?.check !== 'failed' && m.roles.includes('chat') && m.requires.every(r => r.installed) &&
     (!m.license.requires_acceptance || m.license.accepted) &&

@@ -10,7 +10,7 @@ export const connect = {
     date: 'Date and time',
     timeHint: 'The time of this computer counts. If Studio was closed or could not start then, it makes up for the run once, as soon as it can.',
     onceHint: 'After its run the entry switches itself off. If Studio was closed or could not start then, it makes up for the run as soon as it can.',
-    fileHint: 'Studio looks into the folder about once a minute while it is idle and on power. Each new file goes through the steps once, and the file itself is never changed. Files that are there now do not count, and subfolders are left out. The list keeps the last 20 results.',
+    fileHint: 'Studio looks into the folder about once a minute while it is idle and on power. Each new file goes through the steps once. Several that arrive together have their turn one right after the other. The files themselves are never changed. Files that are there now do not count, and subfolders are left out. The list keeps the last 20 results.',
     fileInput: 'The input is the text of each new file.',
     types: 'File types',
     type: { pdf: 'PDF', word: 'Word (.docx)', excel: 'Excel (.xlsx)', powerpoint: 'PowerPoint (.pptx)', text: 'Text and Markdown', csv: 'CSV' },

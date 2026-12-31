@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { showResult } from '../lib/schedules'
 import { NewSchedule, ScheduleCards, useSchedules } from './Automations'
+import type { ScheduleTools } from './ScheduleEdit'
 import { newSchedule } from './ScheduleForm'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -14,12 +15,14 @@ let reply: () => Response
 const row = { id: 'x', name: 'Daily', steps: ['Do'], text: 't', profile: 'normal', knowledge: false, minutes: 1440, enabled: true,
   next: 1000, running: false, history: [] as object[] }
 
+const tools: ScheduleTools = { files: true, listen: false, take: () => {}, nameOf: id => id.toUpperCase(), installed: id => id !== 'gone', pick: ({ choice }) => choice === 'speed' ? 'fast' : undefined,
+  settings: (options, change, { model, kept }) => <button type="button" onClick={() => change({ choice: 'speed' })}>{`${options.choice} ${model ?? 'chat'} ${kept ?? '-'}`}</button> }
 type Spec = Omit<React.ComponentProps<typeof NewSchedule>['spec'], 'name'> & { name: string }
 /** Both parts as the workspace shows them: what is planned already, below it the form. `open`: the tool is on screen. */
 function Automations({ spec, open = true, locks }: { spec: Spec; open?: boolean; locks?: boolean }) {
   const schedules = useSchedules(open), [draft, setDraft] = useState(newSchedule)
   return <>
-    <ScheduleCards schedules={schedules} busy={false} locks={locks} />
+    <ScheduleCards schedules={schedules} tools={tools} busy={false} locks={locks} />
     <NewSchedule schedules={schedules} spec={spec} nodes={[]} graph={false} draft={draft} setDraft={setDraft} busy={false} files={!locks} />
   </>
 }
@@ -125,7 +128,7 @@ it('needs a folder and no input for new files, and hides folders in Enterprise',
   reply = () => Response.json([])
   await render({ text: '' })
   await call('Inbox')
-  expect(host.textContent).toContain('A schedule always uses the same text')
+  expect(host.textContent).toContain('Put in a text')
   await pick(host.querySelector('select')!, 'file')
   expect(host.textContent).toContain('Choose the folder in which new files arrive')
   expect(inside('Schedule it')).toHaveProperty('disabled', true)
@@ -158,4 +161,100 @@ it('opens the result a notification points to', async () => {
   const run = host.querySelector<HTMLDetailsElement>('#run-x-5')!
   expect(run.open).toBe(true)
   expect(document.activeElement).toBe(run.querySelector('summary'))
+})
+
+/* Changing a schedule */
+
+const type = (element: HTMLInputElement | HTMLTextAreaElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')!.set!.call(element, value)
+  element.dispatchEvent(new Event('input', { bubbles: true }))
+})
+const within = (box: Element, text: string) => Array.from(box.querySelectorAll<HTMLElement>('button, label')).find(e => e.textContent!.includes(text))!
+/** Answers like the server and keeps what was sent. */
+function server(rows: object[]) {
+  const sent: { url: string; method: string; body: Record<string, unknown> }[] = []
+  Element.prototype.scrollIntoView = () => {}
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url.includes('/files?')) return Response.json({ files: [{ name: 'b.md', at: 2 }, { name: 'a.md', at: 1 }], count: 2 })
+    if (init?.method && init.method !== 'GET') sent.push({ url, method: init.method, body: JSON.parse(String(init.body)) })
+    return Response.json(rows)
+  })
+  return sent
+}
+
+it('changes a schedule with everything it has, and keeps what the server did not take', async () => {
+  const sent = server([{ ...row, model: 'big', minutes: null, at: '07:30', days: [0], save: { folder: '/h/Out', format: 'docx' }, shown: { save: '~/Out' }, history: [{ at: 5, text: 'fresh', model: 'big' }] }])
+  await open()
+  const card = () => host.querySelector('article')!
+  // the name of the model stands in the details, not in the line of every result
+  expect(card().querySelector('#run-x-5 > summary')!.textContent).not.toContain('BIG')
+  expect(card().querySelector('#run-x-5')!.textContent).toContain('Written by BIG')
+  expect(card().querySelector('#run-x-5')!.textContent).toContain('Copy')
+  await act(async () => within(card(), 'Change').click())
+  const form = card()
+  expect(form.textContent).toContain('Change “Daily”')
+  expect(form.textContent).toContain('kept big big')
+  const time = form.querySelector<HTMLInputElement>('input[type=time]')!
+  expect([form.querySelector('input')!.value, form.querySelector('textarea')!.value, time.value]).toEqual(['Daily', 't', '07:30'])
+  await type(time, '08:00')
+  // the list goes on following the server, the form does not
+  await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+  expect(time.value).toBe('08:00')
+  // leaving asks first
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  await act(async () => within(form, 'Cancel').click())
+  expect(confirm).toHaveBeenCalledOnce()
+  const before = globalThis.fetch
+  vi.stubGlobal('fetch', async () => Response.json({ detail: 'That time is over.' }, { status: 422 }))
+  await act(async () => within(form, 'Save the changes').click())
+  expect(card().querySelector('[role=alert]')!.textContent).toBe('That time is over.')
+  expect(time.value).toBe('08:00')
+  vi.stubGlobal('fetch', before)
+  await act(async () => within(form, 'Save the changes').click())
+  expect(sent).toEqual([{ url: '/api/workspace/schedules/x', method: 'PUT', body: { name: 'Daily', steps: ['Do'], text: 't', profile: 'normal', knowledge: false, model: 'big',
+    at: '08:00', days: [0], notify: false, save: { folder: '/h/Out', format: 'docx' }, approved: true } }])
+  expect(card().querySelector('input[type=time]')).toBeNull()
+})
+
+it('lets a schedule read files anew, and says what a run read', async () => {
+  const sent = server([{ ...row, minutes: null, at: '07:30', text: '', read: { folder: '/h/Notes', file: 'old.md' }, shown: { read: '~/Notes' },
+    history: [{ at: 5, text: 'x', read: ['b.md', 'a.md'], unread: ['c.pdf'], left: 3, file_cut: true }] }])
+  await open()
+  const card = () => host.querySelector('article')!
+  for (const text of ['Reads the file old.md in ~/Notes', '2 files read: b.md, a.md', 'Not readable: c.pdf', '3 older files did not fit in', 'beginning of the last file'])
+    expect(card().textContent).toContain(text)
+  await act(async () => within(card(), 'Change').click())
+  const which = () => Array.from(card().querySelectorAll('select')).find(e => e.textContent!.includes('All files'))!
+  // the file it read is gone from the folder, but nobody takes it out of the form in silence
+  expect([which().value, ...Array.from(which().options, o => o.value)]).toEqual(['old.md', '', 'old.md', 'b.md', 'a.md'])
+  await pick(which(), '')
+  expect(card().textContent).toContain('There are 2 files Studio can read. Up to 50 files')
+  await act(async () => within(card(), 'Save the changes').click())
+  expect(sent[0].body).toMatchObject({ text: '', read: { folder: '/h/Notes' }, at: '07:30' })
+  expect(sent[0].body.read).toEqual({ folder: '/h/Notes' })
+})
+
+it('changes the steps of a workflow with branches and says when its model is gone', async () => {
+  const node = { id: 1, kind: 'infer', instruction: 'one', parents: [], condition: '', invert: false, repeat: 1, retries: 0 }
+  const sent = server([{ ...row, steps: [], graph: [node], model: 'gone', minutes: null, once: '2020-01-01T10:00', enabled: false }])
+  await open()
+  const card = () => host.querySelector('article')!
+  await act(async () => within(card(), 'Change').click())
+  expect(card().textContent).toContain('The model of this schedule is gone')
+  await type(card().querySelector<HTMLTextAreaElement>('.flow-node textarea')!, 'two')
+  // its time is over, and a change of the text does not need another one
+  await act(async () => within(card(), 'Save the changes').click())
+  expect(sent[0].body).toMatchObject({ steps: [], graph: [{ ...node, instruction: 'two' }], once: '2020-01-01T10:00' })
+  expect(sent[0].body).not.toHaveProperty('model')
+})
+
+it('plans with the model of the settings and says how many new files still wait', async () => {
+  const sent = server([{ ...row, minutes: null, watch: { folder: '/h/In', types: ['pdf'] }, looked: 5, files_waiting: 3 }])
+  await render({ model: 'fast' })
+  expect(host.querySelector('article')!.textContent).toContain('3 more new files are waiting')
+  await call('News')
+  await act(async () => inside('Schedule it').click())
+  expect(sent[0].body.model).toBe('fast')
 })

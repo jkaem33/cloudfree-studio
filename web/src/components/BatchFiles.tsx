@@ -12,10 +12,12 @@ type Changed = { name: string; before: string; after: string; cut?: StepRequest;
 const FORMATS = ['txt', 'md', 'json', 'csv']
 
 /** One instruction for several text files. The files stay as they are; every result is looked at and saved as a copy. */
-export function BatchFiles({ busy, blocked, profile, perform, progress, fail, children }: {
+export function BatchFiles({ busy, blocked, profile, model, perform, progress, fail, children }: {
   busy: boolean
   blocked: React.ReactNode
   profile: string
+  /** What the settings picked; without it the chosen chat model works. */
+  model?: string
   /** 'own': the tool shows the result itself, the bar leads there. */
   perform: (task: (signal: AbortSignal) => Promise<void>, result?: 'own') => Promise<void>
   progress: (text: string) => void
@@ -39,7 +41,7 @@ export function BatchFiles({ busy, blocked, profile, perform, progress, fail, ch
       const before = await file.text()
       if (before.includes('\0') || before.length > 100_000) throw Error(t('models.workspace.batchHelp'))
       progress(file.name)
-      const step = { text: before, instruction, profile }
+      const step = { text: before, instruction, profile, ...(model && { model }) }
       const answer = await runStep(step, signal)
       setFiles(old => [...old, { name: file.name, before, after: answer.text, cut: answer.truncated ? step : undefined }])
     }

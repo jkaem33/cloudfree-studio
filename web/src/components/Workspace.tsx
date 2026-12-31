@@ -14,7 +14,8 @@ import { FlowWords } from './FlowNodes'
 import { Timeline } from './Timeline'
 import { Composer } from './Composer'
 import { NewSchedule, ScheduleCards, useSchedules } from './Automations'
-import { newSchedule } from './ScheduleForm'
+import type { ScheduleTools } from './ScheduleEdit'
+import { newSchedule, ScheduleSource } from './ScheduleForm'
 import { SHOW_RESULT_EVENT, useScheduleNotices } from '../lib/schedules'
 import { CompareSettings, RenderModels, ToTimeline } from './Creative'
 import { agent, OBSERVED_CHARS, PLAN_CHARS, type Plan } from '../lib/agent'
@@ -307,7 +308,8 @@ export function Workspace() {
   const canSwitch = !!list?.active.chat && installed.length > 1
   const measured = open ? timings() : []
   const economical = status?.betrieb?.power.source === 'akku' || ['kritisch', 'erhoeht'].includes(status?.betrieb?.memory.pressure ?? '')
-  const picked = canSwitch ? chooseChat(installed, choice === 'auto' && economical ? 'speed' : choice, knowledge || instructions.length > 1 || source.length > 2000, measured) : undefined
+  const pick = ({ choice }: StepOptions, complex: boolean) => canSwitch ? chooseChat(installed, choice === 'auto' && economical ? 'speed' : choice, complex, measured) : undefined
+  const picked = pick(options, knowledge || instructions.length > 1 || source.length > 2000 || tab === 'workflowTab' && chosen.workflowTab === 'schedule' && plan.fresh)
 
   const noSteps = off('workflows'), noVision = off('vision'), noAudio = off('audio')
   /** No chat model yet: the Models page can change that (`canInstall`), unless the IT policy approves none. */
@@ -491,8 +493,12 @@ export function Workspace() {
   const why = needsChat || !source.trim() && t('work.steps.needText') || source.length > 100_000 && t('work.steps.longText') ||
     (!instructions.length || instructions.some(s => !readStep(s).text.trim())) && t('work.steps.needStep') || instructions.length > MAX_STEPS && t('work.steps.tooMany') || instructions.some(s => s.length > 4000) && t('work.steps.tooLong')
   const flows = tab === 'workflowTab', flow = chosen.workflowTab, planning = flow === 'schedule'
-  const settings = <StepSettings options={options} change={part => setOptions(old => ({ ...old, ...part }))} open={expert} onToggle={unfold} busy={busy} installed={installed} canSwitch={canSwitch}
-    picked={picked} measured={measured} refresh={() => void reload()} checks={flow === 'goal'} compares={flow === 'steps'} />
+  const shared = { open: expert, onToggle: unfold, busy, installed, canSwitch, measured, refresh: () => void reload() }
+  const settings = <StepSettings {...shared} options={options} change={part => setOptions(old => ({ ...old, ...part }))} picked={picked}
+    checks={flow === 'goal'} compares={flow === 'steps'} searches={flow !== 'batch'} planned={planning} />
+  const lent: ScheduleTools = { files: status?.protection?.mode !== 'enterprise', listen, nameOf, take: (files, put) => take(files, put, { named: true }),
+    installed: id => !list || installed.some(m => m.id === id), pick: (options, complex) => pick(options, complex)?.id,
+    settings: (options, change, { model, kept }) => <StepSettings {...shared} options={options} change={change} picked={installed.find(m => m.id === model)} kept={kept && nameOf(kept)} checks={false} compares={false} planned /> }
   const area = (id: Area) => ({ className: 'work-area', hidden: tab !== id, 'data-area': id })
   const pane = (id: Tool) => ({ className: 'tool-pane', hidden: tool !== id, 'data-pane': id })
   const tools = (id: Area) => <ToolChoice area={id} value={tab === id && tool ? tool : chosen[id]} offered={offered} needs={needs} disabled={busy} onChoose={wanted => wanted === 'clip' ? go('clip') : show(id, wanted)} />
@@ -572,10 +578,10 @@ export function Workspace() {
               {(['steps', 'goal', 'batch', 'schedule', 'graph'] as const).map(id => flow === id && <ToolHead key={id} tool={id} />)}
               <div className="workspace-grid workspace-main" data-tab={tab} data-tool={flow} data-dock={dock} style={{ '--split': split + '%' } as React.CSSProperties}>
                 <section className="schedule-list" hidden={!planning}>
-                  <Crash tool={t('work.tool.schedule.name')}><ScheduleCards schedules={schedules} busy={busy} blocked={noSchedules} locks={status?.protection?.mode === 'enterprise'} /></Crash>
+                  <Crash tool={t('work.tool.schedule.name')}><ScheduleCards schedules={schedules} tools={lent} busy={busy} blocked={noSchedules} locks={status?.protection?.mode === 'enterprise'} /></Crash>
                 </section>
                 <section className="work-input" hidden={flow === 'batch' || planning && (plan.kind === 'file' || !!noSchedules)}>
-                  <WorkText inputRef={inputRef} label={t(flow === 'goal' ? 'work.input.optional' : 'work.input.text')} placeholder={t('work.input.drop')} rows={12}
+                  <ScheduleSource on={planning} draft={plan} change={setPlan} files={lent.files}><WorkText inputRef={inputRef} label={t(flow === 'goal' ? 'work.input.optional' : 'work.input.text')} placeholder={t('work.input.drop')} rows={12}
                     value={source} put={setSource} take={files => take(files, setSource, { named: true })} disabled={busy} listen={listen}>
                     {/^\s*[[{]/.test(source) && <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => {
                       setNotice(''); setError('')
@@ -585,7 +591,7 @@ export function Workspace() {
                         if (repeated.length) setNotice(t('work.error.repeated', { keys: repeated.join(', ') }))
                       } catch { setError(t('work.error.json')) }
                     }}>{t('models.workspace.json')}</button>}
-                  </WorkText>
+                  </WorkText></ScheduleSource>
                 </section>
                 <section className="work-do" hidden={planning && !!noSchedules}>
                   <div hidden={!planning} className="tool-form">
@@ -604,7 +610,7 @@ export function Workspace() {
                       run={wanted => void perform(signal => pursue(signal, wanted, picked), true)} />
                   </div>
                   <div hidden={flow !== 'batch'}>
-                    <BatchFiles busy={busy} blocked={needsChat} profile={profile} perform={perform} progress={setProgress} fail={fail}>{flow === 'batch' && settings}</BatchFiles>
+                    <BatchFiles busy={busy} blocked={needsChat} profile={profile} model={picked?.id} perform={perform} progress={setProgress} fail={fail}>{flow === 'batch' && settings}</BatchFiles>
                   </div>
                   <div hidden={flow !== 'graph'}>
                     <ToolWindow title={t('work.tool.graph.name')} open={open} id="flow" reveal={() => visit('workflowTab', 'graph')} run={running}>
@@ -618,8 +624,8 @@ export function Workspace() {
                   {flow !== 'batch' && settings}
                 </section>
                 <section className="schedule-new" hidden={!planning || !!noSchedules}>
-                  <Crash tool={t('work.tool.schedule.name')}><NewSchedule schedules={schedules} nodes={nodes} graph={planGraph} draft={plan} setDraft={setPlan} busy={busy} files={status?.protection?.mode !== 'enterprise'}
-                    spec={{ text: source, steps: instructions, profile, knowledge, folders: knowledge ? folders : undefined }} /></Crash>
+                  <Crash tool={t('work.tool.schedule.name')}><NewSchedule schedules={schedules} nodes={nodes} graph={planGraph} draft={plan} setDraft={setPlan} busy={busy} files={lent.files}
+                    spec={{ text: source, steps: instructions, profile, knowledge, folders, model: picked?.id }} /></Crash>
                 </section>
                 {flows && flow !== 'batch' && !planning && dock !== 'stackDock' && <ColumnDivider split={split} mirrored={dock === 'rightDock'} resize={resize} />}
               </div>

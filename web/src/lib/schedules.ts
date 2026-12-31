@@ -26,12 +26,22 @@ export interface ScheduleRun {
   file?: string
   /** Only the beginning of the file was used */
   file_cut?: boolean
+  /** The files a run read anew, those it could not read, and how many older ones had no room */
+  read?: string[]
+  unread?: string[]
+  left?: number
+  /** Lines, not an answer: each keeps its place */
+  lines?: boolean
   saved?: string
   save_error?: string
 }
 
 export interface Scheduled extends Timing {
   graph?: FlowNode[] | null; name: string; steps: string[]; text: string; profile: string; knowledge: boolean; folders?: string[] | null
+  /** Instead of `text`: files of a folder, or one of them, as they are at each run */
+  read?: { folder: string; file?: string | null } | null
+  /** Without one, the model that is chosen in the chat then */
+  model?: string | null
   id: string; enabled: boolean; next: number; running: boolean
   notify?: boolean
   save?: { folder: string; format: string } | null
@@ -44,7 +54,9 @@ export interface Scheduled extends Timing {
   /** Failed attempts since the last regular run. */
   tries?: number
   /** Folders as people see them */
-  shown?: { watch?: string; save?: string }
+  shown?: { watch?: string; save?: string; read?: string }
+  /** New files in the watched folder that have not had their turn */
+  files_waiting?: number
   looked?: number | null
   /** The last look into the folder: what was wrong, or that there was nothing new */
   note?: { at: number; error?: string } | null

@@ -12,6 +12,15 @@
 .workspace .schedule-when-it-runs { margin-top: -6px; color: var(--ink-2); }
 .schedule-cards details { border-top: 1px solid var(--line); }
 .schedule-cards details > * + * { margin-top: 8px; }
+.schedule-source { display: grid; gap: 14px; }
+.schedule-source > *, .schedule-source > div > p { margin: 0; min-width: 0; }
+.schedule-source > div > .schedule-note { margin-top: 6px; }
+/* a schedule that is being changed takes the whole row; what it works with on the left, what happens on the right */
+.schedule-cards > .schedule-editing { grid-column: 1/-1; border-color: var(--line-control); }
+.schedule-edit.tool-form { max-width: none; }
+.schedule-edit__work { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px 32px; }
+.schedule-edit__work > * { min-width: 0; }
+.schedule-edit h6 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .schedule-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 20px 40px; align-items: start; max-width: 940px; }
 .schedule-form > .field-short { grid-column: 1/-1; }
 .schedule-form > div { display: grid; gap: 16px; min-width: 0; }

@@ -427,7 +427,7 @@ export const models: Shape<typeof en> = {
     speedPreset: "Schnell",
     qualityPreset: "Qualität",
     graphResults: "Das Ergebnis enthält die Ausgabe jedes letzten Schritts in der gezeigten Reihenfolge.",
-    automationHint: "Studio speichert Eingabe, Schritte und die letzten fünf Ergebnisse auf diesem Computer. Ein Zeitplan läuft mit dem aktiven Modell, wenn Studio offen ist und der Computer am Netzteil hängt. Arbeitet Studio gerade, wartet er bis zu 15 Minuten, dann ist er als Nächster dran. Er schreibt nur Text und startet sonst nichts.",
+    automationHint: "Ein Zeitplan arbeitet immer mit demselben Text oder liest bei jedem Lauf die Dateien, die du wählst. Er läuft, wenn Studio offen ist und der Computer am Netzteil hängt, mit dem Modell, das du für ihn gewählt hast, sonst mit dem aktiven. Mit „Ändern“ passt du ihn an, ohne die Ergebnisse zu verlieren. Studio behält auf diesem Computer die letzten fünf Ergebnisse, bei neuen Dateien die letzten 20. Arbeitet Studio gerade, wartet er bis zu 15 Minuten, dann ist er als Nächster dran. Er schreibt nur Text und startet sonst nichts.",
     every: "Intervall",
     allowKnowledge: "In freigegebenen Wissensordnern suchen",
     scheduleGo: "Einplanen",
