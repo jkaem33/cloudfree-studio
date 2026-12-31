@@ -565,8 +565,14 @@ export const models: Shape<typeof en> = {
     title: 'Modelle',
     loading: 'Modellkatalog wird geladen …',
     loadFailed: 'Der Modellkatalog ließ sich nicht laden.',
-    backToSettings: 'Einstellungen',
-    backToSettingsLabel: 'Zurück zu den Einstellungen',
+    back: {
+      settings: 'Einstellungen',
+      settingsLabel: 'Zurück zu den Einstellungen',
+      page: 'Zurück',
+      pageLabel: 'Zurück zur vorigen Seite',
+      chat: 'Chat',
+      chatLabel: 'Zum Chat',
+    },
     intro: 'Ein Modell ist ein Können, das Studio auf deinen Computer lädt: eines zum Chatten, eines für Bilder und so weiter. Danach geht es ohne Internet.',
   },
   network: {

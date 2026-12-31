@@ -30,6 +30,8 @@ interface Props {
   mode: Mode
   /** The settings page fills the main area (the sidebar keeps the last mode). */
   settingsOpen?: boolean
+  /** … and it is the Models page. */
+  modelsOpen?: boolean
   chats: ChatsApi
   drawer: boolean
   /** The handles on the sidebar's edge (width, hide). They belong to its landmark. */
@@ -62,7 +64,7 @@ interface Props {
 }
 
 export function Sidebar(props: Props) {
-  const { mode, drawer, showSwitch, onClose, onMode, instantSwitch, settingsOpen } = props
+  const { mode, drawer, showSwitch, onClose, onMode, instantSwitch, settingsOpen, modelsOpen } = props
   const tr = useT()
   const named = useNameWithKeys()
   return (
@@ -82,8 +84,8 @@ export function Sidebar(props: Props) {
             label={named('shell.sidebar.settings', 'app.settings')}
             size="sm"
             onClick={openSettings}
-            className={cx('brand__settings', settingsOpen && 'is-on')}
-            aria-current={settingsOpen ? 'page' : undefined}
+            className={cx('brand__settings', settingsOpen && !modelsOpen && 'is-on')}
+            aria-current={settingsOpen && !modelsOpen ? 'page' : undefined}
           >
             <Settings width={15} height={15} strokeWidth={1.75} aria-hidden />
           </IconButton>
@@ -103,7 +105,7 @@ export function Sidebar(props: Props) {
       <div className="sidebar__foot">
         <SystemStatus />
         <Workspace />
-        <button className="sys sys--button sys--nav" onClick={openModelsPage}>
+        <button className={cx('sys sys--button sys--nav', modelsOpen && 'is-on')} aria-current={modelsOpen ? 'page' : undefined} onClick={openModelsPage}>
           <Package width={16} height={16} strokeWidth={1.75} aria-hidden /><span>{tr('models.page.title')}</span>
         </button>
         <StatusRows mode={mode} />

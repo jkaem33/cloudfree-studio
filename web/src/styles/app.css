@@ -1505,6 +1505,13 @@ textarea {
   color: var(--ink-2);
 }
 .sys--nav svg { flex: 0 0 16px; }
+.sys--nav.is-on {
+  background: var(--bg-selected);
+  color: var(--ink);
+}
+.sys--nav.is-on svg {
+  color: var(--accent);
+}
 .sys--button .sys__hint {
   display: -webkit-box;
   -webkit-line-clamp: 2;

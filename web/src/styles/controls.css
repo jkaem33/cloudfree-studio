@@ -301,6 +301,7 @@ input:where([type='range']):disabled {
   .seg__opt.is-on,
   .mode-switch__opt.is-on,
   .nav-item.is-on,
+  .sys--nav.is-on,
   .chat-item.is-on .chat-item__main,
   .chip.is-on,
   .palette__item.is-active,

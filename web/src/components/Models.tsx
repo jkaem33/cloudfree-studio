@@ -57,12 +57,15 @@ export function ModelsPage({
   showMenuButton,
   onOpenDrawer,
   drawerOpen,
+  from,
   onBack,
 }: {
   active: boolean
   showMenuButton: boolean
   onOpenDrawer: (e?: React.MouseEvent) => void
   drawerOpen?: boolean
+  /** Where the person came from; unknown after a bookmark. */
+  from?: 'settings' | 'page'
   onBack: () => void
 }) {
   const tr = useT()
@@ -114,9 +117,9 @@ export function ModelsPage({
             <Menu width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
-        <button type="button" className="btn btn--ghost btn--sm mm-back" onClick={onBack} aria-label={tr('models.page.backToSettingsLabel')}>
+        <button type="button" className="btn btn--ghost btn--sm mm-back" onClick={onBack} aria-label={tr(`models.page.back.${from ?? 'chat'}Label`)}>
           <ChevronLeft width={16} height={16} strokeWidth={1.75} aria-hidden />
-          {tr('models.page.backToSettings')}
+          {tr(`models.page.back.${from ?? 'chat'}`)}
         </button>
         <h1 className="pane-head__title" ref={headingRef} tabIndex={-1}>
           {tr('models.page.title')}

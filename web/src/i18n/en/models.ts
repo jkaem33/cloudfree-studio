@@ -565,8 +565,14 @@ export const models = {
     title: 'Models',
     loading: 'Loading the model catalog …',
     loadFailed: 'The model catalog could not be loaded.',
-    backToSettings: 'Settings',
-    backToSettingsLabel: 'Back to Settings',
+    back: {
+      settings: 'Settings',
+      settingsLabel: 'Back to Settings',
+      page: 'Back',
+      pageLabel: 'Back to the page before',
+      chat: 'Chat',
+      chatLabel: 'To the chat',
+    },
     intro: 'A model is a skill that Studio downloads to your computer: one for chatting, one for images, and so on. After that it works without the internet.',
   },
   network: {

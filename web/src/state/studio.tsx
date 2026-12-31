@@ -6,6 +6,7 @@ import { createTextBatcher } from './chatStream'
 import type { GalleryCounts, Job, JobState, LaterMode, LlmStatus, NewJob, Settings, SettingsPatch, Status, StudioImage, TrashItem } from '../api/types'
 import { matchesView, sizeByKey, type GalleryFilter } from '../lib/format'
 import { inChunks } from '../lib/palette'
+import { shelfIn } from '../lib/shelfAddress'
 import { PROJEKT_EVENT, storeProjekt, storedProjekt } from '../lib/project'
 import { t } from '../i18n'
 import { setCopyOff } from '../components/ui'
@@ -302,7 +303,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     error: null,
     counts: null,
   })
-  const [view, setViewState] = useState<GalleryView>(() => ({ filter: 'alle', q: '', projekt: storedProjekt() }))
+  const [view, setViewState] = useState<GalleryView>(() => ({ filter: shelfIn('/bild'), q: '', projekt: storedProjekt() }))
   const viewRef = useRef(view)
   viewRef.current = view
   /** Every reload gets a number; an answer for an older view is dropped. */

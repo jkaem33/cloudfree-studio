@@ -13,7 +13,7 @@ import { Sidebar, type Mode } from './components/Sidebar'
 import { ChatView } from './components/ChatView'
 import { ImageMode } from './components/ImageMode'
 import { VideoMode } from './components/VideoMode'
-import { VIDEO_NEW_EVENT, VIDEO_OPEN_EVENT, isWorking, useVideos, type VideoStart } from './state/videos'
+import { VIDEO_NEW_EVENT, VIDEO_OPEN_EVENT, isWorking, showShelf, useVideos, type VideoShelf, type VideoStart } from './state/videos'
 import { Viewer } from './components/Viewer'
 import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, ToastProvider, cx, useAnnounce, useMediaQuery, useNow, useToast } from './components/ui'
 import { CommandPalette, ShortcutsDialog, modalOpen } from './components/Controls'
@@ -33,6 +33,7 @@ import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
 import { useOpenedFiles } from './lib/openedFiles'
 import { useSavedFiles } from './lib/savedFiles'
 import { inAddress, renamePage, useWorkspacePlace } from './lib/workspaceAddress'
+import { keepShelf, shelfIn } from './lib/shelfAddress'
 import { CHAT_WITH_EVENT } from './state/area'
 import { quoted } from './components/useChatFlow'
 import { chatDraft, setDraft } from './lib/drafts'
@@ -104,12 +105,21 @@ interface HistoryMark {
   viewer?: boolean
   /** The step back leads into the workspace, not to a page. */
   fromWorkspace?: boolean
+  /** Where the Models page was opened: the step back leads there. */
+  modelsFrom?: 'settings' | 'page'
 }
+
+/** The names of the shelves in the address, the same for images and videos. */
+const VIDEO_SHELF: Record<GalleryFilter, VideoShelf> = { alle: 'all', favoriten: 'favorites', papierkorb: 'trash' }
+const SHELF_OF: Record<VideoShelf, GalleryFilter> = { all: 'alle', favorites: 'favoriten', trash: 'papierkorb' }
 
 function Shell() {
   const studio = useStudio()
   const tr = useT()
-  const [initialRoute] = useState(() => parseRoute(window.location.pathname))
+  const [initialRoute] = useState(() => {
+    showShelf(VIDEO_SHELF[shelfIn('/video')])
+    return parseRoute(window.location.pathname)
+  })
   const chats = useChats(true, initialRoute.mode === 'chat' ? initialRoute.chatId : undefined)
   const toast = useToast()
   useSavedFiles()
@@ -184,6 +194,8 @@ function Shell() {
   // back / forward: the URL drives mode, chat and viewer
   const onPop = useEffectEvent(() => {
     const r = parseRoute(window.location.pathname)
+    if (r.mode === 'bild') setFilter(shelfIn('/bild'))
+    else if (r.mode === 'video') showShelf(VIDEO_SHELF[shelfIn('/video')])
     setRoute(r)
     if (r.mode === 'chat' && r.chatId !== undefined && r.chatId !== activeIdRef.current) {
       if (r.chatId) chats.selectChat(r.chatId)
@@ -203,6 +215,16 @@ function Shell() {
     const expected = chatPath(chats.activeId)
     if (window.location.pathname !== expected) navigate(expected, { replace: true })
   }, [route.mode, chats.activeId, navigate])
+
+  // Favorites and Trash stand in the address: a reload or Back shows them again
+  const videoShelf = useVideos((s) => s.shelf)
+  const lastPath = useRef(window.location.pathname)
+  useEffect(() => {
+    const samePage = lastPath.current === window.location.pathname
+    lastPath.current = window.location.pathname
+    if (route.mode === 'bild') keepShelf(filter, samePage)
+    else if (route.mode === 'video') keepShelf(SHELF_OF[videoShelf], samePage)
+  }, [route, filter, videoShelf])
 
   const showChat = (id: string) => {
     chats.selectChat(id)
@@ -443,8 +465,10 @@ function Shell() {
     setDrawerOpen(false)
     setPaletteOpen(false)
     setKeysOpen(false)
-    if (parseRoute(window.location.pathname).mode !== 'models') navigate(MODELS_PATH)
+    const here = parseRoute(window.location.pathname).mode
+    if (here !== 'models') navigate(MODELS_PATH, { mark: { modelsFrom: here === 'einstellungen' ? 'settings' : 'page' } })
   }, [navigate])
+  const modelsFrom = modelsOpen ? (window.history.state as HistoryMark | null)?.modelsFrom : undefined
   useEffect(() => {
     window.addEventListener(MODELS_PAGE_EVENT, openModels)
     return () => window.removeEventListener(MODELS_PAGE_EVENT, openModels)
@@ -825,6 +849,7 @@ function Shell() {
         <Sidebar
           mode={mode}
           settingsOpen={settingsOpen || modelsOpen}
+          modelsOpen={modelsOpen}
           chats={chats}
           drawer={drawerMode}
           edge={!drawerMode && <>
@@ -876,7 +901,8 @@ function Shell() {
 
       <div className="main-slot" inert={behindDrawer}>
         <SettingsPage active={settingsOpen} showMenuButton={drawerMode} onOpenDrawer={openDrawer} drawerOpen={drawerOpen} />
-        <ModelsPage active={modelsOpen} showMenuButton={drawerMode} onOpenDrawer={openDrawer} drawerOpen={drawerOpen} onBack={openSettingsPage} />
+        <ModelsPage active={modelsOpen} showMenuButton={drawerMode} onOpenDrawer={openDrawer} drawerOpen={drawerOpen}
+          from={modelsFrom} onBack={() => (modelsFrom ? window.history.back() : navigate(chatPath(activeIdRef.current)))} />
         <StoryboardPage active={storyboardOpen} id={storyboardId} showMenuButton={drawerMode} onOpenDrawer={openDrawer} drawerOpen={drawerOpen} onOpen={openStoryboard} />
         <NachtschichtPage
           active={nachtschichtOpen}
