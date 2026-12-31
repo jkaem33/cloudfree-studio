@@ -7,11 +7,16 @@ export interface Question {
   options: string[]
   right: number
   why: string
+  /** Not known at the first try, the last time it was asked. */
+  hard?: boolean
 }
 export interface Card {
   front: string
   back: string
+  hard?: boolean
 }
+/** What a set asks about, as it stands in the list. */
+export const asked = (item: Question | Card) => 'front' in item ? item.front : item.question
 export type LearnKind = 'quiz' | 'cards' | 'summary'
 export interface LearnSet {
   id: string
@@ -22,6 +27,8 @@ export interface LearnSet {
   questions?: Question[]
   cards?: Card[]
   summary?: string
+  /** The last time all of it was practiced: how many were known at the first try. */
+  last?: { right: number; count: number; date: string }
 }
 
 export const LEARN_KEY = 'studio.learn.v1'
@@ -90,8 +97,8 @@ export function readCards(answer: string): Card[] {
 /** The set as the page can use it, only with the content of its kind; null: it is damaged. */
 function usable(saved: LearnSet): LearnSet | null {
   if (typeof saved?.id !== 'string' || typeof saved.name !== 'string') return null
-  const { questions, cards, summary, ...rest } = saved
-  const set = { ...rest, date: text(saved.date) }
+  const { questions, cards, summary, last, ...rest } = saved
+  const set = { ...rest, date: text(saved.date), ...(typeof last?.right === 'number' && typeof last.count === 'number' && { last: { ...last, date: text(last.date) } }) }
   if (set.kind === 'summary') return typeof summary === 'string' ? { ...set, summary } : null
   if (set.kind === 'cards')
     return Array.isArray(cards) && cards.length && cards.every((c) => typeof c?.front === 'string' && typeof c.back === 'string') ? { ...set, cards } : null
@@ -120,6 +127,20 @@ export function freeName(name: string, sets: LearnSet[]): string {
   let out = base
   for (let n = 2; sets.some((s) => s.name === out); n++) out = `${base} (${n})`
   return out
+}
+
+/** A set to print or to pass on (Markdown): the questions first, what is right on a list of its own below them. */
+export function setText({ questions, cards, summary }: LearnSet, t: (key: 'work.learn.solutions' | 'work.learn.field.front' | 'work.learn.field.back') => string): string {
+  const letter = (i: number) => String.fromCharCode(65 + i)
+  const line = (value: string) => value.replace(/\s+/g, ' ')
+  if (questions) return [
+    ...questions.map((q, n) => `**${n + 1}. ${line(q.question)}**\n\n${q.options.map((option, i) => `- ${letter(i)}: ${line(option)}`).join('\n')}`),
+    `## ${t('work.learn.solutions')}`,
+    questions.map((q, n) => `${n + 1}. ${letter(q.right)}: ${line(q.options[q.right])}${q.why && `. ${line(q.why)}`}`).join('\n'),
+  ].join('\n\n')
+  if (cards) return [[t('work.learn.field.front'), t('work.learn.field.back')], ['---', '---'], ...cards.map((c) => [c.front, c.back])]
+    .map((row) => `| ${row.map((cell) => line(cell).replaceAll('|', '\\|')).join(' | ')} |`).join('\n')
+  return summary ?? ''
 }
 
 /** The first line with words names the material when no file did. */

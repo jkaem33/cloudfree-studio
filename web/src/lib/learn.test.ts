@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from 'vitest'
-import { freeName, LEARN_KEY, readCards, readQuestions, savedSets, storeSets, titleOf, type LearnSet } from './learn'
+import { freeName, LEARN_KEY, readCards, readQuestions, savedSets, setText, storeSets, titleOf, type LearnSet } from './learn'
 
 const q = (question: string, more: object = {}) => ({ question, correct: 'yes', wrong: ['no', 'maybe', 'never'], why: 'It says so.', ...more })
 afterEach(() => localStorage.clear())
@@ -53,4 +53,20 @@ it('keeps sets and skips damaged ones', () => {
   expect(savedSets()).toEqual([])
   expect(freeName(' Lease ', [good])).toBe('Lease (2)')
   expect(titleOf('\n\n## The lease\nText')).toBe('The lease')
+})
+
+it('writes a set down to print: what is asked first, what is right below it', () => {
+  const t = (key: string) => ({ 'work.learn.solutions': 'Answers', 'work.learn.field.front': 'Front', 'work.learn.field.back': 'Back' })[key]!
+  const base = { id: 'a', name: 'A', date: '' }
+  expect(setText({ ...base, kind: 'quiz', questions: [{ question: 'How\nlong?', options: ['1 | 2', '3'], right: 1, why: 'Line 4.' }, { question: 'Who?', options: ['me', 'you'], right: 0, why: '' }] }, t))
+    .toBe('**1. How long?**\n\n- A: 1 | 2\n- B: 3\n\n**2. Who?**\n\n- A: me\n- B: you\n\n## Answers\n\n1. B: 3. Line 4.\n2. A: me')
+  expect(setText({ ...base, kind: 'cards', cards: [{ front: 'a|b', back: 'c' }] }, t)).toBe('| Front | Back |\n| --- | --- |\n| a\\|b | c |')
+  expect(setText({ ...base, kind: 'summary', summary: 'Short.' }, t)).toBe('Short.')
+})
+
+it('keeps how the last practice went, and leaves out what is damaged there', () => {
+  const card = { front: 'a', back: 'b', hard: true }
+  storeSets([{ id: '1', name: 'A', kind: 'cards', date: '', cards: [card], last: { right: 1, count: 2, date: 'x' } },
+    { id: '2', name: 'B', kind: 'cards', date: '', cards: [card], last: 'yes' } as unknown as LearnSet])
+  expect(savedSets().map((s) => [s.last, s.cards])).toEqual([[{ right: 1, count: 2, date: 'x' }, [card]], [undefined, [card]]])
 })

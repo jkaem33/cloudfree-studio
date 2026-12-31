@@ -36,6 +36,38 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* how far it is on the left, changing and deleting on the right */
+.learn__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 640px;
+}
+.learn__row .learn__count {
+  flex: 1;
+}
+.learn__hard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  background: var(--bg-inset);
+}
+.workspace .learn__hard p {
+  flex: 1 1 260px;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.learn__edit {
+  max-width: 640px;
+}
+.workspace .learn__edit textarea {
+  min-height: 0;
+  field-sizing: content;
+}
 .workspace .learn__count,
 .workspace .learn__check {
   margin: 0;

@@ -260,7 +260,7 @@ export const models: Shape<typeof en> = {
     timeline: "Schnitt",
     textTab: "Texte und Code",
     learnTab: "Lernen",
-    learnHelp: "Studio macht aus deinem eigenen Text ein Quiz, Karteikarten oder eine Zusammenfassung. Falsche Antworten und Karten, die du nicht wusstest, kommen wieder. Alles Erstellte bleibt in der Liste darunter. Das Modell kann sich irren: Sieh Wichtiges in deinem Text nach.",
+    learnHelp: "Studio macht aus deinem eigenen Text ein Quiz, Karteikarten oder eine Zusammenfassung. Falsche Antworten und Karten, die du nicht wusstest, kommen wieder, und beim nächsten Mal kannst du nur die schwierigen üben. Alles Erstellte bleibt in der Liste daneben und lässt sich als Word-Datei speichern und drucken. Das Modell kann sich irren: Sieh Wichtiges in deinem Text nach. Eine falsche Frage oder Karte änderst oder löschst du mit den Knöpfen darüber.",
     compareHint: "Vergleiche zwei Texte, Dokumente oder Fassungen. Hinzugefügte, entfernte und geänderte Zeilen tragen ein Zeichen und ein Wort. Mit den Knöpfen springst du von Unterschied zu Unterschied.",
     codeHint: "Der Codebereich hält mehrere Dateien offen, mit Zeilennummern und Farben. Das Modell schlägt Änderungen nur vor. Eine Datei ändert sich erst, wenn du annimmst, und nur „Datei speichern“ schreibt sie auf die Festplatte.",
     split: "Breite der Spalten",

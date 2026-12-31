@@ -130,3 +130,78 @@ it('keeps nothing when the answer cannot be used, and says why it cannot start',
   show('Not in this mode.')
   expect(host.textContent).toContain('Not in this mode.')
 })
+
+/* What was hard, and putting a wrong entry right */
+
+const stored = () => JSON.parse(localStorage.getItem(LEARN_KEY)!)[0]
+const reload = async () => { act(() => root.unmount()); root = createRoot(host); show(); await settle() }
+const field = async (label: string, value: string) => {
+  const area = [...host.querySelectorAll('.learn__edit label')].find((x) => x.textContent!.startsWith(label))!.querySelector('textarea')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, value)
+    area.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await settle()
+}
+const quiz = (...questions: string[]) => ({ text: JSON.stringify({ questions: questions.map((question) => ({ question, correct: 'yes', wrong: ['no', 'maybe'], why: 'It says so.' })) }) })
+
+it('remembers what was hard and offers only that the next time', async () => {
+  reply = quiz('One?', 'Two?', 'Three?')
+  await click('Make a quiz')
+  for (const right of [true, false, true]) { await choose(right); await click(host.textContent!.includes('Question 3') ? 'See the result' : 'Next question') }
+  expect(stored().last).toMatchObject({ right: 2, count: 3 })
+  expect(stored().questions.map((q: { hard?: boolean }) => !!q.hard)).toEqual([false, true, false])
+  await reload()
+  expect(host.querySelector('.learn__set')!.textContent).toContain('last time 2 of 3 known · 1 still hard')
+  await click('The lease · Quiz')
+  expect(host.textContent).toContain('Last time you knew 2 of 3')
+  await click('Practice only the hard one')
+  expect([host.querySelector('.learn__question')!.textContent, host.querySelector('.learn__count')!.textContent]).toEqual(['Two?', 'Question 1 of 1'])
+  await choose(true)
+  await click('See the result')
+  expect(stored().questions.some((q: { hard?: boolean }) => q.hard)).toBe(false)
+  // a part of it says nothing about all of it
+  expect(stored().last).toMatchObject({ right: 2, count: 3 })
+  expect(button('Practice only the hard one')).toBeUndefined()
+})
+
+it('counts a card as known only at the first try', async () => {
+  reply = { text: '{"cards": [{"front": "Term", "back": "three years"}, {"front": "Notice", "back": "one month"}]}' }
+  await click('Make flash cards')
+  for (const known of ['Not yet', 'I knew it', 'I knew it']) { await click('Show the answer'); await click(known) }
+  expect(host.textContent).toContain('You knew all 2 cards. 1 of them at the first try.')
+  expect(stored().last).toMatchObject({ right: 1, count: 2 })
+  expect(stored().cards).toEqual([{ front: 'Term', back: 'three years', hard: true }, { front: 'Notice', back: 'one month' }])
+})
+
+it('changes a wrong question and takes one out of the set, with a way back', async () => {
+  reply = quiz('One?', 'Two?')
+  await click('Make a quiz')
+  await choose(false)
+  await click('Change this question')
+  await field('Right answer', '')
+  expect(button('Save the changes')!.disabled).toBe(true)
+  await field('Right answer', 'yes, always')
+  await field('Wrong answer 2', '')
+  await click('Save the changes')
+  // it is asked again, and the answer to the wrong version does not count
+  expect(host.querySelector('.learn__count')!.textContent).toBe('Question 1 of 2')
+  expect(stored().questions[0]).toMatchObject({ question: 'One?', why: 'It says so.' })
+  expect([...stored().questions[0].options].sort()).toEqual(['no', 'yes, always'])
+  expect(stored().questions[0].options[stored().questions[0].right]).toBe('yes, always')
+  expect(stored().questions[0].hard).toBeUndefined()
+
+  await click('Delete this question')
+  expect(host.querySelector('.learn__question')!.textContent).toBe('Two?')
+  expect(stored().questions).toHaveLength(1)
+  await click('Undo')
+  expect(host.querySelector('.learn__question')!.textContent).toBe('One?')
+  expect(stored().questions.map((q: { question: string }) => q.question)).toEqual(['One?', 'Two?'])
+  // without its last question the set is gone, and it can come back too
+  await click('Delete this question')
+  await click('Delete this question')
+  expect(host.querySelectorAll('.learn__sets li')).toHaveLength(0)
+  await click('Undo')
+  expect(stored().questions.map((q: { question: string }) => q.question)).toEqual(['Two?'])
+})
+

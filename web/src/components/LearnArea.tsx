@@ -1,14 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { AudioLines, BookOpenCheck, Check, GalleryHorizontalEnd, Trash2, X } from 'lucide-react'
+import { AudioLines, BookOpenCheck, Check, GalleryHorizontalEnd, Pencil, Trash2, X } from 'lucide-react'
 import { useT } from '../i18n'
 import { chatDate } from '../lib/format'
 import { useDraft } from '../lib/drafts'
-import { freeName, LEARN_CHARS, readCards, readQuestions, savedSets, setsFull, storeSets, titleOf, type Card, type LearnKind, type LearnSet, type Question } from '../lib/learn'
+import { asked, freeName, LEARN_CHARS, readCards, readQuestions, savedSets, setsFull, setText, storeSets, titleOf, type Card, type LearnKind, type LearnSet, type Question } from '../lib/learn'
 import { runStep } from '../lib/step'
 import { speechText } from '../lib/talk'
 import { useUndoable } from '../lib/undoable'
+import { useUnsaved } from '../lib/unsaved'
 import { Markdown } from './Markdown'
 import { ModelsButton } from './ModelsButton'
+import { ResultActions } from './ResultActions'
 import { Speech } from './Speech'
 import { IconButton, cx } from './ui'
 import { WorkText } from './WorkText'
@@ -70,6 +72,21 @@ export function LearnArea({ busy, blocked, canInstall, model, read, fail, perfor
       })
     } catch (err) { fail(err) }
     requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('.learn__sets button, textarea')?.focus())
+  }
+  /** One set changes; the others stay as they are stored now. */
+  const alter = (of: string, part: (set: LearnSet) => LearnSet) => {
+    try { keep(savedSets().map((s) => (s.id === of ? part(s) : s))) } catch (err) { fail(err) }
+  }
+  /** What practicing does to a set, by what it asks: another window may have moved the entries. */
+  function hands<T extends Question | Card>(set: LearnSet, key: 'questions' | 'cards'): Hands<T> {
+    const change = (part: (items: T[]) => T[]) => alter(set.id, (now) => ({ ...now, [key]: part((now[key] ?? []) as T[]) }))
+    return {
+      put: (old, next) => change((items) => items.map((item) => (asked(item) === asked(old) ? next : item))),
+      remove: (old) => change((items) => items.filter((item) => asked(item) !== asked(old))),
+      insert: (at, item) => change((items) => [...items.slice(0, at), item, ...items.slice(at)]),
+      finish: (right, count) => alter(set.id, (now) => ({ ...now, last: { right, count, date: new Date().toISOString() } })),
+      empty: () => drop(set),
+    }
   }
   const take = async (files: File[]) => {
     setReading(true)
@@ -142,8 +159,8 @@ export function LearnArea({ busy, blocked, canInstall, model, read, fail, perfor
                   requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-set="${current.id}"] button`)?.focus())
                 }}>{t('work.learn.close')}</button>
               </header>
-              {current.questions && <Quiz questions={current.questions} />}
-              {current.cards && <Cards cards={current.cards} />}
+              {current.questions && <Quiz questions={current.questions} last={current.last} hands={hands<Question>(current, 'questions')} />}
+              {current.cards && <Cards cards={current.cards} last={current.last} hands={hands<Card>(current, 'cards')} />}
               {current.summary && (
                 <>
                   <div className="library-tools">
@@ -154,6 +171,7 @@ export function LearnArea({ busy, blocked, canInstall, model, read, fail, perfor
                 </>
               )}
               <p className="learn__check">{t('work.learn.check')}</p>
+              <ResultActions text={setText(current, t)} title={current.name} busy={busy} />
             </div>
           )}
         </div>
@@ -164,11 +182,12 @@ export function LearnArea({ busy, blocked, canInstall, model, read, fail, perfor
             <ul className="learn__sets">
               {sets.map((s) => {
                 const Icon = ICONS[s.kind]
+                const hard = [...(s.questions ?? []), ...(s.cards ?? [])].filter((item) => item.hard).length
                 return (
                   <li key={s.id} data-set={s.id}>
                     <button type="button" className="learn__set" aria-expanded={s.id === openId} onClick={() => setOpenId(s.id === openId ? null : s.id)}>
                       <Icon width={16} height={16} strokeWidth={1.75} aria-hidden />
-                      <span><strong>{s.name}</strong> <span>{chatDate(s.date)}</span></span>
+                      <span><strong>{s.name}</strong> <span>{[chatDate(s.date), s.last && t('work.learn.last', { right: s.last.right, count: s.last.count }), hard && t('work.learn.hard', { count: hard })].filter(Boolean).join(' · ')}</span></span>
                     </button>
                     <IconButton label={t('work.learn.remove', { name: s.name })} size="sm" onClick={() => drop(s)}>
                       <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
@@ -184,41 +203,166 @@ export function LearnArea({ busy, blocked, canInstall, model, read, fail, perfor
   )
 }
 
-/** One question at a time. The wrong ones can be asked again at the end. */
-function Quiz({ questions }: { questions: Question[] }) {
-  const t = useT()
-  const [round, setRound] = useState(() => questions.map((_, i) => i))
-  const [at, setAt] = useState(0)
-  const [chosen, setChosen] = useState<number | null>(null)
-  const [wrong, setWrong] = useState<number[]>([])
+/** What practicing changes in the stored set. */
+interface Hands<T> {
+  put: (old: T, next: T) => void
+  remove: (old: T) => void
+  insert: (at: number, item: T) => void
+  /** All of it was asked: `right` of them were known at the first try. */
+  finish: (right: number, count: number) => void
+  /** The last one is gone, and the set with it. */
+  empty: () => void
+}
+
+/**
+ * One round through a set. Something is hard until it is known at the first try; that is kept with the set, so
+ * the hard ones can be practiced alone another day.
+ */
+function useRound<T extends Question | Card>(items: T[], hands: Hands<T>) {
+  const undoable = useUndoable()
+  const everything = () => items.map((_, i) => i)
+  const [state, set] = useState(() => ({ round: everything(), at: 0, missed: [] as number[] }))
+  const [editing, edit] = useState(false)
   const root = useRef<HTMLDivElement>(null)
-  const first = useRef(true)
-  // the next question and the result take the focus; the button that led there is gone
-  useEffect(() => {
-    if (!first.current) root.current?.querySelector<HTMLElement>('[data-focus]')?.focus()
-    first.current = false
-  }, [at, round])
-  const start = (indexes: number[]) => {
-    setRound(indexes)
-    setAt(0)
-    setChosen(null)
-    setWrong([])
+  const { at, missed } = state
+  const round = state.round.filter((i) => i in items)
+  const count = new Set(round).size
+  const index = round[at], item = index === undefined ? undefined : items[index]
+  /** The focus goes to what comes next: the button that led there is gone. */
+  const focus = () => requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[data-focus]')?.focus())
+  const start = (indexes: number[]) => { set({ round: indexes, at: 0, missed: [] }); focus() }
+  return {
+    root, item, at, round, count, missed, editing, focus, start,
+    hard: items.flatMap((entry, i) => (entry.hard ? [i] : [])),
+    all: () => start(everything()),
+    /** Was it known? Only the first try of a round counts. */
+    judge(known: boolean) {
+      if (round.slice(0, at).includes(index)) return
+      if (!!item!.hard === known) hands.put(item!, { ...item!, hard: !known || undefined })
+      if (!known) set((old) => ({ ...old, missed: [...old.missed, index] }))
+      // the last one of a round through everything
+      if (at === count - 1 && count === items.length) hands.finish(count - missed.length - (known ? 0 : 1), count)
+    },
+    /** On to the next one. `again`: this one comes back at the end. */
+    next(again = false) {
+      set((old) => ({ ...old, at: old.at + 1, round: again ? [...old.round, index] : old.round }))
+      focus()
+    },
+    edit: (open: boolean) => { edit(open); if (!open) focus() },
+    /** Another text: it is asked again, as if for the first time. */
+    save(next: T) {
+      hands.put(item!, { ...next, hard: undefined })
+      set((old) => ({ ...old, missed: old.missed.filter((i) => i !== index) }))
+      edit(false)
+      focus()
+    },
+    remove() {
+      const old = item!
+      if (items.length === 1) return hands.empty()
+      const without = (list: number[]) => list.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i))
+      const round = without(state.round)
+      hands.remove(old)
+      set({ round: round.length ? round : items.slice(1).map((_, i) => i), at: round.length ? without(state.round.slice(0, at)).length : 0, missed: without(missed) })
+      focus()
+      undoable('gone', asked(old), () => {
+        hands.insert(index, old)
+        const back = (list: number[]) => list.map((i) => (i >= index ? i + 1 : i))
+        set((now) => ({ round: [...back(now.round.slice(0, now.at)), index, ...back(now.round.slice(now.at))], at: now.at, missed: back(now.missed) }))
+      })
+    },
   }
-  if (at >= round.length) {
+}
+
+/** Above what is asked: how far it is, and the ways to put a wrong entry right or to take it away. */
+function Head({ text, kind, edit, remove }: { text: string; kind: 'question' | 'card'; edit: () => void; remove: () => void }) {
+  const t = useT()
+  return (
+    <div className="learn__row">
+      <p className="learn__count">{text}</p>
+      <IconButton label={t(`work.learn.edit.${kind}`)} size="sm" onClick={edit}><Pencil width={15} height={15} strokeWidth={1.75} aria-hidden /></IconButton>
+      <IconButton label={t(`work.learn.delete.${kind}`)} size="sm" onClick={remove}><Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden /></IconButton>
+    </div>
+  )
+}
+
+/** At the beginning, when some were hard the last time: only those, if that is enough today. */
+function HardFirst({ last, count, go }: { last?: LearnSet['last']; count: number; go: () => void }) {
+  const t = useT()
+  return (
+    <div className="learn__hard">
+      <p>{last && t('work.learn.lastTime', { right: last.right, count: last.count }) + ' '}{t('work.learn.hardHint')}</p>
+      <button type="button" className="btn btn--secondary btn--sm" onClick={go}>{t('work.learn.practice', { count })}</button>
+    </div>
+  )
+}
+
+/** The fields of one question or card. */
+function Edit({ fields, missing, save, close }: {
+  fields: { label: string; value: string }[]
+  /** What is not right yet, null: it can be saved. */
+  missing: (values: string[]) => string | null
+  save: (values: string[]) => void
+  close: () => void
+}) {
+  const t = useT()
+  const [values, set] = useState(() => fields.map((field) => field.value))
+  const why = missing(values.map((value) => value.trim()))
+  const id = useId()
+  useUnsaved(values.some((value, i) => value !== fields[i].value))
+  return (
+    <div className="tool-form learn__edit">
+      {fields.map((field, i) => (
+        <label key={i}>
+          {field.label}
+          <textarea rows={i ? 1 : 2} maxLength={1000} data-focus={i ? undefined : ''} value={values[i]} onChange={(e) => set(values.map((old, n) => (n === i ? e.target.value : old)))} />
+        </label>
+      ))}
+      {why && <p id={id} className="tool-note">{why}</p>}
+      <div className="library-tools">
+        <button type="button" className="btn btn--primary btn--sm" disabled={!!why} aria-describedby={why ? id : undefined} onClick={() => save(values.map((value) => value.trim()))}>{t('work.learn.save')}</button>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={close}>{t('common.action.cancel')}</button>
+      </div>
+    </div>
+  )
+}
+
+/** One question at a time. The wrong ones can be asked again at the end. */
+function Quiz({ questions, last, hands }: { questions: Question[]; last?: LearnSet['last']; hands: Hands<Question> }) {
+  const t = useT()
+  const practice = useRound(questions, hands)
+  const { root, item: q, at, round, missed, hard } = practice
+  const [chosen, setChosen] = useState<number | null>(null)
+  if (!q) {
     return (
       <div ref={root} className="learn__result">
-        <p tabIndex={-1} data-focus><strong>{t('work.learn.score', { right: round.length - wrong.length, count: round.length })}</strong></p>
+        <p tabIndex={-1} data-focus><strong>{t('work.learn.score', { right: round.length - missed.length, count: round.length })}</strong></p>
         <div className="library-tools">
-          {wrong.length > 0 && <button type="button" className="btn btn--primary btn--sm" onClick={() => start(wrong)}>{t('work.learn.again', { count: wrong.length })}</button>}
-          <button type="button" className="btn btn--secondary btn--sm" onClick={() => start(questions.map((_, i) => i))}>{t('work.learn.restart')}</button>
+          {missed.length > 0 ? <button type="button" className="btn btn--primary btn--sm" onClick={() => practice.start(missed)}>{t('work.learn.again', { count: missed.length })}</button>
+            : hard.length > 0 && <button type="button" className="btn btn--primary btn--sm" onClick={() => practice.start(hard)}>{t('work.learn.practice', { count: hard.length })}</button>}
+          <button type="button" className="btn btn--secondary btn--sm" onClick={practice.all}>{t('work.learn.restart')}</button>
         </div>
       </div>
     )
   }
-  const q = questions[round[at]]
+  if (practice.editing) {
+    const wrong = q.options.filter((_, i) => i !== q.right)
+    return (
+      <div ref={root}>
+        <Edit close={() => practice.edit(false)} fields={[{ label: t('work.learn.field.question'), value: q.question }, { label: t('work.learn.field.right'), value: q.options[q.right] },
+          ...wrong.map((value, i) => ({ label: t('work.learn.field.wrong', { n: i + 1 }), value })), { label: t('work.learn.field.why'), value: q.why }]}
+          missing={([question, right, ...rest]) => question && right && rest.slice(0, -1).some((option) => option && option !== right) ? null : t('work.learn.need.question')}
+          save={([question, right, ...rest]) => {
+            const options = rest.slice(0, -1).filter((option) => option && option !== right), place = Math.min(q.right, options.length)
+            setChosen(null)
+            practice.save({ question, options: [...options.slice(0, place), right, ...options.slice(place)], right: place, why: rest.at(-1)! })
+          }} />
+      </div>
+    )
+  }
   return (
     <div ref={root}>
-      <p className="learn__count">{t('work.learn.questionOf', { n: at + 1, count: round.length })}</p>
+      {!at && chosen === null && hard.length > 0 && round.length === questions.length && <HardFirst last={last} count={hard.length} go={() => practice.start(hard)} />}
+      <Head kind="question" text={t('work.learn.questionOf', { n: at + 1, count: round.length })} edit={() => { practice.edit(true); practice.focus() }} remove={() => { setChosen(null); practice.remove() }} />
       <p className="learn__question" tabIndex={-1} data-focus id="learn-question">{q.question}</p>
       <div className="learn__options" role="group" aria-labelledby="learn-question">
         {q.options.map((option, i) => {
@@ -227,7 +371,7 @@ function Quiz({ questions }: { questions: Question[] }) {
             <button key={i} type="button" className={cx('learn__option', verdict && `is-${verdict}`)} aria-disabled={chosen !== null} aria-pressed={chosen === i} onClick={() => {
               if (chosen !== null) return
               setChosen(i)
-              if (i !== q.right) setWrong((all) => [...all, round[at]])
+              practice.judge(i === q.right)
             }}>
               <span className="learn__mark" aria-hidden>{verdict === 'right' ? <Check width={16} height={16} /> : verdict === 'wrong' ? <X width={16} height={16} /> : String.fromCharCode(65 + i)}</span>
               <span>{option}</span>
@@ -240,7 +384,7 @@ function Quiz({ questions }: { questions: Question[] }) {
         {chosen !== null && <p className="learn__why"><strong>{t(chosen === q.right ? 'work.learn.right' : 'work.learn.wrong')}.</strong> {q.why}</p>}
       </div>
       {chosen !== null && (
-        <button type="button" className="btn btn--primary btn--sm" onClick={() => { setChosen(null); setAt(at + 1) }}>
+        <button type="button" className="btn btn--primary btn--sm" onClick={() => { setChosen(null); practice.next() }}>
           {t(at + 1 < round.length ? 'work.learn.next' : 'work.learn.toScore')}
         </button>
       )}
@@ -249,32 +393,39 @@ function Quiz({ questions }: { questions: Question[] }) {
 }
 
 /** Flash cards: what was not known comes back at the end, until every card was known once. */
-function Cards({ cards }: { cards: Card[] }) {
+function Cards({ cards, last, hands }: { cards: Card[]; last?: LearnSet['last']; hands: Hands<Card> }) {
   const t = useT()
-  const [queue, setQueue] = useState(() => cards.map((_, i) => i))
+  const practice = useRound(cards, hands)
+  const { root, item: card, at, round, count, missed, hard } = practice
   const [turned, setTurned] = useState(false)
-  const root = useRef<HTMLDivElement>(null)
-  const first = useRef(true)
-  useEffect(() => {
-    if (!first.current) root.current?.querySelector<HTMLElement>('[data-focus]')?.focus()
-    first.current = false
-  }, [queue, turned])
-  const next = (known: boolean) => {
-    setTurned(false)
-    setQueue(([now, ...rest]) => (known ? rest : [...rest, now]))
-  }
-  if (!queue.length) {
+  if (!card) {
     return (
       <div ref={root} className="learn__result">
-        <p tabIndex={-1} data-focus><strong>{t('work.learn.allKnown', { count: cards.length })}</strong></p>
-        <button type="button" className="btn btn--secondary btn--sm" onClick={() => setQueue(cards.map((_, i) => i))}>{t('work.learn.restart')}</button>
+        <p tabIndex={-1} data-focus><strong>{t('work.learn.allKnown', { count })}</strong>{missed.length > 0 && ' ' + t('work.learn.firstTry', { count: count - missed.length })}</p>
+        <div className="library-tools">
+          {hard.length > 0 && <button type="button" className="btn btn--primary btn--sm" onClick={() => practice.start(hard)}>{t('work.learn.practice', { count: hard.length })}</button>}
+          <button type="button" className="btn btn--secondary btn--sm" onClick={practice.all}>{t('work.learn.restart')}</button>
+        </div>
       </div>
     )
   }
-  const card = cards[queue[0]]
+  if (practice.editing) {
+    return (
+      <div ref={root}>
+        <Edit close={() => practice.edit(false)} fields={[{ label: t('work.learn.field.front'), value: card.front }, { label: t('work.learn.field.back'), value: card.back }]}
+          missing={([front, back]) => (front && back ? null : t('work.learn.need.card'))} save={([front, back]) => { setTurned(false); practice.save({ front, back }) }} />
+      </div>
+    )
+  }
+  const answer = (known: boolean) => {
+    setTurned(false)
+    practice.judge(known)
+    practice.next(!known)
+  }
   return (
     <div ref={root}>
-      <p className="learn__count">{t('work.learn.cardsLeft', { count: queue.length })}</p>
+      {!at && !turned && hard.length > 0 && round.length === cards.length && <HardFirst last={last} count={hard.length} go={() => practice.start(hard)} />}
+      <Head kind="card" text={t('work.learn.cardsLeft', { count: round.length - at })} edit={() => { practice.edit(true); practice.focus() }} remove={() => { setTurned(false); practice.remove() }} />
       <div className="learn__card">
         <p className="learn__question" tabIndex={-1} data-focus={turned ? undefined : ''}>{card.front}</p>
         {turned && <p className="learn__back" tabIndex={-1} data-focus>{card.back}</p>}
@@ -282,11 +433,11 @@ function Cards({ cards }: { cards: Card[] }) {
       <div className="library-tools">
         {turned ? (
           <>
-            <button type="button" className="btn btn--secondary btn--sm" onClick={() => next(false)}>{t('work.learn.notKnown')}</button>
-            <button type="button" className="btn btn--primary btn--sm" onClick={() => next(true)}>{t('work.learn.known')}</button>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => answer(false)}>{t('work.learn.notKnown')}</button>
+            <button type="button" className="btn btn--primary btn--sm" onClick={() => answer(true)}>{t('work.learn.known')}</button>
           </>
         ) : (
-          <button type="button" className="btn btn--primary btn--sm" onClick={() => setTurned(true)}>{t('work.learn.turn')}</button>
+          <button type="button" className="btn btn--primary btn--sm" onClick={() => { setTurned(true); practice.focus() }}>{t('work.learn.turn')}</button>
         )}
       </div>
     </div>

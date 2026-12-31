@@ -260,7 +260,7 @@ export const models = {
     timeline: "Timeline",
     textTab: "Texts and code",
     learnTab: "Learn",
-    learnHelp: "Studio makes a quiz, flash cards or a summary from your own text. Wrong answers and cards you did not know come back. Everything you made stays in the list below. The model can be wrong: check what matters in your text.",
+    learnHelp: "Studio makes a quiz, flash cards or a summary from your own text. Wrong answers and cards you did not know come back, and next time you can practice only the hard ones. Everything you made stays in the list beside it and can be saved as a Word file and printed. The model can be wrong: check what matters in your text. Change or delete a wrong question or card with the buttons above it.",
     compareHint: "Compare two texts, documents or versions. Added, removed and changed lines carry a sign and a word. The buttons go from one difference to the next.",
     codeHint: "The code area keeps several files open, with line numbers and colors. The model only proposes changes. Each file changes after you accept it, and only Save file writes it to the disk.",
     split: "Column width",
