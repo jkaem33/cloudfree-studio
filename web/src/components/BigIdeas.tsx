@@ -3,33 +3,38 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
+  ChevronUp,
   Clapperboard,
   Hourglass,
   ImageOff,
   LayoutGrid,
   ListOrdered,
   Menu,
+  Play,
   Plus,
+  Printer,
   RotateCw,
   Square,
   Trash2,
   WandSparkles,
 } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import { api, ApiError, imageUrl } from '../api/client'
 import { getStream } from '../api/sse'
 import type { ChatAuftrag, Job, Storyboard, StoryboardShot, StoryboardSummary, StudioImage } from '../api/types'
-import { errorText, useStudio } from '../state/studio'
+import { errorText, useStudio, type TrackedJob } from '../state/studio'
+import { openModelsPage } from '../state/models'
 import { newVideo } from '../state/videos'
 import { useDraft } from '../lib/drafts'
 import { chatModelName } from '../lib/models'
 import { canRender, fixableOnModelsPage } from '../lib/platform'
 import { STYLES } from '../lib/promptTools'
 import { useUnsaved } from '../lib/unsaved'
-import { SIZES, approx, chatDate, integer, jobProgress, progressLine, remainingLine } from '../lib/format'
+import { SIZES, approx, chatDate, expectedSeconds, integer, jobProgress, modelOf, namesPhoto, progressLine, remainingLine } from '../lib/format'
 import { MenuButton, type MenuEntry } from './ChatExtras'
-import { useFiguren } from './ImageExtras'
+import { PhotoModel, useFiguren } from './ImageExtras'
 import { StartExamples, StartMissing, StartSteps } from './Starts'
-import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useNow, useToast } from './ui'
+import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useCopyAllowed, useNow, useToast } from './ui'
 import { t as tr, tDynamic, useT } from '../i18n'
 
 /* ---------- shared: open an image in the viewer from anywhere (App navigates) ---------- */
@@ -45,14 +50,23 @@ function storyboardsChanged(detail?: unknown) {
   window.dispatchEvent(new CustomEvent(STORYBOARD_EVENT, { detail }))
 }
 
-/** Live job (SSE) for a job id, falling back to what the chat or storyboard stored. */
+/** Live job (SSE) for a job id, or the one "Again" made of it; without any, what the chat or storyboard stored counts. */
 function useLiveJob(jobId: string | null | undefined): {
   job: Job | null
   at: number
 } {
-  const { jobs } = useStudio()
-  const t = jobId ? jobs.find((x) => x.job.id === jobId) : undefined
+  const t = lastTry(useStudio().jobs, jobId)
   return { job: t?.job ?? null, at: t?.at ?? 0 }
+}
+
+function lastTry(jobs: TrackedJob[], jobId: string | null | undefined): TrackedJob | undefined {
+  let t = jobId ? jobs.find((x) => x.job.id === jobId) : undefined
+  for (let id = jobId; id && t?.job.state !== 'fertig'; id = t?.job.id) {
+    const again = jobs.find((x) => x.job.retry_of === id)
+    if (!again) break
+    t = again
+  }
+  return t
 }
 
 function useImage(id: string | null | undefined, initial?: StudioImage | null): StudioImage | null {
@@ -118,9 +132,9 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
   const t = useT()
   const studio = useStudio()
   const toast = useToast()
-  // a proposal the owner ordered or dropped here (the chat copy updates on the next load)
+  // a proposal the owner ordered or dropped here, or a picture made again (the chat copy updates on the next load)
   const [decided, setDecided] = useState<ChatAuftrag | null>(null)
-  const a = decided ?? given
+  const a = decided && (!decided.job_id || decided.job_id !== given.job_id) ? decided : given
   const { job, at } = useLiveJob(a.job_id)
   const state = job?.state ?? a.state
   const imageId = job?.image_id ?? a.image_id ?? null
@@ -145,7 +159,7 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
       setBusy(null)
     }
   }
-  const decide = (aktion: 'bestellen' | 'verwerfen') =>
+  const decide = (aktion: 'bestellen' | 'verwerfen' | 'erneut') =>
     act(
       aktion,
       async () => {
@@ -157,8 +171,17 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
         })
         setDecided(res.auftrag)
       },
-      aktion === 'bestellen' ? t('image.storyboard.chat.queued') : undefined,
+      aktion === 'verwerfen' ? undefined : t('image.storyboard.chat.queued'),
     )
+  const noModel = (state === 'wartet' || proposal) && fixableOnModelsPage(studio.status?.features?.images)
+  // why it waits, in full: the line beside the number has no room for a sentence
+  const why = noModel
+    ? t('image.storyboard.chat.noModel')
+    : state === 'wartet'
+      ? (job?.hold ?? job?.note)
+      : img?.references_ignored
+        ? t('image.viewer.withoutPhoto', { model: modelOf(img) })
+        : null
   let body: React.ReactNode
   let line: string
   if (proposal) {
@@ -218,12 +241,10 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
     )
   } else {
     // waiting (or the live job is not known yet)
-    const secs = job?.expected_seconds ?? null
-    line = job?.hold
-      ? job.hold
-      : secs
-        ? t('image.storyboard.chat.waitingFor', { time: approx(secs) })
-        : t('image.storyboard.chat.waiting')
+    const secs = why ? null : job?.expected_seconds
+    line = secs
+      ? t('image.storyboard.chat.waitingFor', { time: approx(secs) })
+      : job?.hold_kind === 'nutzer' ? t('image.storyboard.chat.paused') : t('image.storyboard.chat.waiting')
     body = (
       <span className="auftrag__empty">
         <Hourglass width={18} height={18} strokeWidth={1.75} aria-hidden />
@@ -253,8 +274,25 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
             {t('image.storyboard.chat.proposalHint')}
           </span>
         )}
+        {why && <span className="auftrag__hint auftrag__hint--wait">{why}</span>}
         {error && (state === 'fehler' || !state) && <span className="auftrag__err">{error}</span>}
         <span className="auftrag__actions">
+          {noModel && (
+            <button type="button" className="btn btn--secondary btn--xs" onClick={() => openModelsPage('image')}>
+              {t('image.mode.start.pickImage')}
+            </button>
+          )}
+          {!noModel && job?.hold_kind === 'nutzer' && (
+            <button
+              type="button"
+              className="btn btn--secondary btn--xs"
+              disabled={busy === 'resume'}
+              onClick={() => act('resume', () => studio.setQueuePaused(false), t('image.jobs.pause.resumed'))}
+            >
+              <Play width={13} height={13} aria-hidden />
+              {t('image.jobs.pause.resume')}
+            </button>
+          )}
           {proposal && (
             <>
               <button type="button" className="btn btn--secondary btn--xs" disabled={!!busy} onClick={() => void decide('bestellen')}>
@@ -283,18 +321,13 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
               type="button"
               className="btn btn--ghost btn--xs"
               disabled={busy === 'cancel'}
-              onClick={() => act('cancel', () => studio.cancelJob(a.job_id as string))}
+              onClick={() => act('cancel', () => studio.cancelJob(job?.id ?? (a.job_id as string)))}
             >
               {t('image.storyboard.chat.cancel')}
             </button>
           )}
-          {(state === 'fehler' || state === 'abgebrochen') && job && (
-            <button
-              type="button"
-              className="btn btn--ghost btn--xs"
-              disabled={busy === 'retry'}
-              onClick={() => act('retry', () => studio.retryJob(job), t('image.storyboard.chat.requeued'))}
-            >
+          {(state === 'fehler' || state === 'abgebrochen' || !state) && (
+            <button type="button" className="btn btn--ghost btn--xs" disabled={!!busy} onClick={() => void decide('erneut')}>
               <RotateCw width={13} height={13} aria-hidden />
               {t('image.storyboard.chat.retry')}
             </button>
@@ -334,6 +367,7 @@ export function useStoryboards(enabled = true): {
 export function StoryboardNav({ activeId, open, onOpen }: { activeId: string | null; open: boolean; onOpen: (id: string | null) => void }) {
   const t = useT()
   const { list } = useStoryboards()
+  const [all, setAll] = useState(false)
   const icon = {
     width: 16,
     height: 16,
@@ -357,7 +391,7 @@ export function StoryboardNav({ activeId, open, onOpen }: { activeId: string | n
             <span>{t('image.storyboard.nav.new')}</span>
           </button>
         </li>
-        {(list ?? []).slice(0, 12).map((s) => (
+        {shortList(list ?? [], 12, activeId, all).map((s) => (
           <li key={s.id}>
             <button
               type="button"
@@ -378,8 +412,27 @@ export function StoryboardNav({ activeId, open, onOpen }: { activeId: string | n
             </button>
           </li>
         ))}
+        <MoreItems all={all} count={list?.length ?? 0} limit={12} onChange={setAll} />
       </ul>
     </section>
+  )
+}
+
+/** The newest ones and the one that is open, or all of them. */
+export const shortList = <T extends { id: string }>(list: T[], limit: number, activeId: string | null, all: boolean): T[] =>
+  list.filter((x, i) => all || i < limit || x.id === activeId)
+
+/** The last row of a list in the sidebar that shows only its newest entries. */
+export function MoreItems({ all, count, limit, onChange }: { all: boolean; count: number; limit: number; onChange: (all: boolean) => void }) {
+  const t = useT()
+  if (count <= limit) return null
+  return (
+    <li>
+      <button type="button" className="nav-item nav-item--more" aria-expanded={all} onClick={() => onChange(!all)}>
+        {all ? <ChevronUp width={16} height={16} strokeWidth={1.75} aria-hidden /> : <ChevronDown width={16} height={16} strokeWidth={1.75} aria-hidden />}
+        <span>{all ? t('common.action.showLess') : t('common.action.showAll', { count })}</span>
+      </button>
+    </li>
   )
 }
 
@@ -404,8 +457,6 @@ const styleName = (stil: string) => {
   const known = STYLES.find((st) => st.fragment === stil)
   return known ? tDynamic(`image.mode.style.${known.key}`, undefined, known.label) : stil
 }
-/** One image ≈ 45 s on the M5 (Turbo, 8 steps). */
-const IMAGE_SECONDS = 45
 
 type ShotDraft = {
   key: string
@@ -446,6 +497,9 @@ export function StoryboardPage({
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [sb, setSb] = useState<Storyboard | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  /** Counts the times it was printed. */
+  const [book, setBook] = useState(0)
+  useEffect(() => setBook(0), [active, id])
   const toast = useToast()
 
   const load = useCallback(
@@ -537,10 +591,40 @@ export function StoryboardPage({
             </p>
           )}
           {id && loadError && <ErrorNote onRetry={() => void load()}>{loadError}</ErrorNote>}
-          {id && sb && sb.id === id && <StoryboardView sb={sb} onChange={setSb} reload={load} />}
+          {id && sb && sb.id === id && <StoryboardView sb={sb} onChange={setSb} reload={load} onPrint={() => setBook((b) => b + 1)} />}
         </div>
       </div>
+      {active && id && sb && sb.id === id && book > 0 && <Book key={book} sb={sb} />}
     </main>
+  )
+}
+
+/** The story on paper, one scene on each page. It stays until the page is left: a Mac asks for its pages while the print dialog is open. */
+function Book({ sb }: { sb: Storyboard }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let gone = false
+    void Promise.all([...ref.current!.querySelectorAll('img')].map((img) => img.decode().catch(() => undefined))).then(() => {
+      if (!gone) window.print()
+    })
+    return () => {
+      gone = true
+    }
+  }, [])
+  return createPortal(
+    <div className={cx('sb-book', sb.width > sb.height && 'sb-book--wide')} ref={ref} aria-hidden>
+      <h1 className="sb-book__cover">{sb.titel}</h1>
+      {sb.shots.map((s) => (
+        <figure className="sb-book__page" key={s.id}>
+          {s.image && <img src={imageUrl(s.image)} alt="" />}
+          <figcaption>
+            {s.titel && <h2>{s.titel}</h2>}
+            {s.beschreibung && <p>{s.beschreibung}</p>}
+          </figcaption>
+        </figure>
+      ))}
+    </div>,
+    document.body,
   )
 }
 
@@ -714,6 +798,7 @@ function NewStoryboard({ onCreated }: { onCreated: (sb: Storyboard) => void }) {
             }
           }}
         />
+        {namesPhoto(story, figures) && <PhotoModel />}
         {(figures.length > 0 || story.length > 5000) && (
           <p className="sb-hint" id={ids.hint}>
             {figures.length > 0 && (
@@ -886,8 +971,17 @@ function usePlanning(sb: Storyboard, reload: () => Promise<void>) {
   return phase
 }
 
-function StoryboardView({ sb, onChange, reload }: { sb: Storyboard; onChange: (sb: Storyboard) => void; reload: () => Promise<void> }) {
+/** Makes these pictures again, `fresh`: another try of the same description. Without scenes: every picture that is missing. */
+type MakePictures = (shots?: StoryboardShot[], fresh?: boolean) => Promise<boolean>
+
+function StoryboardView({ sb, onChange, reload, onPrint }: {
+  sb: Storyboard
+  onChange: (sb: Storyboard) => void
+  reload: () => Promise<void>
+  onPrint: () => void
+}) {
   const t = useT()
+  const toast = useToast()
   const modelName = chatModelName(useStudio().status) ?? t('format.loading.noName')
   const planning = sb.state === 'plant'
   const hasJobs = sb.shots.some((s) => s.job_id || s.image)
@@ -903,6 +997,22 @@ function StoryboardView({ sb, onChange, reload }: { sb: Storyboard; onChange: (s
   const now = useNow(planning, 1000)
   // the shot list saves 700 ms after typing; "rendern" first saves what is still pending
   const flushRef = useRef<(() => Promise<boolean>) | null>(null)
+  const make: MakePictures = async (shots, fresh = false) => {
+    try {
+      if (!(await (flushRef.current?.() ?? true))) {
+        toast(t('image.storyboard.render.saveFirst'), 'error')
+        return false
+      }
+      const res = await api.renderStoryboard(sb.id, shots ? { shot_ids: shots.map((s) => s.id), neuer_seed: fresh } : {})
+      onChange(res.storyboard)
+      storyboardsChanged()
+      toast(shots?.length === 1 ? t('image.storyboard.tile.rerolling', { n: shots[0].nummer }) : t('image.storyboard.render.queued', { count: res.gestartet }))
+      return true
+    } catch (err) {
+      toast(errorText(err), 'error')
+      return false
+    }
+  }
   const startedAt = useRef(Date.now())
   useEffect(() => {
     if (planning) startedAt.current = Date.now()
@@ -996,9 +1106,10 @@ function StoryboardView({ sb, onChange, reload }: { sb: Storyboard; onChange: (s
       {sb.error && <ErrorNote>{sb.error}</ErrorNote>}
       <RenderBar
         sb={sb}
-        onChange={onChange}
+        make={make}
+        inSheet={tab === 'bogen'}
         onRendered={() => setTab('bogen')}
-        flush={() => flushRef.current?.() ?? Promise.resolve(true)}
+        onPrint={onPrint}
       />
       <div className="sb-tabs">
         <Segmented
@@ -1031,53 +1142,60 @@ function StoryboardView({ sb, onChange, reload }: { sb: Storyboard; onChange: (s
           {sb.stil ? ` · ${styleName(sb.stil)}` : ''}
         </span>
       </div>
-      {tab === 'liste' ? <ShotEditor sb={sb} onChange={onChange} flushRef={flushRef} /> : <ContactSheet sb={sb} onChange={onChange} />}
+      {tab === 'liste' ? <ShotEditor sb={sb} onChange={onChange} flushRef={flushRef} make={make} /> : <ContactSheet sb={sb} make={make} />}
     </div>
   )
 }
 
-function RenderBar({
-  sb,
-  onChange,
-  onRendered,
-  flush,
-}: {
+/** The description was changed after the picture was made. */
+function Outdated({ shot, make }: { shot: StoryboardShot; make: MakePictures }) {
+  const t = useT()
+  const [busy, setBusy] = useState(false)
+  if (!shot.veraltet) return null
+  return (
+    <p className="sb-outdated">
+      {t('image.storyboard.tile.outdated')}{' '}
+      <button type="button" className="link-btn" disabled={busy} aria-label={t('image.storyboard.tile.reroll', { n: shot.nummer })}
+        onClick={async () => {
+          setBusy(true)
+          await make([shot])
+          setBusy(false)
+        }}>
+        {t('image.storyboard.tile.remake')}
+      </button>
+    </p>
+  )
+}
+
+function RenderBar({ sb, make, inSheet, onRendered, onPrint }: {
   sb: Storyboard
-  onChange: (sb: Storyboard) => void
+  make: MakePictures
+  /** The pictures are in view, with their round arrow. */
+  inSheet: boolean
   onRendered: () => void
-  /** Saves pending shot-list edits; false = they could not be saved (then nothing renders). */
-  flush: () => Promise<boolean>
+  onPrint: () => void
 }) {
   const t = useT()
-  const toast = useToast()
+  const mayPrint = useCopyAllowed()
   const { jobs, status } = useStudio()
   const [busy, setBusy] = useState(false)
-  const live = (s: StoryboardShot) => jobs.find((t) => t.job.id === s.job_id)?.job.state ?? s.state
+  const live = (s: StoryboardShot) => lastTry(jobs, s.job_id)?.job.state ?? s.state
   const running = sb.shots.filter((s) => ACTIVE.has(String(live(s)))).length
-  const missing = sb.shots.filter((s) => !s.image && !ACTIVE.has(String(live(s)))).length
+  const open = sb.shots.filter((s) => !s.image && !ACTIVE.has(String(live(s))))
+  const missing = open.length
+  const figures = useFiguren(true).list
+  const seconds = open.reduce((sum, s) => sum + expectedSeconds(sb.width, sb.height, status, namesPhoto(s.prompt, figures)), 0)
   const done = sb.shots.filter((s) => s.image).length
+  const outdated = missing > 0 ? [] : sb.shots.filter((s) => s.veraltet && !ACTIVE.has(String(live(s))))
   const all = sb.shots.length
   const first = done === 0 && running === 0
   // pictures cannot be made here yet: the Models page solves it (or nothing does on this computer)
   const noImages = missing > 0 && fixableOnModelsPage(status?.features?.images)
   const pictures = sb.shots.flatMap((s) => (s.image ? [{ id: s.image.id, url: imageUrl(s.image) }] : []))
-  const render = async () => {
+  const render = async (shots?: StoryboardShot[]) => {
     setBusy(true)
-    try {
-      if (!(await flush())) {
-        toast(t('image.storyboard.render.saveFirst'), 'error')
-        return
-      }
-      const res = await api.renderStoryboard(sb.id)
-      onChange(res.storyboard)
-      storyboardsChanged()
-      onRendered()
-      toast(t('image.storyboard.render.queued', { count: res.gestartet }))
-    } catch (err) {
-      toast(errorText(err), 'error')
-    } finally {
-      setBusy(false)
-    }
+    if (await make(shots)) onRendered()
+    setBusy(false)
   }
   if (noImages && running === 0) return <StartMissing purpose="image">{t('image.storyboard.render.noModel')}</StartMissing>
   return (
@@ -1096,12 +1214,15 @@ function RenderBar({
           {missing > 0
             ? `${t(missing === all ? 'image.storyboard.render.allShots' : 'image.storyboard.render.missingShots', {
                 count: missing,
-                time: approx(missing * IMAGE_SECONDS),
+                time: approx(seconds),
               })}${status?.llm && status.llm.state !== 'unloaded' ? t('image.storyboard.render.unloadQwen') : ''}`
             : running > 0
               ? t('image.storyboard.render.running')
-              : t('image.storyboard.render.doneHint')}
+              : outdated.length > 0
+                ? t('image.storyboard.render.outdated', { count: outdated.length })
+                : t(inSheet ? 'image.storyboard.render.doneHint' : 'image.storyboard.render.doneHintScenes')}
         </p>
+        {(open.some((s) => namesPhoto(s.prompt, figures)) || sb.shots.some((s) => s.image?.references_ignored)) && <PhotoModel />}
       </div>
       <div className="sb-render__actions">
         {pictures.length > 1 && canRender(status) && (
@@ -1110,8 +1231,20 @@ function RenderBar({
             {t('image.gallery.film')}
           </button>
         )}
+        {mayPrint && pictures.length > 0 && running === 0 && (
+          <button type="button" className="btn btn--secondary" onClick={onPrint}>
+            <Printer width={15} height={15} strokeWidth={1.75} aria-hidden />
+            {t('image.storyboard.render.print')}
+          </button>
+        )}
+        {outdated.length > 0 && (
+          <button type="button" className="btn btn--primary" onClick={() => void render(outdated)} disabled={busy}>
+            {busy ? <Spinner size={14} /> : <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />}
+            {t('image.storyboard.render.remake', { count: outdated.length })}
+          </button>
+        )}
         {missing > 0 && (
-          <button type="button" className="btn btn--primary" onClick={render} disabled={busy}>
+          <button type="button" className="btn btn--primary" onClick={() => void render()} disabled={busy}>
             {busy ? <Spinner size={14} /> : <WandSparkles width={15} height={15} strokeWidth={1.75} aria-hidden />}
             {first
               ? t('image.storyboard.render.renderAll', { count: missing })
@@ -1130,10 +1263,13 @@ function ShotEditor({
   sb,
   onChange,
   flushRef,
+  make,
 }: {
   sb: Storyboard
   onChange: (sb: Storyboard) => void
+  /** Saves what is still pending; false: it could not be saved, so nothing is made. */
   flushRef: React.MutableRefObject<(() => Promise<boolean>) | null>
+  make: MakePictures
 }) {
   const t = useT()
   const [drafts, setDrafts] = useState<ShotDraft[]>(() => toDrafts(sb.shots))
@@ -1352,6 +1488,7 @@ function ShotEditor({
                     {t('image.storyboard.editor.promptMissing', { n: i + 1 })}
                   </p>
                 )}
+                {shot && <Outdated shot={shot} make={make} />}
                 <label className="field__label sb-shot__flabel" htmlFor={`sbshot-${d.key}-desc`}>
                   {t('image.storyboard.editor.desc')}
                 </label>
@@ -1392,22 +1529,21 @@ function ShotEditor({
   )
 }
 
-function ContactSheet({ sb, onChange }: { sb: Storyboard; onChange: (sb: Storyboard) => void }) {
+function ContactSheet({ sb, make }: { sb: Storyboard; make: MakePictures }) {
   const wide = sb.width / sb.height >= 1.6
   return (
     <ol className={cx('sb-sheet', wide && 'sb-sheet--wide', sb.height > sb.width && 'sb-sheet--tall')}>
       {sb.shots.map((s) => (
         <li key={s.id}>
-          <SheetTile sb={sb} shot={s} onChange={onChange} />
+          <SheetTile sb={sb} shot={s} make={make} />
         </li>
       ))}
     </ol>
   )
 }
 
-function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardShot; onChange: (sb: Storyboard) => void }) {
+function SheetTile({ sb, shot, make }: { sb: Storyboard; shot: StoryboardShot; make: MakePictures }) {
   const t = useT()
-  const toast = useToast()
   const { job, at } = useLiveJob(shot.job_id)
   const state = job?.state ?? shot.state
   const img = useImage(state === 'fertig' ? (job?.image_id ?? shot.image_id) : null, shot.image)
@@ -1416,18 +1552,8 @@ function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardSho
 
   const rerender = async () => {
     setBusy(true)
-    try {
-      const res = await api.renderStoryboard(sb.id, {
-        shot_ids: [shot.id],
-        neuer_seed: true,
-      })
-      onChange(res.storyboard)
-      toast(t('image.storyboard.tile.rerolling', { n: shot.nummer }))
-    } catch (err) {
-      toast(errorText(err), 'error')
-    } finally {
-      setBusy(false)
-    }
+    await make([shot], true)
+    setBusy(false)
   }
 
   let body: React.ReactNode
@@ -1518,6 +1644,7 @@ function SheetTile({ sb, shot, onChange }: { sb: Storyboard; shot: StoryboardSho
           {!line && img && chatDate(img.created_at) ? ` · ${chatDate(img.created_at)}` : ''}
         </span>
         {shot.error && state === 'fehler' && <span className="sb-tile__err">{shot.error}</span>}
+        {img && <Outdated shot={shot} make={make} />}
       </figcaption>
     </figure>
   )

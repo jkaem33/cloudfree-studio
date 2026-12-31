@@ -147,7 +147,6 @@ export const platform = {
   },
   tools: {
     maskOnly: 'Your image model changes only one area: paint over the part of the picture that should change.',
-    referenceIgnored: 'This image model cannot use a reference photo, so it is left out. Use the photo as the starting picture, or choose an image model that can edit on the Models page.',
     upscaleUnavailable: 'Not available right now',
     upscaleNeedsModel: 'Needs Real-ESRGAN (Models page)',
     upscaleNeedsEngine: 'Needs the image engine (Models page)',

@@ -14,6 +14,8 @@ export const common: Shape<typeof en> = {
     rename: 'Umbenennen',
     retry: 'Erneut versuchen',
     save: 'Speichern',
+    showAll: 'Alle {count} anzeigen',
+    showLess: 'Weniger anzeigen',
     search: 'Suchen',
     undo: 'Rückgängig',
   },

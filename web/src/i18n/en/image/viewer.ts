@@ -41,6 +41,7 @@ export const viewer = {
   promptSr: 'Your description ',
   copied: 'Copied',
   copy: 'Copy',
+  withoutPhoto: 'Made without the photo: {model} cannot go by one.',
   instruction: 'What to change: {text}',
   showLess: 'Show less',
   showMore: 'Show more',

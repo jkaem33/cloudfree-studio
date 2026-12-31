@@ -3,7 +3,7 @@ import type { jobs as en } from '../../en/image/jobs'
 
 export const jobs: Shape<typeof en> = {
   cancel: {
-    cancelled: '{sheet} abgebrochen',
+    cancelled: '{sheet} abgebrochen{hint}',
     slow: '{sheet}: Abbrechen dauert länger als erwartet.',
     alreadyDone: '{sheet} war schon fertig.',
     failed: 'Abbrechen fehlgeschlagen: {error}',
@@ -12,6 +12,14 @@ export const jobs: Shape<typeof en> = {
     confirm: 'Bild abbrechen',
     keep: 'Weitermachen',
     text: 'Das Bild hört sofort auf. Was bisher entstanden ist, wird verworfen.',
+  },
+  cancelAll: {
+    button: 'Alle abbrechen',
+    title: { one: '{count} wartendes Bild abbrechen?', other: '{count} wartende Bilder abbrechen?' },
+    text: 'Sie werden aus der Warteschlange genommen.',
+    textRunning: 'Sie werden aus der Warteschlange genommen. Das Bild, das gerade entsteht, wird fertig.',
+    keep: 'Behalten',
+    done: { one: '{count} Bild abgebrochen{hint}', other: '{count} Bilder abgebrochen{hint}' },
   },
   progress: {
     estimated: '{label}: geschätzter Fortschritt',
@@ -82,16 +90,17 @@ export const jobs: Shape<typeof en> = {
   failed: {
     noImage: 'Die Bild-Engine hat kein Bild geliefert.',
     label: '{sheet} fehlgeschlagen',
-    failed: 'fehlgeschlagen',
+    many: { one: '{count} Bild fehlgeschlagen', other: '{count} Bilder fehlgeschlagen' },
     hide: 'Meldung zu {sheet} ausblenden',
-    message: 'Meldung zu {sheet}',
+    hideMany: 'Meldung ausblenden',
     retryTitle: 'Gleiche Beschreibung, gleiche Größe',
     requeued: '{sheet} · erneut in der Warteschlange',
+    requeuedMany: { one: '{count} Bild ist erneut in der Warteschlange', other: '{count} Bilder sind erneut in der Warteschlange' },
     retryFailed: 'Erneut starten fehlgeschlagen: {error}',
     retry: 'Noch einmal',
-    show: 'Fehler anzeigen',
-    copy: 'Kopieren',
-    close: 'Schließen',
+    retryAll: 'Alle noch einmal',
+    retryOne: 'Noch einmal erstellen: {prompt}',
+    copy: 'Meldung kopieren',
     copied: 'Meldung kopiert',
   },
 }

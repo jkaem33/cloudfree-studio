@@ -149,6 +149,10 @@ interface StudioValue {
   createJob: (job: NewJob) => Promise<Job>
   /** Resolves with the job state the server reports (do not assume 'abgebrochen'). */
   cancelJob: (id: string) => Promise<Job | null>
+  /** Cancel waiting jobs; resolves to the ids that were still waiting. */
+  cancelJobs: (ids: string[]) => Promise<string[]>
+  /** Undo of a cancel: the jobs go back to their places in the queue. */
+  restoreJobs: (ids: string[]) => Promise<void>
   /** Moves the image to the image trash (media/trash, legacy medien/papierkorb; no confirm; the caller offers "Undo"). */
   deleteImage: (id: string) => Promise<void>
   /** Back from the trash (trash entry id or the old image id). */
@@ -949,6 +953,24 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     [upsertJob, loadJobs],
   )
 
+  const cancelJobs = useCallback(
+    async (ids: string[]) => {
+      const gone = (await api.cancelJobs(ids)).ids
+      const next = { ...jobMapRef.current }
+      for (const id of gone) if (next[id]) next[id] = { ...next[id], job: { ...next[id].job, state: 'abgebrochen' }, at: Date.now() }
+      commitJobs(next)
+      return gone
+    },
+    [commitJobs],
+  )
+
+  const restoreJobs = useCallback(
+    async (ids: string[]) => {
+      for (const job of await api.restoreJobs(ids)) upsertJob(job)
+    },
+    [upsertJob],
+  )
+
   /** Waiting jobs in this order: the listed jobs take each other's places (like the server). */
   const reorderJobs = useCallback(
     async (ids: string[]) => {
@@ -1352,6 +1374,8 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     submitDraft,
     createJob,
     cancelJob,
+    cancelJobs,
+    restoreJobs,
     deleteImage,
     restoreImage,
     toggleFavorite,

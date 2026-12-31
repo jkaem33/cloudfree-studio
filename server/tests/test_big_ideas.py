@@ -59,8 +59,9 @@ def test_parse_and_clean_calls():
     assert problem is None and clean == {"prompt": "a cat", "format": "quer"}
     assert chat_tool.clean_call({"name": "web", "arguments": {}})[0] is None
     assert chat_tool.clean_call({"name": "bild_erzeugen", "arguments": {"prompt": "  "}})[1] == "Der Prompt war leer."
-    spec = chat_tool.tool_spec(["Mia"])
+    spec = chat_tool.tool_spec(["Mia"], "Z-Image Turbo", 540)
     assert spec["function"]["name"] == "bild_erzeugen" and "@Mia" in spec["function"]["description"]
+    assert "(Z-Image Turbo, dauert mehrere Minuten)" in spec["function"]["description"]
     assert chat_tool.tool_result({"sheet": "B-0001", "state": "fertig", "width": 1, "height": 2}).startswith(
         "Bild B-0001 ist fertig"
     )
@@ -101,6 +102,60 @@ def test_chat_tool_call_orders_a_draft_and_hides_the_call(client, fake_llm, fake
     with_call = [m for m in messages if m.get("tool_calls")]
     assert with_call[0]["tool_calls"][0]["function"]["arguments"]["prompt"].startswith("A red fox")
     assert fake_llm.calls[-1]["cache"].key is None
+
+
+def test_again_on_a_failed_card_brings_the_new_picture_into_the_chat(client, fake_llm, fake_engine):
+    studio = client.app.state.studio
+    chat = client.post("/api/chats").json()["id"]
+    fake_engine.configure(mode="fail")
+    fake_llm.script = ["Gern.", CALL]
+    message = send(client, chat, "Mal mir einen Fuchs")[-1][1]["message"]
+    order = message["auftraege"][0]
+
+    def card(of=chat):
+        return client.get(f"/api/chats/{of}").json()["messages"][-1]["auftraege"][0]
+
+    def again():
+        return client.post(f"/api/chats/{chat}/auftraege", json={"message_id": message["id"], "index": 0, "aktion": "erneut"})
+
+    wait_for(lambda: card()["state"] == "fehler")
+    branch = client.post(f"/api/chats/{chat}/branch/{message['id']}").json()["id"]
+    fake_engine.configure(mode="ok")
+    new = again().json()["auftrag"]
+    assert new["job_id"] != order["job_id"] and new["error"] is None and new["prompt"] == order["prompt"]
+    wait_for(lambda: card()["state"] == "fertig")
+    assert card() == card(branch) and card()["sheet"] == new["sheet"] and card()["image_id"]
+    assert client.get(f"/api/images/{card()['image_id']}").json()["chat_id"] == chat
+    assert again().status_code == 409  # done: nothing to make again
+    # "Again" in the gallery is the same picture too, and so is one whose job is no longer listed
+    fake_engine.configure(mode="fail")
+    fake_llm.script = ["Gern.", CALL]
+    message = send(client, chat, "Noch einen")[-1][1]["message"]
+    wait_for(lambda: card()["state"] == "fehler")
+    retried = client.post(f"/api/jobs/{card()['job_id']}/erneut").json()
+    assert card()["job_id"] == retried["id"]
+    wait_for(lambda: card()["state"] == "fehler")
+    fake_engine.configure(mode="ok")
+    studio.jobs.jobs.clear()
+    assert again().json()["auftrag"]["state"] == "wartet"
+    wait_for(lambda: card()["state"] == "fertig")
+
+
+def test_undo_of_a_cancelled_chat_picture_shows_on_its_card(client, fake_llm, fake_engine):
+    chat = client.post("/api/chats").json()["id"]
+    client.patch("/api/warteschlange", json={"pausiert": True})
+    fake_llm.script = ["Gern.", CALL]
+    order = send(client, chat, "Mal mir einen Fuchs")[-1][1]["message"]["auftraege"][0]
+
+    def state():
+        return client.get(f"/api/chats/{chat}").json()["messages"][-1]["auftraege"][0]["state"]
+
+    assert client.post("/api/jobs/abbrechen", json={"ids": [order["job_id"], "x"]}).json() == {"ids": [order["job_id"]]}
+    assert state() == "abgebrochen"
+    [job] = client.post("/api/jobs/zuruecklegen", json={"ids": [order["job_id"]]}).json()["jobs"]
+    assert job["state"] == state() == "wartet"
+    client.patch("/api/warteschlange", json={"pausiert": False})
+    wait_for(lambda: state() == "fertig")
 
 
 def test_a_proposal_cannot_be_ordered_against_the_policy(client, monkeypatch):
@@ -272,6 +327,22 @@ def test_storyboard_plans_in_one_pass_then_renders_a_contact_sheet(client, fake_
     assert not path.exists() and (settings.daten_dir / "storyboards" / "papierkorb" / path.name).exists()
     assert client.get(f"/api/storyboards/{sb['id']}").status_code == 404
     assert client.get("/api/images", params={"gruppe": sb["group"]}).json()["total"] == 3
+
+
+def test_a_scene_made_again_in_the_gallery_stays_in_the_storyboard(client, fake_llm, fake_engine):
+    sb = plan_storyboard(client, fake_llm)
+    fake_engine.configure(mode="fail")
+    shot = client.post(f"/api/storyboards/{sb['id']}/rendern", json={"shot_ids": [sb["shots"][0]["id"]]}).json()["storyboard"]["shots"][0]
+    wait_for(lambda: job(client, shot["job_id"])["state"] == "fehler")
+    fake_engine.configure(mode="ok")
+    again = client.post(f"/api/jobs/{shot['job_id']}/erneut").json()
+
+    def now():
+        return client.get(f"/api/storyboards/{sb['id']}").json()["shots"][0]
+
+    assert (now()["job_id"], now()["sheet"], now()["error"]) == (again["id"], again["sheet"], None)
+    wait_for(lambda: now()["state"] == "fertig")
+    assert now()["image"]["id"] == now()["image_id"]
 
 
 def test_storyboard_unreadable_plan_and_validation(client, fake_llm):

@@ -95,14 +95,14 @@ i18n.register({
     # Prompt for rating drafts: the reason ("grund"/"reason") is shown in the UI, so it
     # asks for the UI language. parse_rating reads both key spellings.
     "prompt.nightshift.rate_system": {
-        "en": "You rate images of the image model Qwen Image 2.1 Turbo, so that in the morning the best "
+        "en": "You rate images that an image model made, so that in the morning the best "
               "ones are on top. Check: Does the image match the prompt? Is text in the image "
               "spelled exactly as in the prompt? Are there image errors (hands, faces, bent lines, "
               "duplicated things)? How good are composition and light? Reply only with a JSON object, "
               'without Markdown, in exactly this form: {"score": 7, "reason": "one short English sentence"}. '
               "score is a whole number from 1 (unusable) to 10 (perfect). Be strict: 8 or more only for "
               "images without any visible error.",
-        "de": "Du bewertest Bilder des Bildmodells Qwen Image 2.1 Turbo, damit am Morgen die besten oben "
+        "de": "Du bewertest Bilder, die ein Bildmodell gemacht hat, damit am Morgen die besten oben "
               "stehen. Prüfe: Passt das Bild zum Prompt? Ist Schrift im Bild genau so "
               "geschrieben wie im Prompt? Gibt es Bildfehler (Hände, Gesichter, verbogene Linien, doppelte "
               "Dinge)? Wie gut sind Bildaufbau und Licht? Antworte ausschließlich mit einem JSON-Objekt, "

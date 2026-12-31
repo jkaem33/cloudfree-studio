@@ -38,7 +38,7 @@ from .visible_text import own_marks, visible
 i18n.register({
     "tool.description": {
         "en": (
-            "Creates an image in Cloudfree Studio (Qwen Image 2.1 Turbo, about 45 s) from an English "
+            "Creates an image in Cloudfree Studio ({model}, {time}) from an English "
             "prompt; the image appears in the chat and in the gallery. Only call it when the user "
             "explicitly wants an image, photo or illustration, not for questions about images. Never call "
             "it for a question, a choice, buttons or a list: they belong in your answer as text. "
@@ -46,7 +46,7 @@ i18n.register({
             "result itself."
         ),
         "de": (
-            "Erzeugt in Cloudfree Studio ein Bild (Qwen Image 2.1 Turbo, ca. 45 s) aus einem englischen "
+            "Erzeugt in Cloudfree Studio ein Bild ({model}, {time}) aus einem englischen "
             "Prompt; das Bild erscheint im Chat und in der Galerie. Nur aufrufen, wenn der Nutzer "
             "ausdrücklich ein Bild, Foto oder eine Illustration haben will, nicht bei "
             "Fragen über Bilder. Nie aufrufen für eine Frage, eine Auswahl, Auswahlknöpfe oder eine Liste: "
@@ -54,6 +54,12 @@ i18n.register({
             "Cloudfree Studio meldet das Ergebnis selbst."
         ),
     },
+    # Rough on purpose: a new text here makes the engine read the whole chat again
+    "tool.time.seconds": {"en": "takes a few seconds", "de": "dauert ein paar Sekunden"},
+    "tool.time.minute": {"en": "takes about a minute", "de": "dauert etwa eine Minute"},
+    "tool.time.minutes": {"en": "takes several minutes", "de": "dauert mehrere Minuten"},
+    "tool.time.long": {"en": "takes a quarter of an hour or longer", "de": "dauert eine Viertelstunde oder länger"},
+    "tool.image_model": {"en": "with the image model on this computer", "de": "mit dem Bildmodell auf diesem Computer"},
     "tool.known_characters": {
         "en": " Known characters (write them exactly like this in the prompt when the user names them): {names}.",
         "de": " Bekannte Figuren (genau so in den Prompt schreiben, wenn der Nutzer sie nennt): {names}.",
@@ -103,9 +109,15 @@ FORMATS = ("quer", "hoch", "quadrat", "breit", "story")
 DEFAULT_FORMAT = "quer"
 
 
-def tool_spec(figuren: list[str] | None = None) -> dict[str, Any]:
-    """Tool description in function format (goes into the chat template), in the UI language."""
-    desc = msg("tool.description")
+def rough_time(seconds: float) -> str:
+    return msg("tool.time." + next((k for k, top in (("seconds", 25), ("minute", 100), ("minutes", 600)) if seconds <= top), "long"))
+
+
+def tool_spec(figuren: list[str] | None = None, model: str | None = None, seconds: float = 45) -> dict[str, Any]:
+    """Tool description in function format (goes into the chat template), in the UI language.
+
+    `model`, `seconds`: the image model that renders here and how long it takes, so that the chat model names no other."""
+    desc = msg("tool.description", model=model or msg("tool.image_model"), time=rough_time(seconds))
     if figuren:
         desc += msg("tool.known_characters", names=", ".join(f"@{n}" for n in figuren))
     return {

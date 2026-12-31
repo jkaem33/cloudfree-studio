@@ -14,7 +14,7 @@ import { NACHTSCHICHT_EVENT, errorText, useStudio } from '../state/studio'
 import { draftOf, setDraft } from '../lib/drafts'
 import { fixableOnModelsPage } from '../lib/platform'
 import { SIZES, approx, chatDate, hourStyle, integer, jobProgress, parseDate, progressLine, remainingLine } from '../lib/format'
-import { openImage } from './BigIdeas'
+import { MoreItems, openImage, shortList } from './BigIdeas'
 import { useActiveProjekt } from './Projects'
 import { StartExamples, StartMissing, StartSteps } from './Starts'
 import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useNow, useToast } from './ui'
@@ -142,7 +142,8 @@ export function NachtschichtNav({
   } as const
   const running = data?.aktiv ?? null
   // inside a project: its night shifts (the running one stays visible in any case)
-  const list = (data?.list ?? []).filter((s) => !view.projekt || s.projekt_id === view.projekt || s.id === running).slice(0, 5)
+  const every = (data?.list ?? []).filter((s) => !view.projekt || s.projekt_id === view.projekt || s.id === running)
+  const [all, setAll] = useState(false)
   return (
     <section className="side-group" aria-labelledby="side-nachtschicht">
       <h2 className="sidebar__label" id="side-nachtschicht">
@@ -162,7 +163,7 @@ export function NachtschichtNav({
             </button>
           </li>
         )}
-        {list.map((s) => {
+        {shortList(every, 5, activeId, all).map((s) => {
           const isNew = s.phase === 'fertig' && !s.gesehen
           return (
             <li key={s.id}>
@@ -190,6 +191,7 @@ export function NachtschichtNav({
             </li>
           )
         })}
+        <MoreItems all={all} count={every.length} limit={5} onChange={setAll} />
       </ul>
     </section>
   )

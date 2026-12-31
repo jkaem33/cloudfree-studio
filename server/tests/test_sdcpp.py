@@ -849,7 +849,8 @@ def test_a_change_goes_to_the_installed_model_that_can_do_it(make_app, sd, setti
         first = done(c.post("/api/jobs", json={"prompt": "ein Leuchtturm", "preset": "entwurf"}))
         assert studio.images.get(first["image_id"])["model_id"] == "tiny-z"
         images = c.get("/api/status").json()["features"]["images"]
-        assert images["model"] == "tiny-z" and images["edit"] and images["inpaint"] and not images["references"]
+        assert images["model"] == "tiny-z" and images["edit"] and images["inpaint"] and images["references"]
+        assert images["changes"]["referenz"]["name"] == "Tiny Qwen"
         assert images["changes"]["bearbeiten"]["name"] == "Tiny Qwen" and "retusche" not in images["changes"]
         path = f"/api/images/{first['image_id']}/aendern"
         whole = done(c.post(path, json={"anweisung": "rotes Dach"}))
@@ -862,6 +863,16 @@ def test_a_change_goes_to_the_installed_model_that_can_do_it(make_app, sd, setti
         area = done(c.post(path, json={"anweisung": "rotes Dach", "mask_id": "outpaint"}))
         assert timing_kind(area) == "entwurf-bild" and studio.images.get(area["image_id"])["model_id"] == "tiny-z"
         assert studio.images.get(done(c.post("/api/jobs", json={"prompt": "ein Haus"}))["image_id"])["model_id"] == "tiny-z"
+        # The photo of a figure needs the other model too; its description alone does not
+        photo = c.post("/api/vorlagen?name=oma.png&zweck=foto", content=png(settings.home / "oma.png", (640, 640)).read_bytes(),
+                       headers={"content-type": "application/octet-stream"}).json()
+        c.post("/api/figuren", json={"name": "Oma", "beschreibung": "an old woman", "vorlage_id": photo["id"]})
+        c.post("/api/figuren", json={"name": "Opa", "beschreibung": "an old man"})
+        cake = done(c.post("/api/jobs", json={"prompt": "@Oma backt einen Kuchen"}))
+        meta = studio.images.get(cake["image_id"])
+        assert "-r" in fake_log(sd.fake)[-1]["argv"] and meta["model_id"] == "tiny-qwen" and "references_ignored" not in meta
+        assert cake["steps"] == 8 and timing_kind(cake) == "entwurf-bild-tiny-qwen"
+        assert studio.images.get(done(c.post("/api/jobs", json={"prompt": "@Opa angelt"}))["image_id"])["model_id"] == "tiny-z"
 
 
 def test_a_change_counts_the_model_that_does_it(sd, settings, cat):
@@ -872,6 +883,10 @@ def test_a_change_counts_the_model_that_does_it(sd, settings, cat):
     assert sd.art_problem("bearbeiten") is None and sd.active_model().id == "tiny-z"
     assert sd.memory_needed("entwurf", kind="bearbeiten") > before
     assert sd.describe("entwurf")["steps"] == 6 and sd.describe("entwurf", "bearbeiten")["steps"] == 8
+    # A photo to go by, alone and beside an own photo to start from
+    for kind in ("text", "vorlage"):
+        assert sd.change_model(kind) is None and sd.change_model(kind, 1)["id"] == "tiny-qwen"
+        assert sd.memory_needed("entwurf", kind=kind, references=1) > sd.memory_needed("entwurf", kind=kind)
     sd.check()
     from studio_server.timing import START_SECONDS, change_kind
     assert START_SECONDS["sdcpp"][change_kind("tiny-qwen")] == round(sd.shot_seconds(cat.get("tiny-qwen")) * 1.2, 1)

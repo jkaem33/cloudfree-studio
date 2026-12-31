@@ -962,6 +962,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                   {copied === 'prompt' ? t('image.viewer.copied') : t('image.viewer.copy')}
                 </button>
               </div>
+              {img.references_ignored && <p className="viewer__instruction">{t('image.viewer.withoutPhoto', { model: modelOf(img) })}</p>}
               {img.anweisung && <p className="viewer__instruction">{t('image.viewer.instruction', { text: img.anweisung })}</p>}
               <p className={cx('viewer__prompt', longPrompt && !promptOpen && 'is-clamped')} lang={promptLang(img.prompt) ?? undefined}>
                 {img.prompt}

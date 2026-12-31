@@ -1,7 +1,7 @@
 /** Running, waiting and failed jobs, the queue (Jobs.tsx). */
 export const jobs = {
   cancel: {
-    cancelled: '{sheet} cancelled',
+    cancelled: '{sheet} cancelled{hint}',
     slow: '{sheet}: cancelling takes longer than expected.',
     alreadyDone: '{sheet} was already done.',
     failed: 'Cancelling failed: {error}',
@@ -10,6 +10,14 @@ export const jobs = {
     confirm: 'Cancel image',
     keep: 'Keep going',
     text: 'The image stops at once. What is there so far is discarded.',
+  },
+  cancelAll: {
+    button: 'Cancel all',
+    title: { one: 'Cancel {count} waiting image?', other: 'Cancel {count} waiting images?' },
+    text: 'They are taken out of the queue.',
+    textRunning: 'They are taken out of the queue. The image being made right now is finished.',
+    keep: 'Keep them',
+    done: { one: '{count} image cancelled{hint}', other: '{count} images cancelled{hint}' },
   },
   progress: {
     estimated: '{label}: estimated progress',
@@ -81,16 +89,17 @@ export const jobs = {
   failed: {
     noImage: 'The image engine did not deliver an image.',
     label: '{sheet} failed',
-    failed: 'failed',
+    many: { one: '{count} image failed', other: '{count} images failed' },
     hide: 'Hide the message about {sheet}',
-    message: 'Message about {sheet}',
+    hideMany: 'Hide the message',
     retryTitle: 'Same description, same size',
     requeued: '{sheet} · back in the queue',
+    requeuedMany: { one: '{count} image is back in the queue', other: '{count} images are back in the queue' },
     retryFailed: 'Could not start again: {error}',
     retry: 'Try again',
-    show: 'Show error',
-    copy: 'Copy',
-    close: 'Close',
+    retryAll: 'Try all again',
+    retryOne: 'Make again: {prompt}',
+    copy: 'Copy message',
     copied: 'Message copied',
   },
 }

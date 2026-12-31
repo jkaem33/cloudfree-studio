@@ -48,6 +48,8 @@ export const shell = {
     overview: 'Overview',
     jobFailed: '{sheet} failed',
     jobFailedWith: '{sheet} failed: {error}',
+    jobsFailed: { one: '{count} image failed', other: '{count} images failed' },
+    jobsFailedWith: { one: '{count} image failed: {error}', other: '{count} images failed: {error}' },
     jobFailedNotifyBody: 'Cloudfree Studio shows what went wrong.',
     jobDone: '{sheet} done',
     jobDoneNotify: '{sheet} is done',

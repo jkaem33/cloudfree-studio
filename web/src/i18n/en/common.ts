@@ -14,6 +14,8 @@ export const common = {
     rename: 'Rename',
     retry: 'Try again',
     save: 'Save',
+    showAll: 'Show all {count}',
+    showLess: 'Show less',
     search: 'Search',
     undo: 'Undo',
   },

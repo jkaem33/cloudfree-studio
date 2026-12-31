@@ -143,7 +143,6 @@ export const platform: Shape<typeof en> = {
   },
   tools: {
     maskOnly: 'Dein Bildmodell ändert nur eine Stelle: Übermal im Bild, was sich ändern soll.',
-    referenceIgnored: 'Dieses Bildmodell kann kein Referenzfoto nutzen, es bleibt deshalb weg. Nutze das Foto als Ausgangsbild oder wähle auf der Seite „Modelle“ ein Bildmodell, das bearbeiten kann.',
     upscaleUnavailable: 'Gerade nicht verfügbar',
     upscaleNeedsModel: 'Braucht Real-ESRGAN (Seite „Modelle“)',
     upscaleNeedsEngine: 'Braucht die Bild-Engine (Seite „Modelle“)',

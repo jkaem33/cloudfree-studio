@@ -43,6 +43,8 @@ export const shell: Shape<typeof en> = {
     overview: 'Übersicht',
     jobFailed: '{sheet} fehlgeschlagen',
     jobFailedWith: '{sheet} fehlgeschlagen: {error}',
+    jobsFailed: { one: '{count} Bild fehlgeschlagen', other: '{count} Bilder fehlgeschlagen' },
+    jobsFailedWith: { one: '{count} Bild fehlgeschlagen: {error}', other: '{count} Bilder fehlgeschlagen: {error}' },
     jobFailedNotifyBody: 'Was schiefging, steht in Cloudfree Studio.',
     jobDone: '{sheet} fertig',
     jobDoneNotify: '{sheet} ist fertig',

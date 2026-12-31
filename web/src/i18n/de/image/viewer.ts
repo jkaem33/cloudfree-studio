@@ -43,6 +43,7 @@ export const viewer: Shape<typeof en> = {
   promptSr: 'Deine Beschreibung ',
   copied: 'Kopiert',
   copy: 'Kopieren',
+  withoutPhoto: 'Ohne das Foto erstellt: {model} kann kein Foto als Vorbild nehmen.',
   instruction: 'Das sollte sich ändern: {text}',
   showLess: 'Weniger anzeigen',
   showMore: 'Mehr anzeigen',

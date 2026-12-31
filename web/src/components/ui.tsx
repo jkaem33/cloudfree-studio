@@ -362,10 +362,12 @@ interface Toast {
   text: string
   tone: 'neutral' | 'error'
   action?: ToastAction
+  key?: string
   leaving?: boolean
 }
 
-type PushToast = (text: string, tone?: Toast['tone'], action?: ToastAction) => void
+/** `key`: takes the place of the earlier message with this key instead of standing below it. */
+type PushToast = (text: string, tone?: Toast['tone'], action?: ToastAction, key?: string) => void
 
 const ToastContext = createContext<PushToast>(() => {})
 const AnnounceContext = createContext<(text: string) => void>(() => {})
@@ -459,13 +461,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [pauseAll, resumeAll])
 
   const push = useCallback<PushToast>(
-    (text, tone = 'neutral', action) => {
+    (text, tone = 'neutral', action, key) => {
       const id = ++seq.current
-      setToasts((t) => {
+      setToasts((all) => {
+        const t = key ? all.filter((x) => x.key !== key) : all
         // at most three; the oldest leaves without its own timer
         const keep = t.filter((x) => !x.leaving)
         for (const old of keep.slice(0, Math.max(0, keep.length - 2))) window.setTimeout(() => remove(old.id), 0)
-        return [...t, { id, text, tone, action }]
+        return [...t, { id, text, tone, action, key }]
       })
       const coarse = window.matchMedia('(pointer: coarse)').matches
       const base = action ? (coarse ? 10000 : 8000) : tone === 'error' ? 6000 : 3200

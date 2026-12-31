@@ -754,14 +754,24 @@ function Shell() {
   // in sight (viewer open, scrolled away, another view), since the image takes its tile's place.
   const { subscribeJobTransitions } = studio
   const viewerOpenRef = useRef(false)
+  /** Pictures that fail one after another for the same reason: one message that counts them. */
+  const failedRef = useRef({ error: '', id: '', count: 0, at: 0 })
   useEffect(
     () =>
       subscribeJobTransitions(({ job }) => {
         const away = studioInBackground()
         if (job.state === 'fehler') {
+          const last = failedRef.current
+          const again = last.error === (job.error ?? '') && Date.now() - last.at < 60000
+          const { id, count } = (failedRef.current = { error: job.error ?? '', id: again ? last.id : job.id, count: again ? last.count + 1 : 1, at: Date.now() })
           // neutral text: macOS keeps notifications in its history and may show them on the lock screen
-          if (away) notifyMac(t('shell.app.jobFailed', { sheet: job.sheet }), t('shell.app.jobFailedNotifyBody'), { tag: job.id })
-          toast(job.error ? t('shell.app.jobFailedWith', { sheet: job.sheet, error: job.error }) : t('shell.app.jobFailed', { sheet: job.sheet }), 'error')
+          const title = count > 1 ? t('shell.app.jobsFailed', { count }) : t('shell.app.jobFailed', { sheet: job.sheet })
+          if (away) notifyMac(title, t('shell.app.jobFailedNotifyBody'), { tag: id })
+          toast(
+            !job.error ? title
+              : count > 1 ? t('shell.app.jobsFailedWith', { count, error: job.error })
+              : t('shell.app.jobFailedWith', { sheet: job.sheet, error: job.error }),
+            'error', undefined, `failed-${id}`)
           return
         }
         if (job.state !== 'fertig') return

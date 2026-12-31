@@ -252,6 +252,10 @@ export const api = {
   createJob: (job: NewJob) => json<Job>('/api/jobs', body(job)),
   /** Returns the job as the server left it: normally 'abgebrochen'; 409 if it had already finished. */
   cancelJob: (id: string) => json<Job>(`/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Cancel those of these jobs that still wait; `ids`: the cancelled ones. */
+  cancelJobs: (ids: string[]) => json<{ ids: string[] }>('/api/jobs/abbrechen', body({ ids })),
+  /** "Undo" of a cancel: back to the old places in the queue. */
+  restoreJobs: async (ids: string[]) => (await json<{ jobs: Job[] }>('/api/jobs/zuruecklegen', body({ ids }))).jobs,
   /** "Erneut": the server clones the failed job with its kind, input pictures and figures. */
   retryJob: (id: string) => json<Job>(`/api/jobs/${encodeURIComponent(id)}/erneut`, { method: 'POST' }),
   /** Variants ×n: n jobs with seeds s…s+n-1 as one group. */
@@ -352,8 +356,8 @@ export const api = {
   nachtschichtJetzt: (id: string) => json<Nachtschicht>(`/api/nachtschicht/${encodeURIComponent(id)}/jetzt`, { method: 'POST' }),
   deleteNachtschicht: (id: string) => json<unknown>(`/api/nachtschicht/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  /** An image Qwen only proposed (documents or Knowledge in the context): order it, or drop it. */
-  decideChatAuftrag: (chatId: string, d: { message_id: string; index: number; aktion: 'bestellen' | 'verwerfen' }) =>
+  /** An image Qwen only proposed (documents or Knowledge in the context): order it, or drop it. A failed or cancelled one: make it again. */
+  decideChatAuftrag: (chatId: string, d: { message_id: string; index: number; aktion: 'bestellen' | 'verwerfen' | 'erneut' }) =>
     json<{ auftrag: ChatAuftrag }>(`/api/chats/${encodeURIComponent(chatId)}/auftraege`, body(d)),
   /* ---------- storyboards: Qwen plans a shot list, all shots go into a contact sheet ---------- */
   storyboards: async () => (await json<{ storyboards: StoryboardSummary[] }>('/api/storyboards')).storyboards,

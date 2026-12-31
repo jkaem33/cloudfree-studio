@@ -25,8 +25,9 @@ import {
   stepShort,
   type JobProgress,
 } from '../lib/format'
+import { groupBy } from '../lib/groupBy'
 import { promptLang } from '../lib/promptTools'
-import { ConfirmDialog, IconButton, Spinner, copyText, cx, isMac, useNow, useToast } from './ui'
+import { ConfirmDialog, IconButton, Spinner, copyText, cx, isMac, undoHint, useNow, useToast } from './ui'
 import { t, useT } from '../i18n'
 
 /** Active jobs split into running (incl. model handoff) and waiting, in queue order. */
@@ -64,6 +65,19 @@ export function useJobProgress(tracked: TrackedJob): JobProgress {
   return jobProgress(tracked.job, tracked.at, now)
 }
 
+/** Says what was cancelled, with "Undo": the jobs go back to their places in the queue. */
+function useUndoCancel() {
+  const t = useT()
+  const { restoreJobs } = useStudio()
+  const toast = useToast()
+  return (text: string, ids: string[]) =>
+    toast(text, 'neutral', {
+      label: t('common.action.undo'),
+      undo: true,
+      onClick: () => void restoreJobs(ids).catch((err) => toast(errorText(err), 'error')),
+    })
+}
+
 /** From here on a running job asks before it is cancelled. */
 const LONG_RUN_SECONDS = 120
 
@@ -75,6 +89,7 @@ export function CancelJob({ job, className }: { job: Job; className?: string }) 
   const t = useT()
   const { cancelJob } = useStudio()
   const toast = useToast()
+  const undo = useUndoCancel()
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -88,7 +103,7 @@ export function CancelJob({ job, className }: { job: Job; className?: string }) 
     try {
       const result = await cancelJob(job.id)
       setConfirm(false)
-      if (!result || result.state === 'abgebrochen') toast(t('image.jobs.cancel.cancelled', { sheet: job.sheet }))
+      if (!result || result.state === 'abgebrochen') undo(t('image.jobs.cancel.cancelled', { sheet: job.sheet, hint: undoHint() }), [job.id])
       else if (isActive(result)) toast(t('image.jobs.cancel.slow', { sheet: job.sheet }), 'error')
       else toast(t('image.jobs.cancel.alreadyDone', { sheet: job.sheet }))
     } catch (err) {
@@ -283,6 +298,55 @@ export function QueuePauseButton({ compact }: { compact?: boolean }) {
   )
 }
 
+/** "Cancel all" for the waiting pictures; the running one goes on. */
+function CancelWaiting({ ids, running }: { ids: string[]; running: boolean }) {
+  const t = useT()
+  const { cancelJobs } = useStudio()
+  const undo = useUndoCancel()
+  /** What the question was about: a picture ordered or started meanwhile changes nothing. */
+  const [asked, setAsked] = useState<string[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const close = () => {
+    setAsked(null)
+    setError(null)
+  }
+  const count = asked?.length ?? 0
+  return (
+    <>
+      <button type="button" className="btn btn--ghost btn--xs queue-head__pause" onClick={() => setAsked(ids)}>
+        <X width={14} height={14} aria-hidden />
+        {t('image.jobs.cancelAll.button')}
+      </button>
+      <ConfirmDialog
+        open={!!asked}
+        title={t('image.jobs.cancelAll.title', { count })}
+        confirmLabel={t('image.jobs.cancelAll.button')}
+        cancelLabel={t('image.jobs.cancelAll.keep')}
+        danger
+        busy={busy}
+        error={error}
+        onCancel={close}
+        onConfirm={async () => {
+          setBusy(true)
+          setError(null)
+          try {
+            const gone = await cancelJobs(asked ?? [])
+            close()
+            if (gone.length) undo(t('image.jobs.cancelAll.done', { count: gone.length, hint: undoHint() }), gone)
+          } catch (err) {
+            setError(t('image.jobs.cancel.failed', { error: errorText(err) }))
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        {t(running ? 'image.jobs.cancelAll.textRunning' : 'image.jobs.cancelAll.text')}
+      </ConfirmDialog>
+    </>
+  )
+}
+
 /* ---------- feed tiles: placeholders the shape of the image they become ---------- */
 
 /** Tag of a job: its kind when it has an input picture ("Edited", "2×"); a plain image needs none. */
@@ -472,6 +536,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
   const movable = shown.filter((w) => !w.tracked.job.spaeter && !w.tracked.optimistic)
   const movableIds = movable.map((w) => w.tracked.job.id)
   const canDrag = movable.length > 1
+  const cancellable = waiting.filter((w) => !w.tracked.optimistic).map((w) => w.tracked.job.id)
 
   // after a keyboard move the row is re-inserted: keep focus on its grip
   useEffect(() => {
@@ -608,6 +673,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
               ? t('image.jobs.queue.allDoneAt', { time: clockAt(allIn, now) })
               : null}
         </span>
+        {cancellable.length > 1 && <CancelWaiting ids={cancellable} running={running.length > 0} />}
         <QueuePauseButton />
       </div>
       <ol className={cx('feed__queue', dragging && 'is-dragging')} aria-label={t('image.jobs.queue.title')} ref={listRef}>
@@ -719,94 +785,89 @@ function QueueMore({ count, total, open, onToggle }: { count: number; total: num
   )
 }
 
-export function FailedTile({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
+/**
+ * Failed pictures: which ones, why, and "Again". Pictures that failed for the same reason share one
+ * card, which is as high as its text and never sits between the pictures of the grid.
+ */
+export function FailedCard({ jobs, onDismiss }: { jobs: Job[]; onDismiss: (ids: string[]) => void }) {
   const t = useT()
   const { retryJob } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
-  const [showError, setShowError] = useState(false)
-  const message = job.error || t('image.jobs.failed.noImage')
-  // the message fills the tile and scrolls only when it does not fit: then the keyboard can scroll it too
-  const msgRef = useRef<HTMLParagraphElement>(null)
-  const [scrolls, setScrolls] = useState(false)
-  useEffect(() => {
-    const el = msgRef.current
-    if (!el) return
-    const check = () => setScrolls(el.scrollHeight > el.clientHeight + 1)
-    check()
-    const ro = new ResizeObserver(check)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [message])
+  const [first] = jobs
+  const message = first.error || t('image.jobs.failed.noImage')
+  // the server no longer renders an image a second time as a "final" (old jobs only)
+  const again = jobs.filter((j) => j.art !== 'verfeinern')
+  // variants share their description: it stands there once
+  const orders = groupBy(jobs, shownPrompt)
+  const title = jobs.length > 1 ? t('image.jobs.failed.many', { count: jobs.length }) : t('image.jobs.failed.label', { sheet: first.sheet })
+
+  const retry = async (list: Job[]) => {
+    setBusy(true)
+    const done: Job[] = []
+    try {
+      for (const job of list) {
+        const next = await retryJob(job)
+        onDismiss([job.id])
+        done.push(next)
+      }
+    } catch (err) {
+      toast(t('image.jobs.failed.retryFailed', { error: errorText(err) }), 'error')
+    } finally {
+      setBusy(false)
+      if (done.length === 1) toast(t('image.jobs.failed.requeued', { sheet: done[0].sheet }))
+      else if (done.length) toast(t('image.jobs.failed.requeuedMany', { count: done.length }))
+    }
+  }
+
   return (
-    <div className="tile tile--failed" role="group" aria-label={t('image.jobs.failed.label', { sheet: job.sheet })}>
-      <div className="tile__job">
-        <div className="tile__job-top">
-          <span className="tile__failed-icon" aria-hidden>
-            <CircleAlert width={15} height={15} />
-          </span>
-          <span className="tile__job-sheet tile__job-sheet--err">
-            <span>{job.sheet}</span> <span className="tile__job-err">{t('image.jobs.failed.failed')}</span>
-          </span>
-          <IconButton label={t('image.jobs.failed.hide', { sheet: job.sheet })} size="sm" onClick={onDismiss} className="tile__dismiss">
-            <X width={15} height={15} aria-hidden />
-          </IconButton>
-        </div>
-        <p
-          ref={msgRef}
-          className="tile__job-prompt"
-          title={message}
-          tabIndex={scrolls ? 0 : undefined}
-          role={scrolls ? 'region' : undefined}
-          aria-label={scrolls ? t('image.jobs.failed.message', { sheet: job.sheet }) : undefined}
+    <div className="failed" role="group" aria-label={title}>
+      <div className="failed__top">
+        <span className="tile__failed-icon" aria-hidden>
+          <CircleAlert width={15} height={15} />
+        </span>
+        <span className="failed__title">{title}</span>
+        <IconButton
+          label={jobs.length > 1 ? t('image.jobs.failed.hideMany') : t('image.jobs.failed.hide', { sheet: first.sheet })}
+          size="sm"
+          onClick={() => onDismiss(jobs.map((j) => j.id))}
+          className="tile__dismiss"
         >
-          {message}
-        </p>
-        <div className="tile__job-foot">
-          {/* the server no longer renders an image a second time as a "final" (old jobs only) */}
-          {job.art !== 'verfeinern' && <button
-            type="button"
-            className="btn btn--secondary btn--xs"
-            disabled={busy}
-            title={t('image.jobs.failed.retryTitle')}
-            onClick={async () => {
-              setBusy(true)
-              try {
-                const again = await retryJob(job)
-                toast(t('image.jobs.failed.requeued', { sheet: again.sheet }))
-                onDismiss()
-              } catch (err) {
-                toast(t('image.jobs.failed.retryFailed', { error: errorText(err) }), 'error')
-              } finally {
-                setBusy(false)
-              }
-            }}
-          >
-            {busy ? <Spinner size={13} /> : <RotateCw width={13} height={13} aria-hidden />}
-            {t('image.jobs.failed.retry')}
-          </button>}
-          <button
-            type="button"
-            className="link-btn tile__more"
-            aria-label={t('image.jobs.failed.message', { sheet: job.sheet })}
-            onClick={() => setShowError(true)}
-          >
-            {t('image.jobs.failed.show')}
-          </button>
-        </div>
+          <X width={15} height={15} aria-hidden />
+        </IconButton>
       </div>
-      <ConfirmDialog
-        open={showError}
-        title={t('image.jobs.failed.label', { sheet: job.sheet })}
-        confirmLabel={t('image.jobs.failed.copy')}
-        cancelLabel={t('image.jobs.failed.close')}
-        onCancel={() => setShowError(false)}
-        onConfirm={async () => {
-          if (await copyText(message)) toast(t('image.jobs.failed.copied'))
-        }}
-      >
-        <p className="confirm__message">{message}</p>
-      </ConfirmDialog>
+      <ul className="failed__orders">
+        {orders.map(([prompt, list]) => (
+          <li key={list[0].id}>
+            <span className="failed__prompt" lang={promptLang(prompt) ?? undefined} title={prompt}>
+              {prompt}
+            </span>
+            {orders.length > 1 && list.some((j) => again.includes(j)) && (
+              <IconButton label={t('image.jobs.failed.retryOne', { prompt: shortPrompt(prompt, 60) })} size="sm" disabled={busy} onClick={() => void retry(list)}>
+                <RotateCw width={14} height={14} aria-hidden />
+              </IconButton>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="failed__message">{message}</p>
+      <div className="failed__foot">
+        {again.length > 0 && (
+          <button type="button" className="btn btn--secondary btn--xs" disabled={busy} title={t('image.jobs.failed.retryTitle')} onClick={() => void retry(again)}>
+            {busy ? <Spinner size={13} /> : <RotateCw width={13} height={13} aria-hidden />}
+            {again.length > 1 ? t('image.jobs.failed.retryAll') : t('image.jobs.failed.retry')}
+          </button>
+        )}
+        <button
+          type="button"
+          className="link-btn tile__more"
+          onClick={async () => {
+            if (await copyText(message)) toast(t('image.jobs.failed.copied'))
+          }}
+        >
+          {t('image.jobs.failed.copy')}
+        </button>
+      </div>
     </div>
   )
 }

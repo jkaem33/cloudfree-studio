@@ -69,7 +69,8 @@ TERMINAL_STATES = {DONE, FAILED, CANCELLED}
 # What "Again" takes over from a job (everything that determines the image)
 RETRY_KEYS = ("native", "native_meta", "tuning", "art", "prompt", "prompt_raw", "prompt_scene", "preset", "run_preset", "width", "height", "steps",
               "strength", "model", "source_image_id", "vorlage", "mask_id", "references", "upscale", "figuren",
-              "anweisung", "seed", "parent_id", "group", "group_index", "group_size", "projekt_id", "projekt_stil")
+              "anweisung", "seed", "parent_id", "group", "group_index", "group_size", "projekt_id", "projekt_stil",
+              "chat_id", "storyboard_id", "shot_id")
 
 RECENT_LIMIT = 20
 # Origin of a job (chat tool, storyboard, project, night shift): stored on the job and the image
@@ -101,8 +102,8 @@ i18n.register({
         "de": "Nach einem Neustart noch einmal eingereiht.",
     },
     "jobs.hold.user_paused": {
-        "en": "Paused: you stopped the queue. The running job finishes.",
-        "de": "Pausiert: Du hast die Warteschlange angehalten. Der laufende Auftrag wird noch fertig.",
+        "en": "You paused the queue.",
+        "de": "Du hast die Warteschlange angehalten.",
     },
     "jobs.hold.later_after_others": {
         "en": "Create later: starts when the other jobs are finished.",
@@ -160,6 +161,10 @@ i18n.register({
     "jobs.retry_only_failed": {
         "en": "Only failed or cancelled jobs can be started again.",
         "de": "Nur fehlgeschlagene oder abgebrochene Aufträge lassen sich erneut starten.",
+    },
+    "jobs.restore_only_cancelled": {
+        "en": "Only cancelled jobs can be put back into the queue.",
+        "de": "Nur abgebrochene Aufträge lassen sich in die Warteschlange zurücklegen.",
     },
     "jobs.variants_range": {"en": "Variants: 2 to {max}.", "de": "Varianten: 2 bis {max}."},
     "jobs.already_finished": {"en": "The job has already finished.", "de": "Der Auftrag ist schon beendet."},
@@ -259,6 +264,7 @@ class _Stored(BaseModel, extra="allow", strict=True, allow_inf_nan=False):
     shot_id: str | None = None
     projekt_id: str | None = None
     nachtschicht_id: str | None = None
+    retry_of: str | None = None
     prompt_raw: str | None = None
     expected_seconds: float | None = None
     progress: float | None = None
@@ -626,6 +632,14 @@ class JobManager:
     def get(self, job_id: str) -> dict[str, Any] | None:
         return self.jobs.get(job_id)
 
+    def latest(self, job_id: str) -> dict[str, Any] | None:
+        """The job, or the last one "Again" made of it: a card in a chat or a storyboard follows it."""
+        again = {j["retry_of"]: j for j in self.jobs.values() if j.get("retry_of")}
+        job = self.jobs.get(job_id)
+        while (newer := again.pop(job["id"] if job else job_id, None)) is not None:
+            job = newer
+        return job
+
     def queue_status(self) -> dict[str, Any]:
         run = self.running()
         waiting = self.waiting()
@@ -677,6 +691,7 @@ class JobManager:
             pass
         if changed:
             self.on_status()
+            self.refresh_estimates()
 
     async def refresh_engine(self) -> EngineStatus:
         """Check the image engine."""
@@ -686,6 +701,21 @@ class JobManager:
 
     def expected_seconds(self, preset: str, width: int, height: int) -> float:
         return round(self.timing.expected(preset, width, height, engine=self.engine.id), 1)
+
+    def refresh_estimates(self) -> None:
+        """What was learned from a picture, or another model, also counts for those that still wait."""
+        changed = []
+        for job in self.waiting():
+            before = job.get("expected_seconds")
+            self._expect(job)
+            if job["expected_seconds"] != before:
+                changed.append(job)
+        self._publish_many(changed)
+
+    def _expect(self, job: dict[str, Any]) -> None:
+        """Which model makes this picture, and how long that takes."""
+        job["change_model"] = self._change_model(job.get("art") or "text", job.get("references"))
+        job["expected_seconds"] = self.expected_for(job)
 
     def expected_for(self, job: dict[str, Any]) -> float:
         """Expected duration by kind of run (refine, edit and upscale have their own measurements)."""
@@ -855,7 +885,7 @@ class JobManager:
             # art, strength, source_image_id, vorlage, mask_id, references, upscale, run_preset, …
             **spec,
         }
-        job["expected_seconds"] = self.expected_for(job)
+        self._expect(job)
         self.jobs[job["id"]] = job
         self._publish(job)
         self._wake.set()
@@ -887,7 +917,7 @@ class JobManager:
                 spec["width"], spec["height"] = image_tools.working_size(*src_size)
         if art in ("bearbeiten", "retusche"):
             spec.update(preset="entwurf", strength=EDIT_STRENGTH, steps=self._preset_steps("entwurf", art),
-                        change_model=self._change_model(art), model=TURBO_MODEL, seed=source.get("seed") if source else None)
+                        model=TURBO_MODEL, seed=source.get("seed") if source else None)
             if art == "retusche" and mask_id == "outpaint":
                 spec["mask_id"] = "outpaint"
             elif art == "retusche":
@@ -939,18 +969,21 @@ class JobManager:
         problem = self._art_problem(spec["art"], spec.get("references"))
         if problem:
             raise JobError(409, problem)
+        if spec.get("references") and self._change_model(spec["art"], spec["references"]):
+            # Another model makes the picture, because the chosen one cannot use the photo
+            spec["steps"] = self._preset_steps(preset, spec["art"], spec["references"])
         return spec
 
-    def _change_model(self, art: str) -> str | None:
+    def _change_model(self, art: str, references: Any = None) -> str | None:
         find = getattr(self.engine, "change_model", None)  # test fakes may not have it
-        other = find(art) if find is not None else None
+        other = find(art, len(references or [])) if find is not None else None
         return other["id"] if other else None
 
-    def _preset_steps(self, preset: str, art: str | None = None) -> int:
+    def _preset_steps(self, preset: str, art: str | None = None, references: Any = None) -> int:
         """Steps of a preset on this engine (Draw Things: PRESETS; sd.cpp: the model's preset)."""
         describe = getattr(self.engine, "describe", None)
         try:
-            steps = describe(preset, art).get("steps") if describe is not None else None
+            steps = describe(preset, art, len(references or [])).get("steps") if describe is not None else None
         except Exception:  # noqa: BLE001 - fakes, a broken catalog: the Draw Things value
             steps = None
         return int(steps) if isinstance(steps, int) and not isinstance(steps, bool) and steps > 0 \
@@ -1046,10 +1079,9 @@ class JobManager:
         missing = self._missing_input(spec)
         if missing is not None:
             raise JobError(409, missing)
-        spec["change_model"] = self._change_model(art)
         seed = int(spec.pop("seed", 0) or 0) & MAX_SEED
         parent_id = spec.pop("parent_id", None)
-        return self._enqueue(spec, seed=seed, parent_id=parent_id, spaeter=None)
+        return self._enqueue({**spec, "retry_of": old["id"]}, seed=seed, parent_id=parent_id, spaeter=None)
 
     def create_variants(self, count: int, *, seed: int | None = None, **kw: Any) -> list[dict[str, Any]]:
         """Variants ×n: n single jobs with seeds s…s+n-1, as a group.
@@ -1112,6 +1144,41 @@ class JobManager:
             # The run had already finished (or failed) before the cancel took effect
             raise JobError(409, msg("jobs.already_finished"))
         return job
+
+    def cancel_waiting(self, ids: list[str]) -> list[str]:
+        """"Cancel all waiting": those of `ids` that still wait. One that has started meanwhile goes on."""
+        done = []
+        for job_id in dict.fromkeys(ids):
+            if (job := self.jobs.get(job_id)) is not None and job["state"] == WAITING:
+                self.cancel(job_id)
+                done.append(job_id)
+        return done
+
+    async def restore_cancelled(self, ids: list[str]) -> list[dict[str, Any]]:
+        """"Undo" of a cancel: back to the old places in the queue. A started picture begins again."""
+        back = []
+        for job_id in dict.fromkeys(ids):
+            job = self.jobs.get(job_id)
+            if job is None or job["state"] != CANCELLED or job.get("art") == REFINE:
+                continue
+            if (run := self._runs.get(job_id)) is not None:  # its check still winds down and would cancel it again
+                try:
+                    await asyncio.wait_for(asyncio.shield(run.finished.wait()), self.cancel_wait_seconds)
+                except asyncio.TimeoutError:
+                    continue
+                if job["state"] != CANCELLED:
+                    continue
+            job.update(state=WAITING, phase=PHASE_WAITING, started_at=None, finished_at=None, progress=0.0,
+                       step=None, step_estimate=0, note=None, error=None)
+            self._expect(job)
+            if self.user_paused:
+                self._set_hold(job, user_pause_gate(), publish=False)
+            self._publish(job)
+            back.append(job)
+        if not back:
+            raise JobError(409, msg("jobs.restore_only_cancelled"))
+        self._wake.set()
+        return back
 
     def set_later(self, job_id: str, spaeter: str | None) -> dict[str, Any]:
         """Set a waiting job to "Render later" or back into the normal order."""
@@ -1464,8 +1531,7 @@ class JobManager:
                 # Paused while Qwen was unloaded or while waiting for memory: do not start
                 return self._requeue(job, user_pause_gate())
 
-            job["change_model"] = self._change_model(job.get("art") or "text")
-            job["expected_seconds"] = self.expected_for(job)
+            self._expect(job)
             try:
                 prep, options = await asyncio.to_thread(self._prepare_inputs, job)
             except (JobError, image_tools.BildwerkError, OSError) as exc:
@@ -1564,6 +1630,8 @@ class JobManager:
                 except Exception:  # noqa: BLE001
                     log.exception("Checking the image engine failed")
             self._publish(job)
+            if job["state"] == DONE:
+                self.refresh_estimates()
         return retry
 
     def _cancelled_now(self, job: dict[str, Any], run: _Run) -> bool:
@@ -1927,7 +1995,7 @@ def timing_kind(job: dict[str, Any]) -> str:
     art = job.get("art") or "text"
     if art == "hochskalieren":
         return f"hochskalieren-x{int(job.get('upscale') or 2)}"
-    if art in ("bearbeiten", "retusche", "vorlage"):
+    if art in ("bearbeiten", "retusche", "vorlage") or job.get("change_model"):
         return change_kind(job.get("change_model"))
     return preset_id(job.get("preset"))
 

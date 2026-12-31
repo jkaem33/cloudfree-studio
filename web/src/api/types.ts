@@ -81,6 +81,8 @@ export interface Job {
   projekt_id?: string | null
   projekt_stil?: string | null
   nachtschicht_id?: string | null
+  /** "Again": the failed or cancelled job this one replaces. */
+  retry_of?: string | null
   vorlage?: { id: string; rolle: 'ausgang' | 'referenz'; staerke?: number | null } | null
   figuren?: string[] | null
   anweisung?: string | null
@@ -415,8 +417,8 @@ export interface Features {
     edit: boolean
     inpaint: boolean
     references: boolean
-    /** Changes another installed model does because the chosen one cannot, and its time at 1216 × 896. */
-    changes?: Partial<Record<'bearbeiten' | 'retusche', { id: string; name: string; seconds: number }>>
+    /** What another installed model does because the chosen one cannot, and its time at 1216 × 896 ("referenz": a picture with a photo to go by). */
+    changes?: Partial<Record<'bearbeiten' | 'retusche' | 'referenz', { id: string; name: string; seconds: number }>>
   }
   upscale: FeatureState & { factors: { '2': boolean; '4': boolean } }
   knowledge: FeatureState & { backend: string | null }
@@ -737,6 +739,8 @@ export interface StoryboardShot {
   error: string | null
   seed?: number
   image: StudioImage | null
+  /** The description was changed after this picture was made. */
+  veraltet?: boolean
 }
 
 export interface Storyboard {
@@ -895,6 +899,8 @@ export interface StudioImage {
   nachtschicht_id?: string | null
   upscale?: number | null
   figuren?: string[] | null
+  /** The model could not go by a photo: it was left out. */
+  references_ignored?: boolean
   vorlage?: { id?: string; rolle: 'ausgang' | 'referenz'; staerke?: number | null } | null
   /** "Change …": the instruction as typed (the prompt adds the scene or "keep the rest"). */
   anweisung?: string | null

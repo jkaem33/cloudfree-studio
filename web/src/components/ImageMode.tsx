@@ -15,6 +15,7 @@ import {
   engineProblem,
   expectedKind,
   expectedSeconds,
+  namesPhoto,
   integer,
   isActive,
   loadingText,
@@ -41,8 +42,8 @@ import {
 import { ChipMenu, MenuButton, NOTHING, type MenuEntry } from './ChatExtras'
 import { FilePicker } from './FileField'
 import { ModelPill } from './ModelPill'
-import { FailedTile, QueueBlock, RunningTile } from './Jobs'
-import { FigurenDialog, GallerySearch, PHOTO_ACCEPT, TrashView, VorlageCard, useFigureItems, usePhotoUpload, variantLabel } from './ImageExtras'
+import { FailedCard, QueueBlock, RunningTile } from './Jobs'
+import { FigurenDialog, GallerySearch, PHOTO_ACCEPT, PhotoModel, TrashView, VorlageCard, useFigureItems, useFiguren, usePhotoUpload, variantLabel } from './ImageExtras'
 import { SelectionBar, TileMenu, useBulkActions, type MenuTarget } from './GalleryTools'
 import { ProjektTag, useActiveProjekt } from './Projects'
 import { isTypingTarget, pressed } from '../lib/shortcuts'
@@ -51,6 +52,7 @@ import { useDock } from '../lib/underlap'
 import { nextSelection } from '../lib/palette'
 import { gridRows } from '../lib/gridRows'
 import { useOffers } from '../lib/offers'
+import { groupBy } from '../lib/groupBy'
 import { onRevealTile, revealTile } from '../lib/revealTile'
 import { ErrorNote, IconButton, Kbd, PHONE_QUERY, Spinner, cx, modKey, openEngineSettings, useMediaQuery, useNow, useToastClearance } from './ui'
 import { t, tDynamic, useLang, useT } from '../i18n'
@@ -355,7 +357,6 @@ type Item =
   /** under: the input picture its running tile showed (a photo, or the picture being changed): the result fades in over it. */
   | { kind: 'image'; key: string; img: StudioImage; fresh: boolean; under?: string }
   | { kind: 'running'; key: string; tracked: TrackedJob }
-  | { kind: 'failed'; key: string; job: Job }
 
 type Waiting = { tracked: TrackedJob; position: number }
 
@@ -365,7 +366,8 @@ type Waiting = { tracked: TrackedJob; position: number }
  */
 type Now = { running: Item[]; waiting: Waiting[] }
 
-type Group = { key: string; label: string; items: Item[]; now?: Now }
+/** `failed`: pictures that failed for the same reason together. */
+type Group = { key: string; label: string; items: Item[]; now?: Now; failed?: Job[][] }
 
 function dayKey(s: string) {
   const d = parseDate(s)
@@ -520,9 +522,9 @@ function Feed({
       if (t.job.source_thumb_url) seenSource.current.set(t.job.id, t.job.source_thumb_url)
     }
 
-  const dismiss = (id: string) =>
+  const dismiss = (ids: string[]) =>
     setDismissed((d) => {
-      const next = [...d.filter((x) => x !== id), id].slice(-100)
+      const next = [...d.filter((x) => !ids.includes(x)), ...ids].slice(-500)
       try {
         localStorage.setItem(DISMISSED_KEY, JSON.stringify(next))
       } catch {
@@ -546,12 +548,15 @@ function Feed({
     const queue = active.filter((t) => t.job.state === 'wartet').sort((a, b) => queueCompare(a.job, b.job))
     const waiting: Waiting[] = queue.map((t, i) => ({ tracked: t, position: i + 1 }))
     const since = Date.now() - FAILED_WINDOW_MS
+    // made again somewhere else (in the chat, on another device): nothing is left to do here
+    const retried = new Set(jobs.map((t) => t.job.retry_of))
     const failed = jobs
       .filter(
         (t) =>
           t.job.state === 'fehler' &&
           showsJobs &&
           !dismissed.includes(t.job.id) &&
+          !retried.has(t.job.id) &&
           (parseDate(t.job.finished_at ?? t.job.created_at)?.getTime() ?? 0) >= since,
       )
       .sort((a, b) => ((a.job.finished_at ?? a.job.created_at) < (b.job.finished_at ?? b.job.created_at) ? 1 : -1))
@@ -571,10 +576,9 @@ function Feed({
       })
     const runningTiles = running.filter((i) => i.kind === 'running')
     const arrived = running.filter((i) => i.kind === 'image')
-    const failedItems: Item[] = failed.map((t) => ({ kind: 'failed', key: t.job.id, job: t.job }))
     const now: Now | undefined = waiting.length ? { running: runningTiles, waiting } : undefined
-    // in the grid, newest first: the running tile (when there is no queue), arrived results, failures
-    const head: Item[] = [...(now ? [] : runningTiles), ...arrived, ...failedItems]
+    // in the grid, newest first: the running tile (when there is no queue), then arrived results
+    const head: Item[] = [...(now ? [] : runningTiles), ...arrived]
 
     const out: Group[] = []
     for (const img of list) {
@@ -591,12 +595,12 @@ function Feed({
       if (last && last.key === key) last.items.push(item)
       else out.push({ key, label: dayLabel(img.created_at), items: [item] })
     }
-    if (head.length || now) {
+    if (head.length || now || failed.length) {
       const today = dayKey(new Date().toISOString())
-      if (out[0]?.key === today) {
-        out[0].items.unshift(...head)
-        out[0].now = now
-      } else out.unshift({ key: today, label: t('common.time.today'), items: head, now })
+      if (out[0]?.key !== today) out.unshift({ key: today, label: t('common.time.today'), items: [] })
+      out[0].items.unshift(...head)
+      out[0].now = now
+      out[0].failed = groupBy(failed.map((t) => t.job), (job) => job.error ?? '').map(([, list]) => list)
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -606,7 +610,7 @@ function Feed({
   selection.order.current = groups.flatMap((g) => g.items.flatMap((i) => (i.kind === 'image' ? [i.img.id] : [])))
 
   const signature = groups
-    .map((g) => `${g.now ? `${g.now.running.map((i) => i.key).join(',')}/${g.now.waiting.length}:` : ''}${g.items.map((i) => i.key).join(',')}`)
+    .map((g) => `${g.now ? `${g.now.running.map((i) => i.key).join(',')}/${g.now.waiting.length}:` : ''}${g.failed ? `${g.failed.length}!` : ''}${g.items.map((i) => i.key).join(',')}`)
     .join('|')
   useFlip(feedRef, signature)
 
@@ -624,7 +628,7 @@ function Feed({
   }, [gallery.nextCursor, loadMoreImages])
 
   const pendingCount = groups.reduce(
-    (n, g) => n + g.items.filter((i) => i.kind !== 'image').length + (g.now ? g.now.running.length + g.now.waiting.length : 0),
+    (n, g) => n + g.items.filter((i) => i.kind !== 'image').length + (g.failed?.length ?? 0) + (g.now ? g.now.running.length + g.now.waiting.length : 0),
     0,
   )
   const initialLoading = !gallery.loaded && !gallery.error && connection !== 'offline'
@@ -695,24 +699,33 @@ function Feed({
                 {g.now.running.length > 0 && (
                   <ul className="feed__now-run">
                     {g.now.running.map((item) => (
-                      <FeedItem key={item.key} item={item} onOpenImage={onOpenImage} onDismiss={dismiss} selection={selection} />
+                      <FeedItem key={item.key} item={item} onOpenImage={onOpenImage} selection={selection} />
                     ))}
                   </ul>
                 )}
                 <QueueBlock waiting={g.now.waiting} open={queueOpen} onToggle={() => setQueueOpen((o) => !o)} />
               </div>
             )}
+            {!!g.failed?.length && (
+              <ul className="feed__failed">
+                {g.failed.map((list) => (
+                  <li key={list[0].id} data-key={list[0].id}>
+                    <FailedCard jobs={list} onDismiss={dismiss} />
+                  </li>
+                ))}
+              </ul>
+            )}
             {/* on a phone a job takes a row of its own, as high as its text: gridRows cannot know that height */}
             {compact && g.items.some((i) => i.kind !== 'image') && (
               <ul className="feed__grid">
                 {g.items.filter((i) => i.kind !== 'image').map((item) => (
-                  <FeedItem key={item.key} item={item} onOpenImage={onOpenImage} onDismiss={dismiss} selection={selection} />
+                  <FeedItem key={item.key} item={item} onOpenImage={onOpenImage} selection={selection} />
                 ))}
               </ul>
             )}
             {g.items.some((i) => !compact || i.kind === 'image') && (
               <FeedGrid items={compact ? g.items.filter((i) => i.kind === 'image') : g.items}>
-                {(item, place) => <FeedItem key={item.key} place={place} item={item} onOpenImage={onOpenImage} onDismiss={dismiss} selection={selection} />}
+                {(item, place) => <FeedItem key={item.key} place={place} item={item} onOpenImage={onOpenImage} selection={selection} />}
               </FeedGrid>
             )}
           </section>
@@ -734,11 +747,10 @@ function Feed({
   )
 }
 
-/** Aspect ratio of a feed item (image, running or failed job). */
+/** Aspect ratio of a feed item (image or running job). */
 function itemRatio(item: Item) {
-  const w = item.kind === 'image' ? item.img.width : item.kind === 'failed' ? item.job.width : item.tracked.job.width
-  const h = item.kind === 'image' ? item.img.height : item.kind === 'failed' ? item.job.height : item.tracked.job.height
-  return ratio(w, h)
+  const of = item.kind === 'image' ? item.img : item.tracked.job
+  return ratio(of.width, of.height)
 }
 
 /** Tiles this far above and below the visible part are drawn too, in steps so that not every scroll event renders. */
@@ -874,18 +886,14 @@ function FeedItem({
   item,
   place,
   onOpenImage,
-  onDismiss,
   selection,
 }: {
   item: Item
   /** Position in a day that is not in the page as a whole. */
   place?: { at: number; of: number }
   onOpenImage: (img: StudioImage, from?: DOMRect) => void
-  onDismiss: (id: string) => void
   selection: Selection
 }) {
-  const w = item.kind === 'image' ? item.img.width : item.kind === 'failed' ? item.job.width : item.tracked.job.width
-  const h = item.kind === 'image' ? item.img.height : item.kind === 'failed' ? item.job.height : item.tracked.job.height
   return (
     <li
       data-key={item.key}
@@ -893,7 +901,7 @@ function FeedItem({
       aria-setsize={place?.of}
       data-job-id={item.kind !== 'image' ? item.key : undefined}
       className={cx('feed__item', `feed__item--${item.kind}`)}
-      style={{ '--ar': ratio(w, h) } as CSSProperties}
+      style={{ '--ar': itemRatio(item) } as CSSProperties}
     >
       {item.kind === 'image' && (
         <ImageTile
@@ -905,7 +913,6 @@ function FeedItem({
         />
       )}
       {item.kind === 'running' && <RunningTile tracked={item.tracked} />}
-      {item.kind === 'failed' && <FailedTile job={item.job} onDismiss={() => onDismiss(item.job.id)} />}
     </li>
   )
 }
@@ -1259,7 +1266,9 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
 
   const photoPicker = useRef<HTMLInputElement>(null)
   const styleText = activeStyles.length ? t('image.mode.composer.stylesActive', { styles: activeStyles.map(styleLabel).join(', ') }) : t('image.mode.composer.styles')
-  const figureItems = useFigureItems(insertFigure, () => setFigurenOpen(true))
+  // read again when the dialog closes: a figure made there can be used at once
+  const figures = useFiguren(!figurenOpen).list
+  const figureItems = useFigureItems(figures, insertFigure, () => setFigurenOpen(true))
   const countItems: MenuEntry[] = [
     { key: '1', label: t('image.mode.composer.oneImage'), checked: draft.variants !== 4, onSelect: () => setDraft({ variants: 1 }) },
     { key: '4', label: t('image.mode.composer.fourImages'), hint: t('image.mode.composer.fourHint'), checked: draft.variants === 4, onSelect: () => setDraft({ variants: 4 }) },
@@ -1325,9 +1334,11 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const size = SIZES.find((x) => x.w === draft.width && x.h === draft.height)
   // with an own photo as starting picture the run is img2img: measured separately (LABOR.md b, e)
   const fromPhoto = draft.vorlage?.rolle === 'ausgang'
+  const figurePhoto = !native && namesPhoto(draft.prompt, figures)
+  const byPhoto = figurePhoto || draft.vorlage?.rolle === 'referenz'
   const est = fromPhoto
     ? expectedKind('entwurf-bild', draft.width, draft.height, status)
-    : expectedSeconds(draft.width, draft.height, status)
+    : expectedSeconds(draft.width, draft.height, status, byPhoto)
   const engine = status?.engine
   const imagesReason = status?.features?.images?.reason
   const notApproved = imagesReason === 'not_approved'
@@ -1442,7 +1453,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const sdcpp = engine?.id === 'sdcpp'
 
   const hint = [
-    native?.label ?? (sdcpp ? (sdModelName ?? engineName) : IMAGE_MODEL),
+    native?.label ?? (sdcpp ? ((byPhoto && status?.features?.images?.changes?.referenz?.name) || (sdModelName ?? engineName)) : IMAGE_MODEL),
     native ? null : t(variants === 4 ? 'image.mode.composer.timeFour' : 'image.mode.composer.time', { time: approx(est * variants) }),
     draft.vorlage && (fromPhoto ? t('image.mode.composer.fromPhoto') : t('image.mode.composer.photoAsReference')),
     draft.seed && t('image.mode.composer.seedSummary', { seed: draft.seed }),
@@ -1570,6 +1581,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
           onCancel={photo.cancel}
           onDismissError={photo.clearError}
         />
+        {figurePhoto && draft.vorlage?.rolle !== 'referenz' && <PhotoModel missingOnly />}
         <label htmlFor="image-prompt" className="sr-only">
           {t('image.mode.composer.promptLabel')}
         </label>

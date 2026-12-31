@@ -1685,7 +1685,8 @@ class Studio:
         change_model = getattr(self.engine, "change_model", None)
         changes = {kind: {**other, "seconds": round(self.timing.expected(change_kind(other["id"]), 1216, 896,
                                                                          engine=self.engine.id))}
-                   for kind in ("bearbeiten", "retusche") if change_model and (other := change_model(kind))}
+                   for kind, references in (("bearbeiten", 0), ("retusche", 0), ("referenz", 1))
+                   if change_model and (other := change_model(kind, references))}
         images = {
             "supported": supported,
             "available": available,
@@ -1696,8 +1697,8 @@ class Studio:
             "img2img": bool(caps.get("img2img", True)),
             "edit": bool(caps.get("edit", True)) or "bearbeiten" in changes,
             "inpaint": bool(caps.get("inpaint", True)) or "retusche" in changes,
-            "references": bool(caps.get("references", True)),
-            # A change another installed model does, because the chosen one cannot
+            "references": bool(caps.get("references", True)) or "referenz" in changes,
+            # What another installed model does because the chosen one cannot ("referenz": a photo to go by)
             "changes": changes,
         }
         upscale = {
@@ -3225,6 +3226,16 @@ def create_app(
         jobs = studio.jobs.reorder(body.ids)
         kept = {j["id"] for j in jobs}
         return {"jobs": jobs, "uebersprungen": [i for i in dict.fromkeys(body.ids) if i not in kept]}
+
+    @app.post("/api/jobs/abbrechen")
+    async def cancel_waiting_jobs(body: ReihenfolgeIn):
+        """Cancel those of these jobs that still wait; `ids`: the cancelled ones, for "Undo"."""
+        return {"ids": studio.jobs.cancel_waiting(body.ids)}
+
+    @app.post("/api/jobs/zuruecklegen")
+    async def restore_cancelled_jobs(body: ReihenfolgeIn):
+        """"Undo" of a cancel: the jobs go back to their old places in the queue."""
+        return {"jobs": [studio.jobs.view(j) for j in await studio.jobs.restore_cancelled(body.ids)]}
 
     @app.post("/api/jobs/{job_id}/als-naechstes")
     async def job_next(job_id: str):

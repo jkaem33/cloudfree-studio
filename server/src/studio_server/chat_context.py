@@ -308,6 +308,13 @@ i18n.register({
         "de": "Du kannst hier gerade selbst kein Bild machen. Möchte der Nutzer eins, schreib einen englischen Bild-Prompt in "
               "einen Codeblock mit der Sprache prompt; ein Klick übernimmt ihn in den Bereich Bild.",
     },
+    "context.no_image_model": {
+        "en": "You cannot make a picture here: this computer has no image model yet. If the user wants one, say that first, and that "
+              "an image model can be added under Models in the sidebar. Then you can write an English image prompt in a code block for later.",
+        "de": "Du kannst hier kein Bild machen: Auf diesem Computer fehlt noch ein Bildmodell. Möchte der Nutzer eins, sag das zuerst "
+              "und dass man ein Bildmodell in der Seitenleiste unter Modelle hinzufügt. Danach kannst du einen englischen Bild-Prompt "
+              "für später in einen Codeblock schreiben.",
+    },
     # In front of a question that comes later than the time in the base instruction (`ChatContext.clock`)
     "context.clock": {"en": "[Cloudfree Studio: it is now {time}.]", "de": "[Cloudfree Studio: Es ist jetzt {time} Uhr.]"},
     # What the page draws (web/src/lib/chart.ts, mermaid.ts), and the files an answer can become. Not part of the base instruction: it
@@ -879,6 +886,8 @@ class ChatContext:
         self.project_ids: Callable[[], set[str]] | None = None
         # Can the chat model order a picture in this chat? (set by the app)
         self.makes_images: Callable[[dict[str, Any] | None], bool] | None = None
+        # Is an image model (or its program) what is missing for pictures? (`big_ideas_api.py`)
+        self.no_image_model: Callable[[], bool] = lambda: False
 
     def notes_for(self, projekt: dict[str, Any] | None) -> list[dict[str, Any]]:
         """The notes for a chat of this project (None: of none): the general ones, then its own."""
@@ -979,7 +988,7 @@ class ChatContext:
         notes = self.notes_for(projekt)
         values = date_values(now, lang)
         named = parts if parts is not None else []
-        no_images = (msg("context.no_images", lang) if _is_default_system_prompt(template) and self.makes_images is not None
+        no_images = (msg("context.no_image_model" if self.no_image_model() else "context.no_images", lang) if _is_default_system_prompt(template) and self.makes_images is not None
                      and not self.makes_images(chat) else "")
         named += [("instruction", render_template(template, now, lang)), ("instruction", no_images),
                   ("instruction", msg("context.charts", lang) + "\n" + msg("context.choice", lang))]

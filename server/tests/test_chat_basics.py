@@ -158,6 +158,10 @@ def test_a_way_to_a_picture_is_named_once(tmp_path):
     ctx.makes_images = lambda chat: False
     without, other = ctx.build({"messages": []})
     assert "Bild-Prompt" not in with_tool and "englischen Bild-Prompt in einen Codeblock" in without and key != other
+    # with no image model the model says that first, instead of leaving the person with an English text
+    ctx.no_image_model = lambda: True
+    missing, third = ctx.build({"messages": []})
+    assert "fehlt noch ein Bildmodell" in missing and "englischen Bild-Prompt" in missing and third != other
     ctx.system.write("Sei nett.")
     assert "Bild-Prompt" not in ctx.build({"messages": []})[0]
 

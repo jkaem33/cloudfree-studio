@@ -3,12 +3,13 @@ import { Dices, ImageOff, ImageUp, Pencil, RotateCcw, Search, Star, Trash2, User
 import { api } from '../api/client'
 import type { Figur, StudioImage, TrashItem } from '../api/types'
 import { errorText, useStudio, type DraftVorlage } from '../state/studio'
-import { VORLAGE, chatDate, nearestSize, shownPart, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
+import { VORLAGE, approx, chatDate, nearestSize, shownPart, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
 import type { MenuEntry } from './ChatExtras'
 import { FileField } from './FileField'
+import { EditModel } from './ViewerTools'
 import { ErrorNote, IconButton, Segmented, Spinner, cx, useToast, useToastHost } from './ui'
 import { useT } from '../i18n'
-import { imageAbilities } from '../lib/platform'
+import { fixableOnModelsPage, imageAbilities } from '../lib/platform'
 import { useUnsaved } from '../lib/unsaved'
 import { openSettingsAt } from '../state/more'
 
@@ -412,9 +413,10 @@ export function VorlageCard({
             </span>
           </div>
         ) : (
-          <p className="vorlage__hint">
-            {imageAbilities(status?.features).references ? t('image.extras.photo.referenceHint') : t('platform.tools.referenceIgnored')}
-          </p>
+          <>
+            {imageAbilities(status?.features).references && <p className="vorlage__hint">{t('image.extras.photo.referenceHint')}</p>}
+            <PhotoModel missingOnly />
+          </>
         )}
         {start && (
           <p className="vorlage__hint">
@@ -434,6 +436,23 @@ export function VorlageCard({
 
 /* ---------- figures ("@Mia") ---------- */
 
+/** Who makes a picture that goes by a photo when the chosen model cannot: another installed one, or one to get. */
+export function PhotoModel({ missingOnly }: { /** The model that does it is named close by. */ missingOnly?: boolean }) {
+  const t = useT()
+  const { status } = useStudio()
+  const images = status?.features?.images
+  const other = images?.changes?.referenz
+  if (other && missingOnly) return null
+  if (other) return <p className="photo-model">{t('image.extras.photo.otherModel', { name: other.name, time: approx(other.seconds) })}</p>
+  if (imageAbilities(status?.features).references || fixableOnModelsPage(images)) return null
+  return (
+    <div className="photo-model" role="status">
+      <p>{t('image.extras.photo.noModel')}</p>
+      <EditModel>{t('image.extras.photo.getModel')}</EditModel>
+    </div>
+  )
+}
+
 export function useFiguren(open: boolean) {
   const [list, setList] = useState<Figur[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -452,9 +471,8 @@ export function useFiguren(open: boolean) {
 }
 
 /** The figures as entries of the composer's + menu, with the way to create or change them. */
-export function useFigureItems(onInsert: (name: string) => void, onEdit: () => void): MenuEntry[] {
+export function useFigureItems(list: Figur[] | null, onInsert: (name: string) => void, onEdit: () => void): MenuEntry[] {
   const t = useT()
-  const { list } = useFiguren(true)
   return [
     ...(list ?? []).map((f) => ({
       key: f.id,
@@ -851,6 +869,7 @@ function FigurForm({
           </div>
         </div>
       </div>
+      {value.vorlage_id && <PhotoModel />}
       {error && <ErrorNote>{error}</ErrorNote>}
       <div className="cs-form__actions">
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>

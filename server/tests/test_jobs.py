@@ -1,6 +1,7 @@
 """Queue, memory rule, progress, cancelling and calling the image engine."""
 
 import asyncio
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -202,6 +203,65 @@ async def test_cancel_waiting_job_is_skipped(settings, fake_llm, fake_engine):
     with pytest.raises(JobError) as err:
         mgr.cancel(a["id"])
     assert err.value.status == 409
+
+
+async def test_a_cancelled_job_goes_back_to_its_place(settings, fake_llm, fake_engine):
+    mgr, *_ = make_manager(settings, fake_llm, fake_engine)
+    first, second, third = (new_job(mgr, prompt=p) for p in ("one", "two", "three"))
+    mgr.set_paused(True)
+    assert second["hold"] == "Du hast die Warteschlange angehalten."
+    # all that still wait, whatever else the page still showed
+    assert mgr.cancel_waiting([second["id"], third["id"], "gone", second["id"]]) == [second["id"], third["id"]]
+    assert [j["id"] for j in mgr.waiting()] == [first["id"]]
+    back = await mgr.restore_cancelled([third["id"], second["id"]])
+    assert {j["id"] for j in back} == {second["id"], third["id"]}
+    assert [j["id"] for j in mgr.waiting()] == [first["id"], second["id"], third["id"]]
+    assert second["finished_at"] is None and second["hold_kind"] == "nutzer"
+    with pytest.raises(JobError) as err:
+        await mgr.restore_cancelled([second["id"]])
+    assert err.value.status == 409
+    mgr.set_paused(False)
+    worker = asyncio.create_task(mgr.run_worker())
+    try:
+        await wait_until(lambda: third["state"] == "fertig")
+    finally:
+        worker.cancel()
+    assert [c["prompt"] for c in fake_engine.calls] == ["one", "two", "three"]
+
+
+async def test_undo_waits_for_the_check_the_cancel_stopped(settings, fake_llm, fake_engine):
+    """A waiting job can already be in its check: that run ends first, or it would cancel the job again."""
+    mgr, bus, wb, _ = make_manager(settings, fake_llm, fake_engine)
+    job = new_job(mgr)
+    async with wb.hold(Holder(kind="text", label="Chat")):
+        run = asyncio.create_task(mgr.process(job))
+        await wait_until(lambda: job["id"] in mgr._runs)
+        mgr.cancel(job["id"])
+        undo = asyncio.create_task(mgr.restore_cancelled([job["id"]]))
+        await asyncio.sleep(0.02)
+        assert job["state"] == "abgebrochen"
+    assert await run is False
+    await undo
+    assert job["state"] == "wartet" and mgr.waiting() == [job]
+
+
+async def test_a_finished_picture_corrects_the_time_of_the_waiting_ones(settings, fake_llm, fake_engine):
+    clock = Clock()
+    mgr, bus, *_ = make_manager(settings, fake_llm, fake_engine, clock=clock)
+    first, second = new_job(mgr), new_job(mgr)
+    guide = second["expected_seconds"]
+    generate = mgr.engine.generate
+
+    async def slow(**kw):
+        result = await generate(**kw)
+        return dataclasses.replace(result, seconds=200.0)
+
+    mgr.engine.generate = slow
+    with bus.subscribe() as q:
+        await mgr.process(first)
+        assert first["state"] == "fertig" and guide != 200
+        assert second["expected_seconds"] == 200
+        assert [e["expected_seconds"] for e in drain_job_events(q) if e["id"] == second["id"]] == [200]
 
 
 async def test_cancel_running_job_kills_engine_and_frees_workbench(settings, fake_llm, fake_engine, log):

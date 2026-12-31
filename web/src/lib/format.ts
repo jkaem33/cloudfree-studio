@@ -1,4 +1,4 @@
-import type { EstimateKind, Job, JobArt, Status, StudioImage } from '../api/types'
+import type { EstimateKind, Figur, Job, JobArt, Status, StudioImage } from '../api/types'
 import { dateFormat, formatList, getLang, numberFormat, t, type MessageKey } from '../i18n'
 
 /*
@@ -134,6 +134,11 @@ export function basePrompt(x: Pick<StudioImage, 'prompt' | 'prompt_raw' | 'promp
   return x.prompt_raw || x.prompt_scene || x.prompt
 }
 
+/** Does the text name a figure that has a photo ("@Mia")? Finds names as the server does (templates.MENTION_RE). */
+export const namesPhoto = (text: string, figures: Pick<Figur, 'name' | 'vorlage_id'>[] | null | undefined): boolean =>
+  [...text.matchAll(/@([A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9_-]{0,31})/g)].some(([, name]) =>
+    figures?.some((f) => f.vorlage_id && f.name.toLowerCase() === name.toLowerCase()))
+
 /** What to show for a job or image in tiles and rows: the typed instruction for edits. */
 export function shownPrompt(x: Pick<Job, 'prompt' | 'art' | 'anweisung' | 'prompt_raw'>): string {
   if ((x.art === 'bearbeiten' || x.art === 'retusche') && x.anweisung) return x.anweisung
@@ -251,8 +256,9 @@ export function sizeLabel(w: number, h: number): string {
 }
 
 /** Expected seconds of an image from text at a size: learned value from the server if given, else the measured base. */
-export function expectedSeconds(w: number, h: number, status?: Status | null): number {
-  const base = status?.estimates?.entwurf ?? BASE_SECONDS
+export function expectedSeconds(w: number, h: number, status?: Status | null, byPhoto = false): number {
+  // with a photo to go by, another installed model may have to do it
+  const base = (byPhoto ? status?.features?.images?.changes?.referenz?.seconds : null) ?? status?.estimates?.entwurf ?? BASE_SECONDS
   return base * ((w * h) / BASE_PIXELS)
 }
 
