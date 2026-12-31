@@ -56,6 +56,8 @@ for _path, _bytes in ((ENDPOINT + "/picture", PICTURE_BYTES), (ENDPOINT + "/musi
 
 WAITING, RUNNING, DONE, FAILED, STOPPED = "waiting", "running", "done", "failed", "stopped"
 WORKING = (WAITING, RUNNING)
+TITLE = 120  # characters of a name
+NAME = 48  # of one that Studio gives: two lines under a picture (web/src/lib/videoDraft.ts)
 _NUMBERS = ("width", "height", "duration", "parts", "frames", "length", "seed", "strength", "seconds", "each", "tried", "expected")
 _NOTE = {
     **dict.fromkeys(("kind", "state", "title", "prompt", "created_at", "started_at", "finished_at", "deleted_at", "noticed_at", "kept_at", "model", "model_name",
@@ -145,7 +147,7 @@ class FilmIn(BaseModel):
     seconds: float = Field(default=4, ge=1.5, le=30)
     motion: bool = True
     fade: bool = True
-    title: str = Field(default="", max_length=120)
+    title: str = Field(default="", max_length=TITLE)
     music: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
     music_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")  # the song of an earlier film
 
@@ -159,7 +161,7 @@ class CutIn(BaseModel):
 
 
 class VideoPatch(BaseModel):
-    title: str | None = Field(default=None, max_length=120)
+    title: str | None = Field(default=None, max_length=TITLE)
     favorite: bool | None = None
 
 
@@ -190,12 +192,21 @@ def _stored(note: Path) -> dict[str, Any] | None:
     return filled(row, {"title": "", "prompt": "", "created_at": ""})
 
 
-def first_words(text: str, most: int = 48) -> str:
+def first_words(text: str, most: int = NAME) -> str:
     """A title from the description: its first few words."""
     line = " ".join(text.split())
     if len(line) <= most:
         return line.rstrip(".,;: ")
     return line[:most].rsplit(" ", 1)[0].rstrip(".,;: ") + " …"
+
+
+def joined_name(title: str) -> str:
+    """What a clip and the ones it goes on from are called as one film. One that was joined before keeps its name."""
+    if title.endswith(tuple(msg("videos.joined", lang, title="") for lang in i18n.SUPPORTED)):
+        return title
+    # what tells one part from the other stays, the name in front of it gets shorter
+    name, parts = re.fullmatch(r"(.*?)((?: · [^·]{1,14})*)", title, re.S).groups()
+    return msg("videos.joined", title=first_words(name, NAME - len(parts + msg("videos.joined", title="")) - 1) + parts)
 
 
 class Body:
@@ -503,7 +514,7 @@ class Videos:
         if body.length not in model["lengths"]:
             raise HTTPException(422, msg("videos.length"))
         parts, frames = (TEXT_LENGTHS if model["text_only"] else LENGTHS)[body.length]
-        row = self._new("clip", first_words(body.title.strip(), 64) or first_words(body.prompt), prompt=body.prompt.strip(), model=model["id"], model_name=model["name"],
+        row = self._new("clip", first_words(body.title, TITLE) or first_words(body.prompt), prompt=body.prompt.strip(), model=model["id"], model_name=model["name"],
                         size=body.size, length=body.length, parts=parts, frames=frames,
                         strength=body.strength if model["template"] else None,
                         seed=body.seed if body.seed is not None else secrets.randbelow(2**32 - 100))
@@ -607,7 +618,7 @@ class Videos:
             raise
 
     def _cut(self, title: str, cut: cut_film.Cut) -> dict[str, Any]:
-        return self._new("film", title.strip()[:120] or msg("videos.cut"), size=f"{cut.width}x{cut.height}", cut=True,
+        return self._new("film", title.strip()[:TITLE] or msg("videos.cut"), size=f"{cut.width}x{cut.height}", cut=True,
                          duration=round(cut.duration, 1), recipe=cut.model_dump())
 
     async def join(self, video_id: str) -> dict[str, Any]:
@@ -629,7 +640,7 @@ class Videos:
         if at > film.MAX_SECONDS:
             raise HTTPException(422, msg("videos.too_long"))
         width, height = ((chain[0].get(side) or 512) // 2 * 2 for side in ("width", "height"))
-        joined = self._cut(msg("videos.joined", title=chain[0]["title"]), cut_film.Cut(width=width, height=height, duration=at, edits=edits))
+        joined = self._cut(joined_name(chain[0]["title"]), cut_film.Cut(width=width, height=height, duration=at, edits=edits))
         joined["joins"] = video_id
 
         def collect() -> None:

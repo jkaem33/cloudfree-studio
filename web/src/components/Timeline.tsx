@@ -13,6 +13,7 @@ import {keepPage,undoKeys,useHistory,useUndoAnywhere} from '../lib/history'
 import {ask,useUnsaved} from '../lib/unsaved'
 import {followed,isWorking,putVideo,useVideos} from '../state/videos'
 import {sizeLabel} from '../lib/format'
+import {nameWith} from '../lib/videoDraft'
 import {CutMade} from './CutMade'
 import {FileField} from './FileField'
 import {ModelsButton} from './ModelsButton'
@@ -101,7 +102,7 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
   const beyond=visual && span(clips)>filmLength(clips)+.05
   const first=(clips.find(c=>c.video)??clips[0])?.file.name.replace(/\.[^.]+$/,'')??''
   // A film that was cut before is not cut twice in its name
-  const title=cut.name.trim() || (first.endsWith(t('creative.timeline.nameOf',{name:''}).trim())?first:t('creative.timeline.nameOf',{name:first})).slice(0,120)
+  const title=cut.name.trim() || (first.endsWith(t('creative.timeline.nameOf',{name:''}).trim())?first.slice(0,120):nameWith(name=>t('creative.timeline.nameOf',{name}),first))
   const working=!!film && isWorking(film) && made?.cut===cut
   const finished=film?.state==='done' && !!film.url && made?.cut===cut
   useUndoAnywhere(box,active && !busy,undo,redo)

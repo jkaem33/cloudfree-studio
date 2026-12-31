@@ -83,10 +83,25 @@ export function ownName({ title, prompt }: Video): string {
   return prompt.split(/\s+/).join(' ').trim().startsWith(start) ? '' : title
 }
 
+/** What two lines under a picture hold (server: videos.py). A name of the person's own can be longer. */
+const NAME = 48
+
+/** A longer text as a name: its first words. */
+export function firstWords(text: string, most = NAME): string {
+  const line = text.split(/\s+/).join(' ').trim()
+  return line.length <= most ? line : line.slice(0, most - 2).replace(/ \S*$/, '').replace(/[.,;: ]+$/, '') + ' …'
+}
+
+/** A name with what Studio puts behind it. A long one gets shorter in front of all that: it tells one part from the other. */
+export function nameWith(mark: (title: string) => string, title: string): string {
+  const [, name, marks] = /^(.*?)((?: · [^·]{1,14})*)$/s.exec(title)!
+  return mark(firstWords(name, NAME - marks.length - mark('').length) + marks)
+}
+
 /** What the clip is called that goes on from this one: "Waves · part 2", then "Waves · part 3". */
 export function nextPart(title: string): string {
   const [, before, , n] = /^(.+) · (\S+) (\d{1,3})$/.exec(title) ?? []
-  return t('video.start.part', { title: before ?? title, n: before ? Number(n) + 1 : 2 })
+  return nameWith((name) => t('video.start.part', { title: name, n: before ? Number(n) + 1 : 2 }), before ?? title)
 }
 
 /** The same clip with less memory, or null when nothing smaller is left. */

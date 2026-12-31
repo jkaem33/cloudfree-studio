@@ -9,7 +9,7 @@ import { useFoldingBar } from '../lib/foldingBar'
 import { englishFieldProps, promptLang } from '../lib/promptTools'
 import { useDock } from '../lib/underlap'
 import { useUnsaved } from '../lib/unsaved'
-import { CLIP_SIZES, EACH, FILM_PICTURES, FILM_SECONDS, FILM_SIZES, LONG_CLIP, filmSeconds, guessClip, loadVideoDraft, nameFor, nextPart, ownName, roughClip, saveVideoDraft, sizeFor, type VideoDraft } from '../lib/videoDraft'
+import { CLIP_SIZES, EACH, FILM_PICTURES, FILM_SECONDS, FILM_SIZES, LONG_CLIP, filmSeconds, firstWords, guessClip, loadVideoDraft, nameFor, nextPart, ownName, roughClip, saveVideoDraft, sizeFor, type VideoDraft } from '../lib/videoDraft'
 import { errorText } from '../state/studio'
 import { putVideo, useVideos, type VideoStart } from '../state/videos'
 import { DictateChip } from './Dictation'
@@ -374,7 +374,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
     const words = { prompt: draft.prompt, named: draft.named }
     try {
       const { prompt } = await videosApi.idea(words.prompt, stop.signal)
-      patch({ prompt, named: { of: prompt, name: nameFor(draft) || words.prompt } })
+      patch({ prompt, named: { of: prompt, name: nameFor(draft) || firstWords(words.prompt) } })
       setBefore(words)
     } catch (err) {
       if (!stop.signal.aborted) setError(errorText(err))

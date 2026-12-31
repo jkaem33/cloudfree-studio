@@ -104,9 +104,17 @@ def test_without_a_model_the_area_still_answers(client):
 
 
 def test_the_name_comes_from_the_own_words(area):
-    named = order(area, title="  Eine Katze springt über die Mauer, langsam und von der Seite gefilmt ")
-    assert named["title"] == "Eine Katze springt über die Mauer, langsam und von der Seite …" and named["prompt"] == "A lake at dawn, slow push in."
+    own = "Eine Katze springt über die Mauer, langsam und von der Seite gefilmt · Teil 2"
+    named = order(area, title=f"  {own} ")
+    assert named["title"] == own and named["prompt"] == "A lake at dawn, slow push in."
     assert order(area, title=" ")["title"] == "A lake at dawn, slow push in"
+
+
+def test_a_joined_film_says_so_once():
+    assert videos.joined_name("Waves · Teil 2") == "Waves · Teil 2 · am Stück"
+    assert videos.joined_name("Waves · am Stück") == "Waves · am Stück" and videos.joined_name("Waves · in one piece") == "Waves · in one piece"
+    assert videos.joined_name("Wellen am Strand " * 7) == "Wellen am Strand Wellen am Strand … · am Stück"
+    assert videos.joined_name("Wellen am Strand " * 7 + "· Teil 2") == "Wellen am Strand Wellen am … · Teil 2 · am Stück"
 
 
 def test_a_long_clip_goes_on_from_its_last_frame(area):
