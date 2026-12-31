@@ -1,4 +1,4 @@
-import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, ChatMessage, DeletedChat, Skill, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, ProtectionAction, LlmStatus, MemoryView, NewJob, Note, Persona, SecurityStatus, Settings, SettingsPatch, Sheets, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, UpdateView, LocalApiView, Vorlage } from './types'
+import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, ChatMessage, DeletedChat, Skill, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, ProtectionAction, LlmStatus, MemoryView, NewJob, Note, Persona, PersonaStyle, SecurityStatus, Settings, SettingsPatch, Sheets, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, UpdateView, LocalApiView, Vorlage } from './types'
 import { LANG_HEADER, getLang, t } from '../i18n'
 
 /** Server answered with an error status. `detail` is the server's text, in the UI language it was sent (X-Cloudfree-Lang). */
@@ -123,10 +123,10 @@ export const api = {
   discardEdit: (id: string) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ interrupted_edit: null }) }),
   /** `quotedFrom`: chats the first message quotes. */
-  createChat: (personaId?: string | null, projektId?: string | null, temporary = false, manner?: string | null, quotedFrom: string[] = []) =>
+  createChat: (personaId?: string | null, projektId?: string | null, temporary = false, manner?: string | null, quotedFrom: string[] = [], personaStyle?: Partial<PersonaStyle>) =>
     json<Chat>('/api/chats', body({
       ...(personaId ? { persona_id: personaId } : {}), ...(projektId ? { projekt_id: projektId } : {}), ...(temporary ? { temporary } : {}), ...(manner ? { manner } : {}),
-      ...(quotedFrom.length ? { quoted_from: quotedFrom } : {}),
+      ...(quotedFrom.length ? { quoted_from: quotedFrom } : {}), ...(personaStyle ? { persona_style: personaStyle } : {}),
     })),
   /** "Keep this chat": a temporary chat is saved from now on. */
   keepChat: (id: string) => json<Chat>(`/api/chats/${encodeURIComponent(id)}/behalten`, { method: 'POST' }),
@@ -148,6 +148,9 @@ export const api = {
   /** Persona for this chat; null = Standard. */
   setChatPersona: (id: string, personaId: string | null) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ persona_id: personaId }) }),
+  /** Thinking or answer style changed in a chat with a persona: it counts there only. */
+  setPersonaStyle: (id: string, style: Partial<PersonaStyle>) =>
+    json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ persona_style: style }) }),
 
   systemPrompt: () => json<SystemPrompt>('/api/grundanweisung'),
   /** Empty text = back to the default. */

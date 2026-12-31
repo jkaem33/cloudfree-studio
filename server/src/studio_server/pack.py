@@ -75,7 +75,7 @@ if not any(prefix == READ_PATH for prefix, _ in PATH_BODY_LIMITS):
 texts({
     "pack.section.personas": {"en": "Personas", "de": "Rollen"},
     "pack.section.skills": {"en": "Skills", "de": "Skills"},
-    "pack.section.manners": {"en": "Manners of answering", "de": "Antwortarten"},
+    "pack.section.manners": {"en": "Answer styles", "de": "Antwortstile"},
     "pack.section.instruction": {"en": "Base instruction", "de": "Grundanweisung"},
     "pack.section.prompts": {"en": "Saved texts", "de": "Gespeicherte Texte"},
     "pack.section.workflows": {"en": "Workflows", "de": "Abläufe"},

@@ -30,37 +30,37 @@ MANNERS_MAX = 20
 
 texts({
     "manners.short": {
-        "en": "Manner of answering: short. Get to the point in a few sentences or a short list. Leave out introductions, "
+        "en": "Answer style: short. Get to the point in a few sentences or a short list. Leave out introductions, "
               "repetitions and closing remarks. Go into detail only when the user asks for it, but never drop a warning that matters.",
-        "de": "Antwortart: kurz. Komm in wenigen Sätzen oder einer kurzen Liste auf den Punkt. Lass Einleitungen, Wiederholungen und "
+        "de": "Antwortstil: kurz. Komm in wenigen Sätzen oder einer kurzen Liste auf den Punkt. Lass Einleitungen, Wiederholungen und "
               "Schlusssätze weg. Geh nur ins Detail, wenn der Nutzer danach fragt, aber lass nie eine wichtige Warnung weg.",
     },
     "manners.explain": {
-        "en": "Manner of answering: explaining. For what you recommend or do, say in one or two short sentences why. "
+        "en": "Answer style: explaining. For what you recommend or do, say in one or two short sentences why. "
               "Explain a technical term in plain words when you use it for the first time.",
-        "de": "Antwortart: erklären. Sag zu dem, was du empfiehlst oder tust, in ein oder zwei kurzen Sätzen, warum. "
+        "de": "Antwortstil: erklären. Sag zu dem, was du empfiehlst oder tust, in ein oder zwei kurzen Sätzen, warum. "
               "Erkläre einen Fachbegriff in einfachen Worten, wenn du ihn zum ersten Mal benutzt.",
     },
     "manners.learn": {
-        "en": "Manner of answering: learning. Help the user to understand it and do it themselves instead of handing over a finished "
+        "en": "Answer style: learning. Help the user to understand it and do it themselves instead of handing over a finished "
               "solution. Ask one short question back about what they know or would try, give a hint or the next step, and leave them a "
               "part they can manage. Say honestly whether their attempt is right and why. If they ask for the finished solution, give it.",
-        "de": "Antwortart: lernen. Hilf dem Nutzer, es zu verstehen und selbst zu machen, statt ihm eine fertige Lösung zu geben. Stell "
+        "de": "Antwortstil: lernen. Hilf dem Nutzer, es zu verstehen und selbst zu machen, statt ihm eine fertige Lösung zu geben. Stell "
               "eine kurze Rückfrage, was er schon weiß oder versuchen würde, gib einen Hinweis oder den nächsten Schritt und überlass ihm "
               "einen Teil, den er schaffen kann. Sag ehrlich, ob sein Versuch stimmt und warum. Will er die fertige Lösung, gib sie ihm.",
     },
     "manners.own": {
-        "en": "Manner of answering “{name}”, chosen by the user. Keep to it in every answer, also where something above says "
+        "en": "Answer style “{name}”, chosen by the user. Keep to it in every answer, also where something above says "
               "otherwise about length, form or tone:\n{text}",
-        "de": "Antwortart „{name}“, vom Nutzer gewählt. Halte dich in jeder Antwort daran, auch wo oben etwas anderes über "
+        "de": "Antwortstil „{name}“, vom Nutzer gewählt. Halte dich in jeder Antwort daran, auch wo oben etwas anderes über "
               "Länge, Form oder Ton steht:\n{text}",
     },
-    "manners.needs_name": {"en": "The manner needs a name.", "de": "Die Antwortart braucht einen Namen."},
-    "manners.needs_text": {"en": "The manner needs an instruction.", "de": "Die Antwortart braucht eine Anweisung."},
+    "manners.needs_name": {"en": "The answer style needs a name.", "de": "Der Antwortstil braucht einen Namen."},
+    "manners.needs_text": {"en": "The answer style needs an instruction.", "de": "Der Antwortstil braucht eine Anweisung."},
     "manners.too_long": {"en": "Too long: at most {max} characters.", "de": "Zu lang: höchstens {max} Zeichen."},
-    "manners.too_many": {"en": "At most {max} own manners are possible.", "de": "Mehr als {max} eigene Antwortarten gehen nicht."},
-    "manners.exists": {"en": "There is already a manner with this name.", "de": "Eine Antwortart mit diesem Namen gibt es schon."},
-    "manners.missing": {"en": "This manner no longer exists.", "de": "Diese Antwortart gibt es nicht mehr."},
+    "manners.too_many": {"en": "At most {max} answer styles of your own are possible.", "de": "Mehr als {max} eigene Antwortstile gehen nicht."},
+    "manners.exists": {"en": "There is already an answer style with this name.", "de": "Einen Antwortstil mit diesem Namen gibt es schon."},
+    "manners.missing": {"en": "This answer style no longer exists.", "de": "Diesen Antwortstil gibt es nicht mehr."},
 })
 
 

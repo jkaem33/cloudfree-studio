@@ -1086,6 +1086,7 @@ class Assistant:
                 skilled=passes_on_skill_text(chat),
                 temporary=bool(chat.get("temporary")),
                 manner=chat.get("manner"),
+                persona_style=chat.get("persona_style"),
             )
             self.chats.patch(chat_id, {"continued_in": {"id": new["id"], "title": new["title"]}})
             return {"chat": {"id": new["id"], "title": new["title"], "updated_at": new["updated_at"]}}

@@ -224,14 +224,14 @@ def system_of(fake_llm) -> str:
 def test_a_manner_is_an_instruction_in_the_system_message(client, fake_llm):
     plain = new_chat(client)
     ask(client, plain)
-    assert "Antwortart" not in system_of(fake_llm)
+    assert "Antwortstil" not in system_of(fake_llm)
     chat = new_chat(client, manner="learn")
     assert client.get(f"/api/chats/{chat}").json()["manner"] == "learn"
     ask(client, chat)
     assert i18n.msg("manners.learn", "de") in system_of(fake_llm)
     assert client.patch(f"/api/chats/{chat}", json={"manner": "standard"}).json().get("manner") is None
     ask(client, chat)
-    assert "Antwortart" not in system_of(fake_llm)
+    assert "Antwortstil" not in system_of(fake_llm)
     assert client.patch(f"/api/chats/{chat}", json={"manner": "quatsch"}).status_code == 422
 
 
@@ -252,7 +252,7 @@ def test_own_manners(client, fake_llm):
     assert client.delete(f"/api/manners/{own['id']}").status_code == 204
     assert client.delete(f"/api/manners/{own['id']}").status_code == 404
     ask(client, chat)
-    assert "Pirat" not in system_of(fake_llm) and "Antwortart" not in system_of(fake_llm)
+    assert "Pirat" not in system_of(fake_llm) and "Antwortstil" not in system_of(fake_llm)
 
 
 def test_at_most_twenty_own_manners(client):

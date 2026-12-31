@@ -254,7 +254,7 @@ export const shell = {
     chat: {
       imagesInChat: 'Images in the chat',
       imagesHint: 'Ask for an image in the chat and the chat model has it made.',
-      baseInstruction: 'What always applies',
+      baseInstruction: 'Base instruction',
       baseHint: 'Your instruction for every chat, such as language and tone.',
       edit: 'Edit …',
       personas: 'Personas, notes and skills',

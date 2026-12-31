@@ -1,4 +1,5 @@
 import type { Model } from '../api/models'
+import type { SamplerProfile } from '../api/types'
 import { formatNumber, useT } from '../i18n'
 import { clearTimings, estimate, type Choice, type timings } from '../lib/modelChoice'
 import { Collections } from './Collections'
@@ -35,15 +36,15 @@ export function StepSettings({ options, change, open, onToggle, busy, installed,
   const styles = ['normal', 'praezise', 'kreativ'] as const
   const rules = { auto: 'automatic', speed: 'speedPreset', quality: 'qualityPreset' } as const
   const state = [
-    profile !== 'normal' && t(`models.workspace.${profile as 'praezise'}`),
+    profile !== 'normal' && t(`chat.profile.${profile as SamplerProfile}`),
     searches && knowledge && t('models.workspace.allowKnowledge'),
     choice === 'kept' ? kept : canSwitch && choice !== 'manual' && t(`models.workspace.${rules[choice as keyof typeof rules]}`),
     checks && rounds !== 3 && `${t('agent.folder.rounds')}: ${rounds}`,
     compares && canSwitch && choice === 'manual' && selection.length > 1 && t('work.settings.compared', { count: selection.length }),
   ].filter(Boolean).join(' · ')
   return <More state={state} open={open} onToggle={onToggle}>
-    <label>{t('models.workspace.profile')} <select value={profile} disabled={busy} onChange={event => change({ profile: event.target.value })}>
-      {styles.map(key => <option value={key} key={key}>{t(`models.workspace.${key}`)}</option>)}
+    <label>{t('chat.style.free')} <select value={profile} disabled={busy} onChange={event => change({ profile: event.target.value })}>
+      {styles.map(key => <option value={key} key={key}>{t(`chat.profile.${key}`)}</option>)}
     </select></label>
     {searches && <label><input type="checkbox" disabled={busy} checked={knowledge} onChange={event => change({ knowledge: event.target.checked })} /> {t('models.workspace.allowKnowledge')}</label>}
     {searches && knowledge && <Collections value={folders} change={ids => change({ folders: ids })} disabled={busy} />}

@@ -81,7 +81,7 @@ i18n.register({
     "settings.needs_bool": {"en": "“{key}” needs true or false.", "de": "„{key}“ braucht true oder false."},
     "settings.needs_int": {"en": "“{key}” must be a whole number.", "de": "„{key}“ muss eine ganze Zahl sein."},
     "settings.allowed": {"en": "“{key}”: allowed are {choices}.", "de": "„{key}“: erlaubt sind {choices}."},
-    "settings.unknown_manner": {"en": "Unknown manner of answering.", "de": "Unbekannte Antwortart."},
+    "settings.unknown_manner": {"en": "Unknown answer style.", "de": "Unbekannter Antwortstil."},
     "settings.first_language": {
         "en": "Studio opens in English, the language of this computer. To change it: Settings › Language.",
         "de": "Studio startet auf Deutsch, der Sprache dieses Computers. Ändern kannst du das unter Einstellungen › Sprache.",

@@ -5621,8 +5621,9 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* its names are Studio's own and short: never cut them */
-.chip--thinking .chip-label {
+/* never cut: what counts for the next answer. Without room only the persona is named (see `data-tight`) */
+.chip--thinking .chip-label,
+.chip--style .chip-label {
   max-width: none;
 }
 .chip__chev {

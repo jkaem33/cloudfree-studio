@@ -203,6 +203,15 @@ Profile = Literal["praezise", "normal", "kreativ"]
 ThinkingLevel = Literal["off", "short", "full"]
 
 
+class PersonaStyleIn(BaseModel):
+    """What the person changed in a chat with a persona; an omitted field stays as it was."""
+    thinking_level: ThinkingLevel | None = None
+    profile: Profile | None = None
+
+    def given(self) -> dict[str, str]:
+        return self.model_dump(exclude_none=True)
+
+
 class ModeAction(BaseModel):
     action: Literal["standard", "offline", "enterprise", "lock", "backup", "restore"]
 
@@ -210,6 +219,7 @@ class ModeAction(BaseModel):
 class ChatCreateIn(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     persona_id: str | None = Field(default=None, max_length=40)
+    persona_style: PersonaStyleIn | None = None
     # Project (projects.py): context and style go to Qwen
     projekt_id: str | None = Field(default=None, max_length=20)
     # never written to disk (ChatStore.temp)
@@ -239,6 +249,7 @@ class ChatPatchIn(BaseModel):
     pinned: bool | None = None
     # None = default (no persona); field omitted = unchanged
     persona_id: str | None = Field(default=None, max_length=40)
+    persona_style: PersonaStyleIn | None = None
     # None = no project; field omitted = unchanged
     projekt_id: str | None = Field(default=None, max_length=20)
     # only null: "Discard" for an edit that broke off (ChatStore.put_back)
@@ -2368,6 +2379,7 @@ def create_app(
             "unsaved": chat["id"] in studio.chats.unsaved,
             "summarizing": studio.assistant.is_summarizing(chat["id"]),
             "persona_id": chat.get("persona_id"),
+            "persona_style": studio.context.persona_style(chat),
             "context": studio.chat_context_info(chat),
             "meter": chat_meter(chat),
             "condensed": condense.view(chat),
@@ -2404,7 +2416,8 @@ def create_app(
         return chat_view(studio.chats.create(
             body.title if body else None, persona_id=persona, projekt_id=projekt, temporary=bool(body and body.temporary),
             foreign=any(c is None or has_foreign_text(c) for c in quoted), skilled=any(c is None or passes_on_skill_text(c) for c in quoted),
-            manner=answer_manners.for_new_chat(studio, body.manner if body else None)))
+            manner=answer_manners.for_new_chat(studio, body.manner if body else None),
+            persona_style=body.persona_style.given() if body and persona and body.persona_style else None))
 
     @app.get("/api/chats/suche")
     async def search_chats(q: str = Query(default="", max_length=QUERY_MAX)):
@@ -2639,7 +2652,12 @@ def create_app(
                 raise HTTPException(422, msg("app.title_empty"))
             chat = studio.chats.rename(chat_id, body.title)
         if "persona_id" in fields:
-            chat = studio.chats.patch(chat_id, {"persona_id": check_persona(body.persona_id)})
+            # what was changed under the persona before belongs to that one
+            chat = studio.chats.patch(chat_id, {"persona_id": check_persona(body.persona_id), "persona_style": None})
+        if body.persona_style is not None:
+            chat = studio.chats.get(chat_id) or {}
+            if studio.context.persona_for(chat) is not None:
+                chat = studio.chats.patch(chat_id, {"persona_style": {**(chat.get("persona_style") or {}), **body.persona_style.given()}})
         if "projekt_id" in fields:
             chat = studio.chats.patch(chat_id, {"projekt_id": studio.projekte.check_id(body.projekt_id)})
             studio.bus.publish("projekt", {"id": body.projekt_id or ""})

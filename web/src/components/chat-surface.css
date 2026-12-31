@@ -746,6 +746,16 @@
   }
 }
 /* dictating, talking and sending stand at the end of the bar */
+/* the bar of the chat broke into two rows: the voice buttons go down together with Send */
+.composer__bar--chat[data-wrap] .composer__gap {
+  flex-basis: 100%;
+}
+.composer__bar--chat[data-wrap] .composer__gap + * {
+  margin-left: auto;
+}
+.composer__bar--chat[data-wrap] > .send {
+  margin-left: 0;
+}
 .composer__gap {
   flex: 1;
   min-width: 0;

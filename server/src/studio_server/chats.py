@@ -296,6 +296,7 @@ _CHAT = {
     "interrupted_edit": _EDIT, "replaced": {"token": str, "messages": [_MESSAGE], "interrupted_edit": _EDIT},
     "courses": [{"question": str, "at": _NUMBER, "others": [{"messages": [_MESSAGE]}]}],
     "condensed": [{**dict.fromkeys(("id", "first", "last", "text", "created_at"), str), "saved": _NUMBER}],
+    "persona_style": {"thinking_level": str, "profile": str},
     "recap": {"message_id": str, "text": str, "at": str}, "follow_ups": dict,
 }
 
@@ -498,6 +499,7 @@ class ChatStore:
         skilled: bool = False,
         temporary: bool = False,
         manner: str | None = None,
+        persona_style: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """`foreign`, `skilled`: the first message or the summary repeats text of a chat with that mark."""
         now = now_iso()
@@ -514,6 +516,8 @@ class ChatStore:
             chat["temporary"] = True
         if persona_id:
             chat["persona_id"] = persona_id
+        if persona_style:
+            chat["persona_style"] = persona_style  # ChatContext.persona_style
         if projekt_id:
             chat["projekt_id"] = projekt_id
         if manner:
@@ -605,7 +609,7 @@ class ChatStore:
             if message.get("id") != message_id:
                 continue
             now = now_iso()
-            branch = {key: source[key] for key in ("persona_id", "projekt_id", "summary", "summary_of", "foreign", "skilled", "unconfirmed",
+            branch = {key: source[key] for key in ("persona_id", "persona_style", "projekt_id", "summary", "summary_of", "foreign", "skilled", "unconfirmed",
                                                    "temporary", "manner", "condensed") if key in source}
             branch.update(id=secrets.token_hex(16), title=("⑂ " + source["title"])[:TITLE_MAX],
                           auto_title=False, created_at=now, updated_at=now,

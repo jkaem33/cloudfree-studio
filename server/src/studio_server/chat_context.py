@@ -39,6 +39,7 @@ from typing import Any, Callable
 
 from . import i18n
 from .i18n import msg
+from .llm import THINKING_LEVELS
 from .storage import load_or_set_aside, now_iso, parse_json, read_json, write_json, write_private_text
 
 log = logging.getLogger("studio.chat_context")
@@ -254,7 +255,7 @@ i18n.register({
         "en": "The instruction may be at most {max} characters long.",
         "de": "Die Anweisung darf höchstens {max} Zeichen lang sein.",
     },
-    "context.unknown_profile": {"en": "Unknown answer style.", "de": "Unbekannter Antwortstil."},
+    "context.unknown_profile": {"en": "Unknown choice for “Precise or creative”.", "de": "Unbekannte Auswahl bei „Genau oder kreativ“."},
     "context.too_many_personas": {"en": "At most {max} personas.", "de": "Höchstens {max} Rollen."},
     "context.persona_exists": {
         "en": "A persona with this name already exists.",
@@ -820,6 +821,17 @@ class ChatContext:
     def persona_for(self, chat: dict[str, Any] | None) -> dict[str, Any] | None:
         pid = (chat or {}).get("persona_id")
         return self.personas.get(pid) if isinstance(pid, str) and pid else None
+
+    def persona_style(self, chat: dict[str, Any]) -> dict[str, Any] | None:
+        """Thinking and answer style in a chat with a persona: what the persona sets, with what the person changed in
+        this chat (`persona_style`). None: the person's own settings count, as `profile` None does for the style."""
+        persona = self.persona_for(chat)
+        if persona is None:
+            return None
+        changed = chat.get("persona_style") or {}
+        level, profile = changed.get("thinking_level"), changed.get("profile")
+        return {"thinking_level": level if level in THINKING_LEVELS else "full" if persona["thinking"] else "off",
+                "profile": profile if profile in PROFILES else persona["profile"]}
 
     def _project(self, chat: dict[str, Any] | None) -> dict[str, Any] | None:
         if self.project_for is None:

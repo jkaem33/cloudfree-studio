@@ -328,8 +328,6 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const keepPanel = useRef<string | null>(null)
   /** Focus to restore once the edit box is gone (keyboard users keep their place). */
   const focusAfterEdit = useRef<string | null>(null)
-  /** Think and answer style before a persona set its own defaults; "Default" restores them. */
-  const beforePersona = useRef<{ thinking: ThinkingLevel; profile: SamplerProfile } | null>(null)
   /** A search hit to show once its chat is open. */
   const [found, setFound] = useState<ChatFocus | null>(null)
 
@@ -863,18 +861,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
 
   const pickPersona = async (p: Persona | null) => {
     try {
-      await chats.setChatPersona(p?.id ?? null)
-      if (p) {
-        // the persona's own defaults: Think and, if it has one, the answer style.
-        // What was set before is kept, so that "Default" brings it back.
-        if (!beforePersona.current) beforePersona.current = { thinking: chats.thinkingLevel, profile: chats.profile }
-        chats.setThinkingLevel(p.thinking ? 'full' : 'off')
-        if (p.profile) chats.setProfile(p.profile)
-      } else if (beforePersona.current) {
-        chats.setThinkingLevel(beforePersona.current.thinking)
-        chats.setProfile(beforePersona.current.profile)
-        beforePersona.current = null
-      }
+      await chats.setChatPersona(p)
     } catch (err) {
       toast(t('chat.view.personaFailed', { error: errorText(err) }), 'error')
     }
@@ -1183,7 +1170,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     {
       key: 'std',
       label: t('chat.persona.standard'),
-      hint: beforePersona.current ? t('chat.persona.restoreHint') : undefined,
+      hint: chats.styleOfPersona ? t('chat.persona.restoreHint') : undefined,
       checked: !chats.persona || !persona,
       onSelect: () => void pickPersona(null),
     },
@@ -1246,7 +1233,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       ...flow.slash,
       ...(chatFull ? [] : [{ key: 'talk', label: t('appMore.talk.start'), hint: t('appMore.talk.startHint'), icon: <TalkIcon {...icon} />, run: startTalk }]),
       { key: 'thinking', label: thinks ? t('chatMore.slash.thinkingOff') : t('chatMore.slash.thinkingOn'), icon: <Brain {...icon} />, run: () => chats.setThinkingLevel(thinks ? 'off' : 'full') },
-      ...profileItems.filter((p) => !p.checked).map((p) => ({ key: 'style-' + p.key, label: t('chat.composer.style', { style: String(p.label) }), icon: <SlidersHorizontal {...icon} />, run: p.onSelect })),
+      ...profileItems.filter((p) => !p.checked).map((p) => ({ key: 'style-' + p.key, label: t('chat.composer.free', { style: String(p.label) }), icon: <SlidersHorizontal {...icon} />, run: p.onSelect })),
       ...surface.commands,
       ...personaItems.filter((p) => p.key !== 'edit' && !p.checked).map((p) => ({ key: 'persona-' + p.key, label: t('chat.composer.persona', { name: String(p.label) }), icon: <UserRound {...icon} />, run: p.onSelect })),
       { key: 'prompts', label: t('models.library.prompts'), icon: <BookOpen {...icon} />, run: togglePrompts },
@@ -1596,7 +1583,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             disabled={offline}
             enterKeyHint={coarse ? 'enter' : 'send'}
           />
-          <div className="composer__bar" ref={barRef}>
+          <div className="composer__bar composer__bar--chat" ref={barRef}>
             <MenuButton label={t('chatMore.plus.label')} title={t('chatMore.plus.title')} className="chip chip--icon" placement="up" items={plusItems}
               disabled={offline}>
               {helper.running && helper.target === 'chat' ? <Spinner size={14} /> : <Plus width={16} height={16} strokeWidth={1.75} aria-hidden />}
@@ -1615,10 +1602,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             <ChipMenu
               icon={<SlidersHorizontal width={15} height={15} strokeWidth={1.75} aria-hidden />}
               text={styled || t('chat.style.name')}
+              tight={persona?.name}
               label={styled ? t('chat.composer.style', { style: styled }) : t('chat.style.title')}
               items={styleItems}
               on={!!styled}
-              className="chip--fold"
+              className={cx('chip--style', !persona && 'chip--fold')}
             />
             {knowledgeOffered && knowledge && <KnowledgeChip on={withKnowledge} onToggle={setWithKnowledge} status={knowledge} />}
             <ConnectionsChip chatId={activeId} disabled={offline} />

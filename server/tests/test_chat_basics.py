@@ -379,6 +379,28 @@ def test_personas_crud_and_system_prompt(client, fake_llm):
     assert [p["name"] for p in client.get("/api/personas").json()["personas"]] == names
 
 
+def test_what_a_persona_sets_stays_in_its_chat(client, fake_llm):
+    persona = client.post("/api/personas", json={"name": "Reise", "thinking": True}).json()["id"]
+    plain = client.post("/api/chats").json()
+    assert plain["persona_style"] is None
+    chat = client.post("/api/chats", json={"persona_id": "steuern"}).json()
+    path = f"/api/chats/{chat['id']}"
+    assert chat["persona_style"] == {"thinking_level": "full", "profile": "praezise"}
+    # changed in this chat only: the persona stays as it is
+    client.patch(path, json={"persona_style": {"thinking_level": "short"}})
+    assert client.patch(path, json={"persona_style": {"profile": "kreativ"}}).json()["persona_style"] == {"thinking_level": "short", "profile": "kreativ"}
+    assert client.post("/api/chats", json={"persona_id": "steuern"}).json()["persona_style"] == {"thinking_level": "full", "profile": "praezise"}
+    # another persona starts with its own, one without a style leaves that to the person
+    assert client.patch(path, json={"persona_id": persona}).json()["persona_style"] == {"thinking_level": "full", "profile": None}
+    client.patch(path, json={"persona_style": {"thinking_level": "off"}})
+    assert client.patch(path, json={"persona_id": None}).json()["persona_style"] is None
+    assert client.patch(path, json={"persona_style": {"thinking_level": "full"}}).json()["persona_style"] is None
+    assert client.patch(path, json={"persona_style": {"thinking_level": "much"}}).status_code == 422
+    # begun with a change
+    new = client.post("/api/chats", json={"persona_id": "steuern", "persona_style": {"thinking_level": "off"}}).json()
+    assert new["persona_style"] == {"thinking_level": "off", "profile": "praezise"}
+
+
 def test_deleted_persona_falls_back_to_standard(client, fake_llm):
     chat = client.post("/api/chats", json={"persona_id": "steuern"}).json()
     client.delete("/api/personas/steuern")

@@ -72,6 +72,7 @@ export const chat: Shape<typeof en> = {
     dictate: 'Nachricht diktieren',
     thinking: 'Nachdenken',
     style: 'Antwortstil: {style}',
+    free: 'Genau oder kreativ: {style}',
     persona: 'Rolle: {name}',
     helper: 'Bildbeschreibung schreiben lassen',
     stop: 'Antwort stoppen',
@@ -148,7 +149,7 @@ export const chat: Shape<typeof en> = {
   },
   persona: {
     standard: 'Standard',
-    restoreHint: 'stellt Nachdenken und Stil zurück',
+    restoreHint: 'Nachdenken und Stil wieder wie von dir eingestellt',
     edit: 'Rollen bearbeiten …',
     thinkingOn: 'denkt erst nach',
     thinkingOff: 'antwortet sofort',
@@ -327,7 +328,7 @@ export const chat: Shape<typeof en> = {
     prompt: 'Anweisung an das Chatmodell',
     promptPlaceholder: 'Was soll das Chatmodell in dieser Rolle tun, worauf achten, wie antworten?',
     thinkingDefault: 'Denken standardmäßig an',
-    style: 'Antwortstil',
+    style: 'Genau oder kreativ',
     styleFromChat: 'Wie im Chat gewählt',
   },
   notes: {

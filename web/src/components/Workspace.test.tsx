@@ -337,9 +337,9 @@ it('continues a cut answer with its own style, whatever the field says now', asy
   await tool('steps')
   await type(input(), 'source')
   await writeSteps('first\nsecond')
-  await type(field('Response style'), 'praezise')
+  await type(field('Precise or creative'), 'praezise')
   await click(button('Run steps'))
-  await type(field('Response style'), 'kreativ')
+  await type(field('Precise or creative'), 'kreativ')
   await click(button('Continue the answer'))
   expect(steps().map(call => [call.body.instruction, call.body.profile]))
     .toEqual([['first', 'praezise'], ['first', 'praezise'], ['second', 'praezise']])
@@ -348,7 +348,7 @@ it('continues a cut answer with its own style, whatever the field says now', asy
 it('continues a cut file with the instruction and style it was started with', async () => {
   answer = call => call.body.so_far ? { text: 'half and whole', model: 'alpha' } : { text: 'half', model: 'alpha', truncated: true }
   await tool('batch')
-  await type(field('Response style'), 'kreativ')
+  await type(field('Precise or creative'), 'kreativ')
   const files = visible('.file-field', 'Text, Word and PDF files')[0].querySelector('input')!
   const task = field('What should happen with each file?')
   await type(task, 'translate')
@@ -358,7 +358,7 @@ it('continues a cut file with the instruction and style it was started with', as
   expect(steps()).toEqual([])
   await click(button('Change 1 file'))
   await type(task, 'summarize')
-  await type(field('Response style'), 'normal')
+  await type(field('Precise or creative'), 'normal')
   await click(visible('.batch-results button', 'Continue the answer')[0])
   expect(steps().map(call => [call.body.instruction, call.body.profile, call.body.so_far ?? '']))
     .toEqual([['translate', 'kreativ', ''], ['translate', 'kreativ', 'half']])
@@ -843,8 +843,8 @@ it('opens a layout that was saved before the areas were tidied up', async () => 
   expect(visible('.area-card').length).toBeGreaterThan(0)
   // "expert" of an old layout opens the further settings
   await tool('steps')
-  expect(shown(field('Response style'))).toBe(true)
-  expect(field('Response style').closest('details')!.open).toBe(true)
+  expect(shown(field('Precise or creative'))).toBe(true)
+  expect(field('Precise or creative').closest('details')!.open).toBe(true)
 })
 
 it('shows the first tool of an area where the chosen one is not here', async () => {

@@ -82,14 +82,14 @@ export function useChatFlow({ chats, visible, offline, busy, input, scroller, te
   }
   /** A new chat with this as a quote. What a temporary chat holds stays in a temporary one. */
   const ownChat = (words: string, question = '') => {
-    const persona = active?.meta.persona_id ?? null
+    const { persona_id: persona, persona_style: style } = active?.meta ?? {}
     const temporary = !!activeId && chats.temporary
     onNewChat()
     if (temporary) chats.setDraftTemporary(true)
     const draft = temporary ? TEMPORARY_DRAFT : chatDraft(null)
     if (activeId) addQuoted(draft, [activeId])
     setDraft(draft, (now) => `${now.trim() ? `${now.trimEnd()}\n\n` : ''}${quoted(words)}${question}`)
-    chats.setDraftPersona(persona)
+    chats.setDraftPersona(persona && style ? { id: persona, style, changed: style } : null)
     toast(t('flow.topic.started'))
     focusEnd()
   }

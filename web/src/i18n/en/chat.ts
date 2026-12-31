@@ -76,6 +76,7 @@ export const chat = {
     dictate: 'Dictate message',
     thinking: 'Think',
     style: 'Answer style: {style}',
+    free: 'Precise or creative: {style}',
     persona: 'Persona: {name}',
     helper: 'Have an image description written',
     stop: 'Stop answer',
@@ -157,7 +158,7 @@ export const chat = {
   },
   persona: {
     standard: 'Default',
-    restoreHint: 'restores thinking and style',
+    restoreHint: 'thinking and style as you set them',
     edit: 'Edit personas …',
     thinkingOn: 'turns thinking on',
     thinkingOff: 'turns thinking off',
@@ -346,7 +347,7 @@ export const chat = {
     prompt: 'Instruction for the chat model',
     promptPlaceholder: 'What should the chat model do in this role, what should it pay attention to, how should it answer?',
     thinkingDefault: 'Thinking on by default',
-    style: 'Answer style',
+    style: 'Precise or creative',
     styleFromChat: 'As chosen in the chat',
   },
   notes: {

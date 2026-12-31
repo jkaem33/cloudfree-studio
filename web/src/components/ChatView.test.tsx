@@ -1432,6 +1432,33 @@ describe('how long the model thinks', () => {
     expect(text()[0]).toBe('Think: short')
   })
 
+  it('what a persona sets, and what is changed under it, stays in its chat', async () => {
+    on('GET', /^\/api\/personas$/, () => json({ personas: [{ id: 'tax', name: 'Taxes', prompt: 'x', thinking: true, profile: 'praezise' }] }))
+    on('PATCH', /c1$/, () => json(chat))
+    const chips = () => [text()[0], !!button('Answer style: Precise · Taxes')]
+    await open()
+    await choose('Choose how answers are written: Answer style', 'Persona', 'Taxes')
+    expect(chips()).toEqual(['Think: full', true])
+    await pick('Short')
+    expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([{ persona_id: 'tax' }, { persona_style: { thinking_level: 'short' } }])
+    on('POST', /messages$/, () => sse(['done', { message: A('a9', 'Hm') }]))
+    await send('Third')
+    expect(sent(/c1\/messages$/)[0].body).toMatchObject({ thinking_level: 'short', profile: 'praezise' })
+
+    // a new chat has the person's own choice, also when a persona is tried there
+    act(() => current.newChat())
+    await settle()
+    expect(chips()).toEqual(['Think', false])
+    await choose('Choose how answers are written: Answer style', 'Persona', 'Taxes')
+    await pick('Off')
+    expect(chips()).toEqual(['Think', true])
+    chat = { ...chat, persona_id: 'tax', persona_style: { thinking_level: 'short', profile: 'praezise' } }
+    act(() => current.selectChat('c1'))
+    await settle()
+    expect(chips()).toEqual(['Think: short', true])
+    expect([localStorage.getItem('studio.thinking.v1'), localStorage.getItem('studio.profile.v1')]).toEqual([null, null])
+  })
+
   it('says in the answer when Studio kept the thinking short, or could not', async () => {
     chat = CHAT([Q('q1', 'First'), A('a1', 'One', { thinking: 'Hm', stats: { tokens: 1, seconds: 1, thinking_seconds: 20, thinking_cut: true } }),
       Q('q2', 'Second'), A('a2', 'Two', { thinking: 'Hm', stats: { tokens: 1, seconds: 1, thinking_seconds: 50, thinking_unlimited: true } }),

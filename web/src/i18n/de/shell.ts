@@ -246,7 +246,7 @@ export const shell: Shape<typeof en> = {
     chat: {
       imagesInChat: 'Bilder im Chat',
       imagesHint: 'Bitte im Chat um ein Bild, und das Chatmodell lässt es entstehen.',
-      baseInstruction: 'Was immer gilt',
+      baseInstruction: 'Grundanweisung',
       baseHint: 'Deine Anweisung für jeden Chat, zum Beispiel Sprache und Ton.',
       edit: 'Bearbeiten …',
       personas: 'Rollen, Notizen und Skills',

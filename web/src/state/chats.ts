@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, OfflineError } from '../api/client'
 import { StreamDropError, chunkText, detailText, getStream, postStream, type SseEvent } from '../api/sse'
-import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, ChatMessage, ChatSummary, InterruptedEdit, KnowledgePassage, SamplerProfile, ThinkingLevel } from '../api/types'
+import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, ChatMessage, ChatSummary, InterruptedEdit, KnowledgePassage, Persona, PersonaStyle, SamplerProfile, ThinkingLevel } from '../api/types'
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
@@ -30,6 +30,7 @@ export interface UiMessage extends ChatMessage {
 /** What the server knows about a chat besides its messages. */
 export interface ChatMeta {
   persona_id: string | null
+  persona_style?: PersonaStyle | null
   context: ChatContextInfo | null
   /** Speed and time of the answers from the server (2.1); null: computed from the messages. */
   meter: ChatMeterInfo | null
@@ -74,6 +75,13 @@ export function imageQuestion(count: number): string {
 /** Sent with documents but no text: the same question the server would ask, in the UI language. */
 export function documentQuestion(count: number): string {
   return count === 1 ? t('chat.defaultQuestion.doc') : t('chat.defaultQuestion.docs')
+}
+
+/** The persona picked for the next new chat, and what was changed under it since. */
+export interface DraftPersona {
+  id: string
+  style: PersonaStyle
+  changed?: Partial<PersonaStyle>
 }
 
 /** "Summarize and continue in a new chat" in progress (or failed). */
@@ -232,6 +240,7 @@ const emptyConv = (): Conversation => ({ messages: [], loading: false, loaded: f
 function metaOf(chat: Chat): ChatMeta {
   return {
     persona_id: chat.persona_id ?? null,
+    persona_style: chat.persona_style ?? null,
     context: chat.context ?? null,
     meter: chat.meter ?? null,
     summary: chat.summary ?? null,
@@ -283,7 +292,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const [stream, setStream] = useState<StreamState | null>(null)
   /** How the last answer streamed here ended; null: the server is still writing it. */
   const [outcome, setOutcome] = useState<'done' | 'stopped' | 'failed' | null>(null)
-  const [thinkingLevel, setThinkingLevelState] = useState<ThinkingLevel>(() => {
+  /** The person's own choice; in a chat with a persona its `persona_style` counts. */
+  const [ownLevel, setOwnLevel] = useState<ThinkingLevel>(() => {
     try {
       if (localStorage.getItem(THINK_KEY) !== '1') return 'off'
       return localStorage.getItem(THINK_LEVEL_KEY) === 'short' ? 'short' : 'full'
@@ -291,7 +301,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       return 'off'
     }
   })
-  const [profile, setProfileState] = useState<SamplerProfile>(() => {
+  const [ownProfile, setOwnProfile] = useState<SamplerProfile>(() => {
     try {
       const v = localStorage.getItem(PROFILE_KEY)
       return v === 'praezise' || v === 'kreativ' ? v : 'normal'
@@ -300,7 +310,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     }
   })
   /** Persona for the next new chat (null = Standard); an open chat keeps its own. */
-  const [draftPersona, setDraftPersona] = useState<string | null>(null)
+  const [draftPersona, setDraftPersona] = useState<DraftPersona | null>(null)
   /** The next new chat is a temporary one. */
   const [draftTemporary, setDraftTemporary] = useState(false)
   /** Manner of answering for the next new chat (null: the one from the settings). */
@@ -332,24 +342,47 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   /** Where a dropped live stream stopped, so the remote view continues without a gap. */
   const resumeAt = useRef(new Map<string, { run: string; seq: number }>())
 
+  const patchConv = useCallback((id: string, fn: (c: Conversation) => Conversation) => {
+    setConversations((all) => {
+      const cur = all[id] ?? emptyConv()
+      return { ...all, [id]: fn(cur) }
+    })
+  }, [])
+
+  /** Thinking and answer style of a chat; null: of the next new one. */
+  const styleOf = useCallback((id: string | null): { level: ThinkingLevel; profile: SamplerProfile; persona: boolean } => {
+    const set = id ? convRef.current[id]?.meta.persona_style : draftPersona && { ...draftPersona.style, ...draftPersona.changed }
+    return { level: set?.thinking_level ?? ownLevel, profile: set?.profile ?? ownProfile, persona: !!set }
+  }, [draftPersona, ownLevel, ownProfile])
+  /** Changed in a chat with a persona: it stays in that chat. */
+  const changePersonaStyle = useCallback((style: Partial<PersonaStyle>) => {
+    const id = activeRef.current
+    if (!id) return setDraftPersona((p) => p && { ...p, changed: { ...p.changed, ...style } })
+    patchConv(id, (c) => ({ ...c, meta: { ...c.meta, persona_style: { ...c.meta.persona_style!, ...style } } }))
+    // not saved: it counts in this window all the same, because every question carries it
+    api.setPersonaStyle(id, style).catch(() => {})
+  }, [patchConv])
+
   const setThinkingLevel = useCallback((v: ThinkingLevel) => {
-    setThinkingLevelState(v)
+    if (styleOf(activeRef.current).persona) return changePersonaStyle({ thinking_level: v })
+    setOwnLevel(v)
     try {
       localStorage.setItem(THINK_KEY, v === 'off' ? '0' : '1')
       if (v !== 'off') localStorage.setItem(THINK_LEVEL_KEY, v)
     } catch {
       /* ignore */
     }
-  }, [])
+  }, [styleOf, changePersonaStyle])
 
   const setProfile = useCallback((v: SamplerProfile) => {
-    setProfileState(v)
+    if (styleOf(activeRef.current).persona) return changePersonaStyle({ profile: v })
+    setOwnProfile(v)
     try {
       localStorage.setItem(PROFILE_KEY, v)
     } catch {
       /* ignore */
     }
-  }, [])
+  }, [styleOf, changePersonaStyle])
 
   const rememberActive = useCallback((id: string | null) => {
     setActiveId(id)
@@ -359,13 +392,6 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     } catch {
       /* ignore */
     }
-  }, [])
-
-  const patchConv = useCallback((id: string, fn: (c: Conversation) => Conversation) => {
-    setConversations((all) => {
-      const cur = all[id] ?? emptyConv()
-      return { ...all, [id]: fn(cur) }
-    })
   }, [])
 
   const reloadChats = useCallback(async () => {
@@ -671,7 +697,9 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       const sources = mode.kind === 'message' ? (mode.sources ?? []) : []
       const skill = mode.kind === 'message' ? mode.skill : null
       const spoken = mode.kind === 'message' && !!mode.spoken
-      const level: ThinkingLevel = spoken ? 'off' : thinkingLevel
+      const style = styleOf((mode.kind === 'message' && mode.chatId) || activeId)
+      const profile = style.profile
+      const level: ThinkingLevel = spoken ? 'off' : style.level
       // documents (or images) without a question: ask for a summary (the server does the same)
       const content =
         text.trim() || (docs.length ? documentQuestion(docs.length) : images.length ? imageQuestion(images.length) : '')
@@ -697,7 +725,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         const quotes = quotedIn(draftTemporary ? TEMPORARY_DRAFT : chatDraft(null))
         try {
           // a new chat belongs to the active project (its context goes to Qwen)
-          const chat = await api.createChat(draftPersona, storedProjekt(), draftTemporary, draftManner, quotes)
+          const chat = await api.createChat(draftPersona?.id, storedProjekt(), draftTemporary, draftManner, quotes, draftPersona?.changed)
           id = chat.id
           if (chat.temporary) keepOnPage(chat.id, true)
           // the server titles the chat from the first message; mirror that right away
@@ -1058,7 +1086,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       if (refused) throw refused
       return !(putBack && mode.kind === 'edit')
     },
-    [activeId, thinkingLevel, profile, draftPersona, draftManner, draftTemporary, patchConv, rememberActive, reloadChats],
+    [activeId, styleOf, draftPersona, draftManner, draftTemporary, patchConv, rememberActive, reloadChats],
   )
 
   const stop = useCallback(async () => {
@@ -1129,18 +1157,16 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
 
   /** Persona of the open chat (or of the next new chat); null = Standard. */
   const setChatPersona = useCallback(
-    async (personaId: string | null) => {
+    async (persona: Persona | null) => {
       const id = activeId
-      if (!id) {
-        setDraftPersona(personaId)
-        return
-      }
-      const before = convRef.current[id]?.meta.persona_id ?? null
-      patchConv(id, (c) => ({ ...c, meta: { ...c.meta, persona_id: personaId } }))
+      const style: PersonaStyle | null = persona && { thinking_level: persona.thinking ? 'full' : 'off', profile: persona.profile }
+      if (!id) return setDraftPersona(persona && style && { id: persona.id, style })
+      const { persona_id, persona_style } = convRef.current[id]?.meta ?? emptyMeta()
+      patchConv(id, (c) => ({ ...c, meta: { ...c.meta, persona_id: persona?.id ?? null, persona_style: style } }))
       try {
-        await api.setChatPersona(id, personaId)
+        await api.setChatPersona(id, persona?.id ?? null)
       } catch (err) {
-        patchConv(id, (c) => ({ ...c, meta: { ...c.meta, persona_id: before } }))
+        patchConv(id, (c) => ({ ...c, meta: { ...c.meta, persona_id, persona_style } }))
         throw err
       }
     },
@@ -1381,6 +1407,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const active = activeId ? conversations[activeId] ?? null : null
   const activeSummary = activeId ? chats.find((c) => c.id === activeId) ?? null : null
 
+  const styleHere = styleOf(activeId)
   return {
     chats,
     chatsLoaded,
@@ -1401,12 +1428,14 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     remoteIn: (id: string) => !!conversations[id]?.remote,
     stream,
     outcome,
-    thinkingLevel,
+    thinkingLevel: styleHere.level,
     setThinkingLevel,
-    profile,
+    profile: styleHere.profile,
     setProfile,
+    /** Both come from the persona of this chat and count only in it. */
+    styleOfPersona: styleHere.persona,
     /** Persona of the open chat, or the one picked for the next new chat. */
-    persona: activeId ? (conversations[activeId]?.meta.persona_id ?? null) : draftPersona,
+    persona: activeId ? (conversations[activeId]?.meta.persona_id ?? null) : (draftPersona?.id ?? null),
     setChatPersona,
     summary,
     summarize,

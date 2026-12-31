@@ -789,6 +789,13 @@ export interface InterruptedEdit {
   answer: string
 }
 
+/** What counts in a chat with a persona: what the persona sets, and what was changed there since. */
+export interface PersonaStyle {
+  thinking_level: ThinkingLevel
+  /** null: the persona says nothing about it. */
+  profile: SamplerProfile | null
+}
+
 export interface Chat extends ChatSummary {
   messages: ChatMessage[]
   /** Parts the model reads as a short version (api/flow.ts). */
@@ -798,6 +805,7 @@ export interface Chat extends ChatSummary {
   /** Qwen is summarizing this chat for a continuation. */
   summarizing?: boolean
   persona_id?: string | null
+  persona_style?: PersonaStyle | null
   context?: ChatContextInfo
   /** Speed and time of the answers (2.1); absent on older servers. */
   meter?: ChatMeterInfo

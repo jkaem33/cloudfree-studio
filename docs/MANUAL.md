@@ -79,7 +79,7 @@ Type `@` anywhere in a message to bring in a file from your [shared folders](#kn
 
 Open them with ⋯ › **Personas, notes and skills** or in Settings.
 
-- A **persona** has its own instruction, thinking and answer style. Each chat remembers its persona.
+- A **persona** has its own instruction, and says whether the model thinks first and how precise or creative it answers. All of that counts only in the chats with this persona; what you change there stays in that chat. Every other chat keeps your own settings.
 - **Notes** go to the model with every answer. If you write "Remember that …", Studio asks before it saves the note. When you say something lasting about yourself, the model may also suggest a note under its answer; it is saved only if you click **Remember**, and what you refuse does not come again in this chat. It suggests nothing once a document, passages from your folders or another chat is in the chat. Settings › **Small extras** › **Suggest notes** turns this off. A note can count in every chat or only in those of one [project](#projects); the list of notes shows which, and filters by project.
 - A **skill** is a saved instruction for one kind of task, such as minutes of a meeting. The model sees only its name and when it applies, and fetches the instruction when your question calls for it; the answer then names the skill. Type `/` to choose one yourself. Up to 30 skills. How reliably a model fetches the right one depends on the model.
   - **Templates** hold ten finished ones, such as answering an e-mail, checking a contract or comparing offers. **Add** puts one into your list, and you can change it there.
