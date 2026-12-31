@@ -130,8 +130,9 @@ def fetch(path, *, raw=False, **params):
 
 
 i18n.register({"hub.registry_error": {
-    "en": "Cannot read hub-models.json. Check the file or restore it from a backup.",
-    "de": "hub-models.json ist nicht lesbar. Datei prüfen oder aus einer Sicherung wiederherstellen."},
+        "en": "Studio cannot read the list of models you added from Hugging Face, so nothing was changed. Put it back from a backup: Settings › Backup.",
+        "de": "Studio kann die Liste der Modelle nicht lesen, die du von Hugging Face hinzugefügt hast. Es wurde nichts geändert. Hol sie aus einer Sicherung zurück: Einstellungen › Sicherung.",
+    },
     "hub.revision_changed": {
     "en": "The model page changed since the search. Search again.",
     "de": "Die Modellseite hat sich seit der Suche geändert. Suche noch einmal."},

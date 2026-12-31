@@ -74,7 +74,7 @@ export const mode = {
     preparing: 'Preparing the chat model …',
     size: 'Format',
     randomSeed: 'Pick a random number',
-    seed: 'Start number (seed)',
+    seed: 'Start number',
     seedPlaceholder: 'random',
     clearSeed: 'Clear start number',
     seedSummary: 'start number {seed}',

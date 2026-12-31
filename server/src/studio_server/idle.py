@@ -42,7 +42,7 @@ i18n.register({
     "idle.image_job_waiting": {"en": "Image job waiting", "de": "Bildauftrag wartet"},
     "idle.small_model_working": {"en": "A small model is working", "de": "Ein kleines Modell arbeitet"},
     "idle.on_battery": {"en": "The computer runs on battery", "de": "Der Computer läuft auf Akku"},
-    "idle.cooling_after_render": {"en": "Cool-down pause after the render", "de": "Abkühlpause nach dem Render"},
+    "idle.cooling_after_render": {"en": "Cool-down pause after the image", "de": "Abkühlpause nach dem Bild"},
     "idle.short_pause": {"en": "Short pause after the last work", "de": "Kurze Pause nach der letzten Arbeit"},
     "idle.short_cooldown": {"en": "Short cool-down pause", "de": "Kurze Abkühlpause"},
 })

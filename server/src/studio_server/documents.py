@@ -90,7 +90,10 @@ i18n.register({
         "de": "Die Office-Datei ließ sich nicht lesen. Ist sie beschädigt?",
     },
     "docs.not_text": {"en": "This does not look like a text file.", "de": "Das sieht nicht nach einer Textdatei aus."},
-    "docs.no_pypdf": {"en": "PDF support is missing (pypdf).", "de": "PDF-Unterstützung fehlt (pypdf)."},
+    "docs.no_pypdf": {
+        "en": "Studio cannot read PDF files at the moment, because a part of its installation is missing. Run the setup again.",
+        "de": "Studio kann gerade keine PDF-Dateien lesen, weil ein Teil seiner Installation fehlt. Führ die Einrichtung noch einmal aus.",
+    },
     "docs.password": {
         "en": "The PDF is protected by a password. Save it without a password and attach it again.",
         "de": "Das PDF ist mit einem Passwort geschützt. Speichere es ohne Passwort und hänge es neu an.",

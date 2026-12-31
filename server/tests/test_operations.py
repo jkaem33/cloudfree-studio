@@ -356,7 +356,7 @@ def test_recover_after_crash_requeues_stale_jobs(make_app):
     job = jobs.create(prompt="x", preset="entwurf", width=1216, height=896)
     job["state"] = "druckt"
     assert jobs.recover_after_crash() == 1
-    assert job["state"] == "wartet" and "erneut eingereiht" in job["note"]
+    assert job["state"] == "wartet" and "noch einmal eingereiht" in job["note"]
 
 
 # ---- Chats: quarantine, partial answers, regenerate ------------------------------------------
@@ -731,7 +731,7 @@ def test_unreleased_engine_blocks_jobs(tmp_path, fake_engine):
         version="v99", released=False,
     )
     status = engine.check()
-    assert not status.ready and "v99 ist noch nicht freigegeben" in status.detail
+    assert not status.ready and "Die Version v99 der Bild-Engine ist für Studio noch nicht geprüft" in status.detail
     assert engine.metadata("entwurf")["engine_version"] == "v99"
 
 

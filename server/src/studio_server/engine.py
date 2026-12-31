@@ -65,8 +65,8 @@ i18n.register({
     # Model files (check)
     "engine.file_missing": {"en": "{name} is missing.", "de": "{name} fehlt."},
     "engine.file_unreadable": {
-        "en": "{name} cannot be read (check the access permissions).",
-        "de": "{name} ist nicht lesbar (Zugriffsrechte prüfen).",
+        "en": "Studio is not allowed to read {name}. Check who may open this file.",
+        "de": "Studio darf {name} nicht lesen. Prüf, wer diese Datei öffnen darf.",
     },
     "engine.not_a_file": {"en": "{name} is not a file.", "de": "{name} ist keine Datei."},
     "engine.file_incomplete": {
@@ -78,27 +78,21 @@ i18n.register({
     "engine.binary_not_executable": {"en": "{label} is not executable: {binary}", "de": "{label} ist nicht ausführbar: {binary}"},
     "engine.start_failed": {"en": "{label} could not be started: {error}", "de": "{label} ließ sich nicht starten: {error}"},
     "engine.not_released": {
-        "en": "Image engine {version} is not released yet. Check it first: "
-              "scripts/verify-engine.sh {version} --release",
-        "de": "Die Bild-Engine {version} ist noch nicht freigegeben. Erst prüfen: "
-              "scripts/verify-engine.sh {version} --release",
+        "en": "Version {version} of the image engine has not been checked for Studio yet, so it does not make images. Studio brings the checked version with it: install it on the Models page.",
+        "de": "Die Version {version} der Bild-Engine ist für Studio noch nicht geprüft und macht deshalb keine Bilder. Die geprüfte Version installierst du auf der Seite „Modelle“.",
     },
     "engine.checksum_mismatch": {
-        "en": "The image engine differs from the checked version {version} (checksum does not match). "
-              "Image jobs are blocked.",
-        "de": "Die Bild-Engine weicht von der geprüften Fassung {version} ab (Prüfsumme stimmt nicht). "
-              "Bildaufträge sind gesperrt.",
+        "en": "The image engine is not the version Studio has checked ({version}), so it makes no images. Remove it on the Models page and install it again.",
+        "de": "Die Bild-Engine ist nicht die Fassung, die für Studio geprüft ist ({version}), deshalb macht sie keine Bilder. Entfern sie auf der Seite „Modelle“ und installier sie neu.",
     },
     "engine.models_dir_protected": {
-        "en": "The model folder is inside another app's protected container, so the image engine cannot "
-              "read it. Set STUDIO_ENGINE_MODELS to a folder of your own.",
-        "de": "Der Modellordner liegt im geschützten Container einer anderen App und ist für die Bild-Engine "
-              "nicht lesbar. STUDIO_ENGINE_MODELS auf einen eigenen Ordner setzen.",
+        "en": "The folder with the image models belongs to another app, and the system does not let Studio read it. Put the models into a folder of their own.",
+        "de": "Der Ordner mit den Bildmodellen gehört einer anderen App, und das System lässt Studio dort nicht lesen. Leg die Modelle in einen eigenen Ordner.",
     },
     "engine.models_dir_missing": {"en": "Model folder is missing: {path}", "de": "Modellordner fehlt: {path}"},
     "engine.custom_json_failed": {
-        "en": "custom.json in the model folder is missing and could not be created ({path}).",
-        "de": "custom.json im Modellordner fehlt und ließ sich nicht anlegen ({path}).",
+        "en": "Studio cannot write into the folder with the image models ({path}). Check whether the drive is full or write-protected.",
+        "de": "Studio kann in den Ordner mit den Bildmodellen nicht schreiben ({path}). Prüf, ob das Laufwerk voll oder schreibgeschützt ist.",
     },
     # Running
     "engine.unknown_quality": {"en": "Unknown quality.", "de": "Unbekannte Qualität."},
@@ -109,8 +103,8 @@ i18n.register({
     },
     "engine.no_image_written": {"en": "The image engine did not write an image.", "de": "Die Bild-Engine hat kein Bild geschrieben."},
     "engine.not_offline": {
-        "en": "The image engine would not run offline ({violation}).",
-        "de": "Die Bild-Engine würde nicht offline laufen ({violation}).",
+        "en": "The image engine did not start, because it would not have stayed offline ({violation}).",
+        "de": "Die Bild-Engine ist nicht gestartet, weil sie nicht offline geblieben wäre ({violation}).",
     },
     "engine.cancelled": {"en": "Cancelled.", "de": "Abgebrochen."},
     "engine.timeout": {
@@ -119,8 +113,8 @@ i18n.register({
     },
     "engine.crashed": {"en": "The image engine crashed ({signal}).", "de": "Die Bild-Engine ist abgestürzt ({signal})."},
     "engine.model_not_found": {
-        "en": "The image engine cannot find the model. Check custom.json in the model folder.",
-        "de": "Die Bild-Engine findet das Modell nicht. custom.json im Modellordner prüfen.",
+        "en": "The image engine does not find the image model. Check its files on the Models page or install it again.",
+        "de": "Die Bild-Engine findet das Bildmodell nicht. Prüf auf der Seite „Modelle“ seine Dateien oder installier es neu.",
     },
     "engine.model_files_missing": {"en": "Model files are missing: {files}.", "de": "Modelldateien fehlen: {files}."},
     "engine.see_models_dir": {"en": "see the model folder", "de": "siehe Modellordner"},
@@ -137,16 +131,12 @@ i18n.register({
         "de": "Die Bild-Engine meldet einen Fehler (Code {code}): {detail}",
     },
     "engine.degenerate_noise": {
-        "en": "The image engine returned only gray noise. The model files are probably not readable "
-              "(check the access permissions of the model folder).",
-        "de": "Die Bild-Engine hat nur graues Rauschen geliefert. Die Modelldateien sind vermutlich nicht "
-              "lesbar (Zugriffsrechte des Modellordners prüfen).",
+        "en": "The image became only gray noise. Usually the files of the model are damaged, or Studio is not allowed to read them. Check them on the Models page.",
+        "de": "Das Bild wurde nur graues Rauschen. Meist sind dann die Dateien des Modells beschädigt, oder Studio darf sie nicht lesen. Prüf sie auf der Seite „Modelle“.",
     },
     "engine.degenerate_blank": {
-        "en": "The image engine returned an empty, single-color image. The model files are probably not "
-              "readable (check the access permissions of the model folder).",
-        "de": "Die Bild-Engine hat ein leeres, einfarbiges Bild geliefert. Die Modelldateien sind vermutlich "
-              "nicht lesbar (Zugriffsrechte des Modellordners prüfen).",
+        "en": "The image stayed empty and has only one color. Usually the files of the model are damaged, or Studio is not allowed to read them. Check them on the Models page.",
+        "de": "Das Bild blieb leer und hat nur eine Farbe. Meist sind dann die Dateien des Modells beschädigt, oder Studio darf sie nicht lesen. Prüf sie auf der Seite „Modelle“.",
     },
     "engine.result_unreadable": {
         "en": "The image from the image engine cannot be read.",
@@ -157,15 +147,21 @@ i18n.register({
         "de": "Die Bild-Engine hat ein Bild in falscher Größe geliefert ({width}×{height}).",
     },
     # Upscaling
-    "engine.cannot_upscale": {"en": "This image engine cannot upscale.", "de": "Diese Bild-Engine kann nicht hochskalieren."},
-    "engine.upscale_factor": {"en": "Upscaling works only with 2× or 4×.", "de": "Hochskalieren geht nur mit 2× oder 4×."},
+    "engine.cannot_upscale": {
+        "en": "This image engine cannot enlarge images.",
+        "de": "Diese Bild-Engine kann nicht vergrößern.",
+    },
+    "engine.upscale_factor": {
+        "en": "Enlarging works only with 2× or 4×.",
+        "de": "Vergrößern geht nur mit 2× oder 4×.",
+    },
     "engine.upscaler_missing": {
-        "en": "The upscaler is missing: {name} is not in the model folder.",
-        "de": "Der Hochskalierer fehlt: {name} liegt nicht im Modellordner.",
+        "en": "The model for enlarging is missing ({name}). Install it on the Models page.",
+        "de": "Das Modell zum Vergrößern fehlt ({name}). Installier es auf der Seite „Modelle“.",
     },
     "engine.upscaler_incomplete": {
-        "en": "The upscaler {name} is incomplete.",
-        "de": "Der Hochskalierer {name} ist unvollständig.",
+        "en": "The model for enlarging, {name}, is incomplete. Check it on the Models page.",
+        "de": "Das Modell zum Vergrößern, {name}, ist unvollständig. Prüf es auf der Seite „Modelle“.",
     },
 })
 

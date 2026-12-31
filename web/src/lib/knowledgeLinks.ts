@@ -36,7 +36,7 @@ export function splitSources(value: string, max: number): MdNode[] {
     if (start > last) out.push({ type: 'text', value: value.slice(last, start) })
     nums.forEach((n, i) => {
       if (i > 0) out.push({ type: 'text', value: ' ' })
-      out.push({ type: 'link', url: `${SOURCE_HREF}${n}`, children: [{ type: 'text', value: `W${n}` }] })
+      out.push({ type: 'link', url: `${SOURCE_HREF}${n}`, children: [{ type: 'text', value: `${n}` }] })
     })
     last = end
   }

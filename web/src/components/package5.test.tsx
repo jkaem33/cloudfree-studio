@@ -285,12 +285,12 @@ describe('UpdateSection', () => {
     await settle()
     expect(host.textContent).toContain('Aus Git (Entwicklungsstand)')
     // before any check: the reason and the releases page are shown already
-    expect(host.textContent).toContain('Entwicklungsstand, kein Release')
+    expect(host.textContent).toContain('keine fertige Version')
     expect(host.querySelector('a[href="https://github.com/jkaem33/cloudfree-studio/releases"]')).not.toBeNull()
     click(button('Nach Updates suchen'))
     await settle()
     expect(button('Laden und installieren …')).toBeUndefined()
-    expect(host.textContent).toContain('Entwicklungsstand, kein Release')
+    expect(host.textContent).toContain('keine fertige Version')
     // the reason is shown once, the release of the found version replaces the releases page link
     expect(host.textContent!.split('kann sich hier nicht selbst aktualisieren').length).toBe(2)
     expect(host.querySelector('a[href="https://github.com/jkaem33/cloudfree-studio/releases"]')).toBeNull()

@@ -118,6 +118,8 @@ export interface GalleryView {
 
 interface TrashState {
   items: TrashItem[]
+  /** Where these pictures lie on the disk; missing before the first answer. */
+  folder?: string
   loaded: boolean
   loading: boolean
   error: string | null
@@ -577,8 +579,8 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const reloadTrash = useCallback(async () => {
     setTrash((t) => ({ ...t, loading: true, error: null }))
     try {
-      const items = await api.trash()
-      setTrash({ items, loaded: true, loading: false, error: null })
+      const { items, folder } = await api.trash()
+      setTrash({ items, folder, loaded: true, loading: false, error: null })
       setGallery((g) => (g.counts && g.counts.papierkorb !== items.length ? { ...g, counts: { ...g.counts, papierkorb: items.length } } : g))
     } catch (err) {
       setTrash((t) => ({ ...t, loading: false, error: errorText(err) }))

@@ -200,8 +200,8 @@ i18n.register({
         "de": "{name} ließ sich nicht in den Papierkorb legen: {error}",
     },
     "models.error.checksum": {
-        "en": "The downloaded file {file} does not match the catalog checksum and was discarded. Try again later.",
-        "de": "Die geladene Datei {file} passt nicht zur Prüfsumme im Katalog und wurde verworfen. Später noch einmal versuchen.",
+        "en": "The downloaded file {file} is not the one the catalog expects (its checksum differs), so Studio threw it away. Try again later.",
+        "de": "Die geladene Datei {file} ist nicht die, die im Katalog steht (ihre Prüfsumme weicht ab). Studio hat sie verworfen. Versuch es später noch einmal.",
     },
     "models.error.network": {
         "en": "The connection was lost. Resume the download to continue where it stopped.",
@@ -216,8 +216,8 @@ i18n.register({
         "de": "Der Download wollte eine Adresse außerhalb des Katalogs nutzen und wurde gestoppt.",
     },
     "models.error.disk_full": {
-        "en": "The drive is full. Free up space and resume the download.",
-        "de": "Der Speicher ist voll. Platz schaffen und den Download fortsetzen.",
+        "en": "The drive is full. Free up some space and continue the download.",
+        "de": "Das Laufwerk ist voll. Schaff etwas Platz und setz den Download dann fort.",
     },
     "models.error.not_writable": {
         "en": "Studio cannot write to the models folder. Check that the drive is not write-protected and that you may change the folder, then try again.",

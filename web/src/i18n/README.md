@@ -132,6 +132,24 @@ Locales are `en-US` and `de-DE` (`LOCALES` in `core.ts`).
   model is swappable: texts say “the chat model” / „das Chatmodell“, or show the name of the active
   one (`chatModelName()` in `lib/models.ts`), never a fixed name such as “Qwen”
   (`neutralModel.test.ts` checks this).
+- **One thing has one name**, on every page and in every server message. The older or technical word
+  stays only as a search word (`find.words`, `models.words`, `settings.words`).
+
+  | English | German | not |
+  |---|---|---|
+  | enlarge | vergrößern | upscale, make larger, hochskalieren |
+  | start number | Startzahl | seed |
+  | image number | Bildnummer | sheet number, Blattnummer |
+  | description | Beschreibung | prompt |
+  | keyboard shortcuts | Tastenkürzel | Tastaturkürzel |
+  | timeline | Schnitt | (German) Timeline |
+  | workspace | Arbeitsbereich | (German) Workspace |
+
+- **No words of one system for all.** Say "this computer", "the folder". A text only for the Mac has its
+  own key, and a key or command that differs is a placeholder (`isMac`, `modKey()`, `startCommand()`).
+- **An error says what happened and what to do next**, without file names, scripts or variables of
+  Studio. Details go to the log and the diagnostics.
+- `plainWords.test.ts` checks these three here, `server/tests/test_i18n.py` for the server messages.
 - English and German differ in length. Nothing may be truncated (see DESIGN.md, "Accessibility"):
   check both languages at narrow widths.
 - Do not rename stable identifiers (API routes, localStorage keys, data keys such as `entwurf`):

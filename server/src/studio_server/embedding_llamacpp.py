@@ -64,36 +64,36 @@ MAX_CHARS = 4000
 
 i18n.register({
     "embedding.llama.server_missing": {
-        "en": "llama.cpp is not installed (llama-server missing: {path}). Install the engine in Models, then the knowledge works.",
-        "de": "llama.cpp ist nicht installiert (llama-server fehlt: {path}). Installiere die Engine unter Modelle, dann geht das Wissen.",
+        "en": "The program for the knowledge search (llama.cpp) is not installed. Install it on the Models page.",
+        "de": "Das Programm für die Wissenssuche (llama.cpp) ist nicht installiert. Installier es auf der Seite „Modelle“.",
     },
     "embedding.llama.start_failed": {
-        "en": "llama-server stopped while loading the model for the knowledge search (exit code {code}). {detail}",
-        "de": "llama-server hat sich beim Laden des Modells für die Wissenssuche beendet (Exit-Code {code}). {detail}",
+        "en": "The model for the knowledge search did not start (code {code}). {detail}",
+        "de": "Das Modell für die Wissenssuche ist nicht gestartet (Code {code}). {detail}",
     },
     "embedding.llama.no_graphics_memory": {
         "en": "There is not enough free graphics memory for the knowledge search. Close apps that use the graphics card, such as games or video editing.",
         "de": "Für die Wissenssuche ist nicht genug Grafikspeicher frei. Schließ Apps, die die Grafikkarte nutzen, etwa Spiele oder Videoschnitt.",
     },
     "embedding.llama.start_timeout": {
-        "en": "llama-server did not get the model for the knowledge search ready within {seconds} s.",
-        "de": "llama-server hat das Modell für die Wissenssuche nicht innerhalb von {seconds} s bereit bekommen.",
+        "en": "The model for the knowledge search was not ready after {seconds} seconds. Try again.",
+        "de": "Das Modell für die Wissenssuche war nach {seconds} Sekunden noch nicht bereit. Versuch es noch einmal.",
     },
     "embedding.llama.port": {
-        "en": "llama-server found no free port for the model for the knowledge search on this computer.",
-        "de": "llama-server hat auf diesem Computer keinen freien Port für das Modell der Wissenssuche gefunden.",
+        "en": "The knowledge search could not start: this computer has no free port for it (a connection between programs). Close other programs or restart the computer.",
+        "de": "Die Wissenssuche ist nicht gestartet: Auf diesem Computer war kein Port dafür frei (eine Verbindung zwischen Programmen). Schließ andere Programme oder starte den Computer neu.",
     },
     "embedding.llama.crashed": {
-        "en": "llama-server stopped unexpectedly while computing embeddings.",
-        "de": "llama-server wurde beim Berechnen der Embeddings unerwartet beendet.",
+        "en": "The model for the knowledge search stopped unexpectedly. With the next search it starts again.",
+        "de": "Das Modell für die Wissenssuche hat unerwartet aufgehört. Bei der nächsten Suche startet es neu.",
     },
     "embedding.llama.error": {
-        "en": "llama-server reported an error while computing embeddings: {detail}",
-        "de": "llama-server meldet beim Berechnen der Embeddings einen Fehler: {detail}",
+        "en": "The model for the knowledge search reports an error: {detail}",
+        "de": "Das Modell für die Wissenssuche meldet einen Fehler: {detail}",
     },
     "embedding.llama.wrong_answer": {
-        "en": "llama-server returned unusable embeddings.",
-        "de": "llama-server hat unbrauchbare Embeddings geliefert.",
+        "en": "The model for the knowledge search gave an answer Studio cannot use. Try again.",
+        "de": "Das Modell für die Wissenssuche hat eine unbrauchbare Antwort gegeben. Versuch es noch einmal.",
     },
 })
 

@@ -95,11 +95,11 @@ i18n.register({
         "en": "Waiting until the running chat answer is finished.",
         "de": "Wartet, bis die laufende Chat-Antwort fertig ist.",
     },
-    "jobs.note.recovered": {
-        "en": "Queued again after an error in the image worker.",
-        "de": "Nach einem Fehler im Bild-Worker erneut eingereiht.",
+    "jobs.note.recovered": {"en": "Queued again after an error.", "de": "Nach einem Fehler noch einmal eingereiht."},
+    "jobs.note.restarted": {
+        "en": "Queued again after a restart.",
+        "de": "Nach einem Neustart noch einmal eingereiht.",
     },
-    "jobs.note.restarted": {"en": "Queued again after a restart.", "de": "Nach Neustart erneut eingereiht."},
     "jobs.hold.user_paused": {
         "en": "Paused: you stopped the queue. The running job finishes.",
         "de": "Pausiert: Du hast die Warteschlange angehalten. Der laufende Auftrag rechnet zu Ende.",
@@ -116,8 +116,10 @@ i18n.register({
     "jobs.holder": {"en": "Image job {sheet} rendering", "de": "Bildauftrag {sheet} rechnet"},
     # Errors (HTTP details and job errors)
     "jobs.not_found": {"en": "Job not found.", "de": "Auftrag nicht gefunden."},
-    "jobs.tuning": {"en": "Custom steps and guidance work only for new images from text.",
-                    "de": "Eigene Schrittzahl und Promptstärke gehen nur für neue Bilder aus Text."},
+    "jobs.tuning": {
+        "en": "Your own number of steps and strength of the description work only for new images from text.",
+        "de": "Eine eigene Zahl der Schritte und Stärke der Beschreibung gehen nur für neue Bilder aus Text.",
+    },
     "jobs.unknown_quality": {"en": "Unknown quality. Allowed: entwurf.", "de": "Unbekannte Qualität. Erlaubt: entwurf."},
     "jobs.unknown_later": {
         "en": "Unknown value for “Render later”. Allowed: netzteil (on power), nacht (at night).",
@@ -138,8 +140,8 @@ i18n.register({
         "en": "The mask is empty. First mark the area that should change.",
         "de": "Die Maske ist leer. Markier zuerst die Stelle, die sich ändern soll.",
     },
-    "jobs.upscale_factor": {"en": "Upscaling works with 2× or 4×.", "de": "Hochskalieren geht mit 2× oder 4×."},
-    "jobs.already_upscaled": {"en": "This image is already upscaled.", "de": "Dieses Bild ist schon hochskaliert."},
+    "jobs.upscale_factor": {"en": "Enlarging works with 2× or 4×.", "de": "Vergrößern geht mit 2× oder 4×."},
+    "jobs.already_upscaled": {"en": "This image is already enlarged.", "de": "Dieses Bild ist schon vergrößert."},
     "jobs.too_large": {
         "en": "That is too large (at most {max} pixels per side).",
         "de": "So groß geht es nicht (höchstens {max} Pixel Kante).",
@@ -162,8 +164,8 @@ i18n.register({
     "jobs.variants_range": {"en": "Variants: 2 to {max}.", "de": "Varianten: 2 bis {max}."},
     "jobs.already_finished": {"en": "The job has already finished.", "de": "Der Auftrag ist schon beendet."},
     "jobs.final_gone": {
-        "en": "Finals no longer exist: every image is rendered with Qwen Image 2.1 Turbo right away.",
-        "de": "Finals gibt es nicht mehr: Jedes Bild entsteht gleich mit Qwen Image 2.1 Turbo.",
+        "en": "The second, finer image no longer exists: every image is made with Qwen Image 2.1 Turbo right away.",
+        "de": "Das zweite, feinere Bild gibt es nicht mehr: Jedes Bild entsteht gleich mit Qwen Image 2.1 Turbo.",
     },
     "jobs.only_waiting_move": {"en": "Only waiting jobs can be moved.", "de": "Nur wartende Aufträge lassen sich verschieben."},
     "jobs.not_waiting": {"en": "{sheet} is no longer waiting.", "de": "{sheet} wartet nicht mehr."},

@@ -403,7 +403,7 @@ def test_failed_apply_explains_the_exit_code(make_app, tmp_path, setup_script, c
         if code == 7:
             assert "could not be set up completely" in apply["error"] and "git checkout v2.0.0" in apply["log_tail"]
         elif code == 9:
-            assert "exit code 9" in apply["error"]
+            assert "(code 9)" in apply["error"]
         else:
             assert apply["error"]
         # the same version again, and once files were replaced also the one before it and the restart

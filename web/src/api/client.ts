@@ -1,5 +1,6 @@
 import type { Chat, ChatAuftrag, ChatDocument, ChatImage, DiktatResult, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, ChatDocumentFull, ChatSummary, ChatMessage, DeletedChat, Skill, SearchResponse, Diagnose, Figur, GalleryCounts, ImagePage, Job, LaterMode, Nachtschicht, NachtschichtInput, NachtschichtSchaetzung, NachtschichtSummary, Projekt, ProjektInput, ProtectionAction, LlmStatus, MemoryView, NewJob, Note, Persona, PersonaStyle, SecurityStatus, Settings, SettingsPatch, Sheets, Status, Storyboard, StoryboardSummary, StudioImage, SystemPrompt, TrashItem, UpdateView, LocalApiView, Vorlage } from './types'
 import { LANG_HEADER, getLang, t } from '../i18n'
+import { startCommand } from '../lib/platform'
 
 /** Server answered with an error status. `detail` is the server's text, in the UI language it was sent (X-Cloudfree-Lang). */
 export class ApiError extends Error {
@@ -21,7 +22,7 @@ export class ApiError extends Error {
 /** The server could not be reached at all. */
 export class OfflineError extends Error {
   constructor() {
-    super(t('common.error.offline'))
+    super(t('common.error.offline', { command: startCommand() }))
   }
 }
 
@@ -302,7 +303,7 @@ export const api = {
     json<{ group: string; jobs: Job[]; photo_kept: boolean }>(`/api/images/${encodeURIComponent(id)}/aehnliche`, { method: 'POST' }),
   editImage: (id: string, anweisung: string, maskId?: string | null) =>
     json<Job>(`/api/images/${encodeURIComponent(id)}/aendern`, body(maskId ? { anweisung, mask_id: maskId } : { anweisung })),
-  trash: async () => (await json<{ items: TrashItem[] }>('/api/papierkorb')).items,
+  trash: () => json<{ items: TrashItem[]; folder?: string }>('/api/papierkorb'),
   /** Back from the trash; accepts the trash entry id or the old image id. */
   restoreImage: (id: string) => json<StudioImage>(`/api/papierkorb/${encodeURIComponent(id)}/wiederherstellen`, { method: 'POST' }),
   /** Keep the images the trash deadline has announced: it starts over for them. */

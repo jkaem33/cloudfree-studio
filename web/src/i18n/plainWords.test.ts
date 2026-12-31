@@ -15,6 +15,18 @@ function texts(node: unknown, path = ''): [string, string][] {
   return []
 }
 
+// One thing has one name (DESIGN.md, plain words). The older or technical name stays only as a search word.
+const OLD_NAMES: Record<string, RegExp> = {
+  de: /hochskal|größer machen|\bseed\b|blattnummer|tastaturkürzel|\btimeline\b|\bworkspace\b|\bprompts?\b|-prompt|videoprompt|\bviewer\b|\brender(n|s)?\b|\bbefunde?\b|\bticks?\b|volllast/i,
+  en: /upscal|make larger|\bseeds?\b|sheet number|starting number|\bprompts?\b|\bviewer\b|\bticks\b|full load/i,
+}
+
+// Words of the Mac. They may stand only in texts that the page shows on a Mac alone, or that name every system.
+const MAC_WORDS = /\bMacs?\b|MacBook|macOS|Finder|[⌘⌥]|Spotlight|caffeinate|Systemeinstellung|System Settings/
+const FOR_THE_MAC = ['shell.settings.notify.blockedMac', 'shell.settings.about.again.mac', 'shell.mic.blockedMac', 'models.reason.mlx_needs_apple_silicon', 'platform.os.macos', 'look.settings.modesOnlyApp']
+
+const shown = (dict: unknown) => texts(dict).filter(([key]) => !/^(find|models)\.words\.|settings\.words\.|voiceInstruction/.test(key))
+
 describe('plain words', () => {
   for (const [lang, dict] of Object.entries(DICTIONARIES)) {
     it(`explains or avoids jargon (${lang})`, () => {
@@ -23,6 +35,15 @@ describe('plain words', () => {
         .filter(([key]) => !/^(find|models)\.words\.|settings\.words\.|voiceInstruction/.test(key))
         .filter(([, text]) => JARGON.test(text))
       expect(found).toEqual([])
+    })
+    it(`has one name for each thing (${lang})`, () => {
+      expect(shown(dict).filter(([, text]) => OLD_NAMES[lang].test(text.replace(/\{\w+\}/g, '')))).toEqual([])
+    })
+    it(`speaks of the Mac only on a Mac (${lang})`, () => {
+      expect(shown(dict).filter(([key, text]) => MAC_WORDS.test(text) && !FOR_THE_MAC.includes(key))).toEqual([])
+    })
+    it(`names no start command of one system (${lang})`, () => {
+      expect(shown(dict).filter(([, text]) => /start\.(sh|ps1)|setup\.(sh|ps1)/.test(text))).toEqual([])
     })
   }
 })

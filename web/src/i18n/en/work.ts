@@ -191,7 +191,7 @@ export const work = {
     needChange: 'Change at least one of the settings.',
     needModel: 'Choose a model.',
     only: { one: 'Only with my settings', other: '{count} pictures with my settings' },
-    seed: 'The same seed (start number) gives the same picture again. Another number gives another picture.',
+    seed: 'The same start number gives the same picture again. Another number gives another picture.',
     pictures: 'The pictures',
     enlarge: 'View large: {name}',
     queued: 'Waits in the image queue or is being made …',

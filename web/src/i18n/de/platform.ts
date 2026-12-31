@@ -17,7 +17,7 @@ export const platform: Shape<typeof en> = {
     },
     mac: {
       images: 'Es ist noch kein Bildmodell bereit. Füg auf der Seite „Modelle“ eines hinzu, zusammen mit seiner Engine.',
-      upscale: 'Das Hochskalieren ist noch nicht installiert. Füg es auf der Seite „Modelle“ hinzu.',
+      upscale: 'Zum Vergrößern fehlt noch ein Modell. Füg es auf der Seite „Modelle“ hinzu.',
     },
     images: {
       platform: 'Bilder sind in dieser Version unter {os} nicht verfügbar.',
@@ -28,10 +28,10 @@ export const platform: Shape<typeof en> = {
       hardware: 'Dieser Computer hat zu wenig Speicher für das Bildmodell.',
     },
     upscale: {
-      platform: 'Hochskalieren ist in dieser Version unter {os} nicht verfügbar.',
-      engine_missing: 'Hochskalieren braucht die stable-diffusion.cpp-Engine. Lade sie auf der Seite „Modelle“.',
-      model_missing: 'Hochskalieren braucht das Hochskalier-Modell. Lade Real-ESRGAN auf der Seite „Modelle“.',
-      not_approved: 'Das Hochskalier-Modell ist im Enterprise-Modus nicht freigegeben. Bitte deine IT, es freizugeben.',
+      platform: 'Vergrößern geht in dieser Version unter {os} nicht.',
+      engine_missing: 'Zum Vergrößern fehlt noch das Programm für Bilder (stable-diffusion.cpp). Lade es auf der Seite „Modelle“.',
+      model_missing: 'Zum Vergrößern fehlt noch ein Modell. Lade Real-ESRGAN auf der Seite „Modelle“.',
+      not_approved: 'Das Modell zum Vergrößern ist im Enterprise-Modus nicht freigegeben. Bitte deine IT, es freizugeben.',
     },
     knowledge: {
       platform: 'Die Wissenssuche ist in dieser Version unter {os} nicht verfügbar.',
@@ -68,7 +68,7 @@ export const platform: Shape<typeof en> = {
   feature: {
     chat: 'Chat',
     images: 'Bilder',
-    upscale: 'Hochskalieren',
+    upscale: 'Vergrößern',
     knowledge: 'Wissenssuche',
     dictation: 'Diktieren',
     helper: 'Helfer-Modell',
@@ -77,7 +77,7 @@ export const platform: Shape<typeof en> = {
   featureInline: {
     chat: 'Chat',
     images: 'Bilder',
-    upscale: 'Hochskalieren',
+    upscale: 'Vergrößern',
     knowledge: 'Wissenssuche',
     dictation: 'Diktieren',
     helper: 'das Helfer-Modell',
@@ -110,7 +110,7 @@ export const platform: Shape<typeof en> = {
     build: 'Build',
     model: 'Bildmodell',
     modelNone: 'Noch keines installiert',
-    upscaler: 'Hochskalieren',
+    upscaler: 'Vergrößern',
     upscaleReady: '2× und 4× (Real-ESRGAN)',
     upscaleMissing: 'Nicht installiert',
     abilities: 'Kann',

@@ -270,6 +270,34 @@ def test_messages_and_catalog_use_plain_words():
             assert not jargon.search(texts[lang]), f"{key} ({lang}): {texts[lang]}"
 
 
+# What the model reads, and the check of a new engine by its developer in the terminal
+NOT_SHOWN = re.compile(r"^(prompt|tool|enginecheck|localapi|anthropic)\.|\.prompt\.|^context\.no_images$|^wissen_api\.critique\.better_prompt$")
+OLD_NAMES = {
+    "de": re.compile(r"hochskal|\bseed\b|blattnummer|tastaturkürzel|timeline|workspace|\bprompts?\b|bild-prompt|negativ-prompt|\brender|\bshots?\b|\bfinals?\b", re.I),
+    "en": re.compile(r"upscal|\bseeds?\b|sheet number|starting number|\bprompts?\b|\bfinals?\b|\bshots?\b", re.I),
+}
+
+
+def test_every_thing_has_one_name():
+    """The same words as on the pages (web/src/i18n/plainWords.test.ts): enlarge, start number, image number, description."""
+    for key, texts in i18n._catalog.items():
+        if NOT_SHOWN.search(key):
+            continue
+        for lang, old in OLD_NAMES.items():
+            assert not old.search(re.sub(r"\{\w+\}", "", texts[lang])), f"{key} ({lang}): {texts[lang]}"
+
+
+def test_messages_do_not_ask_for_files_or_scripts_of_studio():
+    """A message says what to do in the app. Names of our own files and scripts help only a developer."""
+    inside = re.compile(r"\w+\.json\b|\w\.sh\b|\w\.ps1\b|\bSTUDIO_\w+|llama-server|\bmlx-vlm\b|exit[- ]code", re.I)
+    for key, texts in i18n._catalog.items():
+        # "sdcpp.binary_missing_explicit" and "config." answer a setting only a developer makes
+        if NOT_SHOWN.search(key) or key.startswith(("startup.", "config.", "export.", "import.", "skillfiles.", "security.bind_", "sdcpp.binary_missing_explicit")):
+            continue
+        for lang in ("en", "de"):
+            assert not inside.search(texts[lang]), f"{key} ({lang}): {texts[lang]}"
+
+
 def test_built_in_personas_follow_the_language_until_edited(english, tmp_path):
     ctx = ChatContext(tmp_path)
     names = [p["name"] for p in ctx.personas.list()]

@@ -10,6 +10,7 @@ import { ErrorNote, IconButton, Segmented, Spinner, cx, useToast, useToastHost }
 import { useT } from '../i18n'
 import { imageAbilities } from '../lib/platform'
 import { useUnsaved } from '../lib/unsaved'
+import { openSettingsAt } from '../state/more'
 
 /* ---------- search over the whole gallery (header of the Image pane) ---------- */
 
@@ -190,7 +191,11 @@ export function TrashView() {
         {trash.items.length > 0 && (
           <>
             <p className="trash__note">
-              {t('image.extras.trash.note')}
+              {t('image.extras.trash.note')}{' '}
+              {trash.folder && <>{t('image.extras.trash.folder', { folder: trash.folder })}{' '}</>}
+              <button type="button" className="link-btn" onClick={() => openSettingsAt(t('shell.settings.trash.title'))}>
+                {t('image.extras.trash.deadline')}
+              </button>
             </p>
             <ul className="feed__grid trash__grid">
               {trash.items.map((item) => (

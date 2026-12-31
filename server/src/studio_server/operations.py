@@ -47,8 +47,8 @@ i18n.register({
         "de": "Pausiert: Akku bei {percent} %. Am Netzteil oder ab {resume} % geht es weiter.",
     },
     "betrieb.engine_check": {
-        "en": "Paused: the image engine is being checked right now (verify-engine.sh). It continues afterwards.",
-        "de": "Pausiert: Die Bild-Engine wird gerade geprüft (verify-engine.sh). Danach geht es weiter.",
+        "en": "Paused: the image engine is being checked right now. It continues afterwards.",
+        "de": "Pausiert: Die Bild-Engine wird gerade geprüft. Danach geht es weiter.",
     },
     "betrieb.disk_low": {
         "en": "Not enough storage: {free} free, at least {needed} needed. Free up some space, then it continues.",

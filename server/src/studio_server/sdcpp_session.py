@@ -52,8 +52,8 @@ FAMILY_NAMES = {
 
 i18n.register({
     "guided.install_named": {
-        "en": "Install {name} under Models, check its files and review its license.",
-        "de": "Unter Modelle {name} installieren, die Dateien prüfen und die Lizenz ansehen.",
+        "en": "{name} is not ready yet. Install it on the Models page, accept its license there and let Studio check its files.",
+        "de": "{name} ist noch nicht bereit. Installier es auf der Seite „Modelle“, nimm dort seine Lizenz an und lass Studio die Dateien prüfen.",
     },
     "guided.one_control": {
         "en": "On this computer one guide at a time is possible. Remove the additional ones.",

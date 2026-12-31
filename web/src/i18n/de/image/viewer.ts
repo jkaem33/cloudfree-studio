@@ -48,7 +48,7 @@ export const viewer: Shape<typeof en> = {
   showMore: 'Mehr anzeigen',
   negative: 'Das sollte nicht vorkommen',
   negativeSr: 'Das sollte nicht vorkommen ',
-  seed: 'Startzahl (Seed)',
+  seed: 'Startzahl',
   copySeed: 'Startzahl kopieren',
   copySeedValue: 'Startzahl {seed} kopieren',
   size: 'Größe',

@@ -51,12 +51,12 @@ _MATCHES_A_LETTER = re.compile(r"(?:(?:\[[^\[\]\\]+\]|[^\[\]\\(){}*+?|^$.])\+?)+
 
 i18n.register({
     "tokenizer_check.refused": {
-        "en": "The tokenizer of this model contains rules that could stop Studio. Choose another chat model under Models.",
-        "de": "Der Tokenizer dieses Modells enthält Regeln, die Studio lahmlegen könnten. Wähl unter Modelle ein anderes Modell für den Chat.",
+        "en": "A file of this model contains rules that could stop Studio from working. Choose another chat model under Models.",
+        "de": "Eine Datei dieses Modells enthält Regeln, die Studio lahmlegen könnten. Wähl unter „Modelle“ ein anderes Modell für den Chat.",
     },
     "tokenizer_check.missing": {
-        "en": "This model has no file tokenizer.json, so Studio cannot check its tokenizer. Choose another chat model under Models.",
-        "de": "Diesem Modell fehlt die Datei tokenizer.json, darum kann Studio seinen Tokenizer nicht prüfen. Wähl unter Modelle ein anderes Modell für den Chat.",
+        "en": "A file of this model is missing, so Studio cannot check it. Choose another chat model under Models.",
+        "de": "Diesem Modell fehlt eine Datei, deshalb kann Studio es nicht prüfen. Wähl unter „Modelle“ ein anderes Modell für den Chat.",
     },
 })
 

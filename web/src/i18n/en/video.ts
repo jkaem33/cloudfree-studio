@@ -4,7 +4,7 @@ export const video = {
   title: 'Videos',
   new: 'New video',
   working: { one: '{count} video in progress', other: '{count} videos in progress' },
-  keys: { focus: 'Video (focus on the prompt field)' },
+  keys: { focus: 'Video (focus on the description field)' },
   way: { label: 'What to make', clip: 'Short clip', film: 'Film from pictures' },
   shelf: { all: 'All videos', favorites: 'Favorites', trash: 'Trash' },
   nav: {

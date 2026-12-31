@@ -200,8 +200,8 @@ i18n.register({
     "startup.stopped": {"en": "\n  Cloudfree Studio stopped.", "de": "\n  Cloudfree Studio beendet."},
     # What does not run on every computer
     "platform.mlx_mac_only": {
-        "en": "This model is in MLX format and runs only on a Mac with Apple silicon. Choose a GGUF model under Models.",
-        "de": "Dieses Modell ist im MLX-Format und läuft nur auf einem Mac mit Apple silicon. Wähl unter „Modelle“ ein GGUF-Modell.",
+        "en": "This model is in MLX format and runs only on a Mac with an Apple chip. Choose a GGUF model on the Models page.",
+        "de": "Dieses Modell ist im MLX-Format und läuft nur auf einem Mac mit Apple-Chip. Wähl auf der Seite „Modelle“ ein GGUF-Modell.",
     },
     "platform.not_supported": {
         "en": "Not available on this computer in this version.",

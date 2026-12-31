@@ -34,7 +34,7 @@ export const storyboard = {
     view: 'View',
     cancel: 'Cancel',
     requeued: 'Image queued again. It appears in the gallery.',
-    retry: 'Again',
+    retry: 'Try again',
   },
   nav: {
     title: 'Storyboards',
@@ -69,7 +69,7 @@ export const storyboard = {
     format: 'Format',
     style: 'Style',
     sameSeed: 'Keep the images similar to each other',
-    sameSeedHint: 'All images start from the same number (seed), so they look like one series. Turn it off for more variety.',
+    sameSeedHint: 'All images begin with the same start number, so they look like one series. Turn it off for more variety.',
     plan: 'Plan the scenes',
     note: 'You see the scenes first. Images are made only when you say so.',
     step1: 'You tell the story in a few sentences.',

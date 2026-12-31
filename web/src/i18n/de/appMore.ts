@@ -132,7 +132,7 @@ export const appMore: Shape<typeof en> = {
     filesGo: { one: 'Eine Datei vergleichen', other: '{count} Dateien vergleichen' },
     filesRun: '{percent} % gelesen',
     filesLast: 'Zuletzt verglichen am {date}',
-    rule: 'Die Prüfung läuft nur auf diesem Computer. Ohne deinen Klick löscht und lädt sie nichts. Das kopierte Ergebnis nennt Modelle und Ordner von Studio, aber keine Chats, Prompts oder Dateien von dir.',
+    rule: 'Die Prüfung läuft nur auf diesem Computer. Ohne deinen Klick löscht und lädt sie nichts. Das kopierte Ergebnis nennt Modelle und Ordner von Studio, aber keine Chats, Beschreibungen oder Dateien von dir.',
     mic: 'Studio darf das Mikrofon nicht benutzen',
     micSteps: 'Diktat und Gespräch brauchen es. Klick auf das Zeichen links neben der Adresse, erlaube das Mikrofon für diese Seite und lade sie neu.',
   },

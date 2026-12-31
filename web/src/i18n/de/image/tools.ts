@@ -12,8 +12,8 @@ export const tools: Shape<typeof en> = {
   },
   upscale: {
     queued: '{sheet} wird {factor}× so groß',
-    failed: 'Größer machen geht nicht: {error}',
-    label: 'Größer machen',
+    failed: 'Vergrößern geht nicht: {error}',
+    label: 'Vergrößern',
     title: 'Dasselbe Bild mit mehr Bildpunkten, zum Drucken oder als Hintergrund',
     tooBig: 'zu groß',
   },

@@ -35,30 +35,28 @@ i18n.register({
     # Image critique: the question the person sends to Qwen (visible in the chat)
     "wissen_api.critique.this_image": {"en": "this image", "de": "dieses Bild"},
     "wissen_api.critique.check": {
-        "en": "Check the image {sheet} against its prompt: “{prompt}”",
-        "de": "Prüf das Bild {sheet} gegen seinen Prompt: „{prompt}“",
+        "en": "Check whether the image {sheet} matches its description: “{prompt}”",
+        "de": "Prüf, ob das Bild {sheet} zu seiner Beschreibung passt: „{prompt}“",
     },
     "wissen_api.critique.edit": {
         "en": "It is an edit with the instruction “{instruction}”.",
         "de": "Es ist eine Bearbeitung mit der Anweisung „{instruction}“.",
     },
     "wissen_api.critique.text": {
-        "en": "1. Text: Does written text in the image appear exactly as the prompt asks? Name every error letter by letter.",
-        "de": "1. Schrift: Steht geschriebener Text im Bild genau so da, wie der Prompt es verlangt? Nenn jeden Fehler buchstabengenau.",
+        "en": "1. Text: Does written text in the image appear exactly as the description asks? Name every error letter by letter.",
+        "de": "1. Schrift: Steht geschriebener Text im Bild genau so da, wie die Beschreibung es verlangt? Nenn jeden Fehler buchstabengenau.",
     },
     "wissen_api.critique.fidelity": {
-        "en": "2. Prompt fidelity: What from the prompt is missing, looks different or was added without being asked?",
-        "de": "2. Prompt-Treue: Was aus dem Prompt fehlt, sieht anders aus oder kam ungefragt dazu?",
+        "en": "2. Match: What from the description is missing, looks different or was added without being asked?",
+        "de": "2. Übereinstimmung: Was aus der Beschreibung fehlt, sieht anders aus oder kam ungefragt dazu?",
     },
     "wissen_api.critique.flaws": {
         "en": "3. Image flaws: hands, faces, perspective, light.",
         "de": "3. Bildfehler: Hände, Gesichter, Perspektive, Licht.",
     },
     "wissen_api.critique.better_prompt": {
-        "en": "Then suggest an improved English prompt for Qwen Image, as a code block with the language prompt. "
-              "Change only what fixes the errors found.",
-        "de": "Schlag danach einen verbesserten englischen Prompt für Qwen Image vor, als Codeblock mit der Sprache prompt. "
-              "Ändere nur, was die gefundenen Fehler behebt.",
+        "en": "Then suggest a better English description for Qwen Image, as a code block with the language prompt. Change only what fixes the errors found.",
+        "de": "Schlag danach eine bessere englische Beschreibung für Qwen Image vor, als Codeblock mit der Sprache prompt. Ändere nur, was die gefundenen Fehler behebt.",
     },
 })
 

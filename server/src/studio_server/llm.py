@@ -74,8 +74,8 @@ i18n.register({
     "llm.unloading": {"en": "The chat model is being unloaded.", "de": "Das Chatmodell wird entladen."},
     "llm.model_missing": {"en": "Model folder missing: {path}", "de": "Modellordner fehlt: {path}"},
     "llm.no_vision": {
-        "en": "This model cannot look at images (the part for images, mlx-vlm or its files, is missing).",
-        "de": "Dieses Modell kann keine Bilder ansehen (der Teil für Bilder fehlt: mlx-vlm oder seine Dateien).",
+        "en": "This model cannot look at images: its part for images is missing.",
+        "de": "Dieses Modell kann keine Bilder ansehen: Sein Teil für Bilder fehlt.",
     },
     "llm.not_loaded": {"en": "Model not loaded", "de": "Modell nicht geladen"},
     "llm.unresponsive": {

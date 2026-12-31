@@ -131,7 +131,10 @@ i18n.register({
         "de": "Höchstens {max} Bilder pro Nacht (jetzt {total}).",
     },
     "nightshift.unknown_format": {"en": "Unknown format.", "de": "Unbekanntes Format."},
-    "nightshift.finals_range": {"en": "Best images to pick: 0 to {max}.", "de": "Beste Bilder auswählen: 0 bis {max}."},
+    "nightshift.finals_range": {
+        "en": "Choose the best images: 0 to {max}.",
+        "de": "Beste Bilder auswählen: 0 bis {max}.",
+    },
     "nightshift.start_modes": {
         "en": "Start: “nacht” (at night) and “netzteil” (on power) are allowed.",
         "de": "Start: erlaubt sind „nacht“ und „netzteil“.",
@@ -156,10 +159,13 @@ i18n.register({
         "de": "Das Chatmodell kann hier keine Bilder ansehen (sein Bild-Teil fehlt). "
               "Darum gibt es keine Bewertung: Such dir die besten Bilder selbst aus.",
     },
-    "nightshift.finals_failed.one": {"en": "{count} final could not be rendered.", "de": "{count} Final ließ sich nicht rechnen."},
+    "nightshift.finals_failed.one": {
+        "en": "{count} image could not be finished.",
+        "de": "{count} Bild ließ sich nicht fertigstellen.",
+    },
     "nightshift.finals_failed.other": {
-        "en": "{count} finals could not be rendered.",
-        "de": "{count} Finals ließen sich nicht rechnen.",
+        "en": "{count} images could not be finished.",
+        "de": "{count} Bilder ließen sich nicht fertigstellen.",
     },
     "nightshift.gate.paused": {
         "en": "The queue is paused. Resume it, then the images are rated.",

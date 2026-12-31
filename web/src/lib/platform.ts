@@ -31,6 +31,11 @@ export function osName(features: Pick<Features, 'platform'> | null | undefined):
   return os === 'macos' || os === 'windows' || os === 'linux' ? t(`platform.os.${os}`) : t('platform.os.unknown')
 }
 
+/** The command that starts an installation from source, for this browser's system: the one text that is needed while no server answers. */
+export function startCommand(): string {
+  return typeof navigator !== 'undefined' && /Win/.test(navigator.platform || navigator.userAgent) ? '.\\start.ps1' : './start.sh'
+}
+
 /** Is the feature off on this platform in this version (not something a download fixes)? */
 export function offPlatform(f: Pick<FeatureState, 'supported' | 'reason'> | null | undefined): boolean {
   if (!f) return false

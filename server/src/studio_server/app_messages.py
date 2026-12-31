@@ -26,10 +26,8 @@ i18n.register({
     "app.idle.recognizing": {"en": "A tool is working with a picture", "de": "Ein Werkzeug arbeitet mit einem Bild"},
     "app.idle.qwen_answering": {"en": "An answer is being written", "de": "Eine Antwort entsteht"},
     "app.gate.engine_check_load": {
-        "en": "The image engine is being checked right now (verify-engine.sh). The chat model loads only "
-              "afterwards; try again in a moment.",
-        "de": "Die Bild-Engine wird gerade geprüft (verify-engine.sh). Das Chatmodell lädt erst danach; "
-              "versuch es gleich noch einmal.",
+        "en": "The image engine is being checked right now. The chat model loads only afterwards; try again in a moment.",
+        "de": "Die Bild-Engine wird gerade geprüft. Das Chatmodell lädt erst danach; versuch es gleich noch einmal.",
     },
     "app.gate.engine_check": {"en": "Engine check running", "de": "Engine-Prüfung läuft"},
     "app.gate.image_job_waiting": {"en": "Image job waiting", "de": "Bildauftrag wartet"},
@@ -110,8 +108,8 @@ i18n.register({
     "app.image_not_found": {"en": "Image not found.", "de": "Bild nicht gefunden."},
     "app.chat_image_missing": {"en": "This image does not exist (anymore).", "de": "Dieses Bild gibt es nicht (mehr)."},
     "app.dictation_no_model": {
-        "en": "Dictation is not available: the Whisper model is missing in {folder}/.",
-        "de": "Diktieren geht nicht: Das Whisper-Modell fehlt in {folder}/.",
+        "en": "Dictation needs a Whisper model. Install one on the Models page.",
+        "de": "Zum Diktieren fehlt noch ein Whisper-Modell. Installier eines auf der Seite „Modelle“.",
     },
     "app.dictation_language": {
         "en": "Unknown language. Allowed: de, en, auto.",
@@ -158,15 +156,15 @@ i18n.register({
     },
     "app.idea_empty": {"en": "The idea is empty.", "de": "Die Idee ist leer."},
     "app.note_missing": {"en": "This note does not exist (anymore).", "de": "Diese Notiz gibt es nicht (mehr)."},
-    "app.prompt_empty": {"en": "The prompt is empty.", "de": "Der Prompt ist leer."},
+    "app.prompt_empty": {"en": "The description is empty.", "de": "Die Beschreibung ist leer."},
     "app.bad_size": {
         "en": "Invalid image size. Allowed: {allowed}.",
         "de": "Ungültige Bildgröße. Erlaubt: {allowed}.",
     },
     "app.job_not_found": {"en": "Job not found.", "de": "Auftrag nicht gefunden."},
     "app.not_a_sheet": {
-        "en": "That is not a sheet number. Write, for example, B-0012.",
-        "de": "Das ist keine Blattnummer. Schreib zum Beispiel B-0012.",
+        "en": "That is not an image number. Write, for example, B-0012.",
+        "de": "Das ist keine Bildnummer. Schreib zum Beispiel B-0012.",
     },
     "app.sheet_in_trash": {"en": "{label} is in the trash.", "de": "{label} liegt im Papierkorb."},
     "app.sheet_missing": {"en": "{label} does not exist.", "de": "{label} gibt es nicht."},
@@ -176,7 +174,7 @@ i18n.register({
         "de": "Die Bilddatei ließ sich nicht lesen. Versuch es noch einmal; das Original bleibt unverändert.",
     },
     "app.no_metadata_suffix": {"en": "_no-metadata", "de": "_ohne-metadaten"},
-    "app.upscale_prompt": {"en": "Upscale", "de": "Hochskalieren"},
+    "app.upscale_prompt": {"en": "Enlarge", "de": "Vergrößern"},
     "app.edit_instruction_empty": {
         "en": "Write briefly what should change.",
         "de": "Schreib kurz, was sich ändern soll.",
@@ -200,12 +198,12 @@ i18n.register({
     },
     "app.ui_not_built.title": {"en": "Cloudfree Studio", "de": "Cloudfree Studio"},
     "app.ui_not_built.body": {
-        "en": "The interface has not been built yet. Please run <code>./start.sh</code>.",
-        "de": "Die Oberfläche ist noch nicht gebaut. Bitte <code>./start.sh</code> ausführen.",
+        "en": "The interface of Studio is still missing. Start Studio again with <code>{command}</code>.",
+        "de": "Die Oberfläche von Studio fehlt noch. Starte Studio neu mit <code>{command}</code>.",
     },
     "app.ui_not_built.api": {
-        "en": "The API runs at <code>/api/status</code>.",
-        "de": "Die API läuft unter <code>/api/status</code>.",
+        "en": "The server itself runs: <code>/api/status</code>.",
+        "de": "Der Server selbst läuft: <code>/api/status</code>.",
     },
     # Validation errors (FastAPI/pydantic, translated)
     "app.validation.invalid": {"en": "Invalid request.", "de": "Ungültige Anfrage."},
@@ -227,8 +225,8 @@ i18n.register({
     "app.field.pinned": {"en": "Pinned", "de": "Angeheftet"},
     "app.field.thinking": {"en": "Thinking", "de": "Denken"},
     "app.field.idea": {"en": "Idea", "de": "Idee"},
-    "app.field.prompt": {"en": "Prompt", "de": "Prompt"},
-    "app.field.negative_prompt": {"en": "Negative prompt", "de": "Negativ-Prompt"},
+    "app.field.prompt": {"en": "Description", "de": "Beschreibung"},
+    "app.field.negative_prompt": {"en": "What the image should not show", "de": "Was das Bild nicht zeigen soll"},
     "app.field.preset": {"en": "Quality", "de": "Qualität"},
     "app.field.width": {"en": "Width", "de": "Breite"},
     "app.field.height": {"en": "Height", "de": "Höhe"},

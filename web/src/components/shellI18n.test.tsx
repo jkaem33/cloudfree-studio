@@ -44,7 +44,7 @@ describe('keyboard shortcuts dialog', () => {
     expect(host.querySelector('[aria-label="Close (Esc)"]')).not.toBeNull()
 
     act(() => setLang('de', { persist: false }))
-    expect(host.querySelector('h2')?.textContent).toBe('Tastaturkürzel')
+    expect(host.querySelector('h2')?.textContent).toBe('Tastenkürzel')
     expect(text()).toContain('Überall')
     expect(text()).toContain('Rechtsklick')
     expect(text()).toContain('Kürzel ohne')

@@ -179,7 +179,7 @@ export const chatView: Shape<typeof en> = {
     recap: 'Sagen, wo du stehen geblieben bist',
     recapHint: 'Ein Satz, wenn du nach einer Stunde oder mehr in einen längeren Chat zurückkommst.',
     check: '„Was übersehe ich?“ nach jeder längeren Antwort',
-    checkHint: 'Das Chatmodell liest jede längere Antwort noch einmal. Das kostet Zeit, darum ist es aus.',
+    checkHint: 'Das Chatmodell liest jede längere Antwort noch einmal. Das kostet Zeit.',
     manner: 'Antwortstil in neuen Chats',
     mannerHint: 'In jedem Chat kannst du ihn ändern.',
   },

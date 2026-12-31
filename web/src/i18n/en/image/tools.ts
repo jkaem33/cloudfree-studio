@@ -11,7 +11,7 @@ export const tools = {
   upscale: {
     queued: '{sheet} is getting {factor}× as large',
     failed: 'Enlarging is not possible: {error}',
-    label: 'Make larger',
+    label: 'Enlarge',
     title: 'The same picture with more pixels, for printing or as a wallpaper',
     tooBig: 'too large',
   },

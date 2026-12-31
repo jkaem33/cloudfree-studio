@@ -43,7 +43,7 @@ export const common = {
     saved: 'Saved',
   },
   error: {
-    offline: 'Studio is not running at the moment. Quit the app and open it again, or run ./start.sh if you use the terminal.',
+    offline: 'Studio is not running at the moment. Quit the app and open it again. If you started Studio in the terminal, enter {command} there.',
     localOnly: 'Cloudfree Studio can only be reached on this computer, at localhost.',
     notFound: 'Not found.',
     internal: 'Cloudfree Studio ran into an internal error. Try again; details are under Operations › Recent errors.',

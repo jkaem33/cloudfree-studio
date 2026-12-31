@@ -24,7 +24,7 @@ export const format = {
   action: {
     bearbeiten: 'Changing{from}',
     retusche: 'Retouching{from}',
-    hochskalieren: 'Upscaling{from} {factor}×',
+    hochskalieren: 'Enlarging{from} {factor}×',
     vorlage: 'From your photo',
   },
   progress: {
@@ -39,7 +39,7 @@ export const format = {
     left: '{time} left',
     leftApprox: '~{time} left',
     doneAt: 'done around {time}',
-    chipWarm: 'Chip warm · {seconds} s/step',
+    chipWarm: 'Computer warm · {seconds} s per step',
   },
   short: {
     unloading: 'Freeing memory',

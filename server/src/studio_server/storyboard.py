@@ -127,8 +127,8 @@ i18n.register({
     },
     "storyboard.unknown_format": {"en": "Unknown format. Allowed: {allowed}.", "de": "Unbekanntes Format. Erlaubt: {allowed}."},
     "storyboard.seed_modes": {
-        "en": "Seed: “gleich” (same) and “zufall” (random) are allowed.",
-        "de": "Seed: erlaubt sind „gleich“ und „zufall“.",
+        "en": "Start number: “gleich” (same) and “zufall” (random) are allowed.",
+        "de": "Startzahl: erlaubt sind „gleich“ und „zufall“.",
     },
     "storyboard.too_many": {
         "en": "At most {max} storyboards. Delete an old one.",

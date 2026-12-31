@@ -46,7 +46,7 @@ export const viewer = {
   showMore: 'Show more',
   negative: 'What should not be in it',
   negativeSr: 'What should not be in it ',
-  seed: 'Start number (seed)',
+  seed: 'Start number',
   copySeed: 'Copy start number',
   copySeedValue: 'Copy start number {seed}',
   size: 'Size',

@@ -94,15 +94,15 @@ log = logging.getLogger("studio.llamacpp")
 
 i18n.register({
     "llm.llama.server_missing": {
-        "en": "llama.cpp is not installed (llama-server missing: {path}). Run setup again or install the engine in Models.",
-        "de": "llama.cpp ist nicht installiert (llama-server fehlt: {path}). Einrichtung erneut ausführen oder die Engine unter Modelle installieren.",
+        "en": "The program that runs the chat model (llama.cpp) is not installed. Install it on the Models page.",
+        "de": "Das Programm, das das Chatmodell ausführt (llama.cpp), ist nicht installiert. Installier es auf der Seite „Modelle“.",
     },
     "llm.llama.model_missing": {
         "en": "Model file missing: {path}",
         "de": "Modelldatei fehlt: {path}",
     },
     "llm.llama.start_failed": {
-        "en": "The chat model did not start (exit code {code}). {detail}",
+        "en": "The chat model did not start (code {code}). {detail}",
         "de": "Das Chatmodell ist nicht gestartet (Code {code}). {detail}",
     },
     "llm.llama.no_graphics_memory": {
@@ -110,20 +110,20 @@ i18n.register({
         "de": "Für dieses Modell ist nicht genug Grafikspeicher frei. Schließ Apps, die die Grafikkarte nutzen, etwa Spiele oder Videoschnitt, oder wähle unter Modelle ein kleineres Chatmodell.",
     },
     "llm.llama.start_timeout": {
-        "en": "llama-server did not get ready within {seconds} s.",
-        "de": "llama-server wurde nicht innerhalb von {seconds} s bereit.",
+        "en": "The chat model was not ready after {seconds} seconds. Try again. If it happens again, choose a smaller chat model under Models.",
+        "de": "Das Chatmodell war nach {seconds} Sekunden noch nicht bereit. Versuch es noch einmal. Passiert es wieder, wähl unter „Modelle“ ein kleineres Chatmodell.",
     },
     "llm.llama.port": {
-        "en": "llama-server found no free port on this computer.",
-        "de": "llama-server hat auf diesem Computer keinen freien Port gefunden.",
+        "en": "The chat model could not start: this computer has no free port for it (a connection between programs). Close other programs or restart the computer.",
+        "de": "Das Chatmodell ist nicht gestartet: Auf diesem Computer war kein Port dafür frei (eine Verbindung zwischen Programmen). Schließ andere Programme oder starte den Computer neu.",
     },
     "llm.llama.crashed": {
         "en": "The chat model stopped unexpectedly. With the next try it loads again.",
         "de": "Das Chatmodell ist unerwartet ausgestiegen. Beim nächsten Versuch lädt es neu.",
     },
     "llm.llama.error": {
-        "en": "llama-server reported an error: {detail}",
-        "de": "llama-server meldet einen Fehler: {detail}",
+        "en": "The chat model reports an error: {detail}",
+        "de": "Das Chatmodell meldet einen Fehler: {detail}",
     },
 })
 

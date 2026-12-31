@@ -95,6 +95,11 @@ def simulate_os(name: str) -> Iterator[None]:
         OS, IS_MACOS, IS_LINUX, IS_WINDOWS = saved
 
 
+def script_command(name: str) -> str:
+    """What the person types in the installation folder to run one of our scripts ("start", "setup")."""
+    return f".\\{name}.ps1" if IS_WINDOWS else f"./{name}.sh"
+
+
 def system_language() -> str | None:
     """The language this computer is set to, like "de_DE" or "de-DE". None: it does not say."""
     try:

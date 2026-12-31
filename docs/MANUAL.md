@@ -11,7 +11,7 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 1. **Start.** Open the app, or run `./start.sh` (Windows: `start.ps1`) and open `http://localhost:8790`. There is no login: only this computer can reach Studio.
 2. **Get a model.** Without a chat model, a welcome screen opens. It has up to three sets chosen for your computer, with what they are good for and how much they download: *Recommended*, *Without extras* and *Start small*. It also says about when you can write your first message. **See exactly what is loaded** lists every model. If a model has a license with conditions, the download stays blocked until you accept it. The chat comes first: when the set has a much smaller model that can chat, this one is loaded before the others and answers until the large one is there. **Start chatting** takes you to the chat while the rest loads in the background. The Models page and the model display above the chat show the progress. "Later" closes the screen.
 3. **Chat.** Write in the field at the bottom and press Enter. The first answer takes longer, because the model has to load. On power, and if enough memory is free, Studio starts loading while you type; on a Mac it then also reads the chat so far.
-   The start page of a new chat shows what else Studio can do: a picture, a video, a question about a document, talking, learning, a task in a folder, and more under **More possibilities**. Below that you pick up your last chats.
+   The start page of a new chat shows what else Studio can do: a picture, a video, a question about a document, talking, learning, a task in a folder, and more under **More options**. Below that you pick up your last chats.
 4. **Make an image.** Switch to **Image** at the top of the sidebar, say in any language what you want to see and choose **Create image**. **Improve description** makes a more precise description out of your idea first, if you like.
 5. **Make a video.** Switch to **Video**. Describe a short scene for a clip, or choose **Film from pictures**: that needs no model.
 
@@ -115,7 +115,7 @@ Studio can look up answers in folders you choose.
 1. Install **Qwen3 Embedding** on the Models page.
 2. Open Settings › **Knowledge** › **Add folder …**. Only folders inside your home folder are possible, not hidden ones and nothing inside Studio's own folder.
 3. Studio reads the folder right away and shows how far it is, for example "12 of 20 files read". An answer or an image goes first. Files that are added or changed later are read by themselves while nothing else runs and the computer is on power, or at once with **Read now**.
-4. Turn on **Knowledge** below the chat field and ask. The answer names its sources as W1, W2 and so on; a click shows the passage, and **View document** opens the file beside the chat at that place. **Knowledge collection** limits the search to some folders. A [project](#projects) can have its own folders.
+4. Turn on **Knowledge** below the chat field and ask. The answer names its sources with numbers in the text (1, 2 and so on); a click shows the passage, and **View document** opens the file beside the chat at that place. **Knowledge collection** limits the search to some folders. A [project](#projects) can have its own folders.
 
 It reads PDF, Word, Excel, PowerPoint, TXT and Markdown. Limits: 20 folders with 5,000 files each, 25 MB per file (text files 5 MB), and one million sections in all, more than 100,000 ordinary notes. The settings show how many files were skipped or could not be read, and why. Scanned PDFs are read with the text recognition, up to 25 pages and 20 MB each; on Windows and Linux the settings offer its download once a scan lies in one of your folders. It can misread, so check important numbers. **Try a question** shows what the model would get.
 
@@ -123,11 +123,11 @@ Studio never changes your files and never downloads files that are only in the c
 
 ### Research thoroughly
 
-For a question that one search does not answer, choose **Research thoroughly**, on the start page of a new chat under **More possibilities** or with **+** › **Bring in something of yours**. It counts for the next question:
+For a question that one search does not answer, choose **Research thoroughly**, on the start page of a new chat under **More options** or with **+** › **Bring in something of yours**. It counts for the next question:
 
 1. The chat model plans up to four searches; your question itself is searched as well.
 2. Studio searches the folders for each, and the model notes what they say and what is still open.
-3. What is open is searched again, for at most three rounds. Then the model writes the answer from its notes and up to 16 passages, with the same sources W1, W2 and so on.
+3. What is open is searched again, for at most three rounds. Then the model writes the answer from its notes and up to 16 passages, with the same numbered sources.
 
 A card under your question shows each step. It takes several runs of the chat model, so count on minutes, on a slow computer on many. **Stop** works at any time; what was found stays, and **Write the report from this** goes on from there. Afterwards one line shows how much was searched; click it for the searches, the notes and what stayed open. Only your folders are searched, nothing on the internet.
 
@@ -145,7 +145,7 @@ Ask "What had we decided about the invoices?", and Studio looks through your oth
 - **Format:** ten formats from square to 21:9.
 - **Style:** how it should look, for example like a watercolor or on 35mm film. Studio adds the style in English to your description.
 - **1 image** or **4 images:** four different pictures of the same description, to choose from.
-- **More settings** has two things that few people need: which image model draws, and the **start number (seed)**. The same number, description, format and model give the same picture again. Leave it empty for a new one each time.
+- **More settings** has two things that few people need: which image model draws, and the **start number** (other programs call it seed). The same number, description, format and model give the same picture again. Leave it empty for a new one each time.
 - The up arrow in an empty field brings back earlier descriptions.
 
 On a Mac you can also choose an installed FLUX.1 Schnell, FLUX.2 Klein or Z-Image Turbo there, for a description of up to 3,000 characters without a photo. With a photo attached, these models are not offered.
@@ -161,14 +161,14 @@ Click an image to open the viewer. The ⋯ button on a picture in the gallery ha
 | Make a video from it | opens a new video with the picture as its first image |
 | Image editor | layers, masks, text and more, see [below](#image-editor) |
 | Talk about it in the chat, Suggest a better description | sends the image to a chat; needs a model that understands images |
-| Make larger | 2× or 4× larger, without new content |
+| Enlarge | 2× or 4× larger, without new content |
 | Download | PNG with description and start number, or without any metadata |
 
 Changing works well for lettering and single objects, poorly for light and time of day. Pictures of any size can be changed, also cut or enlarged ones: when only one area changes, the picture keeps its size; a large picture that changes as a whole or gets more around it becomes smaller, and you can enlarge it again. On a PC, an image model may only be able to change one area. If another installed model can change the whole picture, Studio uses it for this one change; otherwise the panel offers one to download. **All details** at the end has size, model, start number and time.
 
 ### Gallery
 
-Search finds your descriptions, sheet numbers such as B-0012, characters and the descriptions Studio wrote. With the helper model, Studio describes images while idle (Settings › Knowledge › **Describe images**). On a PC the helper is the chat model Qwen3.5 4B (GGUF); it is not yet tested on real PC hardware.
+Search finds your descriptions, image numbers such as B-0012, characters and the descriptions Studio wrote. With the helper model, Studio describes images while idle (Settings › Knowledge › **Describe images**). On a PC the helper is the chat model Qwen3.5 4B (GGUF); it is not yet tested on real PC hardware.
 
 ⌘-click selects several images, ⇧-click a range. The bar that appears then moves them to a project or to the Trash, marks them as favorites, or opens a new film with them (**Make a film from them**). A deleted image goes to Studio's Trash with **Undo**. The Trash is emptied only if you set a deadline in the settings.
 
@@ -209,7 +209,7 @@ Switch to **Video** at the top of the sidebar (⌘3). Everything you make here i
 - On a Mac the first picture is the template for the whole clip: it moves only a little, and colors can change slightly. A clip from text alone moves more. On other computers the clip begins with the picture itself.
 - Clips of more than about two seconds are made in parts, each from the last picture of the one before. That takes longer, and movement can change at the joints. Studio keeps every finished part: if you stop such a clip, **Try again** goes on from there, and after a restart it goes on by itself. If a part fails, the finished ones become a shorter clip, and **Make the missing parts** makes the rest. On a Mac there is little movement after the first part: several short scenes look livelier. Join them in the [timeline](#timeline) and let them overlap for a soft transition.
 - Clips take long: count in minutes on a fast computer and in hours without a graphics card. They wait for each other and for pictures. Keep the computer on power.
-- **More settings** has the model, the **Freedom** from the first picture (on a Mac) and the start number (seed). The same number with the same description gives the same clip.
+- **More settings** has the model, the **Freedom** from the first picture (on a Mac) and the start number. The same number with the same description gives the same clip.
 
 **A film from pictures.** Choose up to 60 pictures from your gallery or this computer, put them in order by dragging or with the arrows, and choose how long each one stays. Studio adds slow camera movement, soft transitions and, if you like, a song that ends softly: from a file, or music and speech you made in the workspace, with **Use for a film from pictures**. No model is needed. A film of 20 seconds takes a minute or two, one of 10 minutes, the longest possible, about an hour on a slow computer.
 
@@ -399,17 +399,17 @@ Everything in this section needs an installed model and, except for [Match lips 
 
 ### Compare settings
 
-Describe a picture and change at least one setting: steps, guidance, detail or noise reduction. **Make both pictures** makes one as the model recommends and one with your settings, with the same start number (seed), in the normal queue. A click on one of the pictures shows it large; close it and you are back at the comparison. Your settings can also make up to four pictures on their own.
+Describe a picture and change at least one setting: steps, guidance, detail or noise reduction. **Make both pictures** makes one as the model recommends and one with your settings, with the same start number, in the normal queue. A click on one of the pictures shows it large; close it and you are back at the comparison. Your settings can also make up to four pictures on their own.
 
 ### Other models and styles
 
-- Choose an installed image or video model or a style, describe the picture or clip, confirm the license and start. Under **More settings** two image models can be compared with the same text and seed.
+- Choose an installed image or video model or a style, describe the picture or clip, confirm the license and start. Under **More settings** two image models can be compared with the same description and start number.
 - FLUX.2 Klein takes a source picture (up to 8 MB) and up to three references.
 - **Image styles** (LoRA files) work with Qwen Image 2.1 on a Mac and with the image model in use on Windows and Linux. Up to four can be combined.
 
 ### A clip with every setting
 
-The simple way is the area [Videos](#videos). Here you set every detail yourself. Under **Other models and styles**, choose **Wan 2.1** (text only) or **Wan 2.2** (text and an optional first picture). Clips have 17, 33 or 49 pictures in one of five sizes up to 832 × 512, so they last a few seconds at most. Prefer 832 × 512; smaller sizes can show blocks. In very short clips the small Wan 2.1 can add flecks in the last pictures: try another seed or cut the end. **Continue from this frame** uses a picture of the result as the start of the next clip.
+The simple way is the area [Videos](#videos). Here you set every detail yourself. Under **Other models and styles**, choose **Wan 2.1** (text only) or **Wan 2.2** (text and an optional first picture). Clips have 17, 33 or 49 pictures in one of five sizes up to 832 × 512, so they last a few seconds at most. Prefer 832 × 512; smaller sizes can show blocks. In very short clips the small Wan 2.1 can add flecks in the last pictures: try another start number or cut the end. **Continue from this frame** uses a picture of the result as the start of the next clip.
 
 ### Change a picture or clip
 
@@ -561,7 +561,7 @@ Set `STUDIO_MODELS_DIR` to an existing folder before you start Studio ([environm
 | **General** | |
 | Language | English or German, at once. Your own texts are never translated |
 | Appearance | light, dark or like the system; "Reduce transparency" makes bars and menus solid instead of glass. **Colors that are easier to tell apart** is for people who see red and green, or blue and yellow, alike: blue, yellow, dark red and purple, with patterns in charts and shapes for the status dots |
-| Notifications | when an image is done and Studio is not in front; they contain only the sheet number. When an answer in the chat is ready and you do not have it in front of you; they name neither the chat nor its content. Both are off at first. The app for Windows and Linux shows no notifications; in a browser they work |
+| Notifications | when an image is done and Studio is not in front; they contain only the image number. When an answer in the chat is ready and you do not have it in front of you; they name neither the chat nor its content. Both are off at first. The app for Windows and Linux shows no notifications; in a browser they work |
 | Keyboard | your own keys for almost every shortcut, see [below](#your-own-shortcuts); switch off shortcuts with a single character |
 | **Chat and knowledge** | |
 | How the chat answers | how to answer in new chats, base instruction, personas, images from the chat |

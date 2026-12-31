@@ -23,7 +23,7 @@ export const format: Shape<typeof en> = {
   action: {
     bearbeiten: 'Ändert{from}',
     retusche: 'Retuschiert{from}',
-    hochskalieren: 'Skaliert{from} {factor}× hoch',
+    hochskalieren: 'Vergrößert{from} {factor}×',
     vorlage: 'Aus deinem Foto',
   },
   progress: {
@@ -38,7 +38,7 @@ export const format: Shape<typeof en> = {
     left: 'noch {time}',
     leftApprox: 'noch ~{time}',
     doneAt: 'fertig gegen {time}',
-    chipWarm: 'Chip warm · {seconds} s/Schritt',
+    chipWarm: 'Computer warm · {seconds} s je Schritt',
   },
   short: {
     unloading: 'Speicher wird frei',

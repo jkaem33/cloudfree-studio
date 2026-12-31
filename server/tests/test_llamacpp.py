@@ -641,7 +641,7 @@ def test_start_failure_reports_output(setup):
     backend = make()
     with i18n.use_lang("en"), pytest.raises(RuntimeError) as err:
         backend.load()
-    assert "exit code 1" in str(err.value) and "unknown model architecture" in str(err.value)
+    assert "(code 1)" in str(err.value) and "unknown model architecture" in str(err.value)
     assert backend.proc is None and not backend.alive()
 
 
@@ -667,11 +667,11 @@ def test_too_little_graphics_memory_is_said_in_plain_words(setup, caplog, output
 def test_missing_binary_and_model(setup, tmp_path):
     make, exe, log_path = setup
     with i18n.use_lang("en"):
-        with pytest.raises(FileNotFoundError, match="llama-server missing"):
+        with pytest.raises(FileNotFoundError, match="llama.cpp. is not installed"):
             make(server_bin=tmp_path / "nope").load()
         with pytest.raises(FileNotFoundError, match="Model file missing"):
             make(model_path=tmp_path / "no-model").load()
-        with pytest.raises(FileNotFoundError, match="llama-server missing"):
+        with pytest.raises(FileNotFoundError, match="llama.cpp. is not installed"):
             make(server_bin=None).load()
 
 
@@ -776,7 +776,7 @@ def test_start_timeout(setup):
     make, exe, log_path = setup
     configure(exe, log=str(log_path), load_seconds=30)
     backend = make(start_timeout=0.5)
-    with i18n.use_lang("en"), pytest.raises(RuntimeError, match="did not get ready"):
+    with i18n.use_lang("en"), pytest.raises(RuntimeError, match="was not ready after"):
         backend.load()
     assert backend.proc is None
 

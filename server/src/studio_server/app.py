@@ -2223,7 +2223,7 @@ def create_app(
         log.info("Restart after the update requested (%s)", mode)
 
         def stop() -> None:
-            print(msg(f"update.restart_hint.{mode}"), flush=True)
+            print(msg(f"update.restart_hint.{mode}", command=platform_support.script_command("start")), flush=True)
             platform_support.request_shutdown()
 
         return JSONResponse({"restarting": True, "mode": mode}, status_code=202, background=BackgroundTask(stop))
@@ -3440,7 +3440,7 @@ def create_app(
     # ---- Trash (images) ------------------------------------------------------
     @app.get("/api/papierkorb")
     async def list_trash():
-        return {"items": await asyncio.to_thread(studio.images.trash_list)}
+        return {"items": await asyncio.to_thread(studio.images.trash_list), "folder": str(studio.settings.images_trash_dir)}
 
     @app.post("/api/papierkorb/behalten")
     async def keep_trash():
@@ -3567,7 +3567,7 @@ def create_app(
         return HTMLResponse(
             f"<!doctype html><html lang='{lang}'><meta charset='utf-8'><title>Cloudfree Studio</title>"
             "<body style='font-family:system-ui;padding:2rem'><h1>Cloudfree Studio</h1>"
-            f"<p>{msg('app.ui_not_built.body', lang)}</p>"
+            f"<p>{msg('app.ui_not_built.body', lang, command=platform_support.script_command('start'))}</p>"
             f"<p>{msg('app.ui_not_built.api', lang)}</p></body></html>",
             status_code=503,
         )

@@ -121,7 +121,7 @@ async def test_gray_noise_keeps_file_access_hint(settings, fake_llm, fake_engine
     job = mgr.create(prompt="x", preset="entwurf", width=1216, height=896)
     await mgr.refresh_engine()
     await mgr.process(job)
-    assert job["state"] == "fehler" and "graues Rauschen" in job["error"] and "Zugriffsrechte" in job["error"]
+    assert job["state"] == "fehler" and "graues Rauschen" in job["error"] and "darf sie nicht lesen" in job["error"]
     assert not settings.timing_file.exists()
 
 

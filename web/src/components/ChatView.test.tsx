@@ -1212,7 +1212,7 @@ describe('a source from the folders', () => {
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1200)
     chat = CHAT([Q('q1', 'How much?', { wissen: [passage] }), A('a1', 'It is 900 euros [W1].')])
     await open()
-    const pill = [...host.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent === 'W1')!
+    const pill = [...host.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent === '1')!
     pill.focus()
     act(() => pill.click())
     let there = false

@@ -47,13 +47,13 @@ describe('image kinds', () => {
     expect(artLabel('verfeinern')).toBeNull()
     expect(artLabel('hochskalieren', 4)).toBe('4×')
     expect(artLabel('text')).toBeNull()
-    expect(artAction({ art: 'hochskalieren', upscale: 2, source_sheet: 'B-0012' })).toBe('Upscaling B-0012 2×')
+    expect(artAction({ art: 'hochskalieren', upscale: 2, source_sheet: 'B-0012' })).toBe('Enlarging B-0012 2×')
     expect(artAction({ art: 'retusche', source_sheet: null })).toBe('Retouching')
   })
   it('labels and running lines in German', () => {
     setLang('de', { persist: false })
     expect(artLabel('verfeinern')).toBeNull()
-    expect(artAction({ art: 'hochskalieren', upscale: 2, source_sheet: 'B-0012' })).toBe('Skaliert B-0012 2× hoch')
+    expect(artAction({ art: 'hochskalieren', upscale: 2, source_sheet: 'B-0012' })).toBe('Vergrößert B-0012 2×')
     expect(artAction({ art: 'retusche', source_sheet: null })).toBe('Retuschiert')
   })
   it('names the model of an image, also of one from before there was only one', () => {

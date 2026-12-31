@@ -704,7 +704,7 @@ def test_engine_upscaler_problem(fake_engine, settings, tmp_path):
     assert "fehlt" in engine.upscaler_problem(2)
     install_upscaler(fake_engine, 4)
     assert engine.upscaler_problem(4) is None
-    assert engine.upscaler_problem(3) == "Hochskalieren geht nur mit 2× oder 4×."
+    assert engine.upscaler_problem(3) == "Vergrößern geht nur mit 2× oder 4×."
     small = Path(fake_engine.models_dir / UPSCALERS[2])
     small.write_bytes(b"0")
     assert "unvollständig" in engine.upscaler_problem(2)

@@ -613,7 +613,7 @@ def test_upscale_runs_without_image_model(sd, tmp_path, settings, cat):
     ({"fail_code": 1, "fail_text": "generate failed: model mismatch"}, "model mismatch"),
     ({"fail_code": 1, "fail_text": "ggml_vulkan: No devices found"}, "Grafiktreiber|graphics driver"),
     ({"fail_code": 1, "fail_text": "CUDA error: out of memory"}, "Grafikspeicher|graphics memory"),
-    ({"blank": True}, "einfarbig|single-color"),
+    ({"blank": True}, "nur eine Farbe|only one color"),
     ({"no_output": True}, "kein Bild|did not write"),
 ])
 def test_generate_failures(sd, cfg, match):
@@ -719,7 +719,7 @@ def test_kill_orphan_ignores_a_foreign_process(sd):
 # ---- error texts ------------------------------------------------------------------------------------
 def test_error_messages():
     eng = SdCppEngine.__new__(SdCppEngine)
-    assert "glibc" in eng.error_message(1, ["sd-cli: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not found"])
+    assert "Diese Linux-Version ist zu alt" in eng.error_message(1, ["sd-cli: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not found"])
     assert "libvulkan.so.1" in eng.error_message(
         127, ["sd-cli: error while loading shared libraries: libvulkan.so.1: cannot open shared object file"])
     assert "0xc0000135" in eng.error_message(0xC0000135, [])

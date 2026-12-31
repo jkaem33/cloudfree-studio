@@ -2797,8 +2797,8 @@
         "macos-arm64"
       ],
       "description": {
-        "en": "Upscaling: enlarges images 2x or 4x.",
-        "de": "Hochskalieren: vergrößert Bilder auf das 2- oder 4-Fache."
+        "en": "Enlarging: makes images 2 or 4 times as large.",
+        "de": "Vergrößern: macht Bilder 2- oder 4-mal so groß."
       },
       "roles": [
         "upscale"
@@ -4394,8 +4394,8 @@
         "windows-arm64"
       ],
       "description": {
-        "en": "Upscaling: enlarges images 2x or 4x.",
-        "de": "Hochskalieren: vergrößert Bilder auf das 2- oder 4-Fache."
+        "en": "Enlarging: makes images 2 or 4 times as large.",
+        "de": "Vergrößern: macht Bilder 2- oder 4-mal so groß."
       },
       "roles": [
         "upscale"

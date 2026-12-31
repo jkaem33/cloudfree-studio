@@ -76,7 +76,7 @@ export const mode: Shape<typeof en> = {
     preparing: 'Das Chatmodell wird vorbereitet …',
     size: 'Format',
     randomSeed: 'Zufällige Zahl einsetzen',
-    seed: 'Startzahl (Seed)',
+    seed: 'Startzahl',
     seedPlaceholder: 'zufällig',
     clearSeed: 'Startzahl leeren',
     seedSummary: 'Startzahl {seed}',

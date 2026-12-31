@@ -28,12 +28,12 @@ if not any(prefix == PREFIX for prefix, _ in PATH_BODY_LIMITS):
     PATH_BODY_LIMITS.append((PREFIX, 60_000_000))
 i18n.register({
     "audio.install": {
-        "en": "Install and verify this audio model in Models and review its license.",
-        "de": "Installiere und prüfe das Audiomodell unter Modelle und lies die Lizenz.",
+        "en": "The model for this is not ready yet. Install it on the Models page, accept its license there and let Studio check its files.",
+        "de": "Das Modell dafür ist noch nicht bereit. Installier es auf der Seite „Modelle“, nimm dort seine Lizenz an und lass Studio seine Dateien prüfen.",
     },
     "audio.syllables": {
-        "en": "Use a repeated syllable or one syllable per sounding note. Use romaji with Hinase Toki. Check the pitch range.",
-        "de": "Eine Silbe zum Wiederholen oder je gespielter Note eine Silbe verwenden. Bei Hinase Toki Romaji verwenden. Tonbereich prüfen.",
+        "en": "The words do not fit the melody. Write one syllable for every note that sounds, or a single one that is repeated. With Hinase Toki, write Japanese in Latin letters, such as sa or kyo. Very high and very low notes do not work either.",
+        "de": "Der Text passt nicht zur Melodie. Schreib zu jeder Note, die klingt, eine Silbe, oder eine einzige, die sich wiederholt. Bei Hinase Toki schreibst du Japanisch in lateinischen Buchstaben, zum Beispiel sa oder kyo. Auch sehr hohe und sehr tiefe Noten gehen nicht.",
     },
     "audio.syllable": {
         "en": "“{word}” cannot be sung with this voice. Write one syllable per note in romaji, such as sa, kyo or n. Use - only to hold the syllable right before it, not at the start or after a rest.",
@@ -52,8 +52,8 @@ i18n.register({
         "de": "Das Audiomodell hat unerwartet aufgehört. Prüf es unter Modelle und versuch es noch einmal. Die Diagnose nennt den Grund.",
     },
     "audio.failed": {
-        "en": "Audio processing failed. Verify the model and try a shorter input.",
-        "de": "Audioverarbeitung fehlgeschlagen. Prüfe das Modell und versuche eine kürzere Eingabe.",
+        "en": "That did not work. Try again with a shorter text or a shorter recording. If it happens again, check the model on the Models page.",
+        "de": "Das hat nicht geklappt. Versuch es noch einmal mit einem kürzeren Text oder einer kürzeren Aufnahme. Passiert es wieder, prüf das Modell auf der Seite „Modelle“.",
     },
 })
 

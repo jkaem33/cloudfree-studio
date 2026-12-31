@@ -23,6 +23,7 @@ import { Keys, useNameWithKeys } from './ShortcutKeys'
 import type { ShortcutId } from '../lib/shortcuts'
 import { BrandMark, ConfirmDialog, IconButton, cx, openPalette, openSettings, usePresence, useToast } from './ui'
 import { useChatAction } from '../lib/chatView'
+import { startCommand } from '../lib/platform'
 import { useT } from '../i18n'
 
 export type Mode = 'chat' | 'bild' | 'video'
@@ -836,7 +837,7 @@ function SystemStatus() {
           <span className="dot dot--err" aria-hidden />
           <span className="sys__name">{tr('shell.word.serverOffline')}</span>
         </div>
-        <p className="sys__hint">{tr('shell.sidebar.offlineHint')}</p>
+        <p className="sys__hint">{tr('shell.sidebar.offlineHint', { command: startCommand() })}</p>
         <button type="button" className="link-btn" onClick={retryConnection}>
           <RotateCw width={13} height={13} aria-hidden /> {tr('shell.word.checkNow')}
         </button>

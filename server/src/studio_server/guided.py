@@ -26,8 +26,8 @@ if not any(prefix == ENDPOINT for prefix, _ in PATH_BODY_LIMITS):
 
 i18n.register({
     "guided.lip": {
-        "en": "Check the face, voice track and verified Wav2Lip files. Try a front-facing clip with clear speech.",
-        "de": "Gesicht, Sprachspur und Wav2Lip-Dateien prüfen. Nutze eine Frontalaufnahme mit klarer Sprache.",
+        "en": "The lips could not be matched to the voice. Use a clip in which the face looks straight at the camera, and a recording with clear speech. If it still fails, check the Wav2Lip model under Models.",
+        "de": "Die Lippen ließen sich nicht an die Stimme anpassen. Nimm einen Clip, in dem das Gesicht direkt in die Kamera schaut, und eine Aufnahme mit klarer Sprache. Klappt es dann immer noch nicht, prüf das Modell Wav2Lip unter „Modelle“.",
     },
     "guided.face": {
         "en": "No face at the chosen position within the first second. Move the crosshair into the face, or choose a time at which the face is visible.",
@@ -38,16 +38,16 @@ i18n.register({
         "de": "Solange das gewählte Gesicht zu sehen ist, ist keine Sprache zu hören. Prüfe die Sprachspur und den Zeitpunkt des Gesichts.",
     },
     "guided.native": {
-        "en": "The local media worker stopped. Verify the files and try a smaller frame size.",
-        "de": "Die lokale Medienverarbeitung wurde gestoppt. Dateien prüfen und eine kleinere Auflösung wählen.",
+        "en": "The program that works on the pictures stopped unexpectedly. Try again with a smaller size. If it happens again, check the files of the model under Models.",
+        "de": "Das Programm, das die Bilder bearbeitet, hat unerwartet aufgehört. Versuch es noch einmal mit einer kleineren Größe. Passiert es wieder, prüf unter „Modelle“ die Dateien des Modells.",
     },
     "guided.h3_ram": {
-        "en": "MiniMax H3 needs 64 GiB of available memory. Use FLUX.2 Klein or ControlNet for frame-by-frame editing.",
-        "de": "MiniMax H3 braucht 64 GiB freien Arbeitsspeicher. Für Einzelbildbearbeitung eignen sich FLUX.2 Klein oder ControlNet.",
+        "en": "MiniMax H3 needs 64 GB of free memory, and there is less at the moment. FLUX.2 Klein or ControlNet change the video picture by picture and need far less.",
+        "de": "MiniMax H3 braucht 64 GB freien Arbeitsspeicher, und so viel ist gerade nicht frei. FLUX.2 Klein oder ControlNet ändern das Video Bild für Bild und brauchen viel weniger.",
     },
     "guided.media": {
-        "en": "Check the image or video, model and settings. Use PNG, JPEG, WebP, MP4, MOV or WebM, up to 250 MB and ten minutes.",
-        "de": "Bild oder Video, Modell und Einstellungen prüfen. PNG, JPEG, WebP, MP4, MOV oder WebM bis 250 MB und zehn Minuten verwenden.",
+        "en": "Studio cannot work with this file and these settings. Use a picture (PNG, JPEG or WebP) or a video (MP4, MOV or WebM) with up to 250 MB and ten minutes, or put the settings back.",
+        "de": "Mit dieser Datei und diesen Einstellungen kommt Studio nicht zurecht. Nimm ein Bild (PNG, JPEG oder WebP) oder ein Video (MP4, MOV oder WebM) mit höchstens 250 MB und zehn Minuten, oder setz die Einstellungen zurück.",
     },
     "guided.pose": {
         "en": "No person detected in this clip. Choose a clip in which a person is clearly visible.",
@@ -58,8 +58,8 @@ i18n.register({
         "de": "Pausiert, um den Akku zu schonen. Der Film geht weiter, sobald der Computer wieder Strom hat.",
     },
     "guided.install": {
-        "en": "Install and verify the selected image or video package and review the license in Models.",
-        "de": "Das gewählte Bild- oder Videopaket unter Modelle installieren, Lizenz prüfen und Dateien verifizieren.",
+        "en": "The model for this is not ready yet. Install it on the Models page, accept its license there and let Studio check its files.",
+        "de": "Das Modell dafür ist noch nicht bereit. Installier es auf der Seite „Modelle“, nimm dort seine Lizenz an und lass Studio seine Dateien prüfen.",
     },
 })
 

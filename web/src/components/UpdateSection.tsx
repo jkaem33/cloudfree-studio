@@ -3,6 +3,7 @@ import { Download, ExternalLink, RefreshCw } from 'lucide-react'
 import { api } from '../api/client'
 import type { UpdateReason, UpdateStep, UpdateView } from '../api/types'
 import { errorText } from '../state/studio'
+import { startCommand } from '../lib/platform'
 import { formatDate, formatRelativeTime, useT, type MessageKey } from '../i18n'
 import { ConfirmDialog, ErrorNote, Spinner, useAnnounce } from './ui'
 import { Section } from './Settings'
@@ -162,7 +163,7 @@ export function UpdateSection({
       const r = await api.restartForUpdate()
       setAskRestart(false)
       setRestarted(r.mode)
-      announce(r.mode === 'auto' ? tr('shell.settings.about.restartingAuto') : tr('shell.settings.about.restartingManual'))
+      announce(r.mode === 'auto' ? tr('shell.settings.about.restartingAuto') : tr('shell.settings.about.restartingManual', { command: startCommand() }))
     } catch (err) {
       setRestartError(errorText(err))
     } finally {
@@ -372,7 +373,7 @@ export function UpdateSection({
 
         {restarted && (
           <p className="upd__ok" role="status">
-            {restarted === 'auto' ? tr('shell.settings.about.restartingAuto') : tr('shell.settings.about.restartingManual')}
+            {restarted === 'auto' ? tr('shell.settings.about.restartingAuto') : tr('shell.settings.about.restartingManual', { command: startCommand() })}
           </p>
         )}
       </div>
@@ -404,7 +405,7 @@ export function UpdateSection({
         }}
         onConfirm={() => void restart()}
       >
-        <p>{install?.restart === 'auto' ? tr('shell.settings.about.restartAuto') : tr('shell.settings.about.restartManual')}</p>
+        <p>{install?.restart === 'auto' ? tr('shell.settings.about.restartAuto') : tr('shell.settings.about.restartManual', { command: startCommand() })}</p>
         {run?.state === 'failed' && <p>{tr('shell.settings.about.restartFinish')}</p>}
       </ConfirmDialog>
     </Section>

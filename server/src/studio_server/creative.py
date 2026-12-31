@@ -36,28 +36,28 @@ if not any(prefix == ENDPOINT for prefix, _ in PATH_BODY_LIMITS):
 
 i18n.register({
     "creative.space": {
-        "en": "Free up space on the Studio work drive for a temporary copy of the model.",
-        "de": "Für eine vorübergehende Kopie des Modells ist mehr Platz auf dem Studio-Arbeitslaufwerk nötig.",
+        "en": "There is not enough room on the drive with the models for a temporary copy of this model. Free up some space and try again.",
+        "de": "Auf dem Laufwerk mit den Modellen ist zu wenig Platz für eine vorübergehende Kopie dieses Modells. Schaff etwas Platz und versuch es noch einmal.",
     },
     "creative.invalid": {
-        "en": "Check studio-creative.json, checkpoint names, SHA-256, license and input image.",
-        "de": "studio-creative.json, Modellnamen, SHA-256, Lizenz und Eingabebild prüfen.",
+        "en": "That did not work with this selection. Look on the Models page whether the chosen model is still there and complete, then try again.",
+        "de": "Mit dieser Auswahl hat es nicht geklappt. Sieh auf der Seite „Modelle“ nach, ob das gewählte Modell noch da und vollständig ist, und versuch es dann noch einmal.",
     },
     "creative.prompt_long": {
         "en": "This model reads at most 3,000 characters. With the project style your text has {count}.",
         "de": "Dieses Modell liest höchstens 3.000 Zeichen. Mit dem Projektstil sind es {count}.",
     },
     "creative.setting": {
-        "en": "This model has fixed settings. Quality, steps, guidance, references and input pictures cannot be changed here.",
-        "de": "Dieses Modell hat feste Einstellungen. Qualität, Schritte, Guidance, Referenzen und Eingabebilder lassen sich hier nicht ändern.",
+        "en": "This model has fixed settings. Quality, steps, how closely it follows the description, references and input pictures cannot be changed here.",
+        "de": "Dieses Modell hat feste Einstellungen. Qualität, Schritte, wie genau es der Beschreibung folgt, Vorbilder und Eingabebilder lassen sich hier nicht ändern.",
     },
     "creative.picture": {
         "en": "This picture could not be saved. Use a PNG with at most 64 megapixels.",
         "de": "Dieses Bild ließ sich nicht speichern. Nimm ein PNG mit höchstens 64 Megapixeln.",
     },
     "creative.busy": {
-        "en": "Studio is busy or paused. Try again when the queue is free.",
-        "de": "Studio ist beschäftigt oder pausiert. Versuche es bei freier Warteschlange erneut.",
+        "en": "Studio is busy or paused. Try again as soon as nothing else is waiting.",
+        "de": "Studio ist beschäftigt oder pausiert. Versuch es noch einmal, sobald nichts anderes mehr wartet.",
     },
     "creative.clip_memory": {
         "en": "There is not enough memory for this clip. Close other programs, or choose a smaller format or the shortest length.",
@@ -72,8 +72,8 @@ i18n.register({
         "de": "Das Videoprogramm ist fertig geworden, aber der Clip ist nicht vollständig. Prüf den freien Speicherplatz und versuch es noch einmal.",
     },
     "creative.failed": {
-        "en": "Render failed. Check under Models that the model and all its files are complete.",
-        "de": "Rendern fehlgeschlagen. Prüfe unter Modelle, ob das Modell und alle seine Dateien vorhanden sind.",
+        "en": "This could not be made. Look on the Models page whether the model and all its files are there, then try again.",
+        "de": "Das ließ sich nicht erstellen. Sieh auf der Seite „Modelle“ nach, ob das Modell und alle seine Dateien da sind, und versuch es dann noch einmal.",
     },
 })
 

@@ -207,7 +207,10 @@ i18n.register({
         "en": "The server was shut down during the answer.",
         "de": "Der Server wurde während der Antwort beendet.",
     },
-    "assistant.prompt_helper_failed": {"en": "The prompt helper failed: {error}", "de": "Der Prompt-Helfer ist fehlgeschlagen: {error}"},
+    "assistant.prompt_helper_failed": {
+        "en": "The description could not be improved: {error}",
+        "de": "Die Beschreibung ließ sich nicht verbessern: {error}",
+    },
     "assistant.other_answer": {"en": "Another answer is being generated right now.", "de": "Eine andere Antwort wird gerade erzeugt."},
     "assistant.other_answer_in": {"en": "Studio is still answering in “{title}”.", "de": "Studio antwortet noch in „{title}“."},
     "assistant.own_work": {

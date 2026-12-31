@@ -96,7 +96,7 @@ export function MessageSources({
           {passages.map((p) => (
             <li key={p.n}>
               <button type="button" className="msg-source" onClick={() => onOpen(p)}>
-                <span className="msg-source__n">W{p.n}</span>
+                <span className="msg-source__n">{p.n}</span>
                 <span className="msg-source__text">
                   <span className="msg-source__name">{sourceName(p)}</span>
                   <span className="msg-source__snippet">{p.text}</span>
@@ -157,7 +157,7 @@ export function PassageDialog({ passage, onClose, onOpenChat, onOpenFile }: {
         <div className="ps-dialog__box">
           <header className="ci-dialog__head">
             <h2 id={titleId} className="ci-dialog__title">
-              <span className="ps-dialog__n">W{passage.n}</span> {sourceName(passage)}
+              <span className="ps-dialog__n">{passage.n}</span> {sourceName(passage)}
             </h2>
             <IconButton label={t('common.action.close')} onClick={onClose} autoFocus>
               <X width={18} height={18} aria-hidden />
@@ -660,7 +660,7 @@ function ProbeRow({ folders }: { folders: KnowledgeFolder[] }) {
           {hits.map((p) => (
             <li key={p.n}>
               <button type="button" className="msg-source" onClick={() => setShown(p)}>
-                <span className="msg-source__n">W{p.n}</span>
+                <span className="msg-source__n">{p.n}</span>
                 <span className="msg-source__text">
                   <span className="msg-source__name">
                     {p.rel}

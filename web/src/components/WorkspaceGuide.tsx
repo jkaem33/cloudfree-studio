@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useT, type MessageKey } from '../i18n'
 import { AREAS, TOOLS, type Tab, type Tool } from '../lib/workspaceTools'
 import { useShortcutText } from './ShortcutKeys'
+import { isMac } from './ui'
 
 const w = <K extends string>(key: K) => `models.workspace.${key}` as const
 /** What the guide knows about a tool beyond the sentence at its head. */
@@ -74,7 +75,7 @@ export function WorkspaceGuide({ open, close, tab, tool, busy, offered, go }: {
     {!areas.length && <p>{t('work.shell.guideNone')}</p>}
     {!wanted && <section>
       <h4>{t('models.workspace.overview')}</h4>
-      <p>{t('models.workspace.layoutHelp')}{keys && ` ${keys}: ${t('models.workspace.manualTitle')}.`}</p>
+      <p>{t('models.workspace.layoutHelp', { key: isMac ? '⌥' : 'Alt' })}{keys && ` ${keys}: ${t('models.workspace.manualTitle')}.`}</p>
       <p>{t('models.workspace.helpHub')}</p>
     </section>}
   </aside>

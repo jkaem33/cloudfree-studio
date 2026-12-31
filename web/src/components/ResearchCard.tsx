@@ -100,7 +100,7 @@ export function ResearchCard({ research, live, passages, onSource, onWrite, disa
                 text={research.notes}
                 maxSource={passages.length}
                 onSource={(n) => { const p = passage(n); if (p) onSource(p) }}
-                sourceLabel={(n) => { const p = passage(n); return p ? t('chat.answer.showSource', { n: String(n), name: sourceName(p) }) : `W${n}` }}
+                sourceLabel={(n) => { const p = passage(n); return p ? t('chat.answer.showSource', { n: String(n), name: sourceName(p) }) : String(n) }}
               />
             </div>
           )}

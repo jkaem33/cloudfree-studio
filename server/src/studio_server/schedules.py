@@ -29,8 +29,10 @@ log = logging.getLogger(__name__)
 i18n.register({
     "schedule.limit": {"de": "Maximal 20 geplante Abläufe.", "en": "Up to 20 scheduled workflows."},
     "schedule.missing": {"de": "Ablauf nicht gefunden.", "en": "Workflow not found."},
-    "schedule.failed": {"de": "Ausführung fehlgeschlagen. Modell und Eingabe prüfen.",
-                        "en": "Run failed. Check the model and input."},
+    "schedule.failed": {
+        "en": "This run did not work. Check the model and what goes into the workflow.",
+        "de": "Dieser Lauf hat nicht geklappt. Prüf das Modell und das, was in den Ablauf hineingeht.",
+    },
     "schedule.damaged": {"de": "Dieser Eintrag ist beschädigt und bleibt aus. Entfern ihn und leg den Ablauf neu an.",
                          "en": "This entry is damaged and stays off. Remove it and create the workflow again."},
     "schedule.interrupted": {"de": "Studio wurde während dieses Laufs beendet.",

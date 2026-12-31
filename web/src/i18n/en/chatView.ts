@@ -176,7 +176,7 @@ export const chatView = {
     recap: 'Say where you left off',
     recapHint: 'One sentence when you come back to a longer chat after an hour or more.',
     check: '“What am I missing?” after every longer answer',
-    checkHint: 'The chat model reads every longer answer once more. That takes time, so it is off.',
+    checkHint: 'The chat model reads every longer answer once more. That takes time.',
     manner: 'Answer style in new chats',
     mannerHint: 'You can change it in every chat.',
   },

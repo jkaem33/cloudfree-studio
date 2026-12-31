@@ -137,7 +137,7 @@ describe('what runs on this computer (settings)', () => {
     act(() => root.render(<PlatformSection status={studio.status as Status} active={false} />))
     expect(host.querySelector('h2')?.textContent).toBe('What runs on this computer')
     const rows = [...host.querySelectorAll('dl > div')].map((d) => [d.querySelector('dt')?.textContent, d.querySelector('dd')?.textContent])
-    expect(rows.map((r) => r[0])).toEqual(['Chat', 'Images', 'Upscaling', 'Knowledge search', 'Dictation', 'Helper model', 'Image descriptions'])
+    expect(rows.map((r) => r[0])).toEqual(['Chat', 'Images', 'Enlarging', 'Knowledge search', 'Dictation', 'Helper model', 'Image descriptions'])
     expect(rows[0][1]).toContain('Ready')
     expect(rows[1][1]).toContain('Images need an image model. Download one on the Models page.')
     expect(rows[3][1]).toContain('needs the llama.cpp engine')

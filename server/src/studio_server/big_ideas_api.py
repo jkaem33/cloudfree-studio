@@ -73,8 +73,11 @@ i18n.register({
         "en": "This storyboard is still being planned.",
         "de": "Dieses Storyboard wird noch geplant.",
     },
-    "gross.no_shots": {"en": "There are no shots to render yet.", "de": "Es gibt noch keine Shots zum Rendern."},
-    "gross.shot_gone": {"en": "This shot does not exist (anymore).", "de": "Diesen Shot gibt es nicht (mehr)."},
+    "gross.no_shots": {
+        "en": "There are no scenes yet that could become images.",
+        "de": "Es gibt noch keine Szenen, aus denen Bilder werden könnten.",
+    },
+    "gross.shot_gone": {"en": "This scene does not exist (anymore).", "de": "Diese Szene gibt es nicht (mehr)."},
     "gross.storyboard_not_found": {
         "en": "This storyboard does not exist (anymore).",
         "de": "Dieses Storyboard gibt es nicht (mehr).",

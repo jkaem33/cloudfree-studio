@@ -390,13 +390,13 @@ async def test_failure_exit_code_marks_job_failed(settings, fake_llm, fake_engin
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        ("unresolved", "findet das Modell nicht"),
+        ("unresolved", "findet das Bildmodell nicht"),
         ("missing", "Modelldateien fehlen: qwen_image_2.1_turbo_i8x.ckpt."),
         ("crash", "ist abgestürzt (SIGTRAP)"),
         ("no_output", "hat kein Bild geschrieben"),
         ("gray", "graues Rauschen"),
-        ("black", "ein leeres, einfarbiges Bild"),
-        ("white", "ein leeres, einfarbiges Bild"),
+        ("black", "hat nur eine Farbe"),
+        ("white", "hat nur eine Farbe"),
     ],
 )
 async def test_engine_failures_have_german_messages(settings, fake_llm, fake_engine, mode, expected):

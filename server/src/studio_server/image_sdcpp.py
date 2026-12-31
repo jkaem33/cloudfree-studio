@@ -163,16 +163,16 @@ OUT_OF_MEMORY = ("out of memory", "outofdevicememory", "out_of_memory", "cudamal
 
 i18n.register({
     "sdcpp.engine_missing": {
-        "en": "stable-diffusion.cpp is not installed. Install it under Models.",
-        "de": "stable-diffusion.cpp ist nicht installiert. Unter „Modelle“ installieren.",
+        "en": "The program for images (stable-diffusion.cpp) is not installed. Install it on the Models page.",
+        "de": "Das Programm für Bilder (stable-diffusion.cpp) ist nicht installiert. Installier es auf der Seite „Modelle“.",
     },
     "sdcpp.binary_missing_explicit": {
         "en": "stable-diffusion.cpp not found: {binary} (STUDIO_SDCPP_BIN).",
         "de": "stable-diffusion.cpp nicht gefunden: {binary} (STUDIO_SDCPP_BIN).",
     },
     "sdcpp.no_model": {
-        "en": "No image model is installed. Add one under Models.",
-        "de": "Kein Bildmodell installiert. Unter „Modelle“ eines hinzufügen.",
+        "en": "No image model is installed yet. Add one on the Models page.",
+        "de": "Es ist noch kein Bildmodell installiert. Füg eines auf der Seite „Modelle“ hinzu.",
     },
     "sdcpp.cannot_edit": {
         "en": "{model} cannot edit images by instruction. An image model that can (FLUX.2 klein or "
@@ -181,8 +181,8 @@ i18n.register({
               "oder Qwen Image 2.1), lässt sich unter „Modelle“ hinzufügen.",
     },
     "sdcpp.cannot_inpaint": {
-        "en": "{model} cannot retouch parts of an image.",
-        "de": "{model} kann keine Bildteile retuschieren.",
+        "en": "{model} cannot change a single area of an image.",
+        "de": "{model} kann keine einzelne Stelle eines Bildes ändern.",
     },
     "sdcpp.cannot_img2img": {
         "en": "{model} cannot start from an existing image.",
@@ -193,38 +193,28 @@ i18n.register({
         "de": "Option {option} ist nicht erlaubt",
     },
     "sdcpp.glibc": {
-        "en": "stable-diffusion.cpp does not run on this Linux version: its C library (glibc) is too old. "
-              "The builds need Ubuntu 24.04, Debian 13, Fedora 40 or newer.",
-        "de": "stable-diffusion.cpp läuft auf dieser Linux-Version nicht: ihre C-Bibliothek (glibc) ist zu alt. "
-              "Die offiziellen Builds brauchen Ubuntu 24.04, Debian 13, Fedora 40 oder neuer.",
+        "en": "This Linux version is too old for the program for images (stable-diffusion.cpp). It needs Ubuntu 24.04, Debian 13, Fedora 40 or newer.",
+        "de": "Diese Linux-Version ist zu alt für das Programm für Bilder (stable-diffusion.cpp). Es braucht Ubuntu 24.04, Debian 13, Fedora 40 oder neuer.",
     },
     "sdcpp.library_missing": {
-        "en": "stable-diffusion.cpp could not start: a library is missing ({detail}). Install the engine again "
-              "under Models; for the CUDA build, update the NVIDIA driver.",
-        "de": "stable-diffusion.cpp ließ sich nicht starten: eine Bibliothek fehlt ({detail}). Die Engine unter "
-              "„Modelle“ neu installieren; für den CUDA-Build den NVIDIA-Treiber aktualisieren.",
+        "en": "The program for images (stable-diffusion.cpp) did not start, because a part of it is missing ({detail}). Install it again on the Models page. With an NVIDIA graphics card, also update its driver.",
+        "de": "Das Programm für Bilder (stable-diffusion.cpp) ist nicht gestartet, weil ein Teil fehlt ({detail}). Installier es auf der Seite „Modelle“ neu. Hast du eine NVIDIA-Grafikkarte, aktualisier auch ihren Treiber.",
     },
     "sdcpp.no_gpu_driver": {
-        "en": "stable-diffusion.cpp found no usable graphics driver (Vulkan or CUDA). Install the current "
-              "driver of the graphics card, or the CPU build under Models.",
-        "de": "stable-diffusion.cpp hat keinen nutzbaren Grafiktreiber gefunden (Vulkan oder CUDA). Den aktuellen "
-              "Treiber der Grafikkarte installieren oder den CPU-Build unter „Modelle“.",
+        "en": "The program for images (stable-diffusion.cpp) found no graphics driver it can use (Vulkan or CUDA). Install the current driver of your graphics card, or on the Models page the version for the processor.",
+        "de": "Das Programm für Bilder (stable-diffusion.cpp) hat keinen Grafiktreiber gefunden, den es nutzen kann (Vulkan oder CUDA). Installier den aktuellen Treiber deiner Grafikkarte oder auf der Seite „Modelle“ die Fassung für den Prozessor.",
     },
     "sdcpp.out_of_memory": {
-        "en": "Not enough graphics memory or RAM for this image model. Close other programs, or choose a "
-              "smaller image model under Models.",
-        "de": "Nicht genug Grafikspeicher oder Arbeitsspeicher für dieses Bildmodell. Andere Programme "
-              "schließen oder unter „Modelle“ ein kleineres Bildmodell wählen.",
+        "en": "There is not enough free graphics memory or RAM for this image model. Close other programs, or choose a smaller image model under Models.",
+        "de": "Für dieses Bildmodell ist nicht genug Grafikspeicher oder Arbeitsspeicher frei. Schließ andere Programme oder wähl unter „Modelle“ ein kleineres Bildmodell.",
     },
     "sdcpp.install": {
-        "en": "Install {name} under Models.",
-        "de": "Unter Modelle {name} installieren.",
+        "en": "{name} is still missing for this. Install it on the Models page.",
+        "de": "Dafür fehlt noch {name}. Installier es auf der Seite „Modelle“.",
     },
     "sdcpp.no_build": {
-        "en": "There is no stable-diffusion.cpp build for this processor, so pictures and videos "
-              "cannot be made on this computer.",
-        "de": "Für diesen Prozessor gibt es keinen Build von stable-diffusion.cpp. Bilder und "
-              "Videos lassen sich auf diesem Computer deshalb nicht erstellen.",
+        "en": "The program for images (stable-diffusion.cpp) does not exist for this processor, so pictures and videos cannot be made on this computer.",
+        "de": "Das Programm für Bilder (stable-diffusion.cpp) gibt es für diesen Prozessor nicht. Bilder und Videos lassen sich auf diesem Computer deshalb nicht erstellen.",
     },
     "sdcpp.system_old": {
         "en": "Pictures and videos need macOS 26 on a Mac with an Intel processor, and Windows 11 on a PC with an "
@@ -233,13 +223,12 @@ i18n.register({
               "Windows 11. Aktualisiere das System, um sie auf diesem Computer zu erstellen.",
     },
     "sdcpp.frames_missing": {
-        "en": "stable-diffusion.cpp wrote {got} of {wanted} frames. Try a smaller size or fewer frames.",
-        "de": "stable-diffusion.cpp hat {got} von {wanted} Bildern geschrieben. Versuche es mit einer kleineren "
-              "Größe oder weniger Bildern.",
+        "en": "The clip stopped too early: {got} of {wanted} pictures are there. Try a smaller size or fewer pictures.",
+        "de": "Der Clip hat zu früh aufgehört: {got} von {wanted} Bildern sind da. Versuch es mit einer kleineren Größe oder weniger Bildern.",
     },
     "sdcpp.crashed_code": {
-        "en": "stable-diffusion.cpp crashed (code {code}).",
-        "de": "stable-diffusion.cpp ist abgestürzt (Code {code}).",
+        "en": "The program for images stopped unexpectedly (code {code}). Try again with a smaller size.",
+        "de": "Das Programm für Bilder hat unerwartet aufgehört (Code {code}). Versuch es noch einmal mit einer kleineren Größe.",
     },
 })
 

@@ -26,7 +26,7 @@ import {
   type JobProgress,
 } from '../lib/format'
 import { promptLang } from '../lib/promptTools'
-import { ConfirmDialog, IconButton, Spinner, copyText, cx, useNow, useToast } from './ui'
+import { ConfirmDialog, IconButton, Spinner, copyText, cx, isMac, useNow, useToast } from './ui'
 import { t, useT } from '../i18n'
 
 /** Active jobs split into running (incl. model handoff) and waiting, in queue order. */
@@ -661,7 +661,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
       </ol>
       {/* visible while a grip has keyboard focus (CSS), always its description */}
       <p className="queue__hint" id="queue-grip-hint">
-        {t('image.jobs.queue.hint')}
+        {t('image.jobs.queue.hint', { start: isMac ? t('image.jobs.queue.keyStartMac') : t('image.jobs.queue.keyStart'), end: isMac ? t('image.jobs.queue.keyEndMac') : t('image.jobs.queue.keyEnd') })}
       </p>
       <p className="sr-only" role="status">
         {say}

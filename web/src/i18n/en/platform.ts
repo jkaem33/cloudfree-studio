@@ -20,7 +20,7 @@ export const platform = {
     /** Mac: engine and image model come as one download. */
     mac: {
       images: 'No image model is ready yet. Add one on the Models page, together with its engine.',
-      upscale: 'Upscaling is not installed yet. Add it on the Models page.',
+      upscale: 'The model that enlarges images is not installed yet. Add it on the Models page.',
     },
     images: {
       platform: 'Images are not available on {os} in this version.',
@@ -31,10 +31,10 @@ export const platform = {
       hardware: 'This computer has too little memory for the image model.',
     },
     upscale: {
-      platform: 'Upscaling is not available on {os} in this version.',
-      engine_missing: 'Upscaling needs the stable-diffusion.cpp engine. Download it on the Models page.',
-      model_missing: 'Upscaling needs the upscaling model. Download Real-ESRGAN on the Models page.',
-      not_approved: 'The upscaling model is not approved in the Enterprise mode. Ask your IT to approve it.',
+      platform: 'Enlarging is not available on {os} in this version.',
+      engine_missing: 'Enlarging needs the program for images (stable-diffusion.cpp). Download it on the Models page.',
+      model_missing: 'Enlarging needs a model of its own. Download Real-ESRGAN on the Models page.',
+      not_approved: 'The model that enlarges images is not approved in the Enterprise mode. Ask your IT to approve it.',
     },
     knowledge: {
       platform: 'Knowledge search is not available on {os} in this version.',
@@ -71,7 +71,7 @@ export const platform = {
   feature: {
     chat: 'Chat',
     images: 'Images',
-    upscale: 'Upscaling',
+    upscale: 'Enlarging',
     knowledge: 'Knowledge search',
     dictation: 'Dictation',
     helper: 'Helper model',
@@ -81,7 +81,7 @@ export const platform = {
   featureInline: {
     chat: 'chat',
     images: 'images',
-    upscale: 'upscaling',
+    upscale: 'enlarging',
     knowledge: 'knowledge search',
     dictation: 'dictation',
     helper: 'the helper model',
@@ -114,7 +114,7 @@ export const platform = {
     build: 'Build',
     model: 'Image model',
     modelNone: 'None installed yet',
-    upscaler: 'Upscaling',
+    upscaler: 'Enlarging',
     upscaleReady: '2× and 4× (Real-ESRGAN)',
     upscaleMissing: 'Not installed',
     abilities: 'Can',

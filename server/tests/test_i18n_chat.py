@@ -186,10 +186,10 @@ def test_passages_for_qwen_follow_the_language(english):
 def test_image_critique_question_follows_the_language(english):
     meta = {"sheet": "A-12", "prompt": "a red bicycle", "anweisung": "make it blue"}
     question = critique_question(meta)
-    assert question.startswith("Check the image A-12 against its prompt: “a red bicycle”")
-    assert "instruction “make it blue”" in question and "improved English prompt" in question
+    assert question.startswith("Check whether the image A-12 matches its description: “a red bicycle”")
+    assert "instruction “make it blue”" in question and "better English description" in question
     with i18n.use_lang("de"):
-        assert critique_question(meta).startswith("Prüf das Bild A-12 gegen seinen Prompt: „a red bicycle“")
+        assert critique_question(meta).startswith("Prüf, ob das Bild A-12 zu seiner Beschreibung passt: „a red bicycle“")
 
 
 # ---- Images in the chat (tool) -----------------------------------------------------------------

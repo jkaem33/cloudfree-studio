@@ -216,7 +216,7 @@ describe('no final or refine action', () => {
 
   it.each([['text', true], ['verfeinern', false]])('a failed job of the kind %s can be tried again: %s', async (art, again) => {
     await show(<FailedTile onDismiss={no} job={{ id: 'j', sheet: 'B-0003', state: 'fehler', art, preset: 'final', prompt: 'a bridge', width: 1216, height: 896, error: 'stopped' } as Job} />)
-    expect(!!button('Again')).toBe(again)
+    expect(!!button('Try again')).toBe(again)
     expect(words()).not.toMatch(QUALITY)
   })
 

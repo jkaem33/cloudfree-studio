@@ -64,7 +64,7 @@ def test_job_errors_in_request_language(en_client):
     r = en_client.delete("/api/jobs/does-not-exist", headers={"X-Cloudfree-Lang": "de"})
     assert r.json()["detail"] == "Auftrag nicht gefunden."
     r = en_client.post("/api/jobs", json={"prompt": "a cat", "art": "verfeinern"})
-    assert r.status_code == 410 and r.json()["detail"].startswith("Finals no longer exist")
+    assert r.status_code == 410 and r.json()["detail"].startswith("The second, finer image no longer exists")
 
 
 def test_feature_errors_in_request_language(en_client):

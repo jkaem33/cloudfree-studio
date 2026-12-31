@@ -50,7 +50,7 @@ def test_jump_to_sheet_explains_missing_and_trashed(client):
     r = client.get(f"/api/images/blatt/{img['sheet']}")
     assert r.status_code == 404 and r.json()["detail"] == f"{img['sheet']} liegt im Papierkorb."
     r = client.get("/api/images/blatt/Leuchtturm")
-    assert r.status_code == 422 and "Blattnummer" in r.json()["detail"]
+    assert r.status_code == 422 and "Bildnummer" in r.json()["detail"]
     assert client.get("/api/images/blatt/" + "1" * 50).status_code == 422
 
 

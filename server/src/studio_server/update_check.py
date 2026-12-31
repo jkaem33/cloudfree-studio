@@ -104,7 +104,7 @@ i18n.register({
     },
     "update.cannot_apply": {
         "en": "This installation cannot update itself. Download the new version from the release page.",
-        "de": "Diese Installation kann sich nicht selbst aktualisieren. Lade die neue Version von der Release-Seite.",
+        "de": "Diese Installation kann sich nicht selbst aktualisieren. Lade die neue Version von der Download-Seite.",
     },
     "update.check_first": {
         "en": "Check for updates first: only the newest version found by the last check can be installed.",
@@ -136,9 +136,8 @@ i18n.register({
         "de": "\n  Cloudfree Studio startet nach dem Update neu …",
     },
     "update.restart_hint.manual": {
-        "en": "\n  Cloudfree Studio was updated and stops now. Start it again with ./start.sh (Windows: .\\start.ps1).",
-        "de": "\n  Cloudfree Studio wurde aktualisiert und beendet sich jetzt. Starte es wieder mit ./start.sh "
-              "(Windows: .\\start.ps1).",
+        "en": "\n  Cloudfree Studio was updated and stops now. Start it again with {command}.",
+        "de": "\n  Cloudfree Studio wurde aktualisiert und beendet sich jetzt. Starte es wieder mit {command}.",
     },
     "update.error.offline": {
         "en": "No connection to GitHub. Check the internet connection and try again.",
@@ -162,7 +161,7 @@ i18n.register({
     },
     "update.reason.not_git": {
         "en": "This installation was not set up with git. Download new versions from the release page.",
-        "de": "Diese Installation wurde nicht mit git eingerichtet. Lade neue Versionen von der Release-Seite.",
+        "de": "Diese Installation wurde nicht mit git eingerichtet. Lade neue Versionen von der Download-Seite.",
     },
     "update.reason.no_git": {
         "en": "git is not installed or not found, so Studio cannot update itself.",
@@ -185,8 +184,8 @@ i18n.register({
         "de": "Aktualisieren aus der App ist auf diesem System nicht verfügbar.",
     },
     "update.apply.failed": {
-        "en": "The update failed (exit code {code}). See logs/update.log.",
-        "de": "Das Update ist fehlgeschlagen (Exit-Code {code}). Details in logs/update.log.",
+        "en": "The update did not work (code {code}). The log below says what happened.",
+        "de": "Das Update hat nicht geklappt (Code {code}). Was passiert ist, steht im Protokoll unten.",
     },
     "update.apply.exit.3": {
         "en": "Files in the installation folder were changed, so nothing was updated.",

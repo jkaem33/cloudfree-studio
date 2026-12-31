@@ -190,7 +190,7 @@ def test_check_refuses_app_container(tmp_path):
     engine = Engine(binary=tmp_path / "cli", models_dir=container, work_dir=tmp_path / "a", cli_temp_dir=False)
     status = engine.check()
     assert status.ready is False
-    assert "Container" in status.detail
+    assert "gehört einer anderen App" in status.detail
     assert not (container / "custom.json").exists()
 
 
@@ -233,7 +233,7 @@ def test_error_messages():
     assert "abgestürzt (SIGSEGV)" in _error_message(139, [])
     if POSIX:  # a negative return code is a real POSIX signal (Windows has no SIGKILL)
         assert "abgestürzt (SIGKILL)" in _error_message(-9, [])
-    assert "findet das Modell nicht" in _error_message(64, ["Error: Could not resolve --model 'x'."])
+    assert "findet das Bildmodell nicht" in _error_message(64, ["Error: Could not resolve --model 'x'."])
     assert _error_message(1, ["Error: Image dimensions must be multiples of 64"]) == (
         "Bildgröße muss ein Vielfaches von 64 sein.")
     assert _error_message(1, []) == "Die Bild-Engine meldet einen Fehler (Code 1)."

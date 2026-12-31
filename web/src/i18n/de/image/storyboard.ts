@@ -71,7 +71,7 @@ export const storyboard: Shape<typeof en> = {
     format: 'Format',
     style: 'Stil',
     sameSeed: 'Bilder einander ähnlich halten',
-    sameSeedHint: 'Alle Bilder beginnen mit derselben Zahl (Seed) und wirken wie aus einem Guss. Schalte es aus, wenn du mehr Abwechslung willst.',
+    sameSeedHint: 'Alle Bilder beginnen mit derselben Startzahl und wirken wie aus einem Guss. Schalte es aus, wenn du mehr Abwechslung willst.',
     plan: 'Szenen planen',
     note: 'Du siehst zuerst die Szenen. Bilder entstehen erst, wenn du es sagst.',
     step1: 'Du erzählst die Geschichte in ein paar Sätzen.',

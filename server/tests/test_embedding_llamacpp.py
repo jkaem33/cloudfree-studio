@@ -288,7 +288,7 @@ def test_start_failure_shows_the_server_output(fake):
     e = make()
     with i18n.use_lang("en"), pytest.raises(HelperError) as info:
         e.load()
-    assert "failed to load model" in str(info.value) and "exit code 1" in str(info.value)
+    assert "failed to load model" in str(info.value) and "(code 1)" in str(info.value)
     assert not e.loaded and e.pids() == []
     configure(exe, log=str(log_path), fail_start="alloc_tensor_range: failed to allocate CUDA0 buffer of size 639446688")
     with i18n.use_lang("en"), pytest.raises(HelperError, match="not enough free graphics memory for the knowledge search"):
@@ -302,7 +302,7 @@ def test_missing_model_and_server_and_late_engine(tmp_path, fake):
     with i18n.use_lang("en"):
         with pytest.raises(HelperError, match="Model for the knowledge search missing"):
             make(model_dir=tmp_path / "empty").load()
-        with pytest.raises(HelperError, match="llama-server missing"):
+        with pytest.raises(HelperError, match="llama.cpp. is not installed"):
             make(server_bin=None).load()
     found: list[Path | None] = [None]
     late = make(server_bin=None, server_finder=lambda: found[0])

@@ -230,7 +230,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.verify:
             note("Nothing installed yet, so there is nothing to verify.")
         else:
-            note("No models selected. Choose them in the app (Models) or run ./setup.sh --models recommended.")
+            note(f"No models selected. Choose them in the app (Models) or run {platform_support.script_command('setup')} "
+                 f"{'-Models' if platform_support.IS_WINDOWS else '--models'} recommended.")
         return 0
     todo_bytes = needed = 0
     for e in entries:
@@ -328,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             printer.end()
             state.save()
-            fail("interrupted: run ./setup.sh again to resume")
+            fail(f"interrupted: run {platform_support.script_command('setup')} again to resume")
             return 1
         printer.end()
         if e.is_archive:
@@ -352,7 +353,7 @@ def _explain(exc: DownloadError) -> str:
     info = ", ".join(f"{k}={v}" for k, v in exc.info.items())
     text = {
         "checksum": "checksum mismatch (the download was discarded; run setup again later)",
-        "network": "download failed (network); running ./setup.sh again resumes it",
+        "network": f"download failed (network); running {platform_support.script_command('setup')} again resumes it",
         "disk_full": "the drive is full",
         "not_writable": "cannot write to the models folder",
         "drive_error": "the drive with the models reports an error",

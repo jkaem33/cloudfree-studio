@@ -44,8 +44,8 @@ i18n.register({
         "de": "Das Referenzfoto gibt es nicht (mehr). Bitte neu hochladen.",
     },
     "vorlagen.bad_seed": {
-        "en": "The seed is a whole number from 0 to 4294967295.",
-        "de": "Der Seed ist eine ganze Zahl von 0 bis 4294967295.",
+        "en": "The start number is a whole number from 0 to 4294967295.",
+        "de": "Die Startzahl ist eine ganze Zahl von 0 bis 4294967295.",
     },
     "vorlagen.bad_fixed_seed": {"en": "“fester_seed” needs true or false.", "de": "„fester_seed“ braucht true oder false."},
     "vorlagen.too_many": {"en": "At most {max} characters.", "de": "Höchstens {max} Figuren."},
