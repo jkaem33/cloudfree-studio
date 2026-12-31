@@ -31,7 +31,10 @@ export const projects = {
     stylePlaceholder: 'e.g. soft watercolor, sage green and cream palette',
     styleHint: 'Added to every image description in this project, also in the night shift.',
     deleteGroup: 'Delete project?',
-    deleteWithItems: 'Delete “{name}”? {counts} stay and then belong to no project.',
+    deleteWithItems: {
+      one: 'Delete “{name}”? {counts} stays and then belongs to no project.',
+      other: 'Delete “{name}”? {counts} stay and then belong to no project.',
+    },
     deleteEmpty: 'Delete “{name}”? No chats or images belong to it yet.',
     no: 'No',
     delete: 'Delete',

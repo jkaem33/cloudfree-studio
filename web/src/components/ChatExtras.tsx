@@ -46,6 +46,7 @@ export function MenuButton({
   disabled,
   multi,
   float,
+  onOpen,
 }: {
   label: string
   className: string
@@ -58,6 +59,8 @@ export function MenuButton({
   multi?: boolean
   /** In the browser's top layer: for a trigger inside a list that scrolls and would cut the menu off. */
   float?: boolean
+  /** The menu is shown now: a moment to bring its items up to date. */
+  onOpen?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const { mounted, closing } = usePresence(open, 120)
@@ -74,6 +77,9 @@ export function MenuButton({
   back.current = group ? () => goTo(null, group.key) : null
   /** The side with room: the wanted one, unless the menu does not fit there and the other has more. */
   const [side, setSide] = useState(placement)
+  const opened = useRef(onOpen)
+  opened.current = onOpen
+  useEffect(() => { if (open) opened.current?.() }, [open])
   const goTo = (next: string | null, focus?: string) => {
     setPage(next)
     requestAnimationFrame(() => {

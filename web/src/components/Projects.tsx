@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, FolderOpen, FolderPlus, Pencil, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { Projekt, ProjektInput } from '../api/types'
@@ -12,31 +12,47 @@ import { ProjectFolders, useProjectNotes } from './ProjectFolders'
 import { ErrorNote, IconButton, Spinner, cx, useToast, useToastHost } from './ui'
 import { t, useT } from '../i18n'
 
-/* ---------- list of projects (server), reloaded on server events ---------- */
+/* ---------- list of projects (server), one for the whole page, reloaded on server events ---------- */
 
 let cache: Projekt[] | null = null
+let asked = 0
+const watchers = new Set<() => void>()
 
-export function useProjekte(): {
-  list: Projekt[] | null
-  reload: () => Promise<void>
-} {
-  const [list, setList] = useState<Projekt[] | null>(cache)
-  const reload = useCallback(async () => {
-    try {
-      const next = await api.projekte()
-      cache = next
-      setList(next)
-    } catch {
-      // keep what we know; null stays "unknown" (an active project must not be reset by a hiccup)
-    }
-  }, [])
-  useEffect(() => {
-    void reload()
-    const on = () => void reload()
-    window.addEventListener(PROJEKT_EVENT, on)
-    return () => window.removeEventListener(PROJEKT_EVENT, on)
-  }, [reload])
-  return { list, reload }
+function setProjekte(next: Projekt[]) {
+  cache = next
+  for (const watcher of watchers) watcher()
+}
+
+async function reloadProjekte() {
+  const mine = ++asked
+  try {
+    const next = await api.projekte()
+    // an older answer may not know a project that was made since
+    if (mine === asked) setProjekte(next)
+  } catch {
+    // keep what we know; null stays "unknown" (an active project must not be reset by a hiccup)
+  }
+}
+
+/** A project that was just made: every part of the page knows it at once, so that it can be selected. */
+function addProjekt(p: Projekt) {
+  asked++
+  setProjekte([...(cache ?? []).filter((x) => x.id !== p.id), p].sort((a, b) => a.name.localeCompare(b.name)))
+}
+
+function watchProjekte(watcher: () => void) {
+  if (!watchers.size) window.addEventListener(PROJEKT_EVENT, reloadProjekte)
+  watchers.add(watcher)
+  return () => {
+    watchers.delete(watcher)
+    if (!watchers.size) window.removeEventListener(PROJEKT_EVENT, reloadProjekte)
+  }
+}
+
+export function useProjekte(): { list: Projekt[] | null } {
+  const list = useSyncExternalStore(watchProjekte, () => cache)
+  useEffect(() => void reloadProjekte(), [])
+  return { list }
 }
 
 export function projekteChanged() {
@@ -119,6 +135,7 @@ export function ProjektSwitch() {
         title={projekt ? t('image.projects.switchTitle', { name: projekt.name }) : t('image.projects.choose')}
         className={cx('projekt-switch', projekt && 'is-on')}
         items={items}
+        onOpen={reloadProjekte}
       >
         <FolderOpen width={16} height={16} strokeWidth={1.75} aria-hidden className="projekt-switch__icon" />
         <span className="projekt-switch__name">{projekt ? projekt.name : t('image.projects.all')}</span>
@@ -130,8 +147,11 @@ export function ProjektSwitch() {
         onClose={() => setDialog(null)}
         onSaved={(p, created) => {
           setDialog(null)
+          if (created) {
+            addProjekt(p)
+            setView({ projekt: p.id })
+          }
           projekteChanged()
-          if (created) setView({ projekt: p.id })
         }}
         onDeleted={() => {
           setDialog(null)
@@ -207,6 +227,8 @@ export function ProjektDialog({
   const dirty = JSON.stringify({ ...initial, ...draft }) !== JSON.stringify(initial)
   useUnsaved(open && dirty)
   const notes = useProjectNotes(open && projekt ? projekt.id : null)
+  // what belongs to it now: chats and images come without a word to this list
+  const known = useSyncExternalStore(watchProjekte, () => cache)?.find((p) => p.id === projekt?.id) ?? projekt
   const [withNotes, setWithNotes] = useState(false)
   // picture style and folders: open where something is set, one click away otherwise
   const [more, setMore] = useState(false)
@@ -227,6 +249,7 @@ export function ProjektDialog({
       setAskDelete(false)
       setAskDiscard(false)
       d.showModal()
+      if (projekt) void reloadProjekte()
       requestAnimationFrame(() => nameRef.current?.focus())
     }
     if (!open && d.open) d.close()
@@ -379,8 +402,8 @@ export function ProjektDialog({
           // the key: otherwise "No" would be the button "Cancel" again and not take the focus
           <div key="delete" className="cs-discard" role="group" aria-label={t('image.projects.dialog.deleteGroup')}>
             <p className="cs-discard__text">
-              {projekt.chats || projekt.bilder
-                ? t('image.projects.dialog.deleteWithItems', { name: projekt.name, counts: counts(projekt) })
+              {known && (known.chats || known.bilder)
+                ? t('image.projects.dialog.deleteWithItems', { name: projekt.name, counts: counts(known), count: known.chats + known.bilder })
                 : t('image.projects.dialog.deleteEmpty', { name: projekt.name })}
             </p>
             {notes > 0 && (
@@ -404,7 +427,7 @@ export function ProjektDialog({
                 {t('image.projects.dialog.deleteButton')}
               </button>
             )}
-            {projekt && <span className="pj-form__counts">{counts(projekt)}</span>}
+            {known && <span className="pj-form__counts">{counts(known)}</span>}
             <button type="button" className="btn btn--secondary" onClick={requestClose}>
               {t('image.projects.dialog.cancel')}
             </button>
@@ -559,6 +582,7 @@ export function ProjektPicker({
         onClose={() => setCreating(false)}
         onSaved={(p) => {
           setCreating(false)
+          addProjekt(p)
           projekteChanged()
           // the new project is the choice; "Verschieben" moves the selection there
           setChoice(p.id)

@@ -33,7 +33,10 @@ export const projects: Shape<typeof en> = {
     stylePlaceholder: 'z. B. soft watercolor, sage green and cream palette',
     styleHint: 'Kommt zu jeder Bildbeschreibung in diesem Projekt dazu, auch in der Nachtschicht.',
     deleteGroup: 'Projekt löschen?',
-    deleteWithItems: '„{name}“ löschen? {counts} bleiben erhalten und gehören dann zu keinem Projekt mehr.',
+    deleteWithItems: {
+      one: '„{name}“ löschen? {counts} bleibt erhalten und gehört dann zu keinem Projekt mehr.',
+      other: '„{name}“ löschen? {counts} bleiben erhalten und gehören dann zu keinem Projekt mehr.',
+    },
     deleteEmpty: '„{name}“ löschen? Es gehören noch keine Chats oder Bilder dazu.',
     no: 'Nein',
     delete: 'Löschen',

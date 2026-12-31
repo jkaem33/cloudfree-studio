@@ -56,14 +56,14 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 
 ### Documents and images
 
-Attach files with **+** › **Attach a file** or drag them onto the chat. On a Mac you can also drop a file on Studio's icon in the Dock, or choose **Open With** › **Cloudfree Studio** in the Finder: it is attached to a new chat, and nothing is sent. Studio has to be open for this; Enterprise takes no files this way. Type `/` at the start of a message for commands and your saved texts.
+Attach files with **+** › **Attach a file**, drag them onto the chat, or copy them in their folder and paste them into the message field. On a Mac you can also drop a file on Studio's icon in the Dock, or choose **Open With** › **Cloudfree Studio** in the Finder: it is attached to a new chat, and nothing is sent. Studio has to be open for this; Enterprise takes no files this way. Type `/` at the start of a message for commands and your saved texts.
 
 Type `@` anywhere in a message to bring in a file from your [shared folders](#knowledge-from-your-folders) or an earlier chat. More letters search file names, paths and chat titles; arrow keys and Enter choose. A file is attached like any other document, also if Studio has not read the folder yet. An earlier chat goes along as a source for this one question (up to 3; of a long one, the parts that fit the question and the end). It stands above your question, and a click opens it. Temporary and deleted chats are not on the list.
 
 | | Formats | Limits |
 | --- | --- | --- |
 | Documents | PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text (TXT, Markdown, LOG, subtitles), tables (CSV, TSV), data (JSON, XML, YAML, INI, TOML) and code (such as Python, JavaScript, Java, C#, SQL, HTML) | 25 MB per file, 5 per message; about 60,000 characters of each document are used (fewer of a table of numbers, at least 40,000), 90,000 per message |
-| Images | PNG, JPEG, WebP, HEIC, also pasted | 40 MB per file, 4 per message; the model sees the latest 6 of a chat |
+| Images | PNG, JPEG, WebP, HEIC | 40 MB per file, 4 per message; the model sees the latest 6 of a chat |
 
 - **See a document as it is:** click it, before or after sending. It opens beside the chat, or over it if the window is small. Drag the edge to change the width; Esc closes it. **Text for the model** shows what the model got from it.
 - The model gives page numbers such as "(p. 3)"; click one to see that page of the PDF, or that slide of a presentation. If a document was too long, a note on it says which part was used.

@@ -9,7 +9,7 @@ import { useChats } from '../state/chats'
 import { ChatSettings } from './ChatSettings'
 import { ChatView } from './ChatView'
 import { useComposerSources } from './ComposerSources'
-import { ProjektDialog, projekteChanged } from './Projects'
+import { ProjektDialog, ProjektSwitch, projekteChanged } from './Projects'
 import { ToastProvider } from './ui'
 
 /* Files and earlier chats for a question, research, suggested notes, and folders and notes of a
@@ -150,6 +150,21 @@ describe('files and earlier chats with @', () => {
     await type(field(), '@lea', 40)
     await press('Enter')
     expect(document.body.textContent).toContain('This file is no longer in the folder.')
+  })
+
+  it('attaches a file copied in its folder, not only a picture', async () => {
+    on('POST', /^\/api\/dokumente\?name=/, () => json(FILE, 201))
+    await show()
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.assign(paste, { clipboardData: { files: [new File(['%PDF-'], 'lease.pdf', { type: 'application/pdf' })] } })
+    act(() => { field().dispatchEvent(paste) })
+    await settle()
+    expect(paste.defaultPrevented).toBe(true)
+    expect(host.querySelector('.composer__docs')!.textContent).toContain('lease.pdf')
+    const words = new Event('paste', { bubbles: true, cancelable: true })
+    Object.assign(words, { clipboardData: { files: [] } })
+    act(() => { field().dispatchEvent(words) })
+    expect(words.defaultPrevented).toBe(false)
   })
 
   it('takes a chat along, keeps it with the unsent message and shows it on the question', async () => {
@@ -403,6 +418,59 @@ describe('folders of a project', () => {
     act(() => box.click())
     await click('Delete')
     expect(sent('DELETE', /projekte/)[0].path).toBe('/api/projekte/p-1?notes=delete')
+  })
+})
+
+describe('the switch of the projects', () => {
+  /** `setView` as in the page: a new view draws again. */
+  const open = async () => {
+    const draw = () => root.render(<ToastProvider><ProjektSwitch /></ToastProvider>)
+    studio.value = { ...studio.value, setView: (next: object) => {
+      studio.value = { ...studio.value, view: { ...(studio.value.view as object), ...next } }
+      draw()
+    } }
+    act(draw)
+    await settle()
+  }
+  const active = () => host.querySelector('.projekt-switch__name')!.textContent
+
+  it('goes into a project that was just made, also from another one', async () => {
+    const made = { ...HOUSE, id: 'p-2', name: 'Taxes' }
+    let answer = nothing
+    on('POST', /^\/api\/projekte$/, () => {
+      on('GET', /^\/api\/projekte$/, () => new Promise((done) => { answer = () => done(json({ projekte: [HOUSE, made] })) }))
+      return json(made, 201)
+    })
+    studio.value = { ...studio.value, view: { projekt: 'p-1' } }
+    await open()
+    expect(active()).toBe('House')
+    await click(/^Project:/)
+    await click(/^New project/)
+    await type(host.querySelector<HTMLInputElement>('.pj-form input')!, 'Taxes')
+    await click('Create project')
+    expect(active()).toBe('Taxes') // the list with it is still on its way
+    answer()
+    await settle()
+    expect(active()).toBe('Taxes')
+    expect((studio.value.view as { projekt: string }).projekt).toBe('p-2')
+  })
+
+  it('counts anew when it opens, and in the question before deleting', async () => {
+    studio.value = { ...studio.value, view: { projekt: 'p-1' } }
+    await open()
+    projekte = [{ ...HOUSE, chats: 1 }] // a new chat: no event tells the list
+    await click(/^Project:/)
+    expect(find('[role="menuitemradio"]', /House/)!.textContent).toContain('1 chat')
+    projekte = [{ ...HOUSE, chats: 1, bilder: 0 }]
+    await click(/^Edit “House”/)
+    await click(/^Delete project/)
+    expect(host.querySelector('.cs-discard')!.textContent).toContain('1 chat stays and then belongs to no project.')
+    await click('No')
+    projekte = [{ ...HOUSE, chats: 2, bilder: 1 }]
+    act(projekteChanged)
+    await settle()
+    await click(/^Delete project/)
+    expect(host.querySelector('.cs-discard')!.textContent).toContain('2 chats · 1 image stay and then belong')
   })
 })
 

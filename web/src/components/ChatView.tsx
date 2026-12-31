@@ -1538,8 +1538,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               typed()
             }}
             onPaste={(e) => {
-              // a screenshot or photo from the clipboard: attach it (text pastes as usual)
-              const files = [...e.clipboardData.files].filter(isImageFile)
+              // a screenshot, or files copied in their folder: attach them (text pastes as usual)
+              const files = [...e.clipboardData.files]
               if (!files.length) return
               e.preventDefault()
               attachFiles(files)
