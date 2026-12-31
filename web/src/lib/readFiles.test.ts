@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { DIKTAT_RATE as rate } from './dictation'
-import { joined, writeDown, type Speakers } from './readFiles'
+import { countDiff, diffLines } from './diff'
+import { joined, sentencesOf, writeDown, type Speakers } from './readFiles'
 
 vi.mock('./mediaLength', () => ({ refuseLong: async () => {} }))
 const turn = (start: number, end: number, speaker: number) => ({ start: start * rate, end: end * rate, speaker })
@@ -35,4 +36,25 @@ it('asks nobody who speaks when it is one person', async () => {
   expect(await write({ model: true, count: 0 })).toEqual(['[0 s · Voice 3] Hello.'])
   expect(await write(false)).toEqual(['Hello.'])
   vi.unstubAllGlobals()
+})
+
+it('a PDF with two more words differs in one sentence, however its lines break', () => {
+  const pdf = new File([], 'Vertrag.PDF'), word = new File([], 'Vertrag.docx')
+  const before = 'Vertrag\nDer Mieter verpflichtet sich, die Wohnung pfleglich zu behandeln und Schäden unverzüglich der\nVermieterin zu melden. Schönheitsreparaturen übernimmt der Mieter auf eigene Kosten, soweit\ndies gesetzlich zulässig ist. Die Kosten der Kleinreparaturen trägt der Mieter bis zu einem Betrag\nvon 100 Euro je Einzelfall, höchstens jedoch acht Prozent der Jahresnettokaltmiete.\nUntervermietung bedarf der Zustimmung der Vermieterin.'
+  const after = 'Vertrag\nDer Mieter verpflichtet sich, die Wohnung stets sehr pfleglich zu behandeln und Schäden\nunverzüglich der Vermieterin zu melden. Schönheitsreparaturen übernimmt der Mieter auf eigene\nKosten, soweit dies gesetzlich zulässig ist. Die Kosten der Kleinreparaturen trägt der Mieter bis zu\neinem Betrag von 100 Euro je Einzelfall, höchstens jedoch acht Prozent der Jahresnettokaltmiete.\nUntervermietung bedarf der Zustimmung der Vermieterin.'
+  const rows = diffLines(sentencesOf(pdf, before), sentencesOf(pdf, after))
+  expect(countDiff(rows)).toEqual({ added: 0, removed: 0, changed: 1 })
+  expect(rows.flatMap((row) => (row.kind === 'changed' ? row.after.filter((part) => part.changed).map((part) => part.text) : []))).toEqual(['stets sehr '])
+  // and the Word file of the same contract is the same text
+  const paragraphs = `Vertrag\n${before.slice(8).replace(/\n/g, ' ')}`
+  expect(sentencesOf(word, paragraphs)).toBe(sentencesOf(pdf, before))
+})
+
+it('a page of a PDF keeps its headings, items and rows, without the page number', () => {
+  const pdf = new File([], 'a.pdf')
+  const long = 'Die Miete ist am dritten Werktag eines Monats fällig und wird auf das Konto der Vermie-'
+  expect(sentencesOf(pdf, `§ 3 Miete\n${long}\nterin überwiesen, siehe Nr. 5 und Abs. 2.\n1. Ein-\n2. Auszug\nMiete 600 €\nSeite 1 von 2\n\n${long.slice(0, -1)}n`))
+    .toBe('§ 3 Miete\nDie Miete ist am dritten Werktag eines Monats fällig und wird auf das Konto der Vermieterin überwiesen, siehe Nr. 5 und Abs. 2.\n1. Ein-\n2. Auszug\nMiete 600 €\nDie Miete ist am dritten Werktag eines Monats fällig und wird auf das Konto der Vermien')
+  expect(sentencesOf(new File([], 'a.py'), 'eins. Zwei\ndrei')).toBe('eins. Zwei\ndrei')
+  expect(sentencesOf(new File([], 'a.xlsx'), 'Haus. Zwei\tdrei')).toBe('Haus. Zwei\tdrei')
 })

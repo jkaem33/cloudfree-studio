@@ -258,7 +258,7 @@ If one tool of the workspace breaks, it says so and offers **Start again**. The 
 ### Texts and code
 
 - **Agent for a folder** reads a folder of your computer and changes files there, see [below](#agent-for-a-folder).
-- **Compare two texts** shows added, removed and changed lines, and within them the changed words (in very long changed passages only the lines). It needs no model and takes up to 2 MB per text, also from a Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) file. The model can explain the differences if you ask.
+- **Compare two texts** shows added, removed and changed lines, and within them the changed words (in very long changed passages only the lines). It needs no model and takes up to 2 MB per text, also from a PDF, Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) file or a picture. The text of a document comes in with one sentence per line, so a contract that only breaks its lines elsewhere shows no differences. The model can explain the differences if you ask.
 - **Edit code** opens up to 12 files with up to 300,000 characters each. Describe a change; the model writes only the places that change, and you see the difference before anything happens. In a long file it works through one part after the other. **Undo the last accepted proposal** works until you type in the file yourself. Only **Save file** writes to the disk. Files have to be UTF-8 text; line ends stay as they were.
   - **Single places:** untick a change you do not want, then choose **Take the ticked changes**.
   - **Comments:** click a line of the difference (or go there with the arrow keys and press Enter) and write what should be different. **Send comments** lets the model change its proposal.

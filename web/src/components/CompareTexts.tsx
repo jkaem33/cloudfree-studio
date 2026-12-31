@@ -2,6 +2,7 @@ import { useDeferredValue, useMemo } from 'react'
 import { useT } from '../i18n'
 import { useDraft } from '../lib/drafts'
 import { diffLines, sameLineEnds } from '../lib/diff'
+import { sentencesOf } from '../lib/readFiles'
 import { STEP_CHARS } from '../lib/step'
 import { DiffView } from './DiffView'
 import { Go } from './ToolPane'
@@ -37,7 +38,7 @@ export function CompareTexts({ source, busy, blocked, read, fail, explain }: {
   const side = (label: string, value: string, set: Put, start: string) => {
     const take = ([file]: File[]) => void read(file).then(text => {
       if (text.length > MAX) throw Error(t('work.texts.tooLarge'))
-      set(() => text)
+      set(() => sentencesOf(file, text))
     }).catch(fail)
     return <WorkText label={label} placeholder={t('work.texts.drop')} rows={9} value={value} put={set} take={take} multiple={false} code disabled={busy}
       add={{ label: t('work.texts.open'), name: label + ' · ' + t('work.texts.open') }}>

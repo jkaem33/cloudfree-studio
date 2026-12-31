@@ -53,6 +53,42 @@ export async function textOf(file: File, noVision: string | null, signal?: Abort
   return text
 }
 
+const ITEM = /^(?:[-–•*·▪‣◦]|\(?\d{1,3}[.)]|\(?[a-z]\)|§)\s/
+const PAGE_NUMBER = /^(?:[-–]\s*)?(?:Seite|Page)?\s*\d{1,4}(?:\s*(?:von|of|\/)\s*\d{1,4})?(?:\s*[-–])?$/i
+
+/** The lines of a page end where the paper does. This joins them to paragraphs again: where the next word would still have
+ * fitted, somebody began a new one. */
+function unwrapped(text: string): string {
+  const lines = text.split('\n').map(line => line.trim())
+  const kept = lines.filter((line, i) => !(PAGE_NUMBER.test(line) && (!lines[i - 1] || !lines[i + 1]))) // at the edge of a page
+  const lengths = kept.filter(Boolean).map(line => line.length).sort((a, b) => a - b)
+  const full = lengths[Math.floor(lengths.length * 0.9)] ?? 0
+  const out: string[] = []
+  let last = ''
+  for (const line of kept) {
+    if (!line) continue
+    const fits = last.length + 1 + line.split(' ', 1)[0].length <= full * 0.92
+    if (!last || full < 40 || fits || ITEM.test(line)) out.push(line)
+    // "Kleinrepara-|turen" is one word, "Ein-|und Auszug" stays
+    else if (/\p{Ll}-$/u.test(last) && /^\p{Ll}/u.test(line) && !/^(?:und|oder|bzw|sowie|bis|and|or|to)\b/.test(line)) out[out.length - 1] = out.at(-1)!.slice(0, -1) + line
+    else out[out.length - 1] += ` ${line}`
+    last = line
+  }
+  return out.join('\n')
+}
+
+/** Not behind "Nr.", "z. B." or "am 3.". */
+const SENTENCE_END = /(?<=(?:\p{L}{4}|\d{4}|[)%€”“"»])[.!?][”“"»)]?)[ ]+(?=[\p{Lu}\d„“"«»(§])/gu
+
+/** Text of a document as the comparison needs it: one sentence per line. Two PDFs of the same contract break their lines
+ * elsewhere after one more word, and a paragraph of a Word file is one long line. Tables keep their rows. */
+export function sentencesOf(file: File, text: string): string {
+  const kind = fileKind(file)
+  if (kind !== 'document' && kind !== 'picture') return text
+  const office = /\.(docx|xlsx|pptx)$/i.test(file.name)
+  return (office ? text : unwrapped(text)).split('\n').map(line => (/\t|\|/.test(line) ? line : line.replace(SENTENCE_END, '\n'))).join('\n')
+}
+
 /** Who speaks when: `false` writes everything down as one voice. `model`: the detection of speakers is installed. */
 export type Speakers = false | { model: boolean; count: number }
 
