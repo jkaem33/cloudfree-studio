@@ -210,7 +210,7 @@ export const models: Shape<typeof en> = {
 
     layouts: "Eigene Layouts",
     layoutName: "Name des Layouts",
-    layoutHelp: "Speichere den aktiven Bereich, die Spaltenbreite und die Anordnung. Mit Alt oder ⌥ und den Tasten 1 bis 7 wechselst du den Bereich, außer während du in ein Feld schreibst. Esc bricht den aktiven Vorgang ab oder schließt das Fenster.",
+    layoutHelp: "Speichere den aktiven Bereich, die Spaltenbreite und die Anordnung. Mit Alt oder ⌥ und den Tasten 1 bis 7 wechselst du den Bereich, außer während du in ein Feld schreibst. Esc bricht den aktiven Vorgang ab oder schließt das Fenster. Ein Werkzeug in eigenem Fenster bleibt offen, wenn du den Arbeitsbereich schließt.",
     batchHelp: "Wähle bis zu zehn Textdateien mit insgesamt 500 KB und jeweils bis zu 100.000 Zeichen. Sieh dir jedes Ergebnis an und speichere es als Kopie. Deine Dateien bleiben, wie sie sind.",
     fileFormat: "Dateiformat",
 

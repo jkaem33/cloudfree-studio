@@ -210,7 +210,7 @@ export const models = {
 
     layouts: "My layouts",
     layoutName: "Layout name",
-    layoutHelp: "Save the active section, the column width and the arrangement. Press Alt or ⌥ and keys 1 to 7 to switch sections, except while you type in a field. Esc cancels the current task or closes the window.",
+    layoutHelp: "Save the active section, the column width and the arrangement. Press Alt or ⌥ and keys 1 to 7 to switch sections, except while you type in a field. Esc cancels the current task or closes the window. A tool in its own window stays open when you close the workspace.",
     batchHelp: "Choose up to ten text files with 500 KB in total and up to 100,000 characters each. Look at every result and save it as a copy. Your files stay as they are.",
     fileFormat: "File format",
 
