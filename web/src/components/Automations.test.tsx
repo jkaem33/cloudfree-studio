@@ -258,3 +258,48 @@ it('plans with the model of the settings and says how many new files still wait'
   await act(async () => inside('Schedule it').click())
   expect(sent[0].body.model).toBe('fast')
 })
+
+it('keeps what was entered when the schedule is removed elsewhere, and makes a new one of it', async () => {
+  let rows: object[] = [row]
+  const sent = server([])
+  const post = globalThis.fetch
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    await post(url, init)
+    if (init?.method === 'PUT') return Response.json({ detail: 'Workflow not found.' }, { status: 404 })
+    if (init?.method === 'POST') rows = [{ ...row, id: 'new', text: 'long' }]
+    return Response.json(rows)
+  })
+  await open()
+  const card = () => host.querySelector('article')!
+  await act(async () => within(card(), 'Change').click())
+  await type(card().querySelector('textarea')!, 'long')
+  rows = []
+  await act(async () => within(card(), 'Save the changes').click())
+  expect(card().querySelector('textarea')!.value).toBe('long')
+  expect(Array.from(card().querySelectorAll('[role=alert]'), e => e.textContent)).toEqual([expect.stringContaining('This schedule is not there any more')])
+  await act(async () => within(card(), 'Save as a new schedule').click())
+  expect(sent.map(call => [call.method, call.url, call.body.text])).toEqual([['PUT', '/api/workspace/schedules/x', 'long'], ['POST', '/api/workspace/schedules', 'long']])
+  expect(Array.from(host.querySelectorAll('article'), e => e.id)).toEqual(['schedule-new'])
+})
+
+it('asks nothing when only the model is gone and nothing was changed', async () => {
+  const sent = server([{ ...row, model: 'gone' }])
+  await open()
+  const card = () => host.querySelector('article')!
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  await act(async () => within(card(), 'Change').click())
+  await act(async () => within(card(), 'Cancel').click())
+  expect(confirm).not.toHaveBeenCalled()
+  // saving without another change still takes the model out
+  await act(async () => within(card(), 'Change').click())
+  await act(async () => within(card(), 'Save the changes').click())
+  expect(sent[0].body).not.toHaveProperty('model')
+})
+
+it('says that a schedule leaves out what it saves in the folder it reads', async () => {
+  server([{ ...row, text: '', read: { folder: '/h/Notes' }, save: { folder: '/h/Notes', format: 'md' } }, { ...row, id: 'y', text: '', read: { folder: '/h/Notes' }, save: { folder: '/h/Out', format: 'md' } }])
+  await open()
+  for (const article of host.querySelectorAll('article')) await act(async () => within(article, 'Change').click())
+  expect(Array.from(host.querySelectorAll('article'), e => e.textContent!.includes('What this schedule itself saves in the folder is left out'))).toEqual([true, false])
+})

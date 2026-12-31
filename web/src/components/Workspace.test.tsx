@@ -534,6 +534,50 @@ it('keeps several workflows with branches by name, and brings a replaced one bac
   expect(flowTexts()).toEqual(['three'])
 })
 
+it('keeps a running workflow in hand while a notice brings a saved one back', async () => {
+  await tool('graph')
+  await keepFlow('Letters', 'one')
+  await click(inFlow('Remove'))
+  await type(input(), 'source')
+  await click([...pane().querySelectorAll('summary')].find(e => e.textContent === 'Letters')!.parentElement!.querySelector<HTMLElement>('.btn--ghost')!)
+  expect(flowsKept()).toEqual([])
+  let finish = (_: unknown) => {}
+  answer = call => call.path.endsWith('/step') ? new Promise(resolve => { finish = resolve }) : []
+  await click(button('Run workflow'))
+  await click(all('.toast button', 'Undo').at(-1)!)
+  expect(flowsKept()).toEqual([['Letters', 'one']])
+  expect(button('Run workflow')).toHaveProperty('disabled', true)
+  await click(all('.workspace-state button', 'Stop')[0])
+  expect(steps()[0].signal!.aborted).toBe(true)
+  await act(async () => finish({ text: 'late', model: 'alpha' }))
+})
+
+it('shows sorted lines as they are, and saves them so', async () => {
+  Object.assign(URL, { createObjectURL: () => 'blob:file', revokeObjectURL: () => {} })
+  await tool('graph')
+  await type(input(), '14. May meeting\n3. May bill\n# Room 5\n5*3*2 = 30')
+  const lines = '# Room 5\n3. May bill\n5*3*2 = 30\n14. May meeting'
+  await type(all('.flow-node')[0].querySelector('select')!, 'sortLines')
+  await click(button('Run workflow'))
+  expect(all('.flow-node > .flow-result')[0].querySelector('.result-lines')!.textContent).toBe(lines)
+  await click(visible('.result-actions button', 'Save')[0])
+  await click(all('[role=menuitem]', 'Word')[0])
+  expect(sent.find(call => call.path === '/api/workspace/document')!.body).toEqual({ text: lines, title: 'Result', format: 'docx', lines: true })
+  let words = ''
+  window.addEventListener('studio:chat-with', event => { words = (event as CustomEvent<string>).detail }, { once: true })
+  await click(visible('.result-actions button', 'Go on in the chat')[0])
+  expect(words).toBe(lines)
+})
+
+it('does not start a workflow whose template names a step that is not there', async () => {
+  await tool('graph')
+  await type(input(), 'source')
+  await type(all('.flow-node')[0].querySelector('select')!, 'substitute')
+  await type(all('.flow-node')[0].querySelector('textarea')!, 'Hello {{2}}')
+  expect(button('Run workflow')).toHaveProperty('disabled', true)
+  expect(pane().textContent).toContain('The template in step 1 names step 2')
+})
+
 it('shows the workflow an earlier version saved without a name, until it is removed', async () => {
   const old = JSON.stringify([{ id: 1, kind: 'infer', instruction: 'from before', parents: [], condition: '', invert: false, repeat: 1, retries: 0 }])
   localStorage.setItem('studio.graph.v1', old)
@@ -654,7 +698,8 @@ it('shows the answer to a goal first and the way there in words', async () => {
   expect([...parts.querySelectorAll('header strong')].map(e => e.textContent)).toEqual(['1. Count', '2. Searched for “May”'])
   expect(parts.textContent).toContain('13 words, ')
   expect(results.textContent).not.toContain('{"')
-  expect(parts.querySelectorAll('.result-card')[1].querySelectorAll('br')).toHaveLength(1)
+  // lines of the text, not Markdown: each keeps its place and every sign
+  expect(parts.querySelector('.result-lines')!.textContent).toBe('On 3 May we eat.\nOn 9 May we sing.')
 })
 
 it('opens from the command palette, which knows no model', async () => {

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { t as text, useT } from '../i18n'
-import { node, type FlowNode, type NodeKind } from '../lib/flow'
+import { named, node, type FlowNode, type NodeKind } from '../lib/flow'
 import { FlowMap } from './FlowMap'
 import { OnlyIf } from './OnlyIf'
 import { readStep } from './StepList'
@@ -47,7 +47,7 @@ export function FlowNodes({ nodes, set, scheduled = false, children }: {
     {nodes.length > 1 && <FlowMap nodes={nodes} set={set} />}
     {nodes.map((n, i) => {
       const patch = (changes: Partial<FlowNode>) => set(nodes.map(v => v === n ? { ...v, ...changes } : v))
-      const inUse = nodes.some(v => v.parents.includes(n.id))
+      const inUse = nodes.some(v => v.parents.includes(n.id) || named(v).includes(n.id))
       return <section className="flow-node" key={n.id} aria-label={step(n.id)}>
         <div className="tool-row">
           <strong>{step(n.id)}</strong>

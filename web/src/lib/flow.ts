@@ -1,5 +1,6 @@
 import { t } from '../i18n'
 import { draftOf, setDraft } from './drafts'
+import type { Form } from './results'
 import { CutOff, STEP_CHARS } from './step'
 
 export type NodeKind = 'team' | 'infer' | 'unique' | 'sortLines' | 'mergeText' | 'substitute'
@@ -30,8 +31,27 @@ export function validFlow(value: unknown): value is FlowNode[] {
   return true
 }
 
-/** Steps whose result is lines, not an answer: shown line by line. */
-export const LINE_KINDS: NodeKind[] = ['unique', 'sortLines', 'substitute']
+/** The steps a template names: {{1}}. */
+export const named = (n: FlowNode) => n.kind === 'substitute' ? [...new Set(Array.from(n.instruction.matchAll(/\{\{([0-9]+)\}\}/g), found => +found[1]))] : []
+/** A template that names a step which does not come before it. */
+export function lostStep(nodes: FlowNode[]) {
+  const before = new Set<number>()
+  for (const n of nodes) {
+    const step = named(n).find(id => !before.has(id))
+    if (step !== undefined) return { n: n.id, step }
+    before.add(n.id)
+  }
+}
+/** How each result is written: the model answers in Markdown, the person's own text is what it is (server: schedules.py). */
+export function formsOf(nodes: FlowNode[], values: Record<number, string | undefined>) {
+  const forms = new Map<number, Form | undefined>()
+  for (const n of nodes) {
+    const from = [...new Set([...n.parents, ...named(n)].filter(id => values[id] !== undefined).map(id => forms.get(id)))]
+    const all = from.length > 1 ? 'mixed' : from.length ? from[0] : 'lines'
+    forms.set(n.id, ['infer', 'team'].includes(n.kind) ? undefined : n.kind === 'mergeText' ? all : all ?? 'mixed')
+  }
+  return forms
+}
 /** As in a phone book: "Äpfel" beside "Apfel", small letters among the big ones, 9 before 10 (server: schedules.py). */
 export function sortLines(lines: string[]) {
   const key = (line: string) => line.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('ß', 'ss')
@@ -86,7 +106,7 @@ export function unchanged(before:FlowNode[],after:FlowNode[]){
   const logic=({position:_,output:__,...rest}:FlowNode)=>JSON.stringify(rest)
   const old=new Map(before.map(n=>[n.id,logic(n)]))
   const same=new Set<number>()
-  for(const n of after)if(old.get(n.id)===logic(n)&&n.parents.every(id=>same.has(id)))same.add(n.id)
+  for(const n of after)if(old.get(n.id)===logic(n)&&[...n.parents,...named(n)].every(id=>same.has(id)))same.add(n.id)
   return same
 }
 
@@ -94,7 +114,7 @@ export function unchanged(before:FlowNode[],after:FlowNode[]){
 export async function executeFlow(nodes: FlowNode[], source: string, signal: AbortSignal,
   infer: (instruction:string,input:string,role?:ReviewStage)=>Promise<string>, report:(id:number,value?:string)=>void, invalid:string,
   resume:Snapshot['values']={}, stage?:(id:number,role:ReviewStage,text:string)=>void) {
-  if (!validFlow(nodes) || nodes.some(n => ['infer','team'].includes(n.kind) && !n.instruction.trim())) throw Error(invalid)
+  if (!validFlow(nodes) || lostStep(nodes) || nodes.some(n => ['infer','team'].includes(n.kind) && !n.instruction.trim())) throw Error(invalid)
   const pending = new Map<number,Promise<string|undefined>>()
   let slot = Promise.resolve(), stopped = false
   const check = () => { signal.throwIfAborted(); if (stopped) throw Error(invalid) }
@@ -104,6 +124,7 @@ export async function executeFlow(nodes: FlowNode[], source: string, signal: Abo
   }
   async function run(n: FlowNode) {
     const inputs = await Promise.all(n.parents.map(id => pending.get(id)!))
+    const steps = Object.fromEntries(await Promise.all(named(n).map(async id => [id, await pending.get(id) ?? ''] as const)))
     check()
     if(Object.hasOwn(resume,n.id)){
       const answer=resume[n.id]??undefined
@@ -145,12 +166,12 @@ export async function executeFlow(nodes: FlowNode[], source: string, signal: Abo
       } else if (n.kind === 'unique') text = [...new Set(text.split(/\r?\n/))].join('\n')
       else if (n.kind === 'sortLines') text = sortLines(text.split(/\r?\n/)).join('\n')
       else if (n.kind === 'substitute') {
-        const vars: Record<string,string> = {input:text,source,iteration:String(i)}
-        n.parents.forEach((id,j) => { vars[String(id)] = inputs[j] ?? '' })
+        const vars: Record<string,string> = {input:text,source,iteration:String(i),...steps}
         let length = 0
-        text = bounded(n.instruction.replace(/\{\{(input|source|iteration|\d+)\}\}/g,(_,key:string) => {
-          if (!Object.hasOwn(vars,key) || (length += vars[key].length) > STEP_CHARS) throw Error(invalid)
-          return vars[key]
+        text = bounded(n.instruction.replace(/\{\{(input|source|iteration|[0-9]+)\}\}/g,(_,key:string) => {
+          const value = vars[/^[0-9]/.test(key) ? +key : key]
+          if ((length += value.length) > STEP_CHARS) throw Error(t('work.error.tooLong'))
+          return value
         }))
       }
     }

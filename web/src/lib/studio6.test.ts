@@ -1,6 +1,7 @@
 import {compareNative,resetNative,timeRender} from './imageTiming'
 import {expect, it, vi} from 'vitest'
-import {executeFlow, node, sortLines, validFlow, restoreFlow, type FlowNode} from './flow'
+import {executeFlow, formsOf, node, sortLines, unchanged, validFlow, restoreFlow, type FlowNode} from './flow'
+import {lineByLine} from './results'
 import {readCut,saveCut} from './cutProject'
 import {geometry,interpolate,plain,splitClip,type Clip} from './timeline'
 
@@ -91,4 +92,28 @@ it('keeps two texts apart where they come together, and lines of a list without 
   await executeFlow([...both,{...node(3,[1,2]),kind:'mergeText'},{...node(4,[1,2]),kind:'unique'}],'',signal,infer,report,'error')
   expect(report).toHaveBeenCalledWith(3,'First:\n- one\n\nSecond')
   expect(report).toHaveBeenCalledWith(4,'First:\n- one\nSecond')
+})
+it('fills a template with the result of any step before it, also of one that takes longer',async()=>{
+  const report=vi.fn(), infer=vi.fn(async (instruction:string)=>instruction)
+  const flow:FlowNode[]=[{...node(1),instruction:'one'},{...node(2,[1]),instruction:'two'},{...node(3),instruction:'three'},
+    {...node(4,[2]),kind:'substitute',instruction:'{{1}}, {{input}}, {{3}}'}]
+  await executeFlow(flow,'',signal,infer,report,'error')
+  expect(report).toHaveBeenCalledWith(4,'one, two, three')
+  // without a connection a change of that step still counts
+  expect([...unchanged(flow,flow.map(n=>n.id===3?{...n,instruction:'other'}:n))]).toEqual([1,2])
+  await expect(executeFlow([{...node(1),kind:'substitute',instruction:'{{1}}'}],'',signal,infer,report,'error')).rejects.toThrow('error')
+})
+it('knows whose words a result is made of: only the model writes Markdown',()=>{
+  const flow:FlowNode[]=[{...node(1),kind:'sortLines'},{...node(2),instruction:'x'},{...node(3,[2]),kind:'unique'},
+    {...node(4,[1]),kind:'substitute',instruction:'a {{input}}'},{...node(5),kind:'substitute',instruction:'{{2}}'},
+    {...node(6,[2,1]),kind:'mergeText'},{...node(7,[1,4]),kind:'mergeText'},{...node(8,[2]),kind:'mergeText'}]
+  const values=Object.fromEntries(flow.map(n=>[n.id,'x']))
+  expect([...formsOf(flow,values).values()]).toEqual(['lines',undefined,'mixed','lines','mixed','mixed','lines',undefined])
+  // a branch that was skipped has no part in it
+  expect(formsOf(flow,{...values,2:undefined}).get(6)).toBe('lines')
+})
+// The same cases are in server/tests/test_schedule_runs.py
+it('keeps the numbers and stars of lines in Markdown',()=>{
+  expect(lineByLine('14. Mai\n3. Mai: 5*3*2\n**fett** Nutzer*innen')).toBe('14\\. Mai  \n3\\. Mai: 5\\*3\\*2  \n**fett** Nutzer\\*innen')
+  expect(lineByLine('a\n```\n1. x*y\n```\n`b*c` 2*3')).toBe('a  \n```\n1. x*y\n```  \n`b*c` 2\\*3')
 })

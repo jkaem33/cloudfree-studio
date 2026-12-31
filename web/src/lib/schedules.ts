@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import type { FlowNode } from './flow'
+import type { Form } from './results'
 import { useToast } from '../components/ui'
 import { formatDate, t } from '../i18n'
 import { notifySchedule, studioInBackground } from './notify'
@@ -30,8 +31,7 @@ export interface ScheduleRun {
   read?: string[]
   unread?: string[]
   left?: number
-  /** Lines, not an answer: each keeps its place */
-  lines?: boolean
+  form?: Form
   saved?: string
   save_error?: string
 }

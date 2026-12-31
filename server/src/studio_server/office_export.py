@@ -697,11 +697,15 @@ def cited(content: str, passages: list[dict[str, Any]]) -> list[str]:
     return out
 
 
-def answer(content: str, title: str, fmt: str, sources: Sequence[str] = (), pictures: Sequence[tuple[Picture, str]] = ()) -> tuple[str, bytes]:
+def answer(content: str, title: str, fmt: str, sources: Sequence[str] = (), pictures: Sequence[tuple[Picture, str]] = (),
+           lines: bool = False) -> tuple[str, bytes]:
     """One answer (Markdown) as (name, file). The name is the heading it starts with, or else `title`, which then
     stands above the text; not in Excel when the answer has a table, which can start in the first row then. Below the
-    text: `pictures` that were ordered with it, each with what it shows, and the list of `sources`."""
-    page = Blocks(f"<main>{render(content)}</main>")
+    text: `pictures` that were ordered with it, each with what it shows, and the list of `sources`. `lines`: no Markdown,
+    every sign means itself."""
+    page = Blocks("" if lines else f"<main>{render(content)}</main>")
+    if lines:
+        page.blocks.append({"kind": "text", "runs": [(content.replace("\r\n", "\n"), frozenset())]})
     for block in page.blocks:
         if block["kind"] == "heading":
             block["level"] -= 1  # `render` starts at 3, below title and speaker

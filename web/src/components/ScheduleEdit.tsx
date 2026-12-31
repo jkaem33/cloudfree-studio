@@ -30,8 +30,10 @@ export interface ScheduleTools {
 interface Entered { name: string; text: string; steps: string; nodes: FlowNode[] | null; options: StepOptions; plan: ScheduleDraft }
 
 /** A schedule with everything it consists of, to change. Its results stay. */
-export function EditSchedule({ item, tools, busy, error, save, close }: {
+export function EditSchedule({ item, gone, tools, busy, error, save, close }: {
   item: Scheduled
+  /** It was removed meanwhile: what is entered here can only become a new one. */
+  gone: boolean
   tools: ScheduleTools
   busy: boolean
   /** Why the server did not take the last change. */
@@ -49,17 +51,17 @@ export function EditSchedule({ item, tools, busy, error, save, close }: {
   const change = (part: Partial<Entered>) => set(old => ({ ...old, ...part }))
   const { name, nodes, options, plan } = now
   const steps = now.steps.split('\n').map(s => s.trim()).filter(Boolean)
-  const changed = lost || JSON.stringify(now) !== JSON.stringify(before)
+  const changed = JSON.stringify(now) !== JSON.stringify(before)
   useUnsaved(changed)
   const model = options.choice === 'kept' ? item.model! : tools.pick(options, options.knowledge || steps.length > 1 || now.text.length > 2000 || plan.fresh || plan.kind === 'file')
   const { profile, knowledge, folders } = options
   const work = { name: name.trim(), text: now.text, steps, nodes, profile, knowledge, folders, model }
-  const missing = scheduleGap(work, plan, before.plan.once)
+  const missing = scheduleGap(work, plan, gone ? null : before.plan.once)
   useEffect(() => box.current?.querySelector<HTMLInputElement>('input')?.focus(), [])
   const put: Put = next => set(old => ({ ...old, text: next(old.text) }))
   return <div ref={box} className="schedule-edit tool-form">
     <h5>{t('work.schedule.edit', { name: item.name })}</h5>
-    {item.running && <p>{t('work.schedule.editRuns')}</p>}
+    {gone ? <p role="alert">{t('work.schedule.gone')}</p> : item.running && <p>{t('work.schedule.editRuns')}</p>}
     {lost && <p role="status">{t('work.schedule.modelGone')}</p>}
     <label className="field-short">{t('work.schedule.name')} <input type="text" maxLength={100} value={name} onChange={event => change({ name: event.target.value })} /></label>
     <div className="schedule-edit__work">
@@ -76,8 +78,8 @@ export function EditSchedule({ item, tools, busy, error, save, close }: {
     </div>
     <h6>{t('work.schedule.plan')}</h6>
     <div className="schedule-form"><ScheduleForm draft={plan} change={plan => change({ plan })} files={tools.files} /></div>
-    <Go label={t('work.schedule.editSave')} disabled={busy} why={missing && t(missing)} onClick={() => {
-      if (!changed) return close()
+    <Go label={t(gone ? 'work.schedule.saveNew' : 'work.schedule.editSave')} disabled={busy} why={missing && t(missing)} onClick={() => {
+      if (!changed && !lost && !gone) return close()
       void save(scheduleBody(work, plan)).then(done => { if (done) close() })
     }}>
       <button type="button" className="btn btn--ghost" onClick={() => { if (!changed || ask(box.current, t('work.schedule.editDrop'))) close() }}>{t('common.action.cancel')}</button>

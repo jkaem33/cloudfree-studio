@@ -17,6 +17,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -66,6 +67,8 @@ EXTENSIONS = {
     "text": tuple(documents.TEXT_EXTENSIONS), "csv": (".csv", ".tsv"),
 }
 
+RESULTS = "results:"  # no id of a schedule begins so
+
 FolderPath = Annotated[str, Field(min_length=1, max_length=2000)]
 
 
@@ -89,17 +92,18 @@ def folder_of(folders: knowledge.Folders, raw: str) -> Path | None:
     return folders.allowed({"pfad": raw})
 
 
-def save(folders: knowledge.Folders, target: dict[str, str], name: str, text: str) -> Path:
-    """Write a result as a new file and return its path. WissenError: why not."""
+def save(folders: knowledge.Folders, target: dict[str, str], name: str, text: str, lines: bool = False) -> Path:
+    """Write a result as a new file and return its path. `lines`: every sign means itself. WissenError: why not."""
     shown = folders.display(Path(target["folder"]))
     folder = folder_of(folders, target["folder"])
     if folder is None:
         raise WissenError(404, i18n.msg("schedule.save.gone", folder=shown))
     fmt = target["format"]
     if fmt == "docx":
-        data = office_export.answer(text, name, "docx")[1]
+        data = office_export.answer(text, name, "docx", lines=lines)[1]
     else:
-        data = (office_export.text(text) if fmt == "txt" else choices.plain(text).rstrip() + "\n").encode("utf-8")
+        plain = choices.plain(text) if fmt == "md" else text if lines else office_export.text(text)
+        data = (plain.rstrip() + "\n").encode("utf-8")
     # Characters no file name may have on Windows, for every system: the folder may be shared with one
     base = " ".join(re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", name).split()).strip(". ")[:80] or "Studio"
     stem = f"{base} {datetime.now():%Y-%m-%d %H-%M}"
@@ -194,11 +198,13 @@ async def file_text(folders: knowledge.Folders, raw: str, name: str, room: int =
     return text, bool(doc.get("truncated"))
 
 
-async def read_anew(folders: knowledge.Folders, read: dict[str, Any], stopped: Callable[[], bool]) -> tuple[str, dict[str, Any]]:
+async def read_anew(inbox: Inbox, read: dict[str, Any], stopped: Callable[[], bool]) -> tuple[str, dict[str, Any]]:
     """What a run works on, as it is in the folder now, and what the result says about it. WissenError, DocumentError: why not."""
-    present = await asyncio.to_thread(files_in, folders, read["folder"])
+    folders = inbox.folders
     shown = folders.display(Path(read["folder"]))
-    if one := read.get("file"):
+    one = read.get("file")
+    present = await asyncio.to_thread(partial(files_in, folders) if one else inbox.material, read["folder"])
+    if one:
         if one not in present:
             raise WissenError(404, i18n.msg("schedule.read.file", name=one, folder=shown))
         text, cut = await file_text(folders, read["folder"], one)
@@ -234,7 +240,8 @@ class Inbox:
     """Which files of the watched folders are known. One file for all schedules (0600), written only after a change.
 
     `known[uid]["files"]`: name -> "size:date", with "-" in front while the file is gone. So a file counts once, also
-    after a change; a new file under the name of one that was taken away counts again."""
+    after a change; a new file under the name of one that was taken away counts again.
+    `known[RESULTS + folder]`: what schedules saved in the folder they work on, so that no run gets its old results again."""
 
     def __init__(self, path: Path, folders: knowledge.Folders) -> None:
         self.path, self.folders = path, folders
@@ -252,7 +259,7 @@ class Inbox:
 
     def keep_only(self, uids: set[str]) -> None:
         with self.lock:
-            if gone := self.known.keys() - uids:
+            if gone := {uid for uid in self.known if not uid.startswith(RESULTS)} - uids:
                 for uid in gone:
                     del self.known[uid]
                 self.store()
@@ -315,15 +322,30 @@ class Inbox:
             waiting.pop(name, None)
             self.ready[uid] = [other for other in self.ready.get(uid, ()) if other != name]
 
-    def wrote(self, path: Path) -> None:
-        """Studio's own result is no new file, for no schedule: two of them could keep each other busy for ever."""
+    def wrote(self, path: Path, source: str | None = None) -> None:
+        """Studio's own result is no new file, for no schedule: two of them could keep each other busy for ever.
+        `source`: the folder the run worked on."""
         st = path.stat()
         with self.lock:
-            rows = [row for row in self.known.values() if folder_of(self.folders, row["folder"]) == path.parent]
+            rows = [row for uid, row in self.known.items() if not uid.startswith(RESULTS) and folder_of(self.folders, row["folder"]) == path.parent]
+            if source and folder_of(self.folders, source) == path.parent:
+                folder = str(path.parent)
+                results = self.known.setdefault(RESULTS + folder, {"folder": folder, "types": [], "files": {}})
+                for name in list(results["files"])[:-MAX_FILES]:
+                    del results["files"][name]  # a folder with so many files is not read at all
+                rows.append(results)
             for row in rows:
                 row["files"][path.name] = f"{st.st_size}:{st.st_mtime_ns}"
             if rows:
                 self.store()
+
+    def material(self, raw: str) -> dict[str, str]:
+        """`files_in` without the results saved there by the schedules that work on this folder. One that somebody changed since
+        counts: only its size tells, because a copy or a cloud folder can give a file another date."""
+        present = files_in(self.folders, raw)
+        with self.lock:
+            results = self.known.get(RESULTS + str(folder_of(self.folders, raw)), {}).get("files", {})
+            return {name: sign for name, sign in present.items() if sign.split(":")[0] != str(results.get(name)).split(":")[0]}
 
     async def text(self, watch: dict[str, Any], name: str) -> tuple[str, bool]:
         return await file_text(self.folders, watch["folder"], name)

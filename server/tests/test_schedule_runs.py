@@ -5,7 +5,7 @@ import time
 import pytest
 from fastapi import HTTPException
 
-from studio_server.schedules import RETRY_SECONDS, kept, with_passages
+from studio_server.schedules import RETRY_SECONDS, kept, line_by_line, with_passages
 
 PATH = "/api/workspace/schedules"
 BASIC = {"name": "Daily", "steps": ["Shorten"], "text": "source", "minutes": 1440, "approved": True}
@@ -378,7 +378,7 @@ def test_texts_that_come_together_stay_apart(client, tasks):
     uid = add(client, tasks, steps=[], graph=[*both, node(3, 1, 2, kind="mergeText")])
     tick(client, tasks)
     run = view(client, uid)["history"][0]
-    assert run["text"] == "First:\n- one\n\nSecond" and run["lines"] is False
+    assert run["text"] == "First:\n- one\n\nSecond" and "form" not in run
     answers(tasks, {"text": "First:\n- one"}, {"text": "Second"})
     uid = add(client, tasks, steps=[], graph=both)
     tick(client, tasks)
@@ -394,4 +394,27 @@ def test_lines_are_sorted_like_words(client, tasks):
     uid = add(client, tasks, text="\n".join(reversed(SORTED)), steps=[], graph=[node(1, kind="sortLines", instruction="")])
     tick(client, tasks)
     run = view(client, uid)["history"][0]
-    assert run["text"].split("\n") == SORTED and run["lines"] is True
+    assert run["text"].split("\n") == SORTED and run["form"] == "lines"
+
+
+def test_a_template_takes_the_result_of_any_step_before_it(client, tasks):
+    answers(tasks, {"text": "**one**"}, {"text": "two"})
+    graph = [node(1), node(2, 1), node(3, 2, kind="substitute", instruction="{{1}} and {{input}}")]
+    uid = add(client, tasks, steps=[], graph=graph)
+    tick(client, tasks)
+    run = view(client, uid)["history"][0]
+    assert run["text"] == "**one** and two" and run["form"] == "mixed"
+    # the first step is used, also without a connection: it is no end result of its own
+    uid = add(client, tasks, steps=[], graph=[node(1), node(2, kind="substitute", instruction="Only {{1}}")])
+    tick(client, tasks)
+    assert view(client, uid)["history"][0]["text"] == "Only two"
+    calls = answers(tasks, {"text": "one"})
+    uid = add(client, tasks, steps=[], graph=[node(1), node(2, 1, kind="substitute", instruction="{{2}}")])
+    tick(client, tasks)
+    assert "Schritt 2 nennt Schritt 2" in view(client, uid)["history"][0]["error"] and not calls
+
+
+# The same cases are in web/src/lib/studio6.test.ts
+def test_lines_keep_their_numbers_and_stars_in_markdown():
+    assert line_by_line("14. Mai\n3. Mai: 5*3*2\n**fett** Nutzer*innen") == "14\\. Mai  \n3\\. Mai: 5\\*3\\*2  \n**fett** Nutzer\\*innen"
+    assert line_by_line("a\n```\n1. x*y\n```\n`b*c` 2*3") == "a  \n```\n1. x*y\n```  \n`b*c` 2\\*3"

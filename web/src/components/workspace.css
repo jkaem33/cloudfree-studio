@@ -278,7 +278,7 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 .step-list .icon-btn { margin-top: 2px; }
 .step-list__only { grid-column: 2; }
 .workspace .only-if select { flex: 1 1 210px; width: auto; }
-.workspace .only-if input { flex: 2 1 140px; width: auto; }
+.workspace .only-if input { flex: 2 1 240px; width: auto; }
 .workspace .step-list > .step-list__add { margin-inline-start: 24px; }
 .step-list__ideas { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: 34px; }
 
@@ -421,6 +421,7 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 .result-card > * + * { margin-top: 10px; }
 .result-card > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--fs-sm); color: var(--ink-2); }
 .result-card > header strong { font-weight: 600; overflow-wrap: anywhere; }
+.result-lines { white-space: pre-wrap; }
 .result-card__text { max-width: 76ch; color: var(--ink); overflow-wrap: anywhere; }
 .result-stats > summary { font-size: var(--fs-sm); font-weight: 400; color: var(--ink-3); padding-block: 2px; }
 .result-stats > p { font-size: var(--fs-sm); }

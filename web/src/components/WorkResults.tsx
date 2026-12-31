@@ -1,9 +1,7 @@
 import { formatNumber, useT } from '../i18n'
 import { downloadText } from '../lib/chatExport'
-import { lineByLine } from '../lib/results'
 import type { StepRequest, StepResult } from '../lib/step'
-import { Markdown } from './Markdown'
-import { ResultActions } from './ResultActions'
+import { ResultActions, ResultText } from './ResultActions'
 import { Speech } from './Speech'
 
 /** One result below the tool that made it. */
@@ -49,10 +47,10 @@ export function WorkResults({ cards, busy, use, resume, clear, proposed = false 
         <strong>{title === undefined ? card.label : title && (card.part || card.title === undefined ? `${index + 1}. ${title}` : title)}</strong>
         {card.text && <Speech text={card.text} />}
       </header>
-      {card.error ? <p className="result-error">{t('work.cut.failed')}: {card.error}</p> : <div className="result-card__text md"><Markdown text={card.lines ? lineByLine(card.text) : card.text} /></div>}
+      {card.error ? <p className="result-error">{t('work.cut.failed')}: {card.error}</p> : <div className="result-card__text md"><ResultText text={card.text} form={card.lines ? 'lines' : undefined} /></div>}
       {card.note && <p>{card.note}</p>}
       {card.truncated && <p className="result-cut">{t('work.cut.note')} {(card.rest?.length ?? 0) > 1 && t('work.cut.chain')}</p>}
-      {card.text && <ResultActions text={card.text} title={t('work.result.one')} lines={card.lines} busy={busy} use={use}>
+      {card.text && <ResultActions text={card.text} title={t('work.result.one')} form={card.lines ? 'lines' : undefined} busy={busy} use={use}>
         {card.truncated && card.step && <button type="button" className="btn btn--primary btn--sm" disabled={busy} onClick={() => resume(card)}>{t('work.cut.go')}</button>}
       </ResultActions>}
       {card.stats && <details className="result-stats"><summary>{card.task ? card.label : t('models.workspace.measured')}</summary><p>{[

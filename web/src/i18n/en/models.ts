@@ -273,7 +273,7 @@ export const models = {
     toVideo: "Use as video prompt",
     tool_speech: "Narration",
     tool_video: "Video",
-    flowHelp: "A step works with your text or with the results of earlier steps, as the arrows in the overview show. Under “Connections and conditions” you say what it works with, whether it runs only sometimes, and how often. In a template, {{input}} stands for the text the step works with, {{source}} for your text from the beginning, {{iteration}} for the number of the round and {{1}} for the result of step 1. The steps run one after another.",
+    flowHelp: "A step works with your text or with the results of earlier steps, as the arrows in the overview show. Under “Connections and conditions” you say what it works with, whether it runs only sometimes, and how often. In a template, {{input}} stands for the text the step works with, {{source}} for your text from the beginning, {{iteration}} for the number of the round and {{1}} for the result of step 1, also without a connection to it. The steps run one after another.",
     fromSteps: "Import steps",
     infer: "Instruction for the model",
     unique: "Remove duplicate lines",

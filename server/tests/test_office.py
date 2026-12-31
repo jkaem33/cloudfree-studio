@@ -645,3 +645,8 @@ def test_a_result_of_the_workspace_as_a_file(client):
     word = client.post(path, json={"text": "**Hi**", "title": "Result", "format": "docx"})
     assert word.content[:2] == b"PK" and "wordprocessingml" in word.headers["content-type"]
     assert client.post(path, json={"text": "x", "title": "y", "format": "exe"}).status_code == 422
+    # lines of the person: no sign in them is Markdown
+    lines = {"text": "14. Mai\n3. Mai\n# 5*3*2\n  <b>", "title": "Result", "lines": True}
+    assert client.post(path, json={**lines, "format": "txt"}).text == lines["text"]
+    body = zipfile.ZipFile(io.BytesIO(client.post(path, json={**lines, "format": "docx"}).content)).read("word/document.xml").decode()
+    assert re.findall("<w:t[^>]*>([^<]*)", body) == ["Result", "14. Mai", "3. Mai", "# 5*3*2", "  &lt;b&gt;"]

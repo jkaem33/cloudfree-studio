@@ -273,7 +273,7 @@ export const models: Shape<typeof en> = {
     toVideo: "Als Videoprompt übernehmen",
     tool_speech: "Sprechtext",
     tool_video: "Video",
-    flowHelp: "Ein Schritt arbeitet mit deinem Text oder mit den Ergebnissen früherer Schritte, so wie es die Pfeile in der Übersicht zeigen. Unter „Verbindungen und Bedingungen“ legst du fest, womit er arbeitet, ob er nur manchmal läuft und wie oft. In einer Vorlage steht {{input}} für den Text, mit dem der Schritt arbeitet, {{source}} für deinen Text vom Anfang, {{iteration}} für die Nummer des Durchlaufs und {{1}} für das Ergebnis von Schritt 1. Die Schritte laufen nacheinander.",
+    flowHelp: "Ein Schritt arbeitet mit deinem Text oder mit den Ergebnissen früherer Schritte, so wie es die Pfeile in der Übersicht zeigen. Unter „Verbindungen und Bedingungen“ legst du fest, womit er arbeitet, ob er nur manchmal läuft und wie oft. In einer Vorlage steht {{input}} für den Text, mit dem der Schritt arbeitet, {{source}} für deinen Text vom Anfang, {{iteration}} für die Nummer des Durchlaufs und {{1}} für das Ergebnis von Schritt 1, auch ohne Verbindung zu ihm. Die Schritte laufen nacheinander.",
     fromSteps: "Schritte übernehmen",
     infer: "Anweisung an das Modell",
     unique: "Doppelte Zeilen entfernen",

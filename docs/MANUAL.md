@@ -310,7 +310,7 @@ Choose documents (PDF, Word, Excel, PowerPoint, text) or paste a text of up to 9
 - **Quiz:** up to ten questions with four answers each. After each answer you see the right one and the reason from the text. At the end you can practice the wrong ones again.
 - **Flash cards:** up to twenty. A card you did not know comes back later in the same round.
 - Studio remembers your last score and what you did not know. The next time you can practice **only the hard ones**; what you know at the first try is no longer hard.
-- Is a question or card wrong? The pencil changes it, the bin takes it out (with **Undo**). **Save** below it gives you a sheet to print: first the questions, then the answers.
+- Is a question or card wrong? The pencil changes it, the bin takes it out (with **Undo**). If you leave with changes you have not saved, Studio asks first. **Save** below it gives you a sheet to print: first the questions, then the answers.
 - **Summary to listen to:** about 300 to 500 words. Listen with a voice of your system, or open the text in **Audio and music** to save it as an audio file.
 
 The chat model writes all of it and can be wrong, so compare with your material. Studio keeps up to 40 of these with your data; the documents are not kept.
@@ -336,11 +336,11 @@ One instruction for up to ten text files (500 KB together). Choose the files, sa
 
 ### Workflow with branches
 
-It has up to 16 steps. A step can be a model instruction, a team review, a template, or a fixed operation: remove duplicate lines, sort lines, merge. Each box on the map shows the beginning of its instruction, and the arrows show which way the text goes. Under **Connections and conditions** you tick the earlier steps it should read, or you connect them on the map. A step without a connection reads the text. There you also say when it runs, for example only if the text contains the word "invoice", and how often in a row. A template comes out as you write it: `{{input}}` stands for the text the step works with, `{{source}}` for your text from the beginning, `{{iteration}}` for the number of the round and `{{1}}` for the result of step 1.
+It has up to 16 steps. A step can be a model instruction, a team review, a template, or a fixed operation: remove duplicate lines, sort lines, merge. Each box on the map shows the beginning of its instruction, and the arrows show which way the text goes. Under **Connections and conditions** you tick the earlier steps it should read, or you connect them on the map. A step without a connection reads the text. There you also say when it runs, for example only if the text contains the word "invoice", and how often in a row. A template comes out as you write it: `{{input}}` stands for the text the step works with, `{{source}}` for your text from the beginning, `{{iteration}}` for the number of the round and `{{1}}` for the result of step 1. You can use the number of every earlier step, also of one that is not connected to the template.
 
 - **Team review** lets the model plan, write, check and revise. Each role can use another chat model.
 - **Save and open again** keeps it under a name in a list; the same name replaces the old one, and **Undo** brings that back. A click on a name shows the saved workflow in words, with **Open**. You can also save it as a file and open that again.
-- Sorting follows the alphabet: "Äpfel" stands beside "Apfelsaft", capital or not. Merged texts get an empty line between them.
+- Sorting follows the alphabet: "Äpfel" stands beside "Apfelsaft", capital or not. Merged texts get an empty line between them. What a fixed operation or a template makes of your own text keeps every line and sign as you typed it, on the page and in the file.
 - A step can end in a proposal for narration, a video or an image. You confirm each one.
 - **Describe what should happen** lets the chat model draft the steps. The draft only appears in the editor: check it, change it, then run it. The graph you had before can come back.
 
@@ -348,8 +348,8 @@ It has up to 16 steps. A step can be a model instruction, a team review, a templ
 
 Under **Run on a schedule** a workflow runs at an interval (15 minutes to a week), at a time of day on the days you choose, once at a date and time, or for each new file in a folder. Say what it works with, enter the steps or take your workflow with branches, give it a name and a time, and choose **Schedule it**. The schedule then stands at the top of the page, with its results.
 
-- **What it works with** is a fixed text, or **Files, read each time**: one file or all files of a folder, as they are when it runs. So you can have an overview of the open points in your notes every Monday. Of a folder it takes the newest files first, up to 50 files and 50,000 characters, and the result names what it read, what it could not read and how many did not fit. It does not look into subfolders. Every run knows the date of the day.
-- **Change** on a schedule opens all of its details: text, steps, workflow, files, time, model and folders. The results so far stay. If it is running, that run stops when you save.
+- **What it works with** is a fixed text, or **Files, read each time**: one file or all files of a folder, as they are when it runs. So you can have an overview of the open points in your notes every Monday. Of a folder it takes the newest files first, up to 50 files and 50,000 characters, and the result names what it read, what it could not read and how many did not fit. It does not look into subfolders. If it saves its results in the same folder, it leaves them out the next time, unless you changed one. Every run knows the date of the day.
+- **Change** on a schedule opens all of its details: text, steps, workflow, files, time, model and folders. The results so far stay. If it is running, that run stops when you save. If the schedule was removed in another window meanwhile, what you typed stays, and you can save it as a new schedule.
 - A schedule keeps the model that **More settings** showed when you saved it; otherwise it uses the one that is chosen in the chat then.
 
 - Studio has to be open and on power. If it is busy, a run waits until it is free, but no longer than about 15 minutes: then it is next, after the answer, the picture or the part of a clip that is being made. Nothing is interrupted, and between two schedules at least one waiting picture or clip has its turn. If a run has to wait, the reason is shown.

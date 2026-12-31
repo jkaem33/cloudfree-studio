@@ -668,7 +668,7 @@ export function Workspace() {
                   <div hidden={flow !== 'graph'}>
                     <ToolWindow title={t('work.tool.graph.name')} id="flow" {...frame('graph')}>
                       <Crash tool={t('work.tool.graph.name')}><FlowEditor models={installed} model={picked?.id} nodes={nodes} set={setNodes} busy={busy} source={source} steps={instructions} onOutput={takeAsInput}
-                        profile={profile} perform={performAt('graph')} material={material} progress={setProgress} blocked={needsChat} propose={wanted => {
+                        profile={profile} perform={performAt('graph')} fail={fail} material={material} progress={setProgress} blocked={needsChat} propose={wanted => {
                           // what to confirm stands in the workspace, also for a tool in its own window
                           if (!open || tool !== 'graph') reveal('graph')
                           setProposal(wanted, 'graph')

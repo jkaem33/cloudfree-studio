@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Folder } from 'lucide-react'
 import { api, request } from '../api/client'
 import { useT, type MessageKey } from '../i18n'
-import { validFlow, type FlowNode } from '../lib/flow'
+import { lostStep, validFlow, type FlowNode } from '../lib/flow'
 import { askNotifyPermission, notifyPermission, notifyProblem } from '../lib/notify'
 import { FILE_TYPES, weekday, when, type FileType, type Scheduled, type Timing } from '../lib/schedules'
 import { errorText } from '../state/studio'
@@ -77,6 +77,7 @@ export function scheduleGap({ name, text, steps, nodes }: ScheduleWork, draft: S
   if (fixed && text.length > 50000) return 'work.schedule.longText'
   if (nodes?.some(n => n.output || n.kind === 'team')) return 'models.workspace.approvalRequired'
   if (nodes && (!validFlow(nodes) || nodes.some(n => n.kind === 'infer' && !n.instruction.trim()))) return 'work.schedule.needGraph'
+  if (nodes && lostStep(nodes)) return 'work.schedule.noStep'
   if (!nodes && (!steps.length || steps.length > MAX_STEPS || steps.some(s => s.length > 4000 || !readStep(s).text.trim()))) return 'work.schedule.needSteps'
   if (!name.trim() || name.length > 100) return 'work.schedule.needName'
   if (kind === 'time' && !draft.at) return 'connect.schedule.noTime'
@@ -153,7 +154,7 @@ export function ScheduleSource({ draft, change, files, on = true, children }: { 
           {names.map(name => <option key={name} value={name}>{name}</option>)}
         </select></label>
         <p id={`${id}-found`} className="schedule-note" role={here?.error ? 'alert' : undefined}>{here?.error ?? [here && (here.count ? t('work.schedule.found', { count: here.count }) : t('work.schedule.foundNone')),
-          !draft.file && t('work.schedule.allHint')].filter(Boolean).join(' ')}</p>
+          !draft.file && t('work.schedule.allHint'), !draft.file && draft.save && draft.target?.pfad === draft.source.pfad && t('work.schedule.sameFolder')].filter(Boolean).join(' ')}</p>
       </div>}
     </>}
   </div>

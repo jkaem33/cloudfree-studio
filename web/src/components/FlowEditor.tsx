@@ -3,12 +3,12 @@ import { FileField } from './FileField'
 import { FlowNodes, FlowWords } from './FlowNodes'
 import { Markdown } from './Markdown'
 import { Go, More } from './ToolPane'
-import { ResultActions } from './ResultActions'
+import { ResultActions, ResultText } from './ResultActions'
 import { useToast } from './ui'
-import { lineByLine } from '../lib/results'
+import type { Form } from '../lib/results'
 import { useUndoable } from '../lib/undoable'
 import { FlowDraft } from './FlowDraft'
-import {earlierGraph,FLOWS_MAX,keepGraph,keepValues,keptValues,LINE_KINDS,restoreFlow,recoveryKey,savedFlows,setEarlierGraph,storeFlows,unchanged,type Roles,type SavedFlow,type Snapshot} from '../lib/flow'
+import {earlierGraph,FLOWS_MAX,formsOf,keepGraph,keepValues,keptValues,lostStep,restoreFlow,recoveryKey,savedFlows,setEarlierGraph,storeFlows,unchanged,type Roles,type SavedFlow,type Snapshot} from '../lib/flow'
 import {CutOff,runStep} from '../lib/step'
 import {useDraft} from '../lib/drafts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -21,7 +21,7 @@ const only=<T,>(values:Record<number,T>,ids:Set<number>):Record<number,T>=>
   Object.keys(values).every(id=>ids.has(+id))?values:Object.fromEntries(Object.entries(values).filter(([id])=>ids.has(+id)))
 
 /** What a step came to. The bar leads to the last one. */
-const Result=({n,text}:{n:FlowNode;text:string})=><div className="flow-result result-card__text md" data-result tabIndex={-1}><Markdown text={LINE_KINDS.includes(n.kind)?lineByLine(text):text}/></div>
+const Result=({text,form}:{text:string;form?:Form})=><div className="flow-result result-card__text md" data-result tabIndex={-1}><ResultText text={text} form={form}/></div>
 
 /** What one place for a workflow without a name held until 4.0.1. It stays in the list until it has a name or is removed. */
 function earlier(flows:SavedFlow[]):FlowNode[]|undefined{
@@ -54,8 +54,9 @@ type Props = {models:Model[]
   /** Why workflows may not run, null: they may. */
   blocked:ReactNode
   /** 'own': the tool shows the result itself, the bar leads there. */
-  perform:(task:(signal:AbortSignal)=>Promise<void>,result?:'own')=>Promise<void>}
-export function FlowEditor({models,model,propose,nodes,set,source,steps,profile,busy,onOutput,perform,material,progress,blocked}:Props) {
+  perform:(task:(signal:AbortSignal)=>Promise<void>,result?:'own')=>Promise<void>
+  fail:(error:unknown)=>void}
+export function FlowEditor({models,model,propose,nodes,set,source,steps,profile,busy,onOutput,perform,fail,material,progress,blocked}:Props) {
   const t = useT()
   const undoable=useUndoable()
   const toast=useToast()
@@ -65,15 +66,21 @@ export function FlowEditor({models,model,propose,nodes,set,source,steps,profile,
   const [roles,assign]=useState<Roles>({})
   const roleOptions=models.filter(m=>!m.retired&&m.compatibility?.level!=='incompatible'&&m.compatibility?.check!=='failed'&&
     (!m.license.requires_acceptance||m.license.accepted))
+  /** Not with `perform`: "Undo" in a notice works while a workflow runs, and the run must stay the one that can be stopped. */
+  function write(change:()=>void){
+    try{change()}catch(e){fail(e);return false}
+    listFlows(savedFlows())
+    return true
+  }
   /** One entry changes; the others stay as they are stored now, another window may have added some. */
-  const store=(entry:SavedFlow|undefined,gone=entry?.name)=>void perform(async()=>{
+  const store=(entry:SavedFlow|undefined,gone=entry?.name)=>write(()=>{
     const list=savedFlows(),at=list.findIndex(v=>v.name===gone),next=list.filter(v=>v.name!==gone)
     if(entry)next.splice(at<0?next.length:at,0,entry)
-    storeFlows(next);listFlows(next)
+    storeFlows(next)
   })
   function saveFlow(){
     const entry={name:name.trim(),nodes},before=savedFlows().find(v=>v.name===entry.name)
-    store(entry)
+    if(!store(entry))return
     if(before&&JSON.stringify(before.nodes)!==JSON.stringify(nodes))undoable('replaced',entry.name,()=>store(before))
     else toast(t('work.flow.kept',{name:entry.name}))
   }
@@ -159,6 +166,7 @@ export function FlowEditor({models,model,propose,nodes,set,source,steps,profile,
     set(list);update({});show({});stopAt(undefined)
   }
   const empty=nodes.find(n=>['infer','team'].includes(n.kind)&&!n.instruction.trim())
+  const lost=lostStep(nodes),forms=formsOf(nodes,values)
   const full=flows.length>=FLOWS_MAX&&!flows.some(v=>v.name===name.trim())
   const roleChoice=nodes.some(n=>n.kind==='team')&&roleOptions.length>1
   return <div className="flow-editor">
@@ -178,12 +186,12 @@ export function FlowEditor({models,model,propose,nodes,set,source,steps,profile,
         })}
         {!!values[n.id]&&n.output&&<button type="button" className="btn btn--secondary btn--sm" disabled={values[n.id]!.length>(n.output==='export'?100000:2000)}
           onClick={()=>propose({action:n.output!,value:values[n.id]!})}>{t('models.workspace.approveFlow')}</button>}
-        {cut?.node===n.id&&<><Result n={n} text={cut.text}/><p className="result-cut">{t('work.cut.note')} {nodes.some(v=>v!==n&&!Object.hasOwn(values,v.id))&&t('work.cut.chain')}</p>
+        {cut?.node===n.id&&<><Result text={cut.text}/><p className="result-cut">{t('work.cut.note')} {nodes.some(v=>v!==n&&!Object.hasOwn(values,v.id))&&t('work.cut.chain')}</p>
           <button type="button" className="btn btn--primary btn--sm" onClick={()=>void perform(signal=>run(signal,cut.state,true),'own')}>{t('work.cut.go')}</button></>}
-        {Object.hasOwn(values,n.id) && (values[n.id]==null ? <p className="tool-note">{t('models.workspace.skipped')}</p> : values[n.id] && <Result n={n} text={values[n.id]!}/>)}
-        {values[n.id] && <ResultActions text={values[n.id]!} title={t('work.result.one')} lines={LINE_KINDS.includes(n.kind)} busy={busy} use={onOutput}/>}
+        {Object.hasOwn(values,n.id) && (values[n.id]==null ? <p className="tool-note">{t('models.workspace.skipped')}</p> : values[n.id] && <Result text={values[n.id]!} form={forms.get(n.id)}/>)}
+        {values[n.id] && <ResultActions text={values[n.id]!} title={t('work.result.one')} form={forms.get(n.id)} busy={busy} use={onOutput}/>}
       </>}</FlowNodes>
-      <Go label={t('models.workspace.runGraph')} disabled={busy} why={blocked||!source.trim()&&t('work.flow.needsInput')||empty&&t('work.flow.needsStep',{n:empty.id})} onClick={()=>void perform(signal=>run(signal),'own')}>
+      <Go label={t('models.workspace.runGraph')} disabled={busy} why={blocked||!source.trim()&&t('work.flow.needsInput')||empty&&t('work.flow.needsStep',{n:empty.id})||lost&&t('work.flow.noStep',lost)} onClick={()=>void perform(signal=>run(signal),'own')}>
         {Object.keys(values).length>0&&<button type="button" className="btn btn--ghost btn--sm" onClick={()=>{
           const before=values
           update({});show({});stopAt(undefined)
@@ -203,14 +211,12 @@ export function FlowEditor({models,model,propose,nodes,set,source,steps,profile,
       </details>}
       <More title="work.flow.keep" state={flows.length||old?t('work.steps.saved',{count:flows.length+(old?1:0)}):undefined}>
         {flows.map(v=><Saved key={v.name} name={v.name} nodes={v.nodes} open={()=>{replace(v.nodes);setName(v.name)}} drop={()=>{
-          store(undefined,v.name)
-          undoable('gone',v.name,()=>store(v))
+          if(store(undefined,v.name))undoable('gone',v.name,()=>store(v))
         }}/>)}
         {old&&<Saved name={t('work.flow.earlier')} nodes={old} open={()=>replace(old)} drop={()=>{
           const text=earlierGraph()
-          const put=(value:string|null)=>void perform(async()=>{setEarlierGraph(value);keepGraph(current.current);listFlows(savedFlows())})
-          put(null)
-          undoable('gone',t('work.flow.earlier'),()=>put(text))
+          const put=(value:string|null)=>write(()=>{setEarlierGraph(value);keepGraph(current.current)})
+          if(put(null))undoable('gone',t('work.flow.earlier'),()=>put(text))
         }}/>}
         <div className="tool-row">
           <input type="text" value={name} placeholder={t('models.workspace.name')} aria-label={t('models.workspace.name')} maxLength={60} onChange={e=>setName(e.target.value)}/>

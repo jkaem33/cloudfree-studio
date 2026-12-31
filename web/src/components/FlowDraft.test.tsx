@@ -16,7 +16,7 @@ function Page() {
   const [nodes, set] = useState<FlowNode[]>([{ ...node(1), instruction: 'My own step' }])
   return <FlowEditor models={[]} propose={() => {}} nodes={nodes} set={set} source="text" steps={[]} profile="normal" busy={false} onOutput={() => {}}
     material={async () => ''} progress={() => {}} blocked={null}
-    perform={async task => { try { await task(new AbortController().signal) } catch (e) { error = String(e) } }} />
+    fail={() => {}} perform={async task => { try { await task(new AbortController().signal) } catch (e) { error = String(e) } }} />
 }
 const button = (text: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === text)!
 const instructions = () => Array.from(host.querySelectorAll<HTMLTextAreaElement>('.flow-node textarea')).map(e => e.value)

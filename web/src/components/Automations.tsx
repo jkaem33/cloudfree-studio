@@ -3,14 +3,12 @@ import { request } from '../api/client'
 import { formatDate, useT } from '../i18n'
 import { useDraft } from '../lib/drafts'
 import type { FlowNode } from '../lib/flow'
-import { lineByLine } from '../lib/results'
 import { SCHEDULE_EVENT, SHOW_RESULT_EVENT, takeWanted, when, type Scheduled, type ScheduleRun } from '../lib/schedules'
 import { errorText } from '../state/studio'
 import { EditSchedule, type ScheduleTools } from './ScheduleEdit'
 import { scheduleBody, ScheduleForm, scheduleGap, type ScheduleDraft, type ScheduleWork } from './ScheduleForm'
 import { FlowWords, StepWords } from './FlowNodes'
-import { Markdown } from './Markdown'
-import { ResultActions } from './ResultActions'
+import { ResultActions, ResultText } from './ResultActions'
 import { Go } from './ToolPane'
 import { useToast } from './ui'
 import './schedules.css'
@@ -26,9 +24,9 @@ export interface Schedules {
   saving: boolean
   error: string
   unread: string
-  /** The list as it is afterwards, null: the server did not take it. */
-  send: (path: string, body: object, method?: 'PUT') => Promise<Scheduled[] | null>
-  /** The entry the last error is about, '': the new one */
+  /** The list as it is afterwards, null: the server did not take it. `form`: the form it comes from, '' for the one below the list. */
+  send: (path: string, body: object, method?: 'PUT' | 'POST', form?: string) => Promise<Scheduled[] | null>
+  /** The form the last error is about */
   failed: string
   /** A result a notification points to, until it is on screen */
   target?: { id: string; at: number }
@@ -69,10 +67,10 @@ export function useSchedules(active: boolean): Schedules {
     window.addEventListener(SCHEDULE_EVENT, read)
     return () => { controller.abort(); clearInterval(timer); window.removeEventListener(SCHEDULE_EVENT, read) }
   }, [active, saving])
-  async function send(path: string, body: object, method: 'POST' | 'PUT' = 'POST') {
+  async function send(path: string, body: object, method: 'POST' | 'PUT' = 'POST', form = '') {
     setSaving(true)
     setError('')
-    setFailed(method === 'PUT' ? path : '')
+    setFailed(form)
     try {
       const res = await request(endpoint + path, { method, body: JSON.stringify(body) })
       const now: Scheduled[] = await res.json()
@@ -84,6 +82,13 @@ export function useSchedules(active: boolean): Schedules {
   return { items, saving, error, failed, unread, send, target, shown: () => aim(undefined) }
 }
 
+/** A schedule that was just made: everything about it happens there. */
+const goTo = (id: string) => requestAnimationFrame(() => {
+  const card = document.getElementById('schedule-' + id)
+  card?.scrollIntoView({ block: 'center' })
+  card?.focus({ preventScroll: true })
+})
+
 /** What is planned already, with the results. It stands above the form for a new one. */
 export function ScheduleCards({ schedules, tools, busy, blocked = null, locks = false }: { schedules: Schedules; tools: ScheduleTools; busy: boolean
   /** Why schedules may not run, null: they may. */
@@ -93,6 +98,10 @@ export function ScheduleCards({ schedules, tools, busy, blocked = null, locks = 
 }) {
   const t = useT()
   const { items, saving, unread, target, shown } = schedules
+  /** Entries that are being changed, as they were when the person began. They stay here also when the list no longer has them. */
+  const [changing, change] = useState<{ item: Scheduled; at: number }[]>([])
+  const listed = [...items]
+  for (const { item, at } of changing) if (!items.some(other => other.id === item.id)) listed.splice(at, 0, item)
   useEffect(() => {
     const run = target && document.getElementById(`run-${target.id}-${target.at}`)
     if (!run) return
@@ -105,10 +114,11 @@ export function ScheduleCards({ schedules, tools, busy, blocked = null, locks = 
   return <>
     {locks && <p>{t('work.schedule.locked')}</p>}
     {unread && <p role="alert">{unread}</p>}
-    {items.length > 0 && <>
+    {listed.length > 0 && <>
       <h4>{t('work.schedule.existing')}</h4>
       <fieldset disabled={busy || saving} className="schedule-cards">
-        {items.map(item => <Entry key={item.id} item={item} schedules={schedules} tools={tools} busy={busy || saving} />)}
+        {listed.map((item, at) => <Entry key={item.id} item={item} schedules={schedules} tools={tools} busy={busy || saving}
+          editing={changing.find(entry => entry.item.id === item.id)?.item} edit={open => change(old => [...old.filter(entry => entry.item.id !== item.id), ...(open ? [{ item, at }] : [])])} />)}
       </fieldset>
       <h4>{t('work.schedule.create')}</h4>
     </>}
@@ -135,13 +145,8 @@ export function NewSchedule({ schedules, spec, nodes, graph, draft, setDraft, bu
     if (!now) return
     toast(t('work.schedule.added', { name }))
     setName('')
-    // it stands above the form, and everything about it happens there
     const fresh = now.find(item => !items.some(old => old.id === item.id))
-    if (fresh) requestAnimationFrame(() => {
-      const card = document.getElementById('schedule-' + fresh.id)
-      card?.scrollIntoView({ block: 'center' })
-      card?.focus({ preventScroll: true })
-    })
+    if (fresh) goTo(fresh.id)
   }
   return <>
     <h4>{t('work.schedule.plan')}</h4>
@@ -174,14 +179,16 @@ function State({ item }: { item: Scheduled }) {
   </>
 }
 
-function Entry({ item, schedules, tools, busy }: { item: Scheduled; schedules: Schedules; tools: ScheduleTools; busy: boolean }) {
+function Entry({ item, schedules, tools, busy, editing, edit }: { item: Scheduled; schedules: Schedules; tools: ScheduleTools; busy: boolean
+  /** The entry as it was when the person began to change it: the list goes on following the server. */
+  editing?: Scheduled
+  edit: (open: boolean) => void
+}) {
   const t = useT()
   const toast = useToast()
-  const { send, error, failed } = schedules
+  const { items, send, error, failed } = schedules
   const path = '/' + encodeURIComponent(item.id)
   const act = (action: Action) => void send(`${path}/${action}`, {})
-  /** The entry as it was when the person began to change it: the list goes on following the server. */
-  const [editing, edit] = useState<Scheduled>()
   const remove = <button className="btn btn--ghost btn--sm" onClick={() => {
     if (window.confirm(t('models.workspace.removeSchedule'))) act('remove')
   }}>{t('models.library.remove')}</button>
@@ -190,13 +197,17 @@ function Entry({ item, schedules, tools, busy }: { item: Scheduled; schedules: S
     <p role="alert">{t('backup.schedule.damaged')}</p><pre>{JSON.stringify(item.damaged, null, 2)}</pre>{remove}
   </article>
   const card = 'schedule-' + item.id
+  const gone = !items.some(other => other.id === item.id)
   if (editing) return <article id={card} tabIndex={-1} className="schedule-editing" aria-label={item.name}>
-    <EditSchedule item={editing} tools={tools} busy={busy} error={failed === path ? error : ''} save={async body => {
-      const done = !!await send(path, body, 'PUT')
-      if (done) toast(t('work.schedule.edited', { name: (body as { name: string }).name }))
-      return done
+    <EditSchedule item={editing} gone={gone} tools={tools} busy={busy} error={failed === (gone ? card : path) ? error : ''} save={async body => {
+      const { name } = body as { name: string }
+      const now = gone ? await send('', body, 'POST', card) : await send(path, body, 'PUT', path)
+      if (now) toast(t(gone ? 'work.schedule.added' : 'work.schedule.edited', { name }))
+      const fresh = gone && now?.find(other => !items.some(old => old.id === other.id))
+      if (fresh) goTo(fresh.id)
+      return !!now
     }} close={() => {
-      edit(undefined)
+      edit(false)
       requestAnimationFrame(() => {
         document.getElementById(card)?.scrollIntoView({ block: 'nearest' })
         document.getElementById(card)?.focus({ preventScroll: true })
@@ -218,7 +229,7 @@ function Entry({ item, schedules, tools, busy }: { item: Scheduled; schedules: S
       {(item.enabled || !over) && <button className="btn btn--secondary btn--sm" onClick={() => act(item.enabled ? 'pause' : 'resume')}>
         {item.enabled ? t('models.workspace.pause') : t('models.workspace.resume')}
       </button>}
-      <button className="btn btn--secondary btn--sm" onClick={() => edit(item)}>{t('work.schedule.change')}</button>
+      <button className="btn btn--secondary btn--sm" onClick={() => edit(true)}>{t('work.schedule.change')}</button>
       {remove}
     </div>
     <details><summary>{t('work.schedule.content')}</summary>
@@ -240,8 +251,8 @@ function Entry({ item, schedules, tools, busy }: { item: Scheduled; schedules: S
       {h.saved && <p>{t('connect.schedule.saved', { path: h.saved })}</p>}
       {h.save_error && <p className="result-error">{h.save_error}</p>}
       {h.empty ? <p>{t('work.schedule.empty')}</p> : h.text && <>
-        <div className="result-card__text md"><Markdown answer text={h.lines ? lineByLine(h.text) : h.text} /></div>
-        <ResultActions text={h.text} title={item.name} lines={h.lines} />
+        <div className="result-card__text md"><ResultText answer text={h.text} form={h.form} /></div>
+        <ResultActions text={h.text} title={item.name} form={h.form} />
       </>}
       {h.model && <p className="schedule-note">{t('work.schedule.ranWith', { model: tools.nameOf(h.model) })}</p>}
     </details>)}

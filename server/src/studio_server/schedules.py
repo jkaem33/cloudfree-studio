@@ -18,7 +18,7 @@ from . import enterprise, i18n
 from .documents import DocumentError
 from .knowledge import WissenError
 from .models import ModelError
-from .schedule_files import SETTLE_SECONDS, Inbox, Read, SaveTo, Watch, changed, files_in, newest, read_anew
+from .schedule_files import SETTLE_SECONDS, Inbox, Read, SaveTo, Watch, changed, newest, read_anew
 from .schedule_files import save as save_file
 from .schedule_times import missed, moment, upcoming
 from .storage import PART_DEPTH, fitting, load_or_set_aside, too_deep, write_json
@@ -43,6 +43,8 @@ i18n.register({
                           "en": "In Enterprise mode, a workflow reads and writes no folders."},
     "schedule.no_model": {"de": "Das Modell für diesen Ablauf ist nicht mehr installiert. Wähl mit „Ändern“ ein anderes.",
                           "en": "The model for this workflow is no longer installed. Choose another one with “Change”."},
+    "schedule.no_step": {"de": "Die Vorlage in Schritt {n} nennt Schritt {step}, aber davor gibt es keinen solchen Schritt.",
+                         "en": "The template in step {n} names step {step}, but no such step comes before it."},
 })
 
 # A run that Studio was too busy for, or that ended with Studio, starts again after this many
@@ -57,14 +59,13 @@ KEPT_FILES = 20  # a watched folder has one run for each file, and they may come
 KEPT_CHARS = 40000
 LISTED_FILES = 300  # of a folder, to choose one
 IDLE_SECONDS = 15  # between two looks at what is due
-LINES = ("unique", "sortLines", "substitute")  # steps whose result is lines, not an answer
 # What a row holds only while it runs, is due by hand or will be tried again
 RUN_KEYS = ("manual", "by_hand", "started", "file", "tries", "hand_tries")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _LAST_MOMENT = 253_402_300_799  # the year 9999: no clock and no page knows a later one
-_RUN = {**dict.fromkeys(("text", "model", "error", "file", "saved", "save_error"), str),
+_RUN = {**dict.fromkeys(("text", "form", "model", "error", "file", "saved", "save_error"), str),
         **dict.fromkeys(("sources", "read", "unread"), [str])}
-_RUN_FLAGS = ("by_hand", "file_cut", "truncated", "shortened", "empty", "lines")
+_RUN_FLAGS = ("by_hand", "file_cut", "truncated", "shortened", "empty")
 
 
 NodeId = Annotated[int, Field(strict=True, ge=1, le=9007199254740991)]
@@ -130,12 +131,37 @@ def bounded(value):
     return value
 
 
+def named(node):
+    """The steps a template names: {{1}}."""
+    return {int(step) for step in re.findall(r"\{\{([0-9]+)\}\}", node.instruction)} if node.kind == "substitute" else set()
+
+
+def together(forms):
+    """How a text is written that is made of these. None: an answer of the model (Markdown). "lines": the person's own lines,
+    every sign in them means itself. "mixed": both, for example a template around an answer (web: lib/flow.ts formsOf)."""
+    found = set(forms)
+    return found.pop() if len(found) == 1 else "mixed" if found else "lines"
+
+
+_CODE = re.compile(r"(^[ \t]*```.*?(?:^[ \t]*```|\Z)|`[^`\n]+`)", re.MULTILINE | re.DOTALL)
+
+
+def line_by_line(text):
+    """Markdown that keeps every line and what is in it: "14. Mai" below "3. Mai" would become the 4th, and "5*3*2" 532
+    (web: lib/results.ts)."""
+    parts = _CODE.split(text)
+    for i in range(0, len(parts), 2):
+        part = re.sub(r"^([ \t]*[0-9]+)([.)])(?=[ \t])", r"\1\\\2", parts[i], flags=re.MULTILINE)
+        parts[i] = re.sub(r"(?<=[^\W_])\*(?=[^\W_])", r"\\*", part).replace("\n", "  \n")
+    return "".join(parts)
+
+
 def substitute(template, variables):
     remaining = 100000
 
     def replace(match):
         nonlocal remaining
-        value = variables[match[1]]
+        value = variables[int(match[1]) if match[1].isdigit() else match[1]]
         remaining -= len(value)
         if remaining < 0:
             raise ValueError("Workflow output too long")
@@ -197,12 +223,17 @@ def alphabetical(line):
 
 async def execute_graph(spec, source, infer, run, result):
     """Run approved text-only nodes in topological order, with a single local inference slot."""
-    values = {}
+    values, forms = {}, {}
     consumed = set()
+    # here and not in Spec, or an entry from an older Studio would count as damaged
+    for i, node in enumerate(spec.graph):
+        if lost := named(node) - {before.id for before in spec.graph[:i]}:
+            raise HTTPException(422, i18n.msg("schedule.no_step", n=node.id, step=min(lost)))
     for node in spec.graph:
         if run.stopped:
             return ""
-        consumed.update(node.parents)
+        used = {*node.parents, *named(node)}
+        consumed |= used
         inputs = [values[key] for key in node.parents if values[key] is not None]
         text = bounded(("\n\n" if node.kind == "mergeText" else "\n").join(inputs) if node.parents else source)
         if (node.parents and not inputs) or (
@@ -231,7 +262,7 @@ async def execute_graph(spec, source, infer, run, result):
             elif node.kind == "substitute":
                 text = substitute(node.instruction, {
                     "source": source, "input": text, "iteration": str(iteration),
-                    **{str(key): values[key] or "" for key in node.parents},
+                    **{key: values[key] or "" for key in named(node)},
                 })
             elif node.kind in ("unique", "sortLines"):
                 lines = text.replace("\r\n", "\n").split("\n")
@@ -239,9 +270,12 @@ async def execute_graph(spec, source, infer, run, result):
                                  sorted(lines, key=alphabetical))
             bounded(text)
         values[node.id] = text
+        form = together(forms[key] for key in used if values[key] is not None)
+        forms[node.id] = None if node.kind == "infer" else form if node.kind == "mergeText" else form or "mixed"
     ends = [node for node in spec.graph if node.id not in consumed and values[node.id] is not None]
     result["empty"] = not ends
-    result["lines"] = any(node.kind in LINES for node in ends)
+    if ends and (form := together(forms[node.id] for node in ends)):
+        result["form"] = form
     return "\n\n".join(values[node.id] for node in ends)
 
 
@@ -368,7 +402,7 @@ class Schedules:
         try:
             if enterprise.managed():
                 raise WissenError(403, i18n.msg("schedule.no_files"))
-            present = files_in(folders, str(folders.check(raw)))
+            present = self.inbox.material(str(folders.check(raw)))
         except WissenError as exc:
             raise HTTPException(exc.status, exc.detail) from exc
         names = newest(present)
@@ -420,6 +454,8 @@ class Schedules:
         # The time of a single run was over, now it has another one: it is on again. A paused entry stays paused
         row.update(new, next=due or 0, enabled=(row["enabled"] or over) and (due is not None or bool(spec.watch)))
         self.save(rows)
+        if not spec.watch:  # if it watches a folder again some day, what is in it then is not new
+            await asyncio.to_thread(self.inbox.keep_only, {other["id"] for other in rows} - {uid})
 
     def update(self, uid, action):
         rows, row = self.find(uid, damaged=action == "remove")
@@ -641,7 +677,7 @@ class Schedules:
             elif spec.read:
                 if enterprise.managed():
                     raise WissenError(403, i18n.msg("schedule.no_files"))
-                text, about = await read_anew(s.wissen.folders, row["read"], lambda: run.stopped)
+                text, about = await read_anew(self.inbox, row["read"], lambda: run.stopped)
                 result.update(about)
             if spec.knowledge:
                 text, result["sources"] = with_passages(text, await s.wissen.search(text[:1000], folder=spec.folders))
@@ -715,11 +751,13 @@ class Schedules:
         try:
             if enterprise.managed():
                 raise WissenError(403, i18n.msg("schedule.no_files"))
-            if result.get("lines") and spec.save.format != "txt":
-                text = text.replace("\n", "  \n")  # in Markdown only this keeps the lines apart
-            path = await asyncio.to_thread(save_file, folders, spec.save.model_dump(), name, text)
+            form = result.get("form")
+            if form == "mixed" or form and spec.save.format == "md":
+                text = line_by_line(text)
+            path = await asyncio.to_thread(save_file, folders, spec.save.model_dump(), name, text, lines=form == "lines")
             result["saved"] = folders.display(path)
-            await asyncio.to_thread(self.inbox.wrote, path)
+            source = spec.read or spec.watch
+            await asyncio.to_thread(self.inbox.wrote, path, source and source.folder)
         except WissenError as exc:
             result["save_error"] = exc.detail
 

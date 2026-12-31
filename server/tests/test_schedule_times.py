@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from conftest import TEST_LANG, mode_is
-from studio_server import schedule_files, schedules
+from studio_server import documents, office_export, schedule_files, schedules
 from studio_server.schedule_times import moment, upcoming
 from test_schedule_runs import BASIC, PATH, add, answers, change, tick, view
 
@@ -226,6 +226,36 @@ def test_each_result_is_a_new_file(client, tasks, home, fmt):
         files[0].read_text() == {"md": "# Title\n\nText\n", "txt": "Title\n\nText\n"}[fmt]
     row = view(client, uid)
     assert row["shown"]["save"] == "~/Out" and {run["saved"] for run in row["history"]} == {f"~/Out/{f.name}" for f in files}
+
+
+DATES = "14. Mai Treffen\n3. Mai Rechnung\n# Zimmer 5\n5*3*2 = 30"
+
+
+@pytest.mark.parametrize("fmt", ["md", "txt", "docx"])
+def test_the_lines_of_the_person_are_saved_as_they_are(client, tasks, home, fmt):
+    """Read as Markdown, "3. Mai" below "14. Mai" would become the 15th, and "5*3*2" 532."""
+    answers(tasks, {"text": "**Summary**"})
+    save = {"folder": str(home / "Out"), "format": fmt}
+    lines = {"id": 1, "parents": [], "kind": "sortLines", "instruction": "", "condition": "", "invert": False, "repeat": 1, "retries": 0}
+    uid = add(client, tasks, name="Lines", text=DATES, steps=[], graph=[lines], save=save)
+    tick(client, tasks)
+    assert view(client, uid)["history"][0]["form"] == "lines"
+    answer, template = {**lines, "kind": "infer", "instruction": "x"}, {**lines, "id": 2, "parents": [1], "kind": "substitute", "instruction": "{{source}}\n{{1}}"}
+    add(client, tasks, name="Mixed", text=DATES, steps=[], graph=[answer, template], save=save)
+    tick(client, tasks)
+
+    def words(name):
+        file = next(file for file in (home / "Out").iterdir() if file.name.startswith(name))
+        return file.read_text() if fmt != "docx" else "\n".join(p["text"] for p in documents.extract(file.name, file.read_bytes())["pages"])
+    first, second = words("Lines"), words("Mixed")
+    if fmt == "md":
+        assert first == "# Zimmer 5  \n3\\. Mai Rechnung  \n5\\*3\\*2 = 30  \n14\\. Mai Treffen\n" and "**Summary**" in second
+        first, second = office_export.text(first), office_export.text(second)
+    else:
+        assert "# Zimmer 5\n3. Mai Rechnung\n5*3*2 = 30\n14. Mai Treffen" in first
+    for text in (first, second):
+        assert all(line in text for line in ("14. Mai Treffen", "3. Mai Rechnung", "5*3*2 = 30"))
+    assert "Summary" in second and "**" not in second
 
 
 def test_a_folder_that_is_gone_or_full_is_named_and_the_result_stays(client, tasks, home, monkeypatch):
@@ -458,6 +488,32 @@ def test_a_run_reads_a_folder_as_it_is_now_the_newest_file_first(client, tasks, 
     assert "~/In" in view(client, uid)["history"][0]["error"] and len(calls) == 2
 
 
+def test_a_run_does_not_get_what_was_saved_next_to_its_material(client, tasks, home):
+    calls = answers(tasks, {"text": "old result"})
+    here = {"folder": str(home / "In")}
+    (home / "In" / "notes.txt").write_text("notes")
+    uid = add(client, tasks, name="Monday", text="", read=here, save=here)
+    other = add(client, tasks, name="Tuesday", text="", read=here, due=False)
+    tick(client, tasks)
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    change(tasks, other, next=time.time() - 1)
+    tick(client, tasks)
+    assert [view(client, uid)["history"][0]["read"], view(client, other)["history"][0]["read"]] == [["notes.txt"], ["notes.txt"]]
+    assert "old result" not in calls[-1][1]
+    assert client.get(f"{PATH}/files", params=here).json()["count"] == 1
+    # known also after a restart, and a result the person wrote into is theirs
+    tasks.inbox = schedule_files.Inbox(tasks.inbox.path, tasks.inbox.folders)
+    result = next(file for file in (home / "In").iterdir() if file.name.startswith("Monday"))
+    result.write_text("my own words")
+    tick(client, tasks)
+    assert client.get(f"{PATH}/files", params=here).json()["count"] == 2
+    # results of a schedule that works on something else are material: a week from its days
+    add(client, tasks, name="Daily", text="fixed", save=here)
+    tick(client, tasks)
+    assert client.get(f"{PATH}/files", params=here).json()["count"] == 3
+
+
 def test_a_run_reads_one_chosen_file_anew(client, tasks, home):
     calls = answers(tasks, {"text": "x"})
     file = home / "In" / "list.txt"
@@ -570,6 +626,19 @@ def test_a_change_of_a_word_leaves_the_time_and_the_pause_alone(client, tasks):
     assert edit(client, uid) == 200 and view(client, uid)["next"] > before + 1000 and "tries" not in view(client, uid)
     client.post(f"{PATH}/{uid}/pause")
     assert edit(client, uid, minutes=60) == 200 and not view(client, uid)["enabled"]
+
+
+def test_files_that_came_while_an_entry_ran_at_a_time_are_not_new_afterwards(client, tasks, home):
+    calls = answers(tasks, {"text": "x"})
+    uid = watching(client, tasks, home)
+    assert edit(client, uid) == 200
+    (home / "In" / "a.txt").write_text("a")
+    assert edit(client, uid, minutes=None, text="", watch={"folder": str(home / "In"), "types": ["text"]}) == 200
+    looks(client, tasks, 3)
+    assert not calls
+    (home / "In" / "b.txt").write_text("b")
+    looks(client, tasks, 3)
+    assert [text for _, text, _ in calls] == ["b"]
 
 
 def test_a_single_run_that_is_over_gets_a_new_time(client, tasks):
