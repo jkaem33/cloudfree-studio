@@ -42,6 +42,8 @@ export interface VideosState {
 let state: VideosState = { loaded: false, failed: false, videos: [], models: [], blocked: null, trash: 0, shelf: 'all' }
 const listeners = new Set<() => void>()
 let loading: Promise<void> | null = null
+/** Something changed while the list was on its way: what arrives may be old. */
+let late = false
 
 function set(next: Partial<VideosState>) {
   state = { ...state, ...next }
@@ -58,7 +60,12 @@ export function loadVideos(): Promise<void> {
       set({ loaded: true, failed: false, videos: [...r.videos].sort(newest), models: r.models ?? [], blocked: r.blocked ?? null, trash: r.trash ?? 0 })
     })
     .catch(() => set({ failed: true }))
-    .finally(() => { loading = null })
+    .finally(() => {
+      loading = null
+      if (!late) return
+      late = false
+      return loadVideos()
+    })
   return loading
 }
 
@@ -82,6 +89,7 @@ export function watchVideos(watcher: Watcher) {
 if (typeof window !== 'undefined')
   window.addEventListener(VIDEO_EVENT, (e) => {
     if (!listeners.size) return
+    late = !!loading
     const d = (e as CustomEvent<(Partial<Video> & { gone?: boolean }) | null>).detail
     // the number in the trash changes with it, and only the server knows it
     if (d?.gone && d.id) { dropVideo(d.id); void loadVideos() }
@@ -89,6 +97,8 @@ if (typeof window !== 'undefined')
       const was = state.videos.find((v) => v.id === d.id)
       putVideo(d as Video)
       if (was) for (const watcher of watchers) watcher(d as Video, was)
+      // the next one knows better how long it takes
+      if (d.state === 'done' && d.kind === 'clip' && was && isWorking(was)) void loadVideos()
     } else void loadVideos()
   })
 

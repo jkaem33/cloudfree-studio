@@ -19,6 +19,8 @@ export function useVideoProgress(video: Video): { line: string; percent: number 
   const t = useT()
   const now = useNow(video.state === 'running')
   if (video.state === 'waiting') return { line: video.hold ?? t('video.state.waiting'), percent: null, left: null }
+  // between two parts it waits as well, and that says nothing about the time it takes
+  if (video.hold) return { line: video.hold, percent: video.percent, left: null }
   const since = video.started_at ? Math.max(0, (now - (parseDate(video.started_at)?.getTime() ?? now)) / 1000) : 0
   const p = video.percent
   // what this order did so far says more than an estimate, as soon as there is enough of it
@@ -42,7 +44,7 @@ function Working({ video, does }: { video: Video; does: VideoActions }) {
   return (
     <div className="video-tile video-tile--work">
       <span className="video-work">
-        {video.state === 'running' ? <Spinner size={20} /> : <Clapperboard width={22} height={22} strokeWidth={1.5} aria-hidden />}
+        {video.state === 'running' && !video.hold ? <Spinner size={20} /> : <Clapperboard width={22} height={22} strokeWidth={1.5} aria-hidden />}
         <span className="video-work__line">{line}</span>
         {left != null && <span className="video-work__left">{t('video.state.left', { time: approx(left) })}</span>}
       </span>

@@ -384,11 +384,11 @@ def smoke():
             model.unload()
     import numpy as np
     silence = np.zeros(48000, dtype=np.float32)
+    # for Whisper with sherpa-onnx: silence would not reach the model
+    tone = (np.sin(np.arange(16000) * 0.17) * 3000).astype("<i2")
     if role == "dictation" and fmt == "onnx":
         from .dictation import onnx_files
         from .dictation_worker import OnnxWhisper
-        # a tone: silence would not reach the model
-        tone = (np.sin(np.arange(16000) * 0.17) * 3000).astype("<i2")
         whisper = OnnxWhisper(onnx_files(Path(root)))
         return "text" in whisper.transcribe({"pcm": base64.b64encode(tone.tobytes()), "language": "en"})
     if role == "dictation":
@@ -399,7 +399,7 @@ def smoke():
     if role == "tts":
         return len(audio_worker.synthesize(sherpa, Path(files[0]), {"text": "Test", "speed": 1}, work)) > 44
     if role == "asr":
-        return "text" in audio_worker.transcribe(sherpa, files, silence)
+        return "text" in audio_worker.transcribe(sherpa, files, tone.astype(np.float32) / 32768)
     if role == "diarization":
         return "turns" in audio_worker.detect(sherpa, files, silence, 0)
     if role == "music":

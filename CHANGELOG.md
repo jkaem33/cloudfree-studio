@@ -4,6 +4,28 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Added
+- **More MLX chat models can be added** from the model search, for example Nemotron Cascade: some models name Python files of their maker in their settings, although Studio has everything they need. Studio takes these models now and never runs such files.
+
+### Changed
+- **"Simpler" keeps conditions:** words like "if", "provided that" or "unless" must not become a duty for everyone. The chat model is told so, checks its suggestion for each condition of your text, and above the suggestion Studio says when one is gone.
+- **Clips in parts keep what is finished.** If you stop a clip of 4 seconds or more, or something goes wrong, **Try again** goes on after the last finished part. After a restart or a crash it goes on by itself. Until now everything began again.
+- **Continue this video** puts the words and the format of that video into the field, and chooses a model that takes a picture. **Change and make again** also brings the start number back.
+
+### Fixed
+- **Clips on slower Macs** were stopped after 30 minutes for each part, so longer or larger ones could never be finished. The limit is now 6 hours for each part.
+- **Going on from a 4K video** or a very detailed picture failed each time, without a reason.
+- **The time left of a clip** is right more often: the first part takes longer on a Mac than the others, waiting does not count, and on Windows and Linux your own clips count instead of a guess. While a clip waits between two parts, the page says why.
+- **Closing the app on Windows or Linux** while a video is being made now asks first, as on a Mac.
+- **A full disk** no longer ends the list of videos or keeps Studio from quitting. The computer stays awake while a film from pictures is made.
+- **Dictating and writing down recordings on Windows and Linux**, and with Whisper Tiny on a Mac, left out the end of short or fast sentences without a word about it.
+- **Who is speaking:** when two people spoke at once, the words were written twice, and one person's talk fell into many short lines. A quiet person was left out if the model for speakers was not installed. The first person is always Voice 1 now, and with several recordings each one begins with its file name.
+- **A dictation in the workspace** was lost when a tool started or the window was closed. A long dictation in a hidden browser tab could lose words.
+- **Reading aloud** with a voice of the computer stopped after two minutes. Lists are read with a pause after each point, and a question at the end of a paragraph sounds like one. The last recording no longer plays by itself when you open the workspace again.
+- **Separated songs** began with a loud click.
+- **Captions** for a film of up to ten minutes are complete. Until now only the first 100 were kept.
+- **The model search** no longer offers large Whisper models that could not start, and the test after an installation notices a Whisper model that does not work.
+
 ## [4.0.1] – 2026-12-31
 
 ### Fixed

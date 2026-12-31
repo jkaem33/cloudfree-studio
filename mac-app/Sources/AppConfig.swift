@@ -156,7 +156,7 @@ struct StudioStatus: Sendable {
     let model: String?
     let jobRunning: Bool
     let jobsWaiting: Int
-    /// A tool of the workspace is working (film, voice, song, picture tool). It is not in the image queue.
+    /// A video or a tool of the workspace is working (film, voice, song, picture tool). It is not in the image queue.
     let mediaRunning: Bool
     /// A model or engine is being downloaded or checked.
     let downloading: Bool

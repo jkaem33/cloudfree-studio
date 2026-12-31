@@ -109,6 +109,7 @@ export const work: Shape<typeof en> = {
     getVoice: 'Stimme holen',
     systemOnly: 'Diese Stimme deines Computers liest nur vor. Mit einer Stimme von der Seite Modelle bekommst du auch eine Audiodatei.',
     ready: 'Deine Aufnahme',
+    outdated: 'Mit einem anderen Text, einer anderen Stimme oder Geschwindigkeit gemacht.',
     record: 'Aufnahme',
     writing: 'Schreibt mit · {percent} %',
     noRecognizer: 'Zum Mitschreiben fehlt die Spracherkennung.',

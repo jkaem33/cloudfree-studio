@@ -80,7 +80,8 @@ export async function openEar(onLevel: (level: number) => void): Promise<Ear> {
             take = record()
           }
           silent = state === 'silence'
-          return silent || state === 'done'
+          // noise before the first word is in the recording too, and the server takes two minutes
+          return silent || state === 'done' || (state === 'speaking' && performance.now() - take.from > 115_000)
         })
         return silent ? null : await finish(take)
       } finally {

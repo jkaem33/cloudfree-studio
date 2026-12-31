@@ -1,6 +1,7 @@
 import { DIKTAT_RATE as rate } from './dictation'
 
-type Segment = { start: number; end: number; speaker: number }
+/** A stretch of a recording in which one person speaks, in samples. 0: nobody knows who. */
+export type Turn = { start: number; end: number; speaker: number }
 const frame = rate / 50
 
 // A conservative two-voice estimate for interviews with pauses and distinct pitch ranges.
@@ -21,8 +22,8 @@ function pitch(data: Float32Array, start: number) {
   return lag ? rate / lag : 0
 }
 
-export function estimateTurns(data: Float32Array): Segment[] {
-  const ranges: Segment[] = []
+export function estimateTurns(data: Float32Array): Turn[] {
+  const ranges: Turn[] = []
   let start = -1, last = 0
   function finish() {
     if (start >= 0 && last - start >= 10 * frame) {
@@ -30,10 +31,17 @@ export function estimateTurns(data: Float32Array): Segment[] {
     }
     start = -1
   }
+  const levels: number[] = []
   for (let i = 0; i + frame <= data.length; i += frame) {
     let power = 0
     for (let j = i; j < i + frame; j++) power += data[j] ** 2
-    if (power / frame > 0.00008) {
+    levels.push(power / frame)
+  }
+  // Well above the room between the words, so that a quiet person counts as well. Never stricter than a normal voice allows.
+  const room = [...levels].sort((a, b) => a - b)[Math.floor(levels.length / 10)] ?? 0
+  const limit = Math.min(0.00008, Math.max(0.00001, 6 * room))
+  for (let i = 0; i + frame <= data.length; i += frame) {
+    if (levels[i / frame] > limit) {
       if (start < 0) start = i
       last = i
     } else if (start >= 0 && i - last > 16 * frame) finish()
@@ -61,7 +69,7 @@ export function estimateTurns(data: Float32Array): Segment[] {
       if (voices[i]) turn.speaker = voices[i] < (low + high) / 2 ? 1 : 2
     })
   }
-  const merged: Segment[] = []
+  const merged: Turn[] = []
   for (const turn of ranges) {
     const previous = merged.at(-1)
     if (previous && previous.speaker === turn.speaker && turn.end - previous.start <= 90 * rate) previous.end = turn.end

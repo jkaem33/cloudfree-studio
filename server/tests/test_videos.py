@@ -1,5 +1,6 @@
 """The video area: orders that wait for their turn, clips in parts, films from pictures, the list and its trash."""
 import asyncio
+import contextlib
 import errno
 import io
 import json
@@ -17,7 +18,7 @@ from conftest import wait_for
 from fastapi import Response
 from PIL import Image
 
-from studio_server import backup, creative, enterprise, film, picture_film, platform_support, temporal, videos
+from studio_server import backup, creative, enterprise, film, i18n, picture_film, platform_support, temporal, videos
 
 pytestmark = pytest.mark.usefixtures("on_mac")
 
@@ -120,17 +121,48 @@ def test_a_long_clip_goes_on_from_its_last_frame(area):
     assert part.status_code == 206 and len(part.content) == 100  # a player asks for pieces
     assert "attachment" in area.get(done["url"] + "?download=1").headers["content-disposition"]
     assert Image.open(io.BytesIO(area.get(done["poster"]).content)).size == (640, 394)
-    # what this one took says how long the next one of twice the length takes
-    row = area.app.state.studio.videos.rows[done["id"]]
-    row["seconds"] = 100
-    assert area.app.state.studio.videos.expected({**row, "state": "waiting", "parts": 4}) == 200
+    # what its parts took says how long the next one of twice the length takes: the later ones begin half finished
+    studio = area.app.state.studio.videos
+    row = studio.rows[done["id"]]
+    assert len(row["times"]) == 2 and done["seconds"] == round(sum(row["times"]), 1)
+    assert not list(studio.root.glob("*.part"))
+    row["times"] = [100, 40]
+    assert studio.expected({**row, "state": "waiting", "parts": 4}) == 220
+
+
+def test_the_parts_of_a_clip_say_how_long_the_next_one_takes(area):
+    """Only the first part of a clip from a text is made from words alone; the rest goes on from a picture."""
+    studio = area.app.state.studio.videos
+    clip_of = {"kind": "clip", "state": "done", "model": "m", "size": "832x512", "frames": 49, "strength": .65, "finished_at": "2026-12-30T10:00:00Z"}
+    studio.rows["long"] = {**clip_of, "id": "long", "parts": 5, "seconds": 1346, "times": [498, 212, 212, 212, 212]}
+    waiting = {**clip_of, "state": "waiting", "parts": 1}
+    assert studio.expected(waiting) == 498
+    assert studio.expected({**waiting, "start": True}) == 212
+    assert studio.expected({**waiting, "parts": 3}) == 498 + 2 * 212
+    assert studio.expected({**waiting, "size": "640x384"}) == round(498 * 640 * 384 / (832 * 512))
+    # the share of each part in the progress follows from it
+    assert [round(w, 3) for w in studio._weights({**waiting, "parts": 3})] == [1, round(212 / 498, 3), round(212 / 498, 3)]
+    # one that got only its first part, and an old one of which only the sum is known, mislead nobody
+    studio.rows["long"].update(times=[500], note="Only 1 of 5 parts")
+    assert studio.expected(waiting) == 500 and studio.expected({**waiting, "parts": 3}) == 500 + 2 * 325
+    del studio.rows["long"]["times"]
+    assert studio.expected(waiting) is None
+    # the page gets the same numbers for each length and format
+    studio.rows["long"].update(times=[498, 212], note=None)
+    pace = studio.paces({"id": "m", "template": True, "text_only": False})
+    assert round(pace["words"][10] * 832 * 512) == 1346 and round(pace["picture"][2] * 832 * 512) == 212
+    # an engine without a template takes the same time for each part, and what was measured counts more than its guess
+    plain = {**clip_of, "strength": None, "model": "pc"}
+    studio.rows["pc"] = {**plain, "id": "pc", "parts": 5, "times": [60] * 5}
+    assert studio.expected({**plain, "state": "running", "parts": 5, "expected": 4325}) == 300
+    assert studio.expected({**plain, "model": "new", "state": "running", "parts": 5, "expected": 4325}) == 4325
 
 
 def test_clips_from_a_picture_do_not_say_how_long_one_from_a_text_takes(area):
     studio = area.app.state.studio.videos
     for name, seconds, more in (("text", 498, {}), ("a", 200, {"start": True}), ("b", 212, {"start": True}), ("c", 220, {"start": True})):
         studio.rows[name] = {"id": name, "kind": "clip", "state": "done", "model": "m", "size": "832x512", "parts": 1, "frames": 49,
-                             "seconds": seconds, "finished_at": f"2026-12-30T10:00:0{len(studio.rows)}Z", **more}
+                             "strength": .65, "seconds": seconds, "finished_at": f"2026-12-30T10:00:0{len(studio.rows)}Z", **more}
     waiting = {**studio.rows["text"], "state": "waiting"}
     assert studio.expected(waiting) == 498
     assert studio.expected({**waiting, "start": True}) == 212
@@ -216,6 +248,102 @@ def test_finished_parts_survive_a_failure(area, monkeypatch):
     area.asked.clear()
     monkeypatch.setattr(studio, "render_media", lambda *a: (_ for _ in ()).throw(creative.HTTPException(409, "Kaputt")))
     assert one(area, order(area, length=1)["id"], "failed")["error"] == "Kaputt"
+
+
+def test_a_stopped_clip_goes_on_after_its_last_finished_part(area, monkeypatch):
+    studio = area.app.state.studio
+    render, wait = studio.render_media, [True]
+
+    async def slow(body, cancel, report):
+        while wait and body.seed == 7 and not cancel.is_set():
+            report(1, 4)
+            await asyncio.sleep(.01)
+        if cancel.is_set():
+            raise creative.HTTPException(499)
+        return await render(body, cancel, report)
+    monkeypatch.setattr(studio, "render_media", slow)
+    ordered = order(area, length=6, seed=5)
+    row = studio.videos.rows[ordered["id"]]
+    assert wait_for(lambda: len(row.get("times") or ()) == 2 and (row.get("percent") or 0) > 60, 20), row
+    assert studio.videos.job()["total"] == 100
+    area.post(f"{videos.ENDPOINT}/{ordered['id']}/stop")
+    stopped = one(area, ordered["id"], "stopped")
+    assert "2 von 3 Teilen" in stopped["error"] and "Noch einmal versuchen" in stopped["error"]
+    assert studio.videos.job() is None
+    wait.clear()
+    again = area.post(f"{videos.ENDPOINT}/{ordered['id']}/again").json()
+    done = one(area, again["id"], "done")
+    assert [body.seed for body in area.asked] == [5, 6, 7] and area.asked[-1].image
+    assert done["duration"] == round((3 * 49 - 2) / 24, 2) and done["seconds"] >= sum(row["times"])
+    assert not list(studio.videos.root.glob("*.part")) and [v["id"] for v in listed(area)["videos"]] == [again["id"]]
+
+
+def test_a_restart_keeps_the_finished_parts(area):
+    """Of the files that are there only those count that are written down with their time, and that can be read."""
+    studio = area.app.state.studio.videos
+    ident = "0123456789abcdef"
+    studio.root.mkdir(parents=True, exist_ok=True)
+    for part in (0, 1, 3):
+        clip(studio.root / f"{ident}.{part}.part", 49, 40 * part)
+    (studio.root / f"{ident}.2.part").write_bytes(b"half a file")
+    (studio.root / f"{ident}.json").write_text(json.dumps({
+        "kind": "clip", "state": "running", "title": "Lake", "prompt": "A lake", "created_at": videos.now_iso(), "started_at": videos.now_iso(), "tried": 1,
+        "model": listed(area)["models"][0]["id"], "size": "832x512", "length": 10, "parts": 5, "frames": 49, "strength": .65, "seed": 100,
+        "times": [300, 200, 100]}), encoding="utf-8")
+    studio.load()
+    started = []
+    weigh = studio._weights
+    studio._weights = lambda row: started.append(dict(row)) or weigh(row)
+    studio.wake["clip"].set()
+    done = one(area, ident, "done", "failed")
+    assert done["state"] == "done" and [body.seed for body in area.asked] == [102, 103, 104]
+    assert done["seconds"] > 500 and done["duration"] == round((5 * 49 - 4) / 24, 2)
+    # the page reckons the time left from the start: the work of before is in it
+    began = videos.datetime.fromisoformat(started[0]["started_at"])
+    assert 499 < (videos.datetime.now().astimezone() - began).total_seconds() < 560
+
+
+def test_a_clip_that_waits_between_two_parts_says_why_and_its_waiting_is_no_work(area, monkeypatch):
+    studio = area.app.state.studio
+    render, held = studio.render_media, [True]
+
+    async def gated(body, cancel, report):
+        if held and body.image:
+            raise creative.Later("Zu wenig Akku")
+        return await render(body, cancel, report)
+    monkeypatch.setattr(studio, "render_media", gated)
+    ordered = order(area, length=4)
+    assert wait_for(lambda: listed(area)["videos"][0]["hold"] == "Zu wenig Akku", 10)
+    waiting = listed(area)["videos"][0]
+    assert waiting["state"] == "running" and waiting["percent"] and studio.videos.job() is None
+    __import__("time").sleep(1.2)
+    held.clear()
+    done = one(area, ordered["id"], "done")
+    row = studio.videos.rows[ordered["id"]]
+    whole = (videos.datetime.fromisoformat(row["finished_at"]) - videos.datetime.fromisoformat(waiting["started_at"])).total_seconds()
+    assert done["hold"] is None and done["seconds"] < whole - 1
+
+
+@pytest.mark.parametrize("problem", [OSError(28, "full"), ValueError("no picture")])
+def test_finished_parts_survive_any_failure_of_a_later_one(area, monkeypatch, problem):
+    last, calls = videos.picture_film.last_frame, []
+
+    def broken(path, engine=False):
+        calls.append(path)
+        if len(calls) == 2:
+            raise problem
+        return last(path, engine)
+    monkeypatch.setattr(videos.picture_film, "last_frame", broken)
+    done = one(area, order(area, length=6)["id"], "done", "failed")
+    assert done["state"] == "done" and "1 von 3 Teilen" in done["note"], done
+
+
+def test_going_on_from_a_large_film_sends_a_picture_the_engine_takes(area):
+    big = area.app.state.studio.videos.root.parent / "big.png"
+    Image.effect_noise((3840, 2160), 90).convert("RGB").save(big)
+    ordered = order(area, length=1, picture=upload(area, big.read_bytes()))
+    assert one(area, ordered["id"], "done", "failed")["state"] == "done"
+    assert max(Image.open(io.BytesIO(area.get(listed(area)["videos"][0]["start_url"]).content)).size) == 1600
 
 
 def test_trash_and_way_back(area, tmp_path, monkeypatch):
@@ -313,6 +441,22 @@ def test_a_full_disk_does_not_keep_a_video_from_the_trash(client, tmp_path, monk
     assert videos.Videos(studio).rows[video]["deleted_at"]  # the note does not say it, the folder does
 
 
+def test_an_order_waits_until_the_disk_has_space_again(area, monkeypatch):
+    write, full = videos.write_json, [True]
+
+    def note(path, row):
+        if full and row["state"] == "running":
+            raise OSError(errno.ENOSPC, "full")
+        write(path, row)
+    monkeypatch.setattr(videos, "RETRY", (.05, .05, .05, .05, .05))
+    monkeypatch.setattr(videos, "write_json", note)
+    clip = order(area, length=1)
+    assert wait_for(lambda: one(area, clip["id"], "waiting", "running")["hold"] == i18n.msg("videos.disk"))
+    assert not area.asked
+    full.clear()
+    assert one(area, clip["id"], "done", "failed", "stopped")["state"] == "done"
+
+
 def test_a_restored_backup_brings_a_video_back_from_the_trash_and_starts_nothing(client, tmp_path):
     studio, video = client.app.state.studio, cut(client, tmp_path, "See")
     root = studio.videos.root
@@ -377,6 +521,8 @@ def song(seconds=2):
 
 def test_film_from_pictures_needs_no_model(client, monkeypatch):
     monkeypatch.setitem(picture_film.SIZES, "1920x1080", (320, 180))
+    awake = []
+    monkeypatch.setattr(client.app.state.studio.keep_awake, "hold", lambda reason: awake.append(reason) or contextlib.nullcontext())
     shots = ["upload:" + upload(client, picture((200, 0, 0))), "upload:" + upload(client, picture((0, 0, 200), (400, 900)))]
     music = client.post(videos.ENDPOINT + "/music", content=song()).json()
     assert music["seconds"] == 2
@@ -385,6 +531,7 @@ def test_film_from_pictures_needs_no_model(client, monkeypatch):
     assert answer.status_code == 201, answer.text
     done = one(client, answer.json()["id"], "done", "failed")
     assert done["state"] == "done", done
+    assert awake == ["bild"]  # it may take an hour
     assert done["title"] == "Urlaub" and done["pictures"] == 2 and done["duration"] == pytest.approx(3.2, abs=.1)
     path = client.app.state.studio.videos.film({**client.app.state.studio.videos.rows[done["id"]]})
     shown = [np.asarray(frame.to_image()) for frame in picture_film.frames(path)]

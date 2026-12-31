@@ -4,6 +4,7 @@
  * to 16 kHz in an OfflineAudioContext, and send a 16-bit WAV. No ffmpeg, nothing stored.
  */
 
+import { speechParts } from './timeline'
 import { t } from '../i18n'
 
 export const DIKTAT_MAX_SECONDS = 120
@@ -77,12 +78,22 @@ export async function toMono16k(buffer: AudioBuffer, maxSeconds = DIKTAT_MAX_SEC
 
 /** The recording blob → WAV for /api/diktat. */
 export async function recordingToWav(blob: Blob): Promise<{ wav: Blob; seconds: number }> {
+  const mono = await decoded(blob, DIKTAT_MAX_SECONDS)
+  return { wav: encodeWav(mono), seconds: mono.length / DIKTAT_RATE }
+}
+
+/** The same for a part of a long dictation. In a hidden tab it can get longer than the server takes: then in pieces. */
+export async function recordingToWavs(blob: Blob, maxSeconds: number): Promise<Blob[]> {
+  const mono = await decoded(blob, maxSeconds)
+  if (mono.length <= DIKTAT_MAX_SECONDS * DIKTAT_RATE) return [encodeWav(mono)]
+  return speechParts(mono, DIKTAT_RATE, 90).map(({ from, to }) => encodeWav(mono.subarray(from, to)))
+}
+
+async function decoded(blob: Blob, maxSeconds: number): Promise<Float32Array> {
   const data = await blob.arrayBuffer()
   const ctx = new AudioContext()
   try {
-    const decoded = await ctx.decodeAudioData(data)
-    const mono = await toMono16k(decoded)
-    return { wav: encodeWav(mono), seconds: mono.length / DIKTAT_RATE }
+    return await toMono16k(await ctx.decodeAudioData(data), maxSeconds)
   } finally {
     void ctx.close().catch(() => {})
   }

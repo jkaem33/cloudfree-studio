@@ -133,7 +133,7 @@ export function Composer({busy,perform,singers,selected,blocked}: {
 
   return <div ref={panel} {...events} className="tool-form" onKeyDown={event => { if (!busy) undoKeys(event, undo, redo) }}>
     <fieldset className="tool-form" disabled={busy}>
-      <WorkText label={t('work.compose.describe')} placeholder={t('work.compose.example')} rows={2} value={source} put={setSource} disabled={busy} listen={!busy} />
+      <WorkText label={t('work.compose.describe')} placeholder={t('work.compose.example')} rows={2} value={source} put={setSource} disabled={busy} listen />
       <Go label={t('models.workspace.createTrack')} disabled={busy} why={why} onClick={()=>void perform(async signal=>{
         const instruction='Compose a complete instrumental from this description. Return only JSON with notes (32 MIDI integers 36..84 or 0 for rest), tempo (50..200), style (house, swing or ballad), instrument (0 piano,24 guitar,73 flute,89 pad), bars (8,16,32 or 64), bass and drums (boolean).'
         const res=await request('/api/workspace/step',{method:'POST',signal,body:JSON.stringify({instruction,text:source,profile:'kreativ'})})

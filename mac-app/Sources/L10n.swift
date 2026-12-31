@@ -349,7 +349,7 @@ enum Text {
         }
     }
 
-    static var mediaRunning: String { t("A tool of the workspace is still working.", "Ein Werkzeug im Arbeitsbereich arbeitet noch.") }
+    static var mediaRunning: String { t("A video or a tool of the workspace is still working.", "Ein Video oder ein Werkzeug im Arbeitsbereich arbeitet noch.") }
 
     static var downloadRunning: String { t("A model is downloading.", "Ein Modell wird geladen.") }
 

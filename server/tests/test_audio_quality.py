@@ -30,11 +30,11 @@ def words_and_gaps(seconds, word=.4, gap=.1):
 
 
 class Recognizer:
-    def __init__(self, texts=None):
-        self.lengths, self.texts = [], texts
+    def __init__(self, texts=None, lang="en"):
+        self.lengths, self.texts, self.lang, self.options = [], texts, lang, {}
 
     def create_stream(self):
-        stream = SimpleNamespace(result=SimpleNamespace(text=""))
+        stream = SimpleNamespace(result=SimpleNamespace(text="", lang=self.lang), set_option=self.options.__setitem__)
 
         def accept(rate, samples):
             self.lengths.append(len(samples))
@@ -64,6 +64,40 @@ def test_transcription_cuts_only_in_pauses():
     borders = [end for _, end in audio_worker.pauses(words_and_gaps(60)[0])][:-1]
     assert len(borders) == 2 and not tight[borders].any()
     assert audio_worker.pauses(samples[:27*RATE]) == [(0, 27*RATE)]
+
+
+def test_whisper_may_write_as_many_words_as_were_said_and_does_not_hide_that_it_failed():
+    samples, files = words_and_gaps(5)[0], ["tiny-decoder.onnx", "tiny-encoder.int8.onnx", "tokens.txt"]
+    recognizer = Recognizer()
+    assert audio_worker.transcribe(fake_sherpa(recognizer), files, samples)["text"] == "part1"
+    # sherpa-onnx 2 allows 6 tokens a second by itself; both have to be words, a number raises there
+    assert recognizer.options == {"max_tokens_per_second": "50", "max_context_tokens": "-1"}
+    # nobody spoke: the language is there, the text is not
+    assert audio_worker.transcribe(fake_sherpa(Recognizer([""])), files, samples)["text"] == ""
+    with pytest.raises(RuntimeError):
+        audio_worker.transcribe(fake_sherpa(Recognizer([""], lang="")), files, samples)
+    english = ["tiny.en-decoder.onnx", "tiny.en-encoder.onnx", "tokens.txt"]  # names no language
+    assert audio_worker.transcribe(fake_sherpa(Recognizer([""], lang="")), english, samples)["text"] == ""
+
+
+def test_people_are_numbered_in_the_order_they_speak():
+    turns = [SimpleNamespace(start=0, end=1, speaker=2), SimpleNamespace(start=1, end=2, speaker=0), SimpleNamespace(start=2, end=3, speaker=2)]
+    whatever = SimpleNamespace(validate=lambda: True, process=lambda _: SimpleNamespace(sort_by_start_time=lambda: turns))
+    sherpa = SimpleNamespace(**{name: lambda *_, **__: whatever for name in (
+        "OfflineSpeakerSegmentationPyannoteModelConfig", "OfflineSpeakerDiarizationConfig", "OfflineSpeakerSegmentationModelConfig",
+        "SpeakerEmbeddingExtractorConfig", "FastClusteringConfig", "OfflineSpeakerDiarization")})
+    found = audio_worker.detect(sherpa, ["a", "b"], np.zeros(3*RATE, np.float32), 0)["turns"]
+    assert [t["speaker"] for t in found] == [1, 2, 1]
+
+
+def test_a_question_before_an_empty_line_keeps_its_mark(monkeypatch, tmp_path):
+    read = []
+    voice = SimpleNamespace(generate=lambda text, speed: read.append(text) or SimpleNamespace(sample_rate=RATE, samples=np.zeros(9)))
+    monkeypatch.setattr(audio_worker, "Voice", lambda *_: voice)
+    (tmp_path/"voice.onnx").touch()
+    text = "Kommst du mit?\n\nIch freue mich!  \n \n\nEin Titel\n\nBis dann."
+    audio_worker.synthesize(None, None, {"text": text, "speed": 1, "unpacked": str(tmp_path)})
+    assert read == ["Kommst du mit?\nIch freue mich!\nEin Titel\n\nBis dann."]
 
 
 def test_silence_and_invented_closing_lines_are_left_out(client, monkeypatch):

@@ -57,6 +57,8 @@ export interface VideoModel {
   template: boolean
   /** Lengths in seconds it can make. */
   lengths: number[]
+  /** How long each length took here, in seconds for each pixel, from the words alone and from a picture. Unknown ones are missing. */
+  pace?: Record<'words' | 'picture', Record<string, number>>
 }
 
 export interface VideoList {

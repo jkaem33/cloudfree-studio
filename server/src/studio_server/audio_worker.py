@@ -2,6 +2,7 @@
 import bz2
 import io
 import json
+import re
 import sys
 import tarfile
 import tempfile
@@ -219,7 +220,9 @@ def synthesize(s, archive, payload, work=None):
         voice = Voice(s, model.parent, model)
         if "notes" in payload:
             return perform_score(voice, payload)
-        output = voice.generate(payload["text"], speed=payload["speed"])
+        # Before an empty line a sentence would lose its mark, and with it the tone of a question (`phonemes.clause_end`)
+        text = re.sub(r"([.!?])[ \t]*\n\s*\n\s*", r"\1\n", payload["text"])
+        output = voice.generate(text, speed=payload["speed"])
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wav:
             wav.setparams((1, 2, output.sample_rate, 0, "NONE", ""))
@@ -229,7 +232,11 @@ def synthesize(s, archive, payload, work=None):
 
 
 def separate(s, files, samples):
-    """Split stereo 44.1 kHz PCM in bounded windows with context on both sides."""
+    """Split stereo 44.1 kHz PCM in bounded windows with context on both sides.
+
+    Each window also begins and ends with a little silence: the way back from the spectrum makes a loud click of the
+    first samples, and no window before them hides it at the start of a song.
+    """
     import numpy as np
     import zipfile
 
@@ -240,18 +247,18 @@ def separate(s, files, samples):
         raise ValueError("Invalid source separation model")
     separator = s.OfflineSourceSeparation(config)
     rate = 44100
-    total = samples.shape[1]
+    total, edge = samples.shape[1], 4096
     stems = [io.BytesIO(), io.BytesIO()]
     for start in range(0, total, rate * 15):
         end = min(start + rate * 15, total)
         left = max(0, start - rate)
         window = samples[:, left:end + rate]
-        window = np.pad(window, ((0, 0), (0, max(rate * 2 - window.shape[1], 0) + 4096)))
+        window = np.pad(window, ((0, 0), (edge, max(rate * 2 - window.shape[1], 0) + edge)))
         result = separator.process(sample_rate=rate, samples=np.ascontiguousarray(window))
         if result.sample_rate != rate or len(result.stems) != 2:
             raise ValueError("Unexpected output")
         for stem, buf in zip(result.stems, stems):
-            chunk = np.asarray(stem.data)[:, start-left:end-left]
+            chunk = np.asarray(stem.data)[:, edge+start-left:edge+end-left]
             if chunk.shape != (2, end-start) or not np.isfinite(chunk).all():
                 raise ValueError("Invalid samples")
             buf.write((np.clip(chunk.T, -1, 1) * 32767).astype("<i2").tobytes())
@@ -276,11 +283,11 @@ def detect(s, files, samples, count):
         raise ValueError("Speaker configuration")
     diarizer = s.OfflineSpeakerDiarization(config)
     result = diarizer.process(samples)
-    turns = []
+    turns, names = [], {}  # numbered in the order they speak: the numbers of the model begin anywhere in a short recording
     for segment in result.sort_by_start_time():
         start, end = max(0, round(segment.start * 16000)), min(len(samples), round(segment.end * 16000))
         if end > start:
-            turns.append(dict(start=start, end=end, speaker=int(segment.speaker) + 1))
+            turns.append(dict(start=start, end=end, speaker=names.setdefault(segment.speaker, len(names) + 1)))
     return {"turns": turns}
 
 
@@ -306,6 +313,26 @@ def pauses(samples, rate=16000, limit=27, search=3):
     return [*windows, (start, len(samples))]
 
 
+def hear(recognizer, window, multilingual, rate=16000):
+    """What Whisper writes down for one window."""
+    stream = recognizer.create_stream()
+    # Otherwise sherpa-onnx 2 stops after 6 tokens for each second: in the middle of a short or a fast sentence
+    stream.set_option("max_tokens_per_second", "50")
+    stream.set_option("max_context_tokens", "-1")
+    stream.accept_waveform(rate, window)
+    recognizer.decode_stream(stream)
+    text = stream.result.text.strip()
+    # After an error in the model the result stays empty, without an exception. The language is always there otherwise
+    if not text and multilingual and not stream.result.lang:
+        raise RuntimeError("Whisper gave no result")
+    return text
+
+
+def multilingual(encoder):
+    """A model for English alone (`tiny.en-encoder.onnx`) names no language."""
+    return not re.search(r"\.en\b", Path(encoder).name)
+
+
 def transcribe(s, files, samples):
     """`parts` are the windows: the server drops invented sentences one by one (`dictation.windows_text`)."""
     import numpy as np
@@ -316,10 +343,7 @@ def transcribe(s, files, samples):
         window = samples[start:end]
         if not len(window) or np.max(np.abs(window)) < 330/32768:
             continue  # like dictation.is_silent: Whisper invents text for silence
-        stream = recognizer.create_stream()
-        stream.accept_waveform(16000, window)
-        recognizer.decode_stream(stream)
-        parts.append({"text": stream.result.text.strip(), "start": start/16000, "end": end/16000})
+        parts.append({"text": hear(recognizer, window, multilingual(files[1])), "start": start/16000, "end": end/16000})
     return {"text": " ".join(part["text"] for part in parts).strip(), "parts": parts}
 
 

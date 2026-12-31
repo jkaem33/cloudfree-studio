@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Mic, MicOff, Square } from 'lucide-react'
 import { api } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
-import { canDictate, insertDictation, micErrorText, recordClock, recordingToWav } from '../lib/dictation'
+import { canDictate, insertDictation, micErrorText, recordClock, recordingToWavs } from '../lib/dictation'
 import { LONG_SECONDS, PartRecorder, type Part } from '../lib/longRecording'
 import { dictationMode, featureReason } from '../lib/platform'
 import { ariaKeys, pressed, type ShortcutId } from '../lib/shortcuts'
@@ -173,10 +173,13 @@ export function DictateChip({ inputRef, onInsert, onDone, sprache, disabled, key
         const part = s.parts[i]
         if (s.over) setProgress(progressOf(s))
         try {
-          const { wav } = await recordingToWav(part.blob)
-          const result = await api.dictate(wav, sprache ?? getLang(), s.ctrl.signal)
-          if (result.dauer && result.sekunden) s.pace = result.dauer / result.sekunden
-          part.text = result.leer ? '' : result.text.trim()
+          const texts: string[] = []
+          for (const wav of await recordingToWavs(part.blob, LONG_SECONDS)) {
+            const result = await api.dictate(wav, sprache ?? getLang(), s.ctrl.signal)
+            if (result.dauer && result.sekunden) s.pace = result.dauer / result.sekunden
+            if (!result.leer) texts.push(result.text.trim())
+          }
+          part.text = texts.join(' ')
         } catch (err) {
           if (s.ctrl.signal.aborted) return
           if (err instanceof DOMException && err.name === 'EncodingError') {
@@ -300,8 +303,8 @@ export function DictateChip({ inputRef, onInsert, onDone, sprache, disabled, key
         shown = Math.floor(secs)
         setElapsed(secs)
       }
-      // left without a click on stop: what was said is written, the microphone closes
-      if (secs >= LONG_SECONDS || outOfSight(chip.current)) recorder.stop()
+      // left without a click on stop, or a tool began to work with the text: what was said is written, the microphone closes
+      if (secs >= LONG_SECONDS || outOfSight(chip.current) || inputRef.current?.disabled) recorder.stop()
       else recorder.tick(performance.now() - measured < 500 ? level : null)
     }, 125)
     rec.current = state
@@ -309,7 +312,7 @@ export function DictateChip({ inputRef, onInsert, onDone, sprache, disabled, key
     setElapsed(0)
     setPhase('recording')
     setAnnounce(translate('chat.dictation.recording'))
-  }, [phase, onInsert, onDone, release, toast, transcribe, write])
+  }, [phase, inputRef, onInsert, onDone, release, toast, transcribe, write])
 
   // Esc while recording: discard (anywhere on the page, the focus may be in the field)
   useEffect(() => {

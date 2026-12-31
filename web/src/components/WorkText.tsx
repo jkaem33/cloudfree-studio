@@ -24,7 +24,7 @@ export function WorkText({ label, placeholder, value, put, take, dropOnly, accep
   accept?: string
   rows: number
   disabled: boolean
-  /** The microphone may be used here now. */
+  /** The microphone may be used here. */
   listen?: boolean
   multiple?: boolean
   /** The button for files, where it needs other words. `name` tells two of them apart for screen readers. */
@@ -54,7 +54,7 @@ export function WorkText({ label, placeholder, value, put, take, dropOnly, accep
     </label>
     <div className="work-text__bar">
       {take && !dropOnly && <FileField label={add?.label ?? t('work.input.add')} name={add?.name} accept={accept} multiple={multiple} disabled={disabled} onFiles={take} />}
-      {listen && !disabled && <DictateChip inputRef={field} onInsert={put} sprache="auto" />}
+      {listen && <DictateChip inputRef={field} onInsert={put} sprache="auto" disabled={disabled} />}
       {children}
       {value && <>
         <span className="work-text__size">{t('work.size.chars', { count: value.length })}</span>

@@ -666,7 +666,10 @@ def whisper_packs(repo, info, license_id):
     packs = []
     decoders = [n for n in names if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}-decoder(\.int8)?\.onnx", n)]
     for name in decoders[:50]:  # as in audio_packages: each one can cost a request more
-        token = name.rsplit("-decoder.", 1)[0] + "-tokens.txt"
+        stem = name.rsplit("-decoder.", 1)[0]
+        token = stem + "-tokens.txt"
+        if ".int8." not in name and any(f"{stem}-{part}.weights" in names for part in ("encoder", "decoder")):
+            continue  # the large models keep their weights in files beside these, and would not start without them
         try:
             parts = []
             for fn in (name, name.replace("-decoder.", "-encoder."), token):

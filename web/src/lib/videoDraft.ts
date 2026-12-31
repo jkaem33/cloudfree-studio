@@ -1,4 +1,4 @@
-import type { Video } from '../api/videos'
+import type { VideoModel } from '../api/videos'
 
 /**
  * What the video area remembers between two visits: the words and the choices, not the pictures
@@ -70,18 +70,9 @@ export function sizeFor(width: number, height: number): string {
   return shape > 1.2 ? '832x512' : shape < 0.84 ? '512x832' : '512x512'
 }
 
-const work = (size: string, seconds: number) => {
+/** How long a clip will take, from the ones this model made here; null when they say nothing about this one. */
+export function guessClip(model: VideoModel, size: string, length: number, picture: boolean): number | null {
+  const pace = model.pace?.[picture ? 'picture' : 'words'][length]
   const [w, h] = size.split('x').map(Number)
-  return w * h * seconds
+  return pace ? pace * w * h : null
 }
-
-/** How long a clip will take, from the last ones this model made here; null when there are none. */
-export function guessClip(videos: Video[], model: string, size: string, length: number): number | null {
-  const past = videos
-    .filter((v) => v.kind === 'clip' && v.state === 'done' && v.model === model && v.seconds && v.duration > 0)
-    .slice(0, 5)
-    .map((v) => v.seconds! / work(`${v.width}x${v.height}`, v.duration))
-    .sort((a, b) => a - b)
-  return past.length ? past[Math.floor(past.length / 2)] * work(size, length) : null
-}
-

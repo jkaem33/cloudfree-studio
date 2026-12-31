@@ -2,7 +2,7 @@ import { api, request } from '../api/client'
 import { formatNumber, t } from '../i18n'
 import { decodeAudio, transcribe, turns } from './audioTools'
 import { DIKTAT_RATE, encodeWav, toMono16k } from './dictation'
-import { estimateTurns } from './speakers'
+import { estimateTurns, type Turn } from './speakers'
 import { speechParts } from './timeline'
 
 /** Files a tool can turn into text. A person chooses "a file", not a way of reading it. */
@@ -56,6 +56,21 @@ export async function textOf(file: File, noVision: string | null, signal?: Abort
 /** Who speaks when: `false` writes everything down as one voice. `model`: the detection of speakers is installed. */
 export type Speakers = false | { model: boolean; count: number }
 
+/**
+ * The turns of the model as they are written down. People speak at the same time, and one person is found in many short
+ * turns: no sound may be written twice, and one person's words belong in one line, up to the 90 seconds Whisper gets.
+ */
+export function joined(turns: Turn[]): Turn[] {
+  const all: Turn[] = []
+  for (const turn of turns) {
+    const last = all.at(-1)
+    if (last && (turn.end - last.end < DIKTAT_RATE * 0.3 || (last.speaker === turn.speaker && turn.end - last.start <= 90 * DIKTAT_RATE)))
+      last.end = Math.max(last.end, turn.end)
+    else all.push({ ...turn, start: Math.max(turn.start, last?.end ?? 0) })
+  }
+  return all
+}
+
 /** Writes a recording down and hands over each part as soon as it is there. */
 export async function writeDown(file: File, { recognizer, speakers, signal, progress, add }: {
   recognizer: string; speakers: Speakers; signal: AbortSignal; progress: (text: string) => void; add: (text: string) => void
@@ -65,8 +80,9 @@ export async function writeDown(file: File, { recognizer, speakers, signal, prog
   try {
     const decoded = await decodeAudio(context, file, 1800, t('models.workspace.audioLimit'))
     const samples = await toMono16k(decoded, 1800)
-    const parts = !speakers ? [{ start: 0, end: samples.length, speaker: 0 }]
-      : speakers.model ? await turns(samples, speakers.count, signal) : estimateTurns(samples)
+    // one speaker is known without looking: the model does not keep to the number in a short recording
+    const parts = !speakers || (speakers.model && speakers.count === 1) ? [{ start: 0, end: samples.length, speaker: speakers ? 1 : 0 }]
+      : speakers.model ? joined(await turns(samples, speakers.count, signal)) : estimateTurns(samples)
     if (!parts.length) throw Error(t('models.workspace.audioNone'))
     let heard = false
     for (const turn of parts) {

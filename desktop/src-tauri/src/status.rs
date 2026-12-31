@@ -309,6 +309,8 @@ pub struct Status {
     pub model: Option<String>,
     pub job_running: bool,
     pub jobs_waiting: u64,
+    /// A video or a tool of the workspace (film, voice, song) is working. It is not in the image queue.
+    pub media_running: bool,
     pub language: Option<Lang>,
 }
 
@@ -333,8 +335,9 @@ impl Status {
             .unwrap_or(false);
         // `waiting` already counts the jobs marked "later" (jobs.queue_status), so it is not added again.
         let jobs_waiting = queue.and_then(|q| q.get("waiting")).and_then(Value::as_u64).unwrap_or(0);
+        let media_running = value.get("media_job").map(|job| !job.is_null()).unwrap_or(false);
         let language = value.get("language").and_then(Value::as_str).and_then(Lang::parse);
-        Status { llm_state, model, job_running, jobs_waiting, language }
+        Status { llm_state, model, job_running, jobs_waiting, media_running, language }
     }
 
     pub fn summary(&self) -> String {
@@ -342,7 +345,13 @@ impl Status {
     }
 
     pub fn busy_description(&self) -> Option<String> {
-        l10n::busy_description(&self.llm_state, self.model.as_deref(), self.job_running, self.jobs_waiting)
+        l10n::busy_description(
+            &self.llm_state,
+            self.model.as_deref(),
+            self.job_running,
+            self.jobs_waiting,
+            self.media_running,
+        )
     }
 
     pub fn chat_model_loaded(&self) -> bool {
@@ -405,9 +414,13 @@ mod tests {
         assert!(status.job_running);
         assert_eq!(status.jobs_waiting, 3);
         assert_eq!(status.language, Some(Lang::De));
-        let idle: Value = serde_json::from_str(r#"{"engine":{},"queue":{"running":null}}"#).unwrap();
+        let idle: Value =
+            serde_json::from_str(r#"{"engine":{},"queue":{"running":null},"media_job":null}"#).unwrap();
         let idle = Status::from_json(&idle);
         assert!(!idle.job_running);
         assert!(idle.busy_description().is_none());
+        let clip: Value =
+            serde_json::from_str(r#"{"engine":{},"media_job":{"name":"Waves","done":40,"total":100}}"#).unwrap();
+        assert!(Status::from_json(&clip).busy_description().is_some(), "closing the window would end the clip");
     }
 }

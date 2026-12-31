@@ -63,7 +63,7 @@ describe('what is read aloud', () => {
   })
   it('keeps a date and a year at the start of a line or sentence, and the numbers of a list', () => {
     expect(speechText('14. März 2027: Umzug\n1989. Danach kam viel.\n1. Mehl\n2) Zucker\n- 3. Oktober'))
-      .toBe('14. März 2027: Umzug\n1989. Danach kam viel.\n1. Mehl\n2) Zucker\n3. Oktober')
+      .toBe('14. März 2027: Umzug\n\n1989. Danach kam viel.\n1. Mehl\n\n2) Zucker\n\n3. Oktober')
     expect(all('Der Termin steht fest. 14. März 2027 ist der Umzug.')).toEqual(['Der Termin steht fest.', '14. März 2027 ist der Umzug.'])
     expect(all('Wann war das? 1989. Danach kam viel.')).toEqual(['Wann war das?', '1989. Danach kam viel.'])
     expect(all('Einkaufen:\n1. Mehl\n2. Zucker\n')).toEqual(['Einkaufen:', '1. Mehl, 2. Zucker'])
@@ -82,9 +82,11 @@ describe('what is read aloud', () => {
   })
   it('keeps the lines of a finished answer, the words of code and tables, and lists a question', () => {
     expect(speechText('## Rent\n\nIt is **840 euros** [W1].\n- heating [1]\n- water\n\n---\n| Item | Cost |\n|---|---|\n| Heat | 70 [W2] |'))
-      .toBe('Rent\n\nIt is 840 euros.\nheating\nwater\n\nItem, Cost\nHeat, 70')
+      .toBe('Rent\n\nIt is 840 euros.\nheating\n\nwater\n\nItem, Cost\n\nHeat, 70')
+    // a line of a paragraph goes on in the next one
+    expect(speechText('A long\nsentence.\n- Really?\n- Yes')).toBe('A long\nsentence.\nReally?\nYes')
     expect(speechText('Your mail:\n```text\nDear Ann, see list[1]\n```\nDone.')).toBe('Your mail:\nDear Ann, see list[1]\nDone.')
-    expect(speechText(`Sure.\n${QUESTION}`)).toBe('Sure.\nTea or coffee?\n\nTea\nCoffee')
+    expect(speechText(`Sure.\n${QUESTION}`)).toBe('Sure.\nTea or coffee?\n\nTea\n\nCoffee')
     expect(speechText('👍')).toBe('👍')
   })
   it('reads a question with buttons as its list, once the answer is complete', () => {

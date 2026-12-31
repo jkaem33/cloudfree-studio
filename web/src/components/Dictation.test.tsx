@@ -9,7 +9,7 @@ const said = vi.hoisted(() => vi.fn())
 vi.mock('./ui', async original => ({ ...await original<object>(), useToast: () => said }))
 vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => ({ status: {}, connection: 'online' }) }))
 vi.mock('../lib/platform', async original => ({ ...await original<object>(), dictationMode: () => 'ready' }))
-vi.mock('../lib/dictation', async original => ({ ...await original<object>(), recordingToWav: async () => ({ wav: new Blob(['wav']) }) }))
+vi.mock('../lib/dictation', async original => ({ ...await original<object>(), recordingToWavs: async () => [new Blob(['wav'])] }))
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 /** A recorder without a microphone; `tracks` are what the browser would show as "in use". */

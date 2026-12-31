@@ -49,8 +49,18 @@ export async function turns(data: Float32Array, count: number, signal: AbortSign
   return (await response.json()).turns
 }
 
+/** The server reads this much aloud at once. */
+export const SPEECH_CHARS = 4000
+
+/** A long text in pieces the server takes, cut at the end of a sentence, or else between two words. */
+export const speechPieces = (text: string) =>
+  (text.match(/[\s\S]{1,3999}(?:[.!?…](?=\s)|\n|$)|[\s\S]{1,3999}(?:\s|$)|[\s\S]{1,4000}/g) ?? []).filter((piece) => piece.trim())
+
 export async function playSpeech(text: string, voice: string, speed: number, signal: AbortSignal) {
-  await playBlob(await speechBlob(text, voice, speed, signal), signal)
+  for (const piece of speechPieces(text)) {
+    if (signal.aborted) return
+    await playBlob(await speechBlob(piece, voice, speed, signal), signal)
+  }
 }
 
 /** Plays a finished recording to its end; the signal stops it. */

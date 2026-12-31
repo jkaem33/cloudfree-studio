@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { Clapperboard, Film, Images, Scissors, Star, Trash2, Upload } from 'lucide-react'
 import { videosApi, type Video } from '../api/videos'
 import { useT } from '../i18n'
-import { clock, integer } from '../lib/format'
+import { approx, integer } from '../lib/format'
 import { openTool } from '../lib/workspaceTools'
 import { errorText } from '../state/studio'
 import { isWorking, putVideo, showShelf, useVideos, type VideoShelf, type VideoStart } from '../state/videos'
@@ -19,7 +19,7 @@ function NowRow({ video, onShow }: { video: Video; onShow: () => void }) {
       <button type="button" className="side-job" title={video.title} aria-label={`${video.title}: ${line}`} onClick={onShow}>
         <span className="side-job__row">
           <span className="side-job__name">{video.title}</span>
-          <span className="side-job__step">{percent != null ? `${percent} %` : ''}{left != null && ` · ${clock(left)}`}</span>
+          <span className="side-job__step">{percent != null ? `${percent} %` : ''}{left != null && ` · ${approx(left)}`}</span>
         </span>
         {video.state === 'running' && <VideoBar video={video} percent={percent} />}
       </button>

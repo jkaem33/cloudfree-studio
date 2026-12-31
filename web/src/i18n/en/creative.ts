@@ -97,6 +97,7 @@ export const creative = {
     needLicense: 'Accept the license of the model.',
     needNumbers: 'Seed or steps are outside the allowed range.',
     voice: 'The recording is too long or too large. Up to ten minutes and 100 MB are possible.',
+    voiceAndFilm: 'The film and the voice are too large together. Up to 250 MB are possible.',
     voiceRead: 'The recording cannot be read here. Convert it to WAV or MP3 first.',
     replace: 'The current result was not saved. Replace it with a new one?',
     loading: 'Loading the model …',

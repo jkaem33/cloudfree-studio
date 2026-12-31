@@ -129,11 +129,13 @@ export function speechText(answer: string): string {
       return []
     }
     if (code || !line.trim()) return line
+    const entry = /^\s*(?:#{1,6}\s|[-*+]\s|\d{1,3}[.)]\s|\|)/.test(line)
     const said = plainSpeech(/^\s*\|/.test(line) ? line.split('|').map((cell) => cell.trim()).filter(Boolean).join(', ') : line)
-    return /[\p{L}\p{N}]/u.test(said) ? said : []
+    // an entry of a list has no full stop: the empty line behind it is one for the voice, or all of them are one sentence
+    return /[\p{L}\p{N}]/u.test(said) ? said + (entry && !/[.!?…:;,]["”“»)\]]*$/.test(said) ? '\n' : '') : []
   })
   // an answer of nothing but signs: the voice has names for some of them
-  return lines.join('\n').trim() || answer
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() || answer
 }
 
 /**
