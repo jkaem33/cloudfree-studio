@@ -631,7 +631,6 @@ class Videos:
             raise HTTPException(422, msg("videos.too_long"))
         width, height = ((chain[0].get(side) or 512) // 2 * 2 for side in ("width", "height"))
         joined = self._cut(msg("videos.joined", title=chain[0]["title"]), cut_film.Cut(width=width, height=height, duration=at, edits=edits))
-
         joined["joins"] = video_id
 
         def collect() -> None:
