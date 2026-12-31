@@ -36,12 +36,12 @@ export async function textOf(file: File, noVision: string | null, signal?: Abort
     try {
       const { text, truncated } = await api.documentText(file, signal)
       if (truncated) throw Error(t('work.texts.tooLarge'))
-      return text
+      return withoutPageNumbers(text.split('\n\f\n')).join('\n\n')
     } catch (e) {
       // a scanned PDF has no text of its own: it is read like a picture
       if (!scan || noVision) throw e
       signal?.throwIfAborted()
-      return recognize(file, signal)
+      return withoutPageNumbers((await recognize(file, signal)).split(/\n\n(?=\[\d{1,3}\]\n)/)).join('\n\n')
     }
   }
   if (kind === 'picture') {
@@ -53,22 +53,59 @@ export async function textOf(file: File, noVision: string | null, signal?: Abort
   return text
 }
 
-const ITEM = /^(?:[-–•*·▪‣◦]|\(?\d{1,3}[.)]|\(?[a-z]\)|§)\s/
-const PAGE_NUMBER = /^(?:[-–]\s*)?(?:Seite|Page)?\s*\d{1,4}(?:\s*(?:von|of|\/)\s*\d{1,4})?(?:\s*[-–])?$/i
+const PAGE_NUMBER = /^[\s|·•\p{Pd}\p{Co}]*(Seite|Page)?\s*(\d{1,4})(?:\s*(?:von|of|\/)\s*(\d{1,4}))?[\s|·•\p{Pd}\p{Co}]*$/iu
+
+/** The pages without their numbers. A number alone at the edge of a page can also be an amount: only what says so or counts up
+ * from page to page is a page number. */
+export function withoutPageNumbers(pages: string[]): string[] {
+  const split = pages.map((page) => page.split('\n'))
+  for (const edge of ['top', 'bottom'] as const) {
+    const found = split.map((lines, page) => {
+      const at = edge === 'top' ? lines.findIndex((line) => line.trim()) : lines.findLastIndex((line) => line.trim())
+      const [, word, number, of] = PAGE_NUMBER.exec(lines[at]?.trim() ?? '') ?? []
+      const ahead = number ? Number(number) - page : NaN
+      return { at, says: !!word || (ahead === 1 && Number(of) === pages.length), ahead }
+    })
+    found.forEach(({ at, says, ahead }, page) => {
+      if (says || found.some((other, i) => i !== page && other.ahead === ahead)) split[page].splice(at, 1)
+    })
+  }
+  return split.map((lines) => lines.join('\n'))
+}
+
+const BULLET = /^(?:[•*·▪‣◦]|\(?\d{1,3}\)|\(?[a-z]\))\s/
+/** "3. Werktag", "§ 543 BGB" and "– soweit" also start a line because the one before was full. */
+const ITEM = /^(?:(\d{1,3})\.|§|([-–]))\s/
+const SHORT = 'vgl gem nr abs art ziff bzw ca ggf inkl zzgl dr hr fr st str tel mio mrd mr mrs ms no sec cf'.split(' ')
+/** Not behind "Nr.", "z. B." and "am 3.". */
+const WHOLE = String.raw`(?<!(?:^|[\s(.])(?:\p{L}|\d{1,3}|${SHORT.flatMap((word) => [word, word[0].toUpperCase() + word.slice(1)]).join('|')})\.)`
+const SENTENCE = new RegExp(String.raw`[.!?:;]["”“»)]?${WHOLE}$`, 'u')
+const SENTENCE_END = new RegExp(String.raw`(?<=[^\s.][.!?][”“"»)]?)${WHOLE} +(?=[\p{Lu}\d„“"«»(§])`, 'gu')
+const ORDINAL = /(?:^|\s)(?:zu[mr]|[ai]m|bis|vo[mr]|nach|seit|ab|de[mnrs]|die|das|jede[mnrs]?|und|oder)$/i
+
+/** Whether a line below a full one begins something new. `before`: the paragraph up to there. */
+function begins(line: string, before: string): boolean {
+  if (BULLET.test(line)) return true
+  const [item, number, dash] = ITEM.exec(line) ?? []
+  if (!item) return false
+  if (SENTENCE.test(before)) return true
+  // the next one of a list whose items end without a full stop
+  return number ? before.startsWith(`${Number(number) - 1}. `) && !ORDINAL.test(before) : !!dash && before.startsWith(item)
+}
 
 /** The lines of a page end where the paper does. This joins them to paragraphs again: where the next word would still have
  * fitted, somebody began a new one. */
 function unwrapped(text: string): string {
-  const lines = text.split('\n').map(line => line.trim())
-  const kept = lines.filter((line, i) => !(PAGE_NUMBER.test(line) && (!lines[i - 1] || !lines[i + 1]))) // at the edge of a page
-  const lengths = kept.filter(Boolean).map(line => line.length).sort((a, b) => a - b)
+  // "ﬂ" is one sign in many PDFs and two letters in the Word file
+  const lines = text.replace(/[\ufb00-\ufb06]/g, sign => sign.normalize('NFKC')).split('\n').map(line => line.trim()).filter(Boolean)
+  const lengths = lines.map(line => line.length).sort((a, b) => a - b)
   const full = lengths[Math.floor(lengths.length * 0.9)] ?? 0
   const out: string[] = []
   let last = ''
-  for (const line of kept) {
-    if (!line) continue
-    const fits = last.length + 1 + line.split(' ', 1)[0].length <= full * 0.92
-    if (!last || full < 40 || fits || ITEM.test(line)) out.push(line)
+  for (const line of lines) {
+    // wide letters fill a line sooner: a small letter in the middle of a sentence needs more room to count as a beginning
+    const fits = last.length + 1 + line.split(' ', 1)[0].length <= full * (/^\p{Ll}/u.test(line) && !SENTENCE.test(last) ? 0.8 : 0.92)
+    if (!last || full < 40 || fits || begins(line, out.at(-1)!)) out.push(line)
     // "Kleinrepara-|turen" is one word, "Ein-|und Auszug" stays
     else if (/\p{Ll}-$/u.test(last) && /^\p{Ll}/u.test(line) && !/^(?:und|oder|bzw|sowie|bis|and|or|to)\b/.test(line)) out[out.length - 1] = out.at(-1)!.slice(0, -1) + line
     else out[out.length - 1] += ` ${line}`
@@ -76,9 +113,6 @@ function unwrapped(text: string): string {
   }
   return out.join('\n')
 }
-
-/** Not behind "Nr.", "z. B." or "am 3.". */
-const SENTENCE_END = /(?<=(?:\p{L}{4}|\d{4}|[)%€”“"»])[.!?][”“"»)]?)[ ]+(?=[\p{Lu}\d„“"«»(§])/gu
 
 /** Text of a document as the comparison needs it: one sentence per line. Two PDFs of the same contract break their lines
  * elsewhere after one more word, and a paragraph of a Word file is one long line. Tables keep their rows. */

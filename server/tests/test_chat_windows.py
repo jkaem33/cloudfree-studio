@@ -8,6 +8,7 @@ import threading
 import pytest
 
 from conftest import read_sse, wait_for
+from test_chat_search_documents import make_pdf
 from test_chats import send
 from test_office import BOOK, LETTER, docx, p
 
@@ -94,6 +95,11 @@ def test_text_of_a_word_or_excel_file_without_storing_it(client, settings, name,
     assert r.status_code == 200, r.text
     assert words in r.json()["text"] and r.json()["truncated"] is False
     assert not list(settings.data_path("documents").glob("*"))
+
+
+def test_text_of_a_pdf_says_where_a_page_ends(client):
+    r = client.post("/api/dokumente/text", params={"name": "a.pdf"}, content=make_pdf(["Kaltmiete:\n890", "Seite zwei"]))
+    assert r.json()["text"] == "Kaltmiete:\n890\n\f\nSeite zwei"
 
 
 def test_text_for_the_comparison_is_longer_than_for_the_chat_and_says_when_it_was_cut(client, monkeypatch):

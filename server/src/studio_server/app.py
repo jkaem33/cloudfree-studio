@@ -2713,9 +2713,11 @@ def create_app(
 
     @app.post(DOC_UPLOAD_PATH + "/text")
     async def read_document(request: Request, name: str = Query(min_length=1, max_length=255)):
-        """Only the text of a file, for comparing two documents. Nothing is stored."""
+        """Only the text of a file, for comparing two documents. Nothing is stored. A form feed on a line of its own
+        begins a new page of a PDF."""
         doc = await extract_isolated(name, await request.body(), EXTRACT_TIMEOUT, max_chars=COMPARE_MAX_CHARS)
-        return {"text": "\n\n".join(p["text"] for p in doc["pages"]), "truncated": doc["truncated"]}
+        between = "\n\f\n" if doc["kind"] == "pdf" else "\n\n"
+        return {"text": between.join(p["text"] for p in doc["pages"]), "truncated": doc["truncated"]}
 
     @app.delete(DOC_UPLOAD_PATH + "/{doc_id}", status_code=204)
     async def discard_document(doc_id: str):

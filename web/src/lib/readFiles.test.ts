@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { DIKTAT_RATE as rate } from './dictation'
 import { countDiff, diffLines } from './diff'
-import { joined, sentencesOf, writeDown, type Speakers } from './readFiles'
+import { joined, sentencesOf, textOf, withoutPageNumbers, writeDown, type Speakers } from './readFiles'
 
 vi.mock('./mediaLength', () => ({ refuseLong: async () => {} }))
 const turn = (start: number, end: number, speaker: number) => ({ start: start * rate, end: end * rate, speaker })
@@ -50,11 +50,37 @@ it('a PDF with two more words differs in one sentence, however its lines break',
   expect(sentencesOf(word, paragraphs)).toBe(sentencesOf(pdf, before))
 })
 
-it('a page of a PDF keeps its headings, items and rows, without the page number', () => {
+it('joins a line that begins with "§ 543" or "3. Werktag" in the middle of a sentence', () => {
+  const pdf = new File([], 'a.pdf')
+  const before = '§ 3 Miete\n1. Die Miete ist im Voraus zu zahlen, und zwar jeden Monat spätestens zum\n3. Werktag. Der Vermieter kann dem Mieter mit einer Frist kündigen nach\n§ 543 BGB, wenn der Mieter nicht bis zum 15. des Monats zahlt, ab dem\n1. Januar 2027 auch früher – soweit das Gesetz nichts anderes bestimmt\n– und ohne Frist\n2. Eine Erhöhung der Miete richtet sich immer nur nach den §§ 558 bis 559b\n3. Mündliche Abreden zu diesem Vertrag gibt es zwischen den Parteien nicht.\n§ 4 Kaution\nDie Kaution beträgt drei Monatsmieten.'
+  const after = '§ 3 Miete\n1. Die Miete ist stets sehr pünktlich im Voraus zu zahlen, und zwar jeden\nMonat spätestens zum 3. Werktag. Der Vermieter kann dem Mieter mit einer\nFrist kündigen nach § 543 BGB, wenn der Mieter nicht bis zum 15. des\nMonats zahlt, ab dem 1. Januar 2027 auch früher – soweit das Gesetz\nnichts anderes bestimmt – und ohne Frist\n2. Eine Erhöhung der Miete richtet sich immer nur nach den §§ 558 bis 559b\n3. Mündliche Abreden zu diesem Vertrag gibt es zwischen den Parteien nicht.\n§ 4 Kaution\nDie Kaution beträgt drei Monatsmieten.'
+  const lines = sentencesOf(pdf, before).split('\n')
+  expect(lines.map((line) => line.slice(0, 12))).toEqual(['§ 3 Miete', '1. Die Miete', 'Der Vermiete', '2. Eine Erhö', '3. Mündliche', '§ 4 Kaution', 'Die Kaution '])
+  const rows = diffLines(lines.join('\n'), sentencesOf(pdf, after))
+  expect(countDiff(rows)).toEqual({ added: 0, removed: 0, changed: 1 })
+  expect(rows.flatMap((row) => (row.kind === 'changed' ? row.after.filter((part) => part.changed).map((part) => part.text) : []))).toEqual(['stets sehr pünktlich '])
+})
+
+it('a page of a PDF keeps its headings, items and rows', () => {
   const pdf = new File([], 'a.pdf')
   const long = 'Die Miete ist am dritten Werktag eines Monats fällig und wird auf das Konto der Vermie-'
-  expect(sentencesOf(pdf, `§ 3 Miete\n${long}\nterin überwiesen, siehe Nr. 5 und Abs. 2.\n1. Ein-\n2. Auszug\nMiete 600 €\nSeite 1 von 2\n\n${long.slice(0, -1)}n`))
+  expect(sentencesOf(pdf, `§ 3 Miete\n${long}\nterin überwiesen, siehe Nr. 5 und Abs. 2.\n1. Ein-\n2. Auszug\nMiete 600 €\n\n${long.slice(0, -1)}n`))
     .toBe('§ 3 Miete\nDie Miete ist am dritten Werktag eines Monats fällig und wird auf das Konto der Vermieterin überwiesen, siehe Nr. 5 und Abs. 2.\n1. Ein-\n2. Auszug\nMiete 600 €\nDie Miete ist am dritten Werktag eines Monats fällig und wird auf das Konto der Vermien')
   expect(sentencesOf(new File([], 'a.py'), 'eins. Zwei\ndrei')).toBe('eins. Zwei\ndrei')
   expect(sentencesOf(new File([], 'a.xlsx'), 'Haus. Zwei\tdrei')).toBe('Haus. Zwei\tdrei')
+})
+
+it('takes only the numbers of the pages away, never an amount that stands alone on the last line', () => {
+  expect(withoutPageNumbers(['Kaltmiete:\n890'])).toEqual(['Kaltmiete:\n890'])
+  expect(withoutPageNumbers(['Vertrag\nMiete', 'Kaltmiete:\n940'])).toEqual(['Vertrag\nMiete', 'Kaltmiete:\n940'])
+  expect(withoutPageNumbers(['Schlüssel:\n1', 'Anteil:\n1/2'])).toEqual(['Schlüssel:\n1', 'Anteil:\n1/2'])
+  expect(withoutPageNumbers(['Deckblatt', 'Vertrag\n2', 'Kaltmiete:\n890\n3', ''])).toEqual(['Deckblatt', 'Vertrag', 'Kaltmiete:\n890', ''])
+  expect(withoutPageNumbers(['- 7 -\nA', '\n- 8 -\nB'])).toEqual(['A', '\nB'])
+  expect(withoutPageNumbers(['A\nSeite 1 von 2', 'B\n2 von 2'])).toEqual(['A', 'B'])
+})
+
+it('knows the pages of a PDF from the server', async () => {
+  vi.stubGlobal('fetch', async () => Response.json({ text: 'Vertrag\n1\n\f\nKaltmiete:\n890\n2', truncated: false }))
+  expect(await textOf(new File(['x'], 'a.pdf'), null)).toBe('Vertrag\n\nKaltmiete:\n890')
+  vi.unstubAllGlobals()
 })
