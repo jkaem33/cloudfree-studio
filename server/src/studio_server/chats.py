@@ -50,6 +50,7 @@ from . import i18n, platform_support
 from .chat_images import message_image_ids
 from .storage import (
     RESCUED, SEEN, aside_since, filled, fitting, notices, now_iso, parse_json, readable_part, remember, unique_target, write_json,
+    written_since,
 )
 
 log = logging.getLogger("studio.chats")
@@ -404,7 +405,8 @@ class ChatStore:
             digest = hashlib.sha256(raw).hexdigest()[:12]
             try:
                 target_dir.mkdir(parents=True, exist_ok=True)
-                existing = next(iter(sorted(target_dir.glob(f"{path.stem}.*.{digest}.json"))), None)
+                existing = next((copy for copy in sorted(target_dir.glob(f"{path.stem}.*.{digest}.json"), reverse=True)
+                                 if not written_since(path, copy)), None)
                 if existing is None:
                     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
                     existing = target_dir / f"{path.stem}.{stamp}.{digest}.json"

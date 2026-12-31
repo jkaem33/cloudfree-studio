@@ -2,6 +2,8 @@
 start never stops. What cannot be read stays where it is."""
 import json
 import logging
+import os
+import time
 
 import pytest
 from PIL import Image
@@ -304,6 +306,39 @@ def test_a_notice_about_a_chat_ends_after_two_weeks(studio, settings):
     client = studio({})
     client.get("/api/chats")
     assert heard(client) == [] and (settings.chats_dir / f"{6:032x}.json").read_text() == "{"
+
+
+@pytest.mark.parametrize("name, missing", [
+    ("notes", "Your notes could not be read"), ("settings", "Your settings could not be read"), ("jobs", "Your orders in the image queue could not be read"),
+    ("storyboards", "A storyboard could not be read"), ("chats", "A chat could not be read")])
+def test_a_file_that_is_empty_once_more_is_named_once_more(studio, settings, name, missing):
+    settings.ensure_dirs()
+    path = {"chats": settings.chats_dir / f"{8:032x}.json", "storyboards": settings.data_path("storyboards") / "sb-000000000008.json",
+            "jobs": settings.jobs_file}.get(name) or settings.data_path(name)
+    path.parent.mkdir(exist_ok=True)
+    broken = settings.broken_dir / "chats" if name == "chats" else settings.broken_dir
+
+    def start():
+        client = studio({})
+        client.get("/api/chats")
+        return client
+
+    def emptied(minutes):
+        path.write_bytes(b"")
+        os.utime(path, (time.time() + 60 * minutes,) * 2)
+        said, = heard(client := start())
+        assert said.startswith(missing)
+        assert client.post("/api/self-check/understood").status_code == 204
+        assert heard(client) == heard(start()) == []
+
+    emptied(-60)
+    # some weeks later: else both copies would have the name of this second
+    copy, = broken.glob(f"{path.stem}.*")
+    stamp, seen = copy.name.split(".")[1], settings.broken_dir / storage.NOTICES
+    copy.rename(copy.with_name(copy.name.replace(stamp, "20200101-120000")))
+    seen.write_text(seen.read_text().replace(stamp, "20200101-120000"))
+    emptied(-30)
+    assert len(list(broken.glob(f"{path.stem}.*"))) == 2
 
 
 def test_files_of_a_lost_message_stay_as_long_as_its_copy(studio, settings):

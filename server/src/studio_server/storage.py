@@ -245,7 +245,7 @@ def mend(path: Path, valid: Callable[[Any], bool], broken_dir: Path, add: Callab
     try:
         data = parse_json(raw)
     except ValueError:
-        return _save_what_is_left(path, raw, valid, broken_dir, add)[0]
+        return _save_what_is_left(path, raw, valid, broken_dir, add, stays=True)[0]
     return data if valid(data) else None
 
 
@@ -256,11 +256,12 @@ def _holds(part: Any) -> bool:
 
 
 def _save_what_is_left(path: Path, raw: bytes, valid: Callable[[Any], bool], broken_dir: Path,
-                       add: Callable[[Any], Any] = lambda part: part) -> tuple[Any, Path]:
-    aside = keep_copy(path, broken_dir, raw)
+                       add: Callable[[Any], Any] = lambda part: part, stays: bool = False) -> tuple[Any, Path]:
+    """`stays`: a file nothing can be read of is looked at again and again, so its copy is made only once."""
     part = add(readable_part(raw))
     if not valid(part):
-        return None, aside
+        return None, keep_copy(path, broken_dir, raw if stays else None)
+    aside = keep_copy(path, broken_dir)
     write_json(path, part, stat.S_IMODE(path.stat().st_mode))
     remember(broken_dir, [aside.name], RESCUED)
     return part, aside
@@ -272,15 +273,22 @@ def aside_name(path: Path, broken_dir: Path) -> Path:
 
 
 def keep_copy(path: Path, broken_dir: Path, raw: bytes | None = None) -> Path:
-    """A copy in the folder of the damaged files. With `raw`, what `path` holds: one that is there already is enough."""
+    """A copy in the folder of the damaged files. With `raw`, what `path` holds: one of the same damage is enough."""
     if raw is not None and broken_dir.is_dir():
         for there in broken_dir.glob("*.????????-??????*"):
             name = SET_ASIDE_NAME.fullmatch(there.name)
-            if name and name["stem"] == path.stem and there.stat().st_size == len(raw) and there.read_bytes() == raw:
+            if name and name["stem"] == path.stem and there.stat().st_size == len(raw) and there.read_bytes() == raw \
+                    and not written_since(path, there):
                 return there
     aside = aside_name(path, broken_dir)
-    shutil.copy(path, aside)
+    shutil.copy2(path, aside)
     return aside
+
+
+def written_since(path: Path, copy: Path) -> bool:
+    """Is `path` newer than its copy, which was made with its time? Then it is damaged anew, even if both are empty:
+    the person has to hear about it again."""
+    return path.stat().st_mtime - copy.stat().st_mtime > 0.01  # some systems store the time of a copy less exactly
 
 
 SET_ASIDE_DAYS = 14
