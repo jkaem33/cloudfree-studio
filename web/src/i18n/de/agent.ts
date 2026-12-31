@@ -70,14 +70,14 @@ export const agent: Shape<typeof en> = {
   /** The agent that works in a folder (FolderAgent). */
   folder: {
     title: 'Agent für einen Ordner',
-    hint: 'Wähle einen Ordner und sag, was du willst. Der Agent liest dort Texte, Word, Excel, PowerPoint und PDF, macht einen Plan und schlägt Änderungen an den Textdateien vor. Du siehst jede Änderung, bevor sie geschrieben wird.',
-    help: 'Der Agent für einen Ordner arbeitet in einem Ordner auf diesem Computer: Er sieht sich um, sucht und liest Dateien, führt eine Liste seiner Aufgaben und prüft am Ende, ob das Ziel erreicht ist. Word, Excel, PowerPoint und PDF liest er nur, ändern und neu schreiben kann er Textdateien. Versteckte Dateien, Passwörter und Schlüssel liest er nie. Programme starten oder das Internet nutzen kann er nicht.',
+    hint: 'Wähle einen Ordner und sag, was du willst. Der Agent liest dort Texte, Word, Excel, PowerPoint, LibreOffice und PDF, macht einen Plan und schlägt Änderungen an den Textdateien vor. Du siehst jede Änderung, bevor sie geschrieben wird.',
+    help: 'Der Agent für einen Ordner arbeitet in einem Ordner auf diesem Computer: Er sieht sich um, sucht und liest Dateien, führt eine Liste seiner Aufgaben und prüft am Ende, ob das Ziel erreicht ist. Word, Excel, PowerPoint, LibreOffice und PDF liest er nur, ändern und neu schreiben kann er Textdateien. Versteckte Dateien, Passwörter und Schlüssel liest er nie. Programme starten oder das Internet nutzen kann er nicht.',
     enterprise: 'In Enterprise nicht verfügbar: Dort liest und ändert Studio keine Dateien außerhalb seines eigenen verschlüsselten Speichers.',
     place: 'Wo soll er arbeiten?',
     in: {
       empty: 'In diesem Ordner liegt noch keine Datei.',
       change: { one: '1 Textdatei kann er lesen und ändern.', other: '{count} Textdateien kann er lesen und ändern.' },
-      read: { one: '1 Word-, Excel-, PowerPoint- oder PDF-Datei kann er nur lesen.', other: '{count} Word-, Excel-, PowerPoint- und PDF-Dateien kann er nur lesen.' },
+      read: { one: '1 Word-, Excel-, PowerPoint-, LibreOffice- oder PDF-Datei kann er nur lesen.', other: '{count} Word-, Excel-, PowerPoint-, LibreOffice- und PDF-Dateien kann er nur lesen.' },
       none: { one: '1 Datei kann er nicht lesen: {names}.', other: '{count} Dateien kann er nicht lesen, zum Beispiel {names}.' },
       more: 'Der Ordner ist sehr groß, gezählt sind nur die ersten {count} Dateien.',
     },

@@ -13,7 +13,7 @@ export const connect = {
     fileHint: 'Studio looks into the folder about once a minute while it is idle and on power. Each new file goes through the steps once. Several that arrive together have their turn one right after the other. The files themselves are never changed. Files that are there now do not count, and subfolders are left out. The list keeps the last 20 results.',
     fileInput: 'The input is the text of each new file.',
     types: 'File types',
-    type: { pdf: 'PDF', word: 'Word (.docx)', excel: 'Excel (.xlsx)', powerpoint: 'PowerPoint (.pptx)', text: 'Text and Markdown', csv: 'CSV' },
+    type: { pdf: 'PDF', word: 'Word (.docx, .doc, .odt, .rtf)', excel: 'Excel (.xlsx, .ods)', powerpoint: 'PowerPoint (.pptx, .odp)', text: 'Text and Markdown', csv: 'CSV' },
     pickFolder: 'Choose a folder',
     changeFolder: 'Choose another folder',
     watchTitle: 'Folder for new files',

@@ -118,7 +118,8 @@ ENTITY = '<!DOCTYPE x [<!ENTITY a SYSTEM "file:///etc/passwd">]>'
     ("a.docx", docx(""), None),
     ("a.xlsx", LETTER, "docs.broken_office"),
     ("a.xlsx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 600, "docs.office_locked"),
-    ("a.docm", LETTER, "docs.unsupported"),
+    ("a.docm", LETTER, "docs.save_word"),
+    ("a.epub", LETTER, "docs.unsupported"),
 ])
 def test_unusable_files_are_refused(name, data, key):
     if key is None:

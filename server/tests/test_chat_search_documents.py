@@ -328,8 +328,14 @@ def test_the_page_offers_the_same_text_files():
     source = Path(documents.__file__).parents[3] / "web/src/components/ChatDocuments.tsx"
     listed = re.search(r"const TEXT_FILES = '([^']+)'", source.read_text(encoding="utf-8"))[1].split()
     assert sorted(listed) == sorted(e[1:] for e in (*documents.TEXT_EXTENSIONS, *documents.CHAT_TEXT_EXTENSIONS))
-    # the folders of Knowledge take in documents, no code
-    assert set(knowledge.SUFFIXES) == {".pdf", ".docx", ".xlsx", ".pptx",".txt", ".text", ".md", ".markdown"}
+    # what the server says about files it cannot read only reaches the person if the page sends them
+    listed = re.search(r"const SAVE_AS_FILES = '([^']+)'", (source.parents[1] / "lib/readFiles.ts").read_text(encoding="utf-8"))[1].split()
+    assert sorted(listed) == sorted(e[1:] for e in documents.SAVE_AS)
+    offered = re.search(r"const DOC_FILES = \[([^\]]+)\]", source.read_text(encoding="utf-8"))[1]
+    assert all(f"'{ending[1:]}'" in offered for ending in documents.OFFICE_EXTENSIONS)
+    # the folders of Knowledge take in documents and tables, no code
+    assert set(knowledge.SUFFIXES) == {".pdf", ".docx", ".doc", ".rtf", ".xlsx", ".pptx", ".odt", ".ods", ".odp",
+                                       ".txt", ".text", ".md", ".markdown", ".csv", ".tsv"}
 
 
 def test_the_pages_of_a_scan_keep_their_numbers():

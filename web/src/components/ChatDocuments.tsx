@@ -6,13 +6,15 @@ import { sourcesApi, type SourceFile } from '../api/sources'
 import type { ChatDocument, DocumentPart, ScanOffer } from '../api/types'
 import { RECOGNITION_EVENT, errorText } from '../state/studio'
 import { keptFiles, useKeepFiles } from '../lib/attachments'
+import { SAVE_AS_FILES } from '../lib/readFiles'
 import { formatBytes, formatPercent, isBusy, jobErrorText } from '../lib/models'
 import { t as translate, useT } from '../i18n'
 import { IconButton, Spinner, cx } from './ui'
 
 /** Files read as plain text: the same as TEXT_EXTENSIONS and CHAT_TEXT_EXTENSIONS in documents.py (a test compares them). */
 const TEXT_FILES = 'txt text md markdown csv tsv json log xml yaml yml ini toml html htm css srt vtt py js ts tsx jsx java c h cpp cs go rs rb php swift kt sql sh ps1 bat r'
-const DOC_FILES = ['pdf', 'docx', 'xlsx', 'pptx', ...TEXT_FILES.split(' ')]
+/** The last ones cannot be read, but the server says what helps: "Save it as .xlsx". */
+const DOC_FILES = ['pdf', 'docx', 'doc', 'odt', 'rtf', 'xlsx', 'ods', 'pptx', 'odp', ...TEXT_FILES.split(' '), ...SAVE_AS_FILES.split(' ')]
 /** What the file picker offers; the server checks the content again. */
 export const DOC_ACCEPT = [...DOC_FILES.map((ext) => `.${ext}`), 'application/pdf', 'text/plain', 'text/markdown'].join(',')
 export const DOC_MAX_BYTES = 25 * 1024 * 1024

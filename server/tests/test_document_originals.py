@@ -19,6 +19,7 @@ from studio_server.storage import read_json, write_json
 from test_chat_search_documents import make_pdf, send
 from test_knowledge import open_client
 from test_office import BOOK, LETTER
+from test_office_other import ODT, SAMPLES
 
 LATER = 9e12
 NAME = 'Müller "Akte" 50%.txt'
@@ -351,6 +352,16 @@ def test_sheets_only_for_excel(client, settings, seen):
     assert seen == [BOOK, BOOK]
     (settings.data_path("documents") / f"{book}.original").unlink()
     assert client.get(f"/api/chats/{cid}/dokumente/{book}/tabellen").status_code == 404
+
+
+def test_the_whole_text_of_a_file_that_is_shown_as_text(client):
+    for name, data in (("Brief.odt", ODT), ("Brief.doc", SAMPLES["doc"]), ("Brief.rtf", SAMPLES["rtf"])):
+        doc = upload(client, name, data)
+        assert "Mietvertrag" in client.get(f"/api/dokumente/{doc}/text").json()["pages"][0]["text"]
+        cid = new_chat(client, doc)
+        shown = client.get(f"/api/chats/{cid}/dokumente/{doc}/text").json()
+        assert "Mietvertrag" in shown["pages"][0]["text"] and shown["truncated"] is False
+        assert client.get(f"/api/chats/{cid}/dokumente/{'0' * 32}/text").status_code == 404
 
 
 def test_one_answer_as_an_office_file(client, fake_llm, seen):

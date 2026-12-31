@@ -63,9 +63,12 @@ FILE_CHARS = 50_000
 READ_FILES = 50  # of a folder in one run
 ROOM_LEFT = 200  # the beginning of another file with less than that says nothing
 EXTENSIONS = {
-    "pdf": (".pdf",), "word": (".docx",), "excel": (".xlsx",), "powerpoint": (".pptx",),
+    "pdf": (".pdf",), "word": (".docx", ".doc", ".odt", ".rtf"), "excel": (".xlsx", ".ods"), "powerpoint": (".pptx", ".odp"),
     "text": tuple(documents.TEXT_EXTENSIONS), "csv": (".csv", ".tsv"),
 }
+
+# What the types meant up to 4.0.1. A folder watched since then may hold others: they are not new.
+_ENDINGS_BEFORE = {"word": (".docx",), "excel": (".xlsx",), "powerpoint": (".pptx",)}
 
 RESULTS = "results:"  # no id of a schedule begins so
 
@@ -138,12 +141,16 @@ def _writable(name: str) -> bool:
         return False
 
 
+def _endings(types: list[str], known: dict[str, tuple[str, ...]] | None = None) -> tuple[str, ...]:
+    return tuple(end for kind in types for end in {**EXTENSIONS, **(known or {})}[kind])
+
+
 def _present(folder: Path, types: list[str]) -> dict[str, str] | None:
     """Name and "size:date" of the files of these types right in the folder. None: too many.
 
     A file that is only in the cloud (iCloud, OneDrive), an empty one and one that is a link are not there yet (or never).
     One whose name is no text (from an old .zip or stick, on Linux) is left out: it cannot be written down."""
-    endings = tuple(end for kind in types for end in EXTENSIONS[kind])
+    endings = _endings(types)
     found: dict[str, str] = {}
     with os.scandir(folder) as entries:
         for entry in entries:
@@ -285,11 +292,18 @@ class Inbox:
         present = files_in(self.folders, watch["folder"], watch["types"])
         row = self.known.get(uid)
         if row is None or row.get("folder") != watch["folder"] or row.get("types") != watch["types"]:
-            self.known[uid] = {"folder": watch["folder"], "types": watch["types"], "files": present}
+            self.known[uid] = {"folder": watch["folder"], "types": watch["types"], "endings": list(_endings(watch["types"])), "files": present}
             self.pending.pop(uid, None)
             self.store()
             return None
         files, before = row["files"], dict(row["files"])
+        endings, known = list(_endings(watch["types"])), row.get("endings")
+        if not isinstance(known, list):
+            known = list(_endings(watch["types"], _ENDINGS_BEFORE))
+        if known != endings:  # an update of Studio: it reads more kinds of files now
+            files.update((name, sign) for name, sign in present.items() if name not in files and not name.lower().endswith(tuple(map(str, known))))
+            row["endings"] = endings
+            self.store()
         for name, sign in list(files.items()):
             if name in present:
                 if sign.startswith("-") and sign != "-" + present[name]:

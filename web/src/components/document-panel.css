@@ -438,6 +438,57 @@
   line-height: 1.6;
   color: var(--ink-2);
 }
+.dp-laid {
+  max-width: 72ch;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-base);
+  line-height: 1.6;
+  color: var(--ink);
+}
+.dp-laid > * + * {
+  margin-top: var(--s-3);
+}
+.dp-laid :is(p, h3, h4, h5, h6, li, td) {
+  white-space: pre-line;
+}
+.dp-laid :is(h3, h4, h5, h6) {
+  font-weight: 600;
+  line-height: 1.35;
+}
+.dp-laid > * + :is(h3, h4, h5, h6) {
+  margin-top: var(--s-5);
+}
+.dp-laid .dp-laid__h1 {
+  font-size: var(--fs-lg);
+}
+.dp-laid .dp-laid__h2 {
+  font-size: var(--fs-md);
+}
+.dp-laid .dp-laid__h3 {
+  font-size: var(--fs-base);
+}
+.dp-laid ul {
+  padding-inline-start: 1.4em;
+  list-style: disc;
+}
+.dp-laid__table {
+  overflow-x: auto;
+}
+.dp-laid__table table {
+  border-collapse: collapse;
+}
+.dp-laid__table td {
+  min-width: 4em;
+  padding: var(--s-1) var(--s-3);
+  border: 1px solid var(--line-strong);
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+.dp-laid__cut {
+  margin-top: var(--s-4);
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
 .dp-page__empty {
   color: var(--ink-3);
   font-style: italic;

@@ -16,7 +16,7 @@ export const connect: Shape<typeof en> = {
     fileHint: 'Studio schaut etwa einmal pro Minute in den Ordner, solange es nichts anderes tut und am Strom hängt. Jede neue Datei geht einmal durch die Schritte. Kommen mehrere zusammen an, sind sie direkt nacheinander dran. Die Dateien selbst bleiben immer unverändert. Dateien, die jetzt schon da sind, zählen nicht, und Unterordner bleiben außen vor. Die Liste behält die letzten 20 Ergebnisse.',
     fileInput: 'Die Eingabe ist jeweils der Text der neuen Datei.',
     types: 'Dateiarten',
-    type: { pdf: 'PDF', word: 'Word (.docx)', excel: 'Excel (.xlsx)', powerpoint: 'PowerPoint (.pptx)', text: 'Text und Markdown', csv: 'CSV' },
+    type: { pdf: 'PDF', word: 'Word (.docx, .doc, .odt, .rtf)', excel: 'Excel (.xlsx, .ods)', powerpoint: 'PowerPoint (.pptx, .odp)', text: 'Text und Markdown', csv: 'CSV' },
     pickFolder: 'Ordner wählen',
     changeFolder: 'Anderen Ordner wählen',
     watchTitle: 'Ordner für neue Dateien',

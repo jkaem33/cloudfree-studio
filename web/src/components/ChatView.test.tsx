@@ -1041,6 +1041,14 @@ describe('attachments and errors of a message', () => {
   })
 
   const why = () => alerts().trim()
+  it('takes the files of LibreOffice and old Word, and hands over what the server says about the others', async () => {
+    on('POST', /^\/api\/dokumente\?name=Kasse\.xls/, () => json({ detail: 'Save it as .xlsx, then it works.' }, 415))
+    await open()
+    await attach('Brief.odt', 'Liste.ods', 'Brief.doc', 'Kasse.xls')
+    expect(attached()).toEqual(['Brief.odt', 'Liste.ods', 'Brief.doc', 'Kasse.xls'])
+    expect(why()).toBe('Save it as .xlsx, then it works.')
+  })
+
   it('tables and code are taken, other files are refused with the kinds that work', async () => {
     await open()
     const accept = host.querySelector<HTMLInputElement>('.composer input[type=file]')!.accept.split(',')
@@ -1050,7 +1058,8 @@ describe('attachments and errors of a message', () => {
     kind = '' // the browser knows no type for most of them
     await attach('a.sql', 'a.zip')
     expect(attached()).toEqual(['list.CSV', 'main.rs', 'a.sql', 'a.zip'])
-    expect(why()).toBe('Only PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text, tables (CSV) and code.')
+    expect(why()).toContain('Studio reads PDF, Word, Excel, PowerPoint, LibreOffice, RTF, text, tables (CSV) and code.')
+    expect(why()).toContain('save it as a PDF')
   })
 
   const SCAN = 'This PDF contains no readable text; it is probably a scan.'

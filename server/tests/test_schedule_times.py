@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from conftest import TEST_LANG, mode_is
 from studio_server import documents, office_export, schedule_files, schedules
 from studio_server.schedule_times import moment, upcoming
+from test_office import LETTER
+from test_office_other import ODT
 from test_schedule_runs import BASIC, PATH, add, answers, change, tick, view
 
 
@@ -352,6 +354,23 @@ def test_a_name_that_is_no_text_does_not_stop_the_folder(client, tasks, home):
     (home / "In" / "new.txt").write_text("new")
     looks(client, tasks, 3)
     assert [text for _, text, _ in calls] == ["new"]
+
+
+def test_files_that_studio_learned_to_read_do_not_count_as_new(client, tasks, home):
+    """A schedule for Word files from 4.0.1 knew only .docx: the .odt files already there must not all run after the update."""
+    calls = answers(tasks, {"text": "x"})
+    (home / "In" / "long there.odt").write_bytes(b"x")
+    (home / "In" / "before.docx").write_bytes(LETTER)
+    uid = watching(client, tasks, home, watch={"folder": str(home / "In"), "types": ["word"]})
+    looks(client, tasks)
+    known = tasks.inbox.known[uid]
+    del known["endings"], known["files"]["long there.odt"]  # as 4.0.1 wrote it
+    (home / "In" / "missed.docx").write_bytes(LETTER)  # new while Studio was closed
+    looks(client, tasks, 3)
+    assert len(calls) == 1 and "long there.odt" in tasks.inbox.known[uid]["files"]
+    (home / "In" / "new.odt").write_bytes(ODT)
+    looks(client, tasks, 3)
+    assert len(calls) == 2
 
 
 def test_a_file_runs_later_when_it_could_not_be_noted(client, tasks, home, monkeypatch):

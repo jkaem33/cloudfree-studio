@@ -34,7 +34,7 @@ from decimal import ROUND_HALF_UP, Context, Decimal
 from functools import lru_cache
 from typing import Any, NamedTuple
 
-from . import documents, i18n
+from . import documents, i18n, open_document
 from .i18n import msg
 from .office_text import MAX_CELL_CHARS, MAX_CHARS, MAX_FORMATS, Archive, OfficeError, _column, _shared_strings, _time_kind
 
@@ -1023,7 +1023,9 @@ class _Book:
 
 
 def sheets(data: bytes) -> dict[str, Any]:
-    """All visible sheets of an .xlsx in the current language. Raises OfficeError."""
+    """All visible sheets of an .xlsx in the current language, or of an .ods as it was saved. Raises OfficeError."""
+    if open_document.is_open_document(data):
+        return open_document.sheets(data)
     book = _Book(data)
     names = book.archive.names
     omitted = [key for key, folders in (("charts", ("xl/charts/", "xl/chartsheets/")), ("images", ("xl/media/",)))

@@ -2861,6 +2861,11 @@ def create_app(
             raise HTTPException(409, msg("docs.not_pptx"))
         return await slides_view(await asyncio.to_thread(studio.documents.read_original, doc["id"]))
 
+    async def document_text(doc: dict[str, Any]) -> dict[str, Any]:
+        """All the text of the file, for one that is shown as text (OpenDocument, RTF, old Word)."""
+        data = await asyncio.to_thread(studio.documents.read_original, doc["id"])
+        return await extract_isolated(str(doc.get("name") or ""), data, EXTRACT_TIMEOUT, WHOLE_CHARS)
+
     @app.get(DOC_UPLOAD_PATH + "/{doc_id}")
     def get_document(doc_id: str):
         """An attached document that is not sent yet, with the text of its pages; of a long one all that is searched."""
@@ -2880,6 +2885,10 @@ def create_app(
     async def get_document_slides(doc_id: str):
         return await document_slides(staged_document(doc_id))
 
+    @app.get(DOC_UPLOAD_PATH + "/{doc_id}/text")
+    async def get_document_text(doc_id: str):
+        return await document_text(staged_document(doc_id))
+
     @app.get("/api/chats/{chat_id}/dokumente/{doc_id}")
     async def get_chat_document(chat_id: str, doc_id: str):
         """A sent document with the text the chat model got (for the page view), also what later questions brought of it."""
@@ -2897,6 +2906,10 @@ def create_app(
     @app.get("/api/chats/{chat_id}/dokumente/{doc_id}/slides")
     async def get_chat_document_slides(chat_id: str, doc_id: str):
         return await document_slides(chat_document(chat_id, doc_id))
+
+    @app.get("/api/chats/{chat_id}/dokumente/{doc_id}/text")
+    async def get_chat_document_text(chat_id: str, doc_id: str):
+        return await document_text(chat_document(chat_id, doc_id))
 
     # ---- Images in the chat ---------------------------------------------------------
     @app.post(CHAT_IMAGE_UPLOAD_PATH, status_code=201)

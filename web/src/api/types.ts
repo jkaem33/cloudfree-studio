@@ -267,6 +267,8 @@ export interface KnowledgeFolder {
   uebersprungen?: number
   /** Files in formats that are not read. */
   andere?: number
+  /** Of these: Word, Excel, PowerPoint, … in a format Studio cannot read; saved in a newer one it could. */
+  other_office?: number
   /** The folder or a part of it cannot be read (permission withdrawn). */
   gesperrt?: boolean
   /** With `gesperrt`: hidden now, or replaced by a link. */
@@ -455,7 +457,8 @@ export interface Skill {
 export interface ChatDocument {
   id: string
   name: string
-  kind: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'txt' | 'md'
+  /** Tables and presentations of LibreOffice have the kind of their sisters in Office. */
+  kind: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'odt' | 'rtf' | 'doc' | 'txt' | 'md'
   /** The uploaded file is still there and can be shown as it is. Older documents have only their text. */
   original?: boolean
   /** A Word file too large to show: only its text was kept. */

@@ -222,6 +222,28 @@ describe('what it shows', () => {
     expect(host.querySelector('.dp-foot')!.textContent).toContain('looks for the parts that fit')
   })
 
+  it.each([['doc', 'Letter.doc', 'Word'], ['odt', 'Letter.odt', 'LibreOffice'], ['rtf', 'Letter.rtf', 'RTF']] as const)(
+    'lays out the text of a .%s file, says where its look is, and can save it', async (kind, name, label) => {
+      const text = '# Lease\n\n- Cellar\n\n| Rent | 840 |\n| Heat | 90 |\n\nSigned *here*'
+      replies['/api/chats/c1/dokumente/d1/text'] = () => json({ kind, truncated: false, pages: [{ n: 1, text }] })
+      await render(show(DOC({ kind, name, page_count: null, pages_total: null })))
+      expect(paths).toEqual(['/api/chats/c1/dokumente/d1/text'])
+      expect(host.querySelector('.dp-meta')!.textContent).toBe(label)
+      expect(host.querySelector('.dp-note')!.textContent).toContain(`exact look show in ${kind === 'odt' ? '' : 'Word or '}LibreOffice`)
+      expect(host.querySelector('.dp-laid')!.innerHTML.replace(/ (class|style)="[^"]*"/g, '')).toBe(
+        '<h3>Lease</h3><ul><li>Cellar</li></ul><div><table><tbody><tr><td>Rent</td><td>840</td></tr><tr><td>Heat</td><td>90</td></tr></tbody></table></div><p>Signed *here*</p>')
+      expect(button('Download the document')).toBeDefined()
+      await pick('Text for the model')
+      expect(host.querySelector('.dp-text')!.textContent).toContain('First page')
+    })
+
+  it('names a table and a presentation of LibreOffice as what they are', async () => {
+    replies['/api/chats/c1/dokumente/d1/tabellen'] = () => json(SHEETS)
+    await render(show(DOC({ kind: 'xlsx', name: 'Costs.ODS', page_count: null, pages_total: null })))
+    expect(host.querySelector('.dp-meta')!.textContent).toBe('LibreOffice')
+    expect(host.querySelector('.sheets, .sheet')).not.toBeNull()
+  })
+
   it('says of a Word file too large to show that this is the reason', async () => {
     await render(show(DOC({ kind: 'docx', original: false, text_only: true })))
     expect(host.querySelector('.dp-note')!.textContent).toContain('This Word file is too large to show')
@@ -354,6 +376,13 @@ describe('a file of a shared folder, opened at a passage', () => {
     await render(file('xlsx', at({ text: 'Deposit\t900' })), null)
     expect(host.textContent).toContain('This passage is meant: “Deposit 900”')
   })
+
+  it('marks the passage in the laid out text of an old Word file', async () => {
+    replies = { [`/api/sources/view/text${query}`]: () => json({ truncated: false, pages: [{ n: 1, text: '# Rent\n\nIt is 900 euros.\n\n| Deposit | 2700 |\n\nEnd' }] }) }
+    await render(file('doc', at({ text: 'It is 900 euros.\n\n| Deposit | 2700 |' })), null)
+    expect([...host.querySelectorAll('.dp-mark')].map((e) => e.textContent)).toEqual(['It is 900 euros.', 'Deposit2700'])
+    expect(host.textContent).not.toContain('This passage is meant')
+  })
 })
 
 it('finds a passage again after the file has changed', () => {
@@ -362,6 +391,10 @@ it('finds a passage again after the file has changed', () => {
   expect(passageLines(text, { text: 'The deposit', zeile: 6 })).toEqual([4, 4])
   expect(passageLines(text, { text: 'gone', zeile: 3 })).toEqual([2, 2])
   expect(passageLines(text, { text: 'gone' })).toBeNull()
+  // a part of a CSV file repeats the first row of the table
+  const table = ['Day;Sum', '1;10', '2;20', '3;30', '4;40']
+  expect(passageLines(table, { text: 'Day;Sum\n3;30\n4;40', zeile: 4 })).toEqual([3, 4])
+  expect(passageLines(table, { text: 'Day;Sum\n1;10', zeile: 1 })).toEqual([0, 1])
 })
 
 const SHEETS: Sheets = {

@@ -9,6 +9,7 @@ from conftest import read_sse
 from studio_server import chat_html, chat_sources, export, platform_support, sources
 from studio_server.chats import has_foreign_text
 from test_knowledge_idle import knowledge_home, low_threshold, open_client, run_until, wissen_app  # noqa: F401 - fixtures
+from test_office_other import TABLE
 
 
 @pytest.fixture
@@ -51,6 +52,15 @@ def test_files_are_found_before_they_are_indexed(shared):
     assert hit == {"folder": shared.folder, "path": "Verträge/mietvertrag.md", "name": "mietvertrag.md",
                    "rel": "Dokumente/Verträge/mietvertrag.md", "size": hit["size"], "cloud": False}
     assert find(shared, "zebra")["files"] == []
+
+
+def test_a_file_in_a_format_nobody_reads_is_found_and_says_what_helps(shared, knowledge_home):  # noqa: F811
+    (knowledge_home / "Dokumente" / "Kasse 2025.xls").write_bytes(b"\xd0\xcf\x11\xe0")
+    (knowledge_home / "Dokumente" / "Kasse 2026.ods").write_bytes(TABLE)
+    assert {f["name"] for f in find(shared, "kasse")["files"]} == {"Kasse 2025.xls", "Kasse 2026.ods"}
+    refused = attach(shared, "Kasse 2025.xls")
+    assert refused.status_code == 415 and ".xlsx" in refused.json()["detail"]
+    assert attach(shared, "Kasse 2026.ods").json()["name"] == "Kasse 2026.ods"
 
 
 def test_the_name_comes_before_the_path_and_the_number_of_others_is_known(shared, knowledge_home):  # noqa: F811

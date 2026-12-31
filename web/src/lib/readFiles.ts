@@ -13,13 +13,19 @@ const TEXT = /\.(md|txt|css|html?|py|jsx?|tsx?|json|csv|xml|ya?ml|log|srt|vtt)$/
 const AUDIO = /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac|webm)$/i
 export const TEXT_FILES = '.txt,.md,.csv,.json,.html,.css,.js,.ts,.py,.xml,.yaml,.log,.srt'
 /** What a tool can change and give back: a text as it was, a letter as a new Word file. */
-export const CHANGEABLE_FILES = TEXT_FILES + ',.docx,.pdf'
-export const READABLE_FILES = TEXT_FILES + ',.pdf,.docx,.xlsx,.pptx,image/*,audio/*'
+export const CHANGEABLE_FILES = TEXT_FILES + ',.docx,.doc,.odt,.rtf,.pdf'
+export const READABLE_FILES = TEXT_FILES + ',.pdf,.docx,.doc,.odt,.rtf,.xlsx,.ods,.pptx,.odp,image/*,audio/*'
+/** Files of programs people know that Studio cannot read: the server says for each what helps (SAVE_AS in documents.py; a test
+ * compares them). */
+export const SAVE_AS_FILES = 'dot docm dotx dotm wps wpd xls xlt xlsm xlsb xltx xltm ppt pps pot pptm ppsx potx ott ots otp fodt fods fodp sxw sxc sxi pages numbers key'
+const SAVE_AS = new RegExp(`\\.(${SAVE_AS_FILES.replaceAll(' ', '|')})$`, 'i')
+const OFFICE = /\.(docx?|odt|rtf|xlsx|ods|pptx|odp)$/i
+
 
 export function fileKind(file: File): FileKind {
   if (file.type.startsWith('audio/') || AUDIO.test(file.name)) return 'audio'
   if (file.type.startsWith('image/')) return 'picture'
-  if (file.type === 'application/pdf' || /\.(pdf|docx|xlsx|pptx)$/i.test(file.name)) return 'document'
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name) || OFFICE.test(file.name) || SAVE_AS.test(file.name)) return 'document'
   return TEXT.test(file.name) || file.type.startsWith('text/') ? 'text' : 'other'
 }
 
@@ -124,8 +130,7 @@ export function unwrapped(text: string): string {
 export function sentencesOf(file: File, text: string): string {
   const kind = fileKind(file)
   if (kind !== 'document' && kind !== 'picture') return text
-  const office = /\.(docx|xlsx|pptx)$/i.test(file.name)
-  return (office ? text : unwrapped(text)).split('\n').map(line => (/\t|\|/.test(line) ? line : line.replace(SENTENCE_END, '\n'))).join('\n')
+  return (OFFICE.test(file.name) ? text : unwrapped(text)).split('\n').map(line => (/\t|\|/.test(line) ? line : line.replace(SENTENCE_END, '\n'))).join('\n')
 }
 
 /** Who speaks when: `false` writes everything down as one voice. `model`: the detection of speakers is installed. */

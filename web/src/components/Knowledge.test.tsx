@@ -51,10 +51,10 @@ it('switches the folder controls off in Enterprise and says why', async () => {
 })
 
 it('names skipped files, other formats and missing access per folder', async () => {
-  await show(section, 'standard', { uebersprungen: 2200, andere: 1, gesperrt: true })
+  await show(section, 'standard', { uebersprungen: 2200, andere: 1, other_office: 1, gesperrt: true })
   expect(button('Add folder').disabled).toBe(false)
   expect(host.textContent).toContain('2,200 more files are not searched')
-  expect(host.textContent).toContain('1 file in another format')
+  expect(host.textContent).toContain('1 file in another format. Studio could read 1 of them: save it as .docx')
   expect(host.textContent).toContain('No access to this folder')
 })
 

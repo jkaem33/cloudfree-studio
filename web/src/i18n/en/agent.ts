@@ -70,14 +70,14 @@ export const agent = {
   /** The agent that works in a folder (FolderAgent). */
   folder: {
     title: 'Agent for a folder',
-    hint: 'Choose a folder and say what you want. The agent reads texts, Word, Excel, PowerPoint and PDF there, makes a plan and proposes changes to the text files. You see every change before it is written.',
-    help: 'The agent for a folder works in a folder of this computer: it lists, searches and reads files, keeps a list of its tasks and checks at the end whether the goal is reached. It only reads Word, Excel, PowerPoint and PDF; it can change and write text files. Hidden files, passwords and keys are never read. It cannot start programs or use the internet.',
+    hint: 'Choose a folder and say what you want. The agent reads texts, Word, Excel, PowerPoint, LibreOffice and PDF there, makes a plan and proposes changes to the text files. You see every change before it is written.',
+    help: 'The agent for a folder works in a folder of this computer: it lists, searches and reads files, keeps a list of its tasks and checks at the end whether the goal is reached. It only reads Word, Excel, PowerPoint, LibreOffice and PDF; it can change and write text files. Hidden files, passwords and keys are never read. It cannot start programs or use the internet.',
     enterprise: 'Not available in Enterprise: there Studio reads and changes no files outside its own encrypted storage.',
     place: 'Where should it work?',
     in: {
       empty: 'There is no file in this folder yet.',
       change: { one: 'It can read and change 1 text file.', other: 'It can read and change {count} text files.' },
-      read: { one: 'It can only read 1 Word, Excel, PowerPoint or PDF file.', other: 'It can only read {count} Word, Excel, PowerPoint and PDF files.' },
+      read: { one: 'It can only read 1 Word, Excel, PowerPoint, LibreOffice or PDF file.', other: 'It can only read {count} Word, Excel, PowerPoint, LibreOffice and PDF files.' },
       none: { one: 'It cannot read 1 file: {names}.', other: 'It cannot read {count} files, for example {names}.' },
       more: 'The folder is very large, only the first {count} files are counted.',
     },

@@ -51,6 +51,7 @@ from .documents import (
     MAX_UPLOAD_BYTES as PDF_MAX_BYTES,
     OFFICE_EXTENSIONS,
     PAGED,
+    SAVE_AS,
     TEXT_EXTENSIONS,
     DocumentError,
     _decode_text,
@@ -167,6 +168,10 @@ i18n.register({
         "de": "Diese Office-Datei hat ein Passwort oder ein altes Format. Speichere sie hier ohne Passwort als .docx, .xlsx oder .pptx, "
               "dann liest Studio sie.",
     },
+    "wissen.file.locked": {
+        "en": "This file has a password. Save it here without one, then Studio reads it.",
+        "de": "Diese Datei hat ein Passwort. Speichere sie hier ohne Passwort, dann liest Studio sie.",
+    },
     "wissen.file.name": {
         "en": "The file name has characters Studio cannot read. Rename the file, then it is read.",
         "de": "Im Dateinamen stehen Zeichen, die Studio nicht lesen kann. Benenne die Datei um, dann wird sie gelesen.",
@@ -248,7 +253,9 @@ EMBED_IDLE_SECONDS = 120.0
 EMBED_TIMEOUT = 120.0
 EMBED_BATCH = 16
 
-SUFFIXES = {".pdf": "pdf", **OFFICE_EXTENSIONS, **TEXT_EXTENSIONS}
+# tables as text, but no other files of the chat (CHAT_TEXT_EXTENSIONS): a folder can hold thousands of code and data files
+TABLES = (".csv", ".tsv")
+SUFFIXES = {".pdf": "pdf", **OFFICE_EXTENSIONS, **TEXT_EXTENSIONS, **dict.fromkeys(TABLES, "txt")}
 # read in a separate process (extract_isolated); everything else is plain text
 ISOLATED = {"pdf", *OFFICE_EXTENSIONS.values()}
 TEXT_MAX_BYTES = 5 * 1024 * 1024
@@ -272,6 +279,7 @@ _WIN_HIDDEN = 0x2 | 0x4
 CHUNK_TARGET = 900
 CHUNK_MAX = 1400
 CHUNK_OVERLAP = 150
+TABLE_HEAD = 300  # so much of the first row of a table stands in each of its chunks
 TOP_K = 6
 # lab: hits were at 0.56–0.79; below that it is mostly noise (not measured on real folders).
 # Smoke test 2026-12-16 with the real model: a fitting passage 0.57, an unrelated question
@@ -340,6 +348,8 @@ _REASON_KEYS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("wissen.file.index_full", {"max": _limit(MAX_CHUNKS)}),
     ("wissen.file.scan", {}),
     ("docs.office_locked", {}),
+    ("docs.locked", {}),
+    ("docs.save_word", {}),
     ("docs.broken_office", {}),
     ("docs.not_pdf", {}),
     ("docs.not_text", {}),
@@ -359,7 +369,8 @@ _OLD_REASONS = {
 }
 _SCANS_BEFORE = ("This PDF contains no readable text", "In diesem PDF steht kein lesbarer Text")
 # Reasons written for attaching a file, and what they are called in a folder
-_IN_FOLDER = {"docs.password": "wissen.file.password", "docs.office_locked": "wissen.file.office_locked"}
+_IN_FOLDER = {"docs.password": "wissen.file.password", "docs.office_locked": "wissen.file.office_locked",
+              "docs.locked": "wissen.file.locked"}
 
 
 def _is_scan(stored: Any) -> bool:
@@ -929,6 +940,34 @@ def chunk_text(text: str, seite: int | None = None, track_lines: bool = False) -
     return out
 
 
+def table_chunks(text: str) -> list[dict[str, Any]]:
+    """The rows of a CSV file in chunks. Each begins with the first row, which says what the columns are; `zeile` is its first own row."""
+    out: list[dict[str, Any]] = []
+    rows: list[str] = []
+    head = ""
+    size = at = 0
+
+    def flush() -> None:
+        if rows:
+            out.append({"text": "\n".join([head[:TABLE_HEAD], *rows] if out else rows), "seite": None, "zeile": at})
+        rows.clear()
+
+    for n, line in enumerate(text.split("\n"), 1):
+        if not line.strip():
+            continue
+        head = head or line
+        for i in range(0, len(line), CHUNK_MAX):  # one endless row
+            piece = line[i:i + CHUNK_MAX]
+            if rows and size + len(piece) > CHUNK_TARGET:
+                flush()
+            if not rows:
+                at, size = n, 0
+            rows.append(piece)
+            size += len(piece) + 1
+    flush()
+    return out
+
+
 def _too_big(kind: str, size: int) -> str | None:
     if kind in ISOLATED:
         return msg("wissen.file.too_big", mb=_MB) if size > PDF_MAX_BYTES else None
@@ -1019,6 +1058,8 @@ def read_text_file(path: Path, base: Path | None = None) -> list[dict[str, Any]]
         raise WissenError(422, exc.detail) from exc
     if not text:
         raise _err(422, "wissen.file.no_text")
+    if path.suffix.lower() in TABLES:
+        return table_chunks(text[:FILE_MAX_CHARS])
     return chunk_text(text[:FILE_MAX_CHARS], None, track_lines=True)
 
 
@@ -1471,7 +1512,7 @@ class Wissen:
         out = []
         for item in self.folders.items:
             files, chunks, errors, full = counts.get(item["id"], (0, 0, 0, 0))
-            scanned = {"uebersprungen": 0, "andere": 0, "gesperrt": False, **self.scanned.get(item["id"], {})}
+            scanned = {"uebersprungen": 0, "andere": 0, "other_office": 0, "gesperrt": False, **self.scanned.get(item["id"], {})}
             scanned["uebersprungen"] += full
             out.append({
                 **item,
@@ -1546,9 +1587,10 @@ class Wissen:
             if base is None:
                 # hidden meanwhile, or a link to another place: nothing of it is read, its passages go
                 log.warning("Shared folder %s may not be read any more", item["id"])
-                self.scanned[item["id"]] = {"uebersprungen": 0, "andere": 0, "gesperrt": True, "ersetzt": True}
+                self.scanned[item["id"]] = {"uebersprungen": 0, "andere": 0, "other_office": 0, "gesperrt": True, "ersetzt": True}
                 continue
             count = other = 0
+            other_office = 0  # files of programs people know that Studio could read in another format
             space = min(self.index.room(item["id"]))
             blocked: list[Path] = []
 
@@ -1567,6 +1609,7 @@ class Wissen:
                         kind = SUFFIXES.get(os.path.splitext(name)[1].lower())
                         if kind is None:
                             other += 1
+                            other_office += os.path.splitext(name)[1].lower() in SAVE_AS
                             continue
                         st = path.lstat()
                         if not stat_mod.S_ISREG(st.st_mode):
@@ -1619,7 +1662,7 @@ class Wissen:
                     if e.get("ordner") == item["id"] and any(_within(Path(str(e.get("pfad"))), b) for b in blocked)
                 )
             self.scanned[item["id"]] = {
-                "uebersprungen": max(0, count - MAX_FILES_PER_FOLDER), "andere": other, "gesperrt": bool(blocked),
+                "uebersprungen": max(0, count - MAX_FILES_PER_FOLDER), "andere": other, "other_office": other_office, "gesperrt": bool(blocked),
             }
         gone = [k for k, e in entries.items() if k not in seen or e.get("ordner") not in configured]
         # small files first: a usable index quickly

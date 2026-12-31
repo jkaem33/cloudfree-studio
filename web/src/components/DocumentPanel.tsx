@@ -6,6 +6,7 @@ import { passageUrl } from '../api/sources'
 import type { ChatDocument, ChatDocumentFull, KnowledgePassage, Sheets } from '../api/types'
 import { findPassage, passageLines } from '../lib/passageMark'
 import { downloadLink } from '../lib/chatExport'
+import { textBlocks, type TextBlock } from '../lib/documentText'
 import { nextZoom } from '../lib/pdfLayout'
 import { readText } from '../lib/textFile'
 import { errorText } from '../state/studio'
@@ -221,7 +222,9 @@ export function DocumentPanel({ view, chatId, pane, focusAfter, onChoose, onClos
   )
 }
 
-const KINDS = { pdf: 'PDF', docx: 'Word', xlsx: 'Excel', pptx: 'PowerPoint', html: 'HTML', md: 'Markdown' }
+const KINDS = { pdf: 'PDF', docx: 'Word', doc: 'Word', xlsx: 'Excel', pptx: 'PowerPoint', odt: 'LibreOffice', rtf: 'RTF', html: 'HTML', md: 'Markdown' }
+/** Files that show as their text, laid out: nothing in the page draws them. */
+const AS_TEXT = ['odt', 'rtf', 'doc']
 
 function Content({ view, chatId, titleId, onChoose, onClose }: {
   view: PanelView
@@ -263,14 +266,14 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
   const places: Place[] = passage ? [(part) => passageUrl(passage, part)]
     : doc ? [documentUrl(chatId, doc.id), documentUrl(null, doc.id)].map((base) => (part) => base + part) : []
   const madeUrl = view.type !== 'made' ? '' : format === 'html' ? chatHtmlUrl(view.chatId, lang) : officeUrl(view.chatId, view.messageId, format, lang)
-  const file = useRef<() => Promise<ArrayBuffer | Sheets | Slides>>(async () => new ArrayBuffer(0))
+  const file = useRef<() => Promise<ArrayBuffer | Sheets | Slides | ChatDocumentFull>>(async () => new ArrayBuffer(0))
   file.current = () => {
     if (view.type === 'made') return format === 'xlsx' ? api.sheets(officeUrl(view.chatId, view.messageId, format, lang, '/tabellen'))
       : format === 'pptx' ? shareApi.slides(officeUrl(view.chatId, view.messageId, format, lang, '/slides')) : api.fileBytes(madeUrl)
-    return firstFound<ArrayBuffer | Sheets | Slides>(places, (at) => (kind === 'xlsx' ? api.sheets(at('/tabellen'))
-      : kind === 'pptx' ? shareApi.slides(at('/slides')) : api.fileBytes(at('/original'))))
+    return firstFound<ArrayBuffer | Sheets | Slides | ChatDocumentFull>(places, (at) => (kind === 'xlsx' ? api.sheets(at('/tabellen'))
+      : kind === 'pptx' ? shareApi.slides(at('/slides')) : AS_TEXT.includes(kind) ? api.documentPages(at('/text')) : api.fileBytes(at('/original'))))
   }
-  const [data, setData] = useState<{ kind: string; value: ArrayBuffer | Sheets | Slides } | null>(null)
+  const [data, setData] = useState<{ kind: string; value: ArrayBuffer | Sheets | Slides | ChatDocumentFull } | null>(null)
   const fail = useCallback((why: string, status?: number) => {
     setFailed({ why, status })
     setScale(null)
@@ -296,7 +299,7 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
   }, [fail, t])
 
   const name = doc ? doc.name : view.type === 'made' ? view.name : ''
-  const label = kind === 'txt' ? t('chat.docs.kindText') : KINDS[kind]
+  const label = kind === 'txt' ? t('chat.docs.kindText') : doc && /\.od[sp]$/i.test(name) ? 'LibreOffice' : KINDS[kind]
   // where copying is off, only what the chat menu saves today can be saved
   const download = doc ? original && mayCopy && failed?.status !== 404 : mayCopy || (view.type === 'made' && !view.messageId)
   // the file is gone, or too large to show: asking again gives the same answer
@@ -364,6 +367,7 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
       {!original && <p className="dp-note" role="note">
         {t(passage ? 'chat.docs.fileAsText' : doc?.text_only ? 'chat.docs.wordTooLarge' : 'chat.docs.onlyText')}
       </p>}
+      {showPage && AS_TEXT.includes(kind) && <p className="dp-note" role="note">{t(kind === 'odt' ? 'chat.docs.laidOutOpen' : 'chat.docs.laidOut')}</p>}
       {passage && showPage && ['docx', 'xlsx', 'html'].includes(kind) && (
         <p className="dp-note" role="note">{t('chat.docs.passageHere', { text: shortQuote(passage.text) })}</p>
       )}
@@ -383,6 +387,7 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
           : !value ? <Loading />
           : 'sheets' in value ? <SheetView data={value} />
           : 'slides' in value ? <SlideView data={value} jump={jump} onPage={setPage} onPages={setPages} />
+          : 'pages' in value ? <LaidOut text={value.pages[0]?.text ?? ''} cut={value.truncated} passage={passage} />
           : kind === 'pdf' ? (
             <Suspense fallback={<Loading />}>
               {pages === 0 && <Loading />}
@@ -462,6 +467,7 @@ function PageNav({ page, pages, onGo, slides }: { page: number; pages: number; o
 const BLOCK_LINES = 200
 /** A longer Markdown file shows as plain text: laying it out would stop the page for seconds. */
 const MARKDOWN_MAX = 300_000
+const LAID_OUT_MAX = 600_000
 
 /** The text of a file or a page in blocks; the one with the passage stands out. */
 function inBlocks(text: string, passage?: KnowledgePassage): { text: string; mark: boolean }[] {
@@ -510,6 +516,37 @@ function TextFile({ bytes, markdown, passage }: { bytes: ArrayBuffer; markdown: 
       {laidOut ? <Markdown text={text} streaming={false} /> : blocks.map((b, i) => <pre key={i} className={b.mark ? 'dp-mark' : undefined}
         style={{ containIntrinsicHeight: `auto ${(b.text.split('\n').length * 1.6).toFixed(1)}em` }}>{b.text}</pre>)}
     </div>
+  )
+}
+
+/** The text of a file that has no look of its own here, with its headings, lists and tables. */
+function LaidOut({ text, cut, passage }: { text: string; cut: boolean; passage?: KnowledgePassage }) {
+  const t = useT()
+  const box = useRef<HTMLDivElement>(null)
+  const blocks = useMemo(() => (text.length <= LAID_OUT_MAX ? textBlocks(text) : null), [text])
+  const plain = useMemo(() => (blocks ? [] : inBlocks(text, passage)), [blocks, text, passage])
+  usePassage(box, passage, text)
+  return (
+    <div className="dp-scroll dp-text" ref={box} tabIndex={0} role="group" aria-label={t('chat.docs.document')}>
+      {blocks ? <div className="dp-laid">{blocks.map((block, i) => <Block key={i} block={block} />)}</div>
+        : plain.map((b, i) => <p key={i} className={cx('dp-page__text', b.mark && 'dp-mark')}>{b.text}</p>)}
+      {cut && <p className="dp-laid__cut">{t('chat.docs.sheetCut')}</p>}
+    </div>
+  )
+}
+
+function Block({ block }: { block: TextBlock }) {
+  if (block.kind === 'heading') {
+    const Tag = `h${Math.min(block.level + 2, 6)}` as 'h3'
+    return <Tag className={`dp-laid__h${Math.min(block.level, 3)}`}>{block.text}</Tag>
+  }
+  if (block.kind === 'list') return <ul>{block.items.map((item, i) => <li key={i} style={{ marginInlineStart: `${item.depth * 1.4}em` }}>{item.text}</li>)}</ul>
+  if (block.kind === 'text') return <p>{block.text}</p>
+  const wide = Math.max(...block.rows.map((row) => row.length))
+  return (
+    <div className="dp-laid__table"><table><tbody>
+      {block.rows.map((row, i) => <tr key={i}>{Array.from({ length: wide }, (_, n) => <td key={n}>{row[n]}</td>)}</tr>)}
+    </tbody></table></div>
   )
 }
 

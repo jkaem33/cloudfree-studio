@@ -21,7 +21,7 @@ import re
 import sys
 from typing import Any
 
-from . import documents, i18n
+from . import documents, i18n, open_document
 from .i18n import msg
 from .office_text import MAX_CHARS, Archive, OfficeError
 
@@ -249,7 +249,9 @@ def _plain_number(raw: str) -> str:
 
 
 def slides(data: bytes) -> dict[str, Any]:
-    """All slides of a .pptx. Raises OfficeError."""
+    """All slides of a .pptx or .odp. Raises OfficeError."""
+    if open_document.is_open_document(data):
+        return open_document.slides(data)
     reader = _Reader(data)
     found: list[dict[str, Any]] = []
     order = reader.order()

@@ -1,7 +1,8 @@
-"""Documents in the chat: attach a PDF, Word, Excel, PowerPoint or text file and extract its text locally.
+"""Documents in the chat: attach a PDF, Word, Excel, PowerPoint, LibreOffice or text file and extract its text locally.
 
 Flow: the interface uploads the file (`POST /api/dokumente?name=…`, raw body). Studio
 extracts the text right away (PDF via pypdf, page by page; DOCX/XLSX via office_text.py; PPTX via pptx_text.py, slide by slide;
+ODT/ODS/ODP via open_document.py; DOC via doc_text.py; RTF via rtf_text.py;
 everything else as plain text in UTF-8, UTF-16 or Windows-1252) and stores the text in `data/documents/<id>.json` (legacy:
 `daten/dokumente/`, 0600) and beside it the unchanged file as `<id>.original`. On sending, the
 text moves into the own message (`documents`) and `<id>.json` disappears; the original stays as
@@ -74,10 +75,53 @@ i18n.register({
     },
     "docs.not_pdf": {"en": "This file is called .pdf but is not a PDF.", "de": "Diese Datei heißt .pdf, ist aber kein PDF."},
     "docs.unsupported": {
-        "en": "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text, tables (CSV) and code. "
-              "Other formats do not work.",
-        "de": "Cloudfree Studio kann PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), Text, Tabellen (CSV) und Code anhängen. "
-              "Andere Formate gehen nicht.",
+        "en": "Cloudfree Studio can attach PDF, Word (.docx, .doc), Excel (.xlsx), PowerPoint (.pptx), LibreOffice (.odt, .ods, .odp), "
+              "RTF, text, tables (CSV) and code. Another file often works as a PDF: open it in its program and save it as a PDF.",
+        "de": "Cloudfree Studio kann PDF, Word (.docx, .doc), Excel (.xlsx), PowerPoint (.pptx), LibreOffice (.odt, .ods, .odp), "
+              "RTF, Text, Tabellen (CSV) und Code anhängen. Eine andere Datei geht oft als PDF: Öffne sie in ihrem Programm und "
+              "speichere sie als PDF.",
+    },
+    # What helps with a file of a program people know (SAVE_AS)
+    "docs.save_word": {
+        "en": "Cloudfree Studio cannot read this kind of Word file. Open it in Word or LibreOffice and save it as .docx or PDF, then it works.",
+        "de": "Diese Art von Word-Datei kann Cloudfree Studio nicht lesen. Öffne sie in Word oder LibreOffice und speichere sie als .docx "
+              "oder PDF, dann geht es.",
+    },
+    "docs.save_excel": {
+        "en": "Cloudfree Studio cannot read this kind of Excel file. Open it in Excel or LibreOffice and save it as .xlsx, then it works.",
+        "de": "Diese Art von Excel-Datei kann Cloudfree Studio nicht lesen. Öffne sie in Excel oder LibreOffice und speichere sie als "
+              ".xlsx, dann geht es.",
+    },
+    "docs.save_powerpoint": {
+        "en": "Cloudfree Studio cannot read this kind of PowerPoint file. Open it in PowerPoint or LibreOffice and save it as .pptx or PDF, "
+              "then it works.",
+        "de": "Diese Art von PowerPoint-Datei kann Cloudfree Studio nicht lesen. Öffne sie in PowerPoint oder LibreOffice und speichere "
+              "sie als .pptx oder PDF, dann geht es.",
+    },
+    "docs.save_open": {
+        "en": "Cloudfree Studio cannot read this kind of LibreOffice file. Open it in LibreOffice and save it as .odt, .ods, .odp or PDF, "
+              "then it works.",
+        "de": "Diese Art von LibreOffice-Datei kann Cloudfree Studio nicht lesen. Öffne sie in LibreOffice und speichere sie als .odt, "
+              ".ods, .odp oder PDF, dann geht es.",
+    },
+    "docs.save_pages": {
+        "en": "Cloudfree Studio cannot read files from Pages. Open the file in Pages and export it as Word or PDF, then it works.",
+        "de": "Dateien aus Pages kann Cloudfree Studio nicht lesen. Öffne die Datei in Pages und exportiere sie als Word oder PDF, dann "
+              "geht es.",
+    },
+    "docs.save_numbers": {
+        "en": "Cloudfree Studio cannot read files from Numbers. Open the file in Numbers and export it as Excel or CSV, then it works.",
+        "de": "Dateien aus Numbers kann Cloudfree Studio nicht lesen. Öffne die Datei in Numbers und exportiere sie als Excel oder CSV, "
+              "dann geht es.",
+    },
+    "docs.save_keynote": {
+        "en": "Cloudfree Studio cannot read files from Keynote. Open the file in Keynote and export it as PowerPoint or PDF, then it works.",
+        "de": "Dateien aus Keynote kann Cloudfree Studio nicht lesen. Öffne die Datei in Keynote und exportiere sie als PowerPoint oder "
+              "PDF, dann geht es.",
+    },
+    "docs.locked": {
+        "en": "This file has a password. Save it without a password and attach it again.",
+        "de": "Diese Datei hat ein Passwort. Speichere sie ohne Passwort und hänge sie neu an.",
     },
     "docs.office_locked": {
         "en": "This Office file has a password or an old format. Save it as .docx, .xlsx or .pptx without a password "
@@ -115,12 +159,12 @@ i18n.register({
         "de": "Die Originaldatei ist nicht (mehr) da. Cloudfree Studio hat nur ihren Text.",
     },
     "docs.not_xlsx": {
-        "en": "Only Excel files (.xlsx) can be shown as sheets.",
-        "de": "Nur Excel-Dateien (.xlsx) lassen sich als Tabellen zeigen.",
+        "en": "Only Excel and LibreOffice tables (.xlsx, .ods) can be shown as sheets.",
+        "de": "Nur Tabellen von Excel und LibreOffice (.xlsx, .ods) lassen sich als Tabellen zeigen.",
     },
     "docs.not_pptx": {
-        "en": "Only PowerPoint files (.pptx) can be shown as slides.",
-        "de": "Nur PowerPoint-Dateien (.pptx) lassen sich als Folien zeigen.",
+        "en": "Only presentations (.pptx, .odp) can be shown as slides.",
+        "de": "Nur Präsentationen (.pptx, .odp) lassen sich als Folien zeigen.",
     },
     "docs.too_many": {"en": "At most {max} documents per message.", "de": "Höchstens {max} Dokumente pro Nachricht."},
     # How Qwen sees a document (model-facing; follows the UI language)
@@ -209,7 +253,19 @@ TEXT_EXTENSIONS = {".txt": "txt", ".text": "txt", ".md": "md", ".markdown": "md"
 CHAT_TEXT_EXTENSIONS = frozenset(
     ".csv .tsv .json .log .xml .yaml .yml .ini .toml .html .htm .css .srt .vtt .py .js .ts .tsx .jsx .java "
     ".c .h .cpp .cs .go .rs .rb .php .swift .kt .sql .sh .ps1 .bat .r".split())
-OFFICE_EXTENSIONS = {".docx": "docx", ".xlsx": "xlsx", ".pptx": "pptx"}
+# A table and a presentation of LibreOffice have the kind of their sisters in Office: whatever reads or shows them
+# looks into the file (open_document.py), and a chat with one opens in an older Studio too.
+OFFICE_EXTENSIONS = {".docx": "docx", ".xlsx": "xlsx", ".pptx": "pptx", ".odt": "odt", ".ods": "xlsx", ".odp": "pptx", ".rtf": "rtf",
+                     ".doc": "doc"}
+# Files of programs people know that Studio cannot read -> what to do with them. The same endings are in
+# web/src/lib/readFiles.ts, so that the page asks here instead of refusing them itself.
+SAVE_AS = {
+    **dict.fromkeys((".dot", ".docm", ".dotx", ".dotm", ".wps", ".wpd"), "docs.save_word"),
+    **dict.fromkeys((".xls", ".xlt", ".xlsm", ".xlsb", ".xltx", ".xltm"), "docs.save_excel"),
+    **dict.fromkeys((".ppt", ".pps", ".pot", ".pptm", ".ppsx", ".potx"), "docs.save_powerpoint"),
+    **dict.fromkeys((".ott", ".ots", ".otp", ".fodt", ".fods", ".fodp", ".sxw", ".sxc", ".sxi"), "docs.save_open"),
+    ".pages": "docs.save_pages", ".numbers": "docs.save_numbers", ".key": "docs.save_keynote",
+}
 # Kinds whose text comes page by page; the slides of a presentation are its pages
 PAGED = ("pdf", "pptx")
 _MB = MAX_UPLOAD_BYTES // (1024 * 1024)
@@ -223,6 +279,10 @@ DOC_TYPES = {
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+_TYPES_BY_NAME = {
+    ".odt": "application/vnd.oasis.opendocument.text", ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+    ".odp": "application/vnd.oasis.opendocument.presentation",
 }
 
 
@@ -294,7 +354,8 @@ def download_headers(names: tuple[str, str]) -> dict[str, str]:
 def as_download(name: str, kind: str) -> dict[str, Any]:
     """How a person's file is sent: media type and headers of a response that a browser only saves."""
     name = clean_name(name)
-    return {"media_type": DOC_TYPES.get(kind, "application/octet-stream"),
+    media_type = _TYPES_BY_NAME.get(os.path.splitext(name)[1].lower()) or DOC_TYPES.get(kind, "application/octet-stream")
+    return {"media_type": media_type,
             "headers": download_headers((re.sub(r'[^ -~]|["\\%]', "_", name), name))}
 
 
@@ -316,10 +377,18 @@ def _kind(name: str, data: bytes) -> str:
         return TEXT_EXTENSIONS[ext]
     if ext in CHAT_TEXT_EXTENSIONS:
         return "txt"
+    if ext in (".doc", ".rtf"):  # many old programs wrote RTF under the name .doc, newer ones a .docx
+        if data[:64].lstrip(b"\xef\xbb\xbf \r\n\t").startswith(b"{\\rtf"):
+            return "rtf"
+        if data.startswith(b"PK\3\4"):
+            return "docx"
     if ext in OFFICE_EXTENSIONS:
-        if data.startswith(b"\xd0\xcf\x11\xe0"):  # an encrypted .docx is an old-style Office file outside
-            raise _error(422, "docs.office_locked")
-        return OFFICE_EXTENSIONS[ext]
+        kind = OFFICE_EXTENSIONS[ext]
+        if kind != "doc" and data.startswith(b"\xd0\xcf\x11\xe0"):  # an encrypted .docx is an old-style Office file outside
+            raise _error(422, "docs.locked" if "EncryptedPackage".encode("utf-16-le") in data else "docs.office_locked")
+        return kind
+    if ext in SAVE_AS:
+        raise _error(415, SAVE_AS[ext])
     raise _error(415, "docs.unsupported")
 
 
@@ -397,22 +466,40 @@ def _scan_error(pages: int | None = None) -> DocumentError:
 
 
 def _plain_text(kind: str, data: bytes) -> str:
-    if kind not in ("docx", "xlsx"):
+    if kind not in OFFICE_EXTENSIONS.values():
         return _decode_text(data, len(data))  # an installer can be a script with an archive behind it
+    from . import doc_text
     from .office_text import OfficeError, docx_text, xlsx_text
+    from .open_document import Locked, document_text, is_open_document, table_text
+    from .rtf_text import rtf_text
 
     try:
-        return docx_text(data) if kind == "docx" else xlsx_text(data)
+        if kind == "rtf":
+            return rtf_text(data)
+        if kind == "odt":
+            return document_text(data)
+        if kind == "doc":
+            return doc_text.doc_text(data)
+        if kind == "docx":
+            return docx_text(data)
+        return table_text(data) if is_open_document(data) else xlsx_text(data)
+    except (Locked, doc_text.Locked) as exc:
+        raise _error(422, "docs.locked") from exc
+    except doc_text.OldWord as exc:
+        raise _error(422, "docs.save_word") from exc
     except OfficeError as exc:
         raise _error(422, "docs.broken_office") from exc
 
 
 def _slides(data: bytes) -> tuple[list[str], int]:
     from .office_text import OfficeError
+    from .open_document import Locked
     from .pptx_text import slide_texts
 
     try:
         texts, total = slide_texts(data)
+    except Locked as exc:
+        raise _error(422, "docs.locked") from exc
     except OfficeError as exc:
         raise _error(422, "docs.broken_office") from exc
     return [clean_text(text) for text in texts], total
@@ -508,7 +595,7 @@ def from_scan(name: str, data: bytes, text: str, total: int, max_chars: int = MA
 
 
 def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, Any]:
-    """Text from PDF/DOCX/XLSX/PPTX and plain text files. Raises DocumentError with a message in the current language.
+    """Text from PDF and Office files and plain text files. Raises DocumentError with a message in the current language.
 
     `max_chars`: this much text is taken (whole pages from the start). For the chat
     `MAX_DOC_CHARS`, and at most `MAX_DOC_TOKENS`; the index of your folders (knowledge.py) reads more.

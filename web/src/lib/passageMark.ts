@@ -13,8 +13,13 @@ const filled = (text: string) => linesOf(text).filter((line) => plain(line))
 
 /** First and last line of the passage in `lines`, counted from 0. null: it is not there any more. */
 export function passageLines(lines: string[], passage: Passage): [number, number] | null {
-  const own = filled(passage.text)
+  let own = filled(passage.text)
   if (!own.length) return null
+  // a part of a CSV file begins with the first row of the table, which stands elsewhere
+  if (own.length > 1 && passage.zeile && passage.zeile > 1 && passage.zeile <= lines.length) {
+    const line = plain(lines[passage.zeile - 1])
+    if (!line.includes(head(own[0])) && line.includes(head(own[1]))) own = own.slice(1)
+  }
   const [first, last] = [head(own[0]), head(own[own.length - 1])]
   const near = (passage.zeile ?? 1) - 1
   let start = -1
@@ -31,7 +36,8 @@ export function passageLines(lines: string[], passage: Passage): [number, number
 /** The blocks of a laid out text that hold the passage, line by line. */
 export function findPassage(box: HTMLElement, passage: Passage): HTMLElement[] {
   const blocks = [...box.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6, p, li, pre, tr')]
-    .map((el) => ({ el, text: plain(el.textContent ?? '') }))
+    // nothing stands between the cells of a row
+    .map((el) => ({ el, text: plain(el instanceof HTMLTableRowElement ? [...el.cells].map((cell) => cell.textContent).join(' ') : el.textContent ?? '') }))
   const found = new Set<HTMLElement>()
   let from = 0
   for (const line of filled(passage.text)) {

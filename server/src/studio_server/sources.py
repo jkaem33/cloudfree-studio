@@ -93,8 +93,8 @@ class File:
 
 
 def _chat_reads(name: str) -> bool:
-    """Would the chat take this file as an attachment?"""
-    return documents.kind_of_name(name) is not None
+    """Would the chat take this file as an attachment, or say what to do with it?"""
+    return documents.kind_of_name(name) is not None or os.path.splitext(name)[1].lower() in documents.SAVE_AS
 
 
 def _walk(folders: Folders, items: list[dict[str, Any]], out: list[File]) -> None:

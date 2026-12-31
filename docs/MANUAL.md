@@ -63,13 +63,13 @@ Type `@` anywhere in a message to bring in a file from your [shared folders](#kn
 
 | | Formats | Limits |
 | --- | --- | --- |
-| Documents | PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text (TXT, Markdown, LOG, subtitles), tables (CSV, TSV), data (JSON, XML, YAML, INI, TOML) and code (such as Python, JavaScript, Java, C#, SQL, HTML) | 25 MB per file, 5 per message. A document may be long: up to 500 pages or 2 million characters are searched for every question |
+| Documents | PDF, Word (.docx, .doc), Excel (.xlsx), PowerPoint (.pptx), LibreOffice (.odt, .ods, .odp), RTF, text (TXT, Markdown, LOG, subtitles), tables (CSV, TSV), data (JSON, XML, YAML, INI, TOML) and code (such as Python, JavaScript, Java, C#, SQL, HTML) | 25 MB per file, 5 per message. A document may be long: up to 500 pages or 2 million characters are searched for every question |
 | Images | PNG, JPEG, WebP, HEIC | 40 MB per file, 4 per message; the model sees the latest 6 of a chat |
 
 - **See a document as it is:** click it, before or after sending. It opens beside the chat, or over it if the window is small. Drag the edge to change the width; Esc closes it. **Text for the model** shows what the model got from it.
 - The model gives page numbers such as "(p. 3)"; click one to see that page of the PDF, or that slide of a presentation.
 - **Long documents:** the model cannot read more than about 60,000 characters (some 20 to 30 full pages) of a document at once, and 90,000 of all documents of a message. Of a longer one, Studio picks the parts that fit your question, from the whole document, and the card says which pages they were. Ask again about something else and Studio looks again: what it adds stands above that question. Name a page ("What does page 80 say?") and the model reads that one. "Summarize it" gives the model the beginning of every part, not every word. If you want each part read carefully, ask about one chapter after the other.
-- Word files look close to Word, but not identical: lines and pages can break elsewhere, and pictures in formats only Office knows (EMF, WMF, TIFF) or far too large are missing. Text boxes lose their background color. Excel files show values, formats, table styles and merged cells, but no charts, pictures or conditional formatting, and very large ones only in part. Of a PowerPoint file you see the text of each slide with its tables, the numbers of its charts and the speaker notes, not the design and the pictures; the model gets the same. Very large pictures in a PDF (over 75 million pixels) are left out. The panel says when something is missing; download the file to see everything.
+- Word files look close to Word, but not identical: lines and pages can break elsewhere, and pictures in formats only Office knows (EMF, WMF, TIFF) or far too large are missing. Text boxes lose their background color. Excel files show values, formats, table styles and merged cells, but no charts, pictures or conditional formatting, and very large ones only in part. Of a PowerPoint file you see the text of each slide with its tables, the numbers of its charts and the speaker notes, not the design and the pictures; the model gets the same. Tables and presentations of LibreOffice show in the same way; of a letter from LibreOffice, an old Word file (.doc) and an RTF file you see the text with its headings, lists and tables. Very large pictures in a PDF (over 75 million pixels) are left out. The panel says when something is missing; download the file to see everything.
 - A Word file that unpacks to more than 120 MB, or is extremely long, is attached as text only. Studio does not keep the file then, so keep your own copy. A Word file with more than about 1,600 full pages is kept, but shows only its text.
 - Studio keeps the file with the chat and removes it once the last chat that shows it is deleted for good. Documents you attached before Studio kept files open only as text.
 - **Scanned PDFs** have no text at first. Click **Read the text now** in the red box: Studio recognizes the text page by page, attaches it with its page numbers and keeps the PDF itself. You can stop at any time. This works for up to 25 pages and 20 MB. On Windows and Linux it needs the model **PP-OCRv6**; if it is missing, the button names its size and downloads it first, after any download that is already running. Check important numbers against the PDF, because the recognition can misread. On Windows and Linux it has not been tried on a real PC yet.
@@ -117,7 +117,7 @@ Studio can look up answers in folders you choose.
 3. Studio reads the folder right away and shows how far it is, for example "12 of 20 files read". An answer or an image goes first. Files that are added or changed later are read by themselves while nothing else runs and the computer is on power, or at once with **Read now**.
 4. Turn on **Knowledge** below the chat field and ask. The answer names its sources with numbers in the text (1, 2 and so on); a click shows the passage, and **View document** opens the file beside the chat at that place. **Knowledge collection** limits the search to some folders. A [project](#projects) can have its own folders.
 
-It reads PDF, Word, Excel, PowerPoint, TXT and Markdown. Limits: 20 folders with 5,000 files each, 25 MB per file (text files 5 MB), and one million sections in all, more than 100,000 ordinary notes. The settings show how many files were skipped or could not be read, and why. Scanned PDFs are read with the text recognition, up to 25 pages and 20 MB each; on Windows and Linux the settings offer its download once a scan lies in one of your folders. It can misread, so check important numbers. **Try a question** shows what the model would get.
+It reads PDF, Word, Excel, PowerPoint, LibreOffice, RTF, tables (CSV), TXT and Markdown. Old Excel and PowerPoint files (.xls, .ppt) and files from Pages, Numbers and Keynote it cannot read; the settings say how many of them lie in a folder and what to save them as. Limits: 20 folders with 5,000 files each, 25 MB per file (text files 5 MB), and one million sections in all, more than 100,000 ordinary notes. The settings show how many files were skipped or could not be read, and why. Scanned PDFs are read with the text recognition, up to 25 pages and 20 MB each; on Windows and Linux the settings offer its download once a scan lies in one of your folders. It can misread, so check important numbers. **Try a question** shows what the model would get.
 
 Studio never changes your files and never downloads files that are only in the cloud, such as iCloud or OneDrive. An answer uses at most six passages, so knowledge suits questions about details, not "summarize the whole folder". For one particular file, type `@` instead (see [Documents and images](#documents-and-images)). In the Enterprise mode, folders cannot be shared.
 
@@ -247,7 +247,7 @@ The words of a new video are kept until you send them. The pictures and the song
 
 In an area you choose the tool on the left (above the form in a narrow window) and see only that one. **No model yet** in the list means that the tool first needs a download; its page has the button for it. What most people never need is folded under **More settings**; while it is closed, the line says what you changed there. The button at the end starts the tool. While it cannot start, the reason stands beside it.
 
-The five workflow tools share one text; every other tool has its own. You can type or dictate a text, or bring in one or several files with **Insert files** or by dropping them on the field: text, Word, Excel, PowerPoint and PDF files, pictures with text in them, recordings. Studio names each file it cannot take. Text files may be stored as UTF-8, as UTF-16 or like those of older Windows programs; Studio says when it had to guess. **Clear** can be undone.
+The five workflow tools share one text; every other tool has its own. You can type or dictate a text, or bring in one or several files with **Insert files** or by dropping them on the field: text, Word, Excel, PowerPoint, LibreOffice and PDF files, pictures with text in them, recordings. Studio names each file it cannot take. Text files may be stored as UTF-8, as UTF-16 or like those of older Windows programs; Studio says when it had to guess. **Clear** can be undone.
 
 Fields with a dashed frame take a file: use the button or drop the file on the field. The name of the chosen file stands beside the button, and **Remove** lets go of it.
 
@@ -264,7 +264,7 @@ If one tool of the workspace breaks, it says so and offers **Start again**. The 
 ### Texts and code
 
 - **Agent for a folder** reads a folder of your computer and changes files there, see [below](#agent-for-a-folder).
-- **Compare two texts** shows added, removed and changed lines, and within them the changed words (in very long changed passages only the lines). It needs no model and takes up to 2 MB per text, also from a PDF, Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) file or a picture. The text of a document comes in with one sentence per line, so a contract that only breaks its lines elsewhere shows no differences; the page numbers of a PDF are left out. The model can explain the differences if you ask.
+- **Compare two texts** shows added, removed and changed lines, and within them the changed words (in very long changed passages only the lines). It needs no model and takes up to 2 MB per text, also from a PDF, a Word, Excel (.xlsx), PowerPoint (.pptx) or LibreOffice file or a picture. The text of a document comes in with one sentence per line, so a contract that only breaks its lines elsewhere shows no differences; the page numbers of a PDF are left out. The model can explain the differences if you ask.
 - **Edit code** opens up to 12 files with up to 300,000 characters each. Describe a change; the model writes only the places that change, and you see the difference before anything happens. In a long file it works through one part after the other. **Undo the last accepted proposal** works until you type in the file yourself. Only **Save file** writes to the disk. Files have to be UTF-8 text; line ends stay as they were.
   - **Single places:** untick a change you do not want, then choose **Take the ticked changes**.
   - **Comments:** click a line of the difference (or go there with the arrow keys and press Enter) and write what should be different. **Send comments** lets the model change its proposal.
@@ -274,7 +274,7 @@ If one tool of the workspace breaks, it says so and offers **Start again**. The 
 
 #### Agent for a folder
 
-The agent lists, searches and reads the files of one folder and proposes changes. It reads texts, Word, Excel, PowerPoint and PDF files; it can change and write only text files. You find it at the top of **Texts and code**, or with ⌘K and "agent". It is not available in Enterprise.
+The agent lists, searches and reads the files of one folder and proposes changes. It reads texts, Word, Excel, PowerPoint, LibreOffice and PDF files; it can change and write only text files. You find it at the top of **Texts and code**, or with ⌘K and "agent". It is not available in Enterprise.
 
 1. **Choose a folder** inside your home folder. The same rules apply as for a knowledge folder. The agent sees nothing outside it. Below the folder you see how many files it can change, how many it can only read, and which ones it cannot read.
 2. Say **what the agent should do**. The buttons below the field are ideas to start with.
@@ -293,7 +293,7 @@ The agent lists, searches and reads the files of one folder and proposes changes
 
 Before it writes, Studio checks that the file is still the one the agent read. If you or another program changed it in the meantime, nothing is written and the proposal is out of date. The encoding and the line ends of a file stay as they are, and so do its rights, its tags and the date it was created.
 
-**Word, Excel, PowerPoint and PDF files** are only read, by their text. The agent can give them another name or move them to the Trash, but it never writes into one: a new version of a text goes into a new text file. To get changed letters back as Word files, use [Change several files](#change-several-files).
+**Word, Excel, PowerPoint, LibreOffice and PDF files** are only read, by their text. The agent can give them another name or move them to the Trash, but it never writes into one: a new version of a text goes into a new text file. To get changed letters back as Word files, use [Change several files](#change-several-files).
 
 **Not read** are hidden files, files that look like passwords or keys (such as `.env`, `*.pem`, `id_rsa`), pictures, films and other files without text, scans, files with a password, text files larger than 2 MB and documents larger than 25 MB, links, files whose name cannot be read, and files that lie only in the cloud. The list under the run names them, and a search says how many files it could not look into. The agent has no terminal, starts no programs and has no network. A text in one of the files cannot change what it may do.
 
@@ -309,7 +309,7 @@ An HTML block in the chat and an .html file in the code area can **run**. The pa
 
 ### Learn
 
-Choose documents (PDF, Word, Excel, PowerPoint, text) or paste a text of up to 97,000 characters, then choose what the chat model makes of it:
+Choose documents (PDF, Word, Excel, PowerPoint, LibreOffice, text) or paste a text of up to 97,000 characters, then choose what the chat model makes of it:
 
 - **Quiz:** up to ten questions with four answers each. After each answer you see the right one and the reason from the text. At the end you can practice the wrong ones again.
 - **Flash cards:** up to twenty. A card you did not know comes back later in the same round.
@@ -336,9 +336,9 @@ Under **More settings**, also for the other workflow tools as far as they can us
 
 ### Change several files
 
-One instruction for up to ten text, Word or PDF files with up to 100,000 characters each. Choose the files, say what should happen, then start. The response style and the model are under **More settings**; the knowledge folders are not searched here. A file that cannot be read is named with the reason, the others go on.
+One instruction for up to ten text, Word, LibreOffice or PDF files with up to 100,000 characters each. Choose the files, say what should happen, then start. The response style and the model are under **More settings**; the knowledge folders are not searched here. A file that cannot be read is named with the reason, the others go on.
 
-Each result shows what changed, and you can edit it by hand. Save it alone, or all of them together as a ZIP. The new file is called after the old one, for example "Letter (changed).docx"; the originals stay as they are. From Word and PDF Studio takes only the text, so the new Word file has no pictures, headers or layout of the old one. A text file stays the kind it was, with its line ends and its encoding, unless you choose another one under **Save as**.
+Each result shows what changed, and you can edit it by hand. Save it alone, or all of them together as a ZIP. The new file is called after the old one, for example "Letter (changed).docx"; the originals stay as they are. From Word, LibreOffice and PDF Studio takes only the text, so the new Word file has no pictures, headers or layout of the old one. A text file stays the kind it was, with its line ends and its encoding, unless you choose another one under **Save as**.
 
 ### Workflow with branches
 

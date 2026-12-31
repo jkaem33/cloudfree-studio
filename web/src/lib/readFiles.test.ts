@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { DIKTAT_RATE as rate } from './dictation'
 import { countDiff, diffLines } from './diff'
-import { joined, sentencesOf, textOf, withoutPageNumbers, writeDown, type Speakers } from './readFiles'
+import { fileKind, joined, sentencesOf, textOf, withoutPageNumbers, writeDown, type Speakers } from './readFiles'
 
 vi.mock('./mediaLength', () => ({ refuseLong: async () => {} }))
 const turn = (start: number, end: number, speaker: number) => ({ start: start * rate, end: end * rate, speaker })
@@ -48,6 +48,13 @@ it('a PDF with two more words differs in one sentence, however its lines break',
   // and the Word file of the same contract is the same text
   const paragraphs = `Vertrag\n${before.slice(8).replace(/\n/g, ' ')}`
   expect(sentencesOf(word, paragraphs)).toBe(sentencesOf(pdf, before))
+  expect(sentencesOf(new File([], 'Vertrag.odt'), paragraphs)).toBe(sentencesOf(pdf, before))
+})
+
+it('hands every file of an office program to the server, which reads it or says what helps', () => {
+  expect(['a.ODT', 'a.ods', 'a.odp', 'a.doc', 'a.xls', 'a.key'].map((name) => fileKind(new File([], name)))).toEqual(Array(6).fill('document'))
+  expect(fileKind(new File([], 'a.rtf', { type: 'text/rtf' }))).toBe('document')
+  expect([fileKind(new File([], 'a.md')), fileKind(new File([], 'a.zip'))]).toEqual(['text', 'other'])
 })
 
 it('joins a line that begins with "§ 543" or "3. Werktag" in the middle of a sentence', () => {

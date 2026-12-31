@@ -62,7 +62,7 @@ export function ReadAloud({ voices, take, busy, blocked, listen, perform, progre
   const why = blocked || !text.trim() && t('work.sound.needText') ||
     chosen && text.length > SPEECH_CHARS && t('work.sound.tooLong', { count: formatNumber(text.length), max: formatNumber(SPEECH_CHARS) })
   return <div className="tool-form">
-    <WorkText label={t('work.sound.text')} placeholder={t('work.sound.textDrop')} rows={9} value={text} put={put} take={files => take(files, put)} accept={TEXT_FILES + ',.pdf,.docx'} disabled={busy} listen={listen} />
+    <WorkText label={t('work.sound.text')} placeholder={t('work.sound.textDrop')} rows={9} value={text} put={put} take={files => take(files, put)} accept={TEXT_FILES + ',.pdf,.docx,.doc,.odt,.rtf'} disabled={busy} listen={listen} />
     {none ? !blocked && <p className="tool-need">{t('work.sound.noVoice')} <ModelsButton purpose="voice" primary label={t('work.sound.getVoice')} /></p>
       : <VoiceChoice voices={voices} disabled={busy} />}
     {(!none || blocked) && <Go label={t('work.sound.read')} disabled={busy} why={why} onClick={() => void perform(async signal => {

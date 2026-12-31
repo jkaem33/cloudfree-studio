@@ -122,11 +122,13 @@ def test_skipped_files_and_other_formats_are_counted(tmp_path, home, monkeypatch
     for i in range(4):
         (home / "Documents" / f"note{i}.txt").write_text(f"note {i}", encoding="utf-8")
     (home / "Documents" / "drawing.odg").write_bytes(b"PK")
+    (home / "Documents" / "old book.XLS").write_bytes(b"\xd0\xcf")
     w = open_wissen(tmp_path, home)
     w.add_folder(str(home / "Documents"))
     run_all(w)
     view = w.folders_view()[0]
-    assert (view["dateien"], view["uebersprungen"], view["andere"], view["gesperrt"]) == (3, 3, 1, False)
+    assert (view["dateien"], view["uebersprungen"], view["andere"], view["gesperrt"]) == (3, 3, 2, False)
+    assert view["other_office"] == 1  # Studio could read it in another format, and the page says so
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
