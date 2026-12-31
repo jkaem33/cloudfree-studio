@@ -96,10 +96,27 @@ describe('rememberDraft', () => {
     expect(performance.now() - before).toBeLessThan(10_000)
   }, 60_000)
 
-  it('leaves complex or separable clauses unrewritten instead of guessing', () => {
-    expect(rememberDraft('Merk dir, dass ich morgens früh aufstehe')).toBe('Dass ich morgens früh aufstehe')
-    expect(rememberDraft('merk dir dass ich in Hamburg wohne und Rad fahre')).toBe('Dass ich in Hamburg wohne und Rad fahre')
-    expect(rememberDraft('merk dir, dass ich, wenn es regnet, Bus fahre')).toBe('Dass ich, wenn es regnet, Bus fahre')
+  it.each([
+    ['Merk dir bitte, dass ich Vegetarier bin und in Köln wohne.', 'Ich bin Vegetarier und wohne in Köln'],
+    ['merk dir dass ich in Hamburg wohne und Rad fahre', 'Ich wohne in Hamburg und fahre Rad'],
+    ['Merk dir, dass ich in Köln wohne, aber in Bonn arbeite', 'Ich wohne in Köln, aber arbeite in Bonn'],
+    ['Merk dir, dass ich Hunde und Katzen mag', 'Ich mag Hunde und Katzen'],
+    ['Merk dir, dass ich montags und mittwochs arbeite', 'Ich arbeite montags und mittwochs'],
+    ['Merk dir, dass ich eine Katze und einen Hund habe und kein Fleisch esse', 'Ich habe eine Katze und einen Hund und esse kein Fleisch'],
+    ['Merk dir, dass ich morgens früh aufstehe', 'Ich stehe morgens früh auf'],
+    ['Merk dir, dass ich gern ausführlich antworte', 'Ich antworte gern ausführlich'],
+    ['Merk dir, dass wir zwei Kinder haben', 'Wir haben zwei Kinder'],
+    ['Merk dir, dass meine Tochter Ida heißt', 'Meine Tochter heißt Ida'],
+    ['Merk dir, dass meine Tochter Ida heißt und am 3. Mai Geburtstag hat', 'Meine Tochter heißt Ida und hat am 3. Mai Geburtstag'],
+  ])('%s', (said, note) => expect(rememberDraft(said)).toBe(note))
+
+  it('stays a whole sentence in the words of the person where the clause cannot be turned around safely', () => {
+    expect(rememberDraft('merk dir, dass ich, wenn es regnet, Bus fahre')).toBe('Denk daran, dass ich, wenn es regnet, Bus fahre')
+    expect(rememberDraft('Merk dir, dass ich gern alte und neue Filme mag')).toBe('Denk daran, dass ich gern alte und neue Filme mag')
+    expect(rememberDraft('Merk dir, dass meine Schwester Anna in Köln wohnt')).toBe('Denk daran, dass meine Schwester Anna in Köln wohnt')
+    expect(rememberDraft('Merk dir, dass mir Pünktlichkeit wichtig ist')).toBe('Denk daran, dass mir Pünktlichkeit wichtig ist')
+    expect(rememberDraft('Merk dir, dass ich abends abstürze')).toBe('Denk daran, dass ich abends abstürze')
+    expect(rememberDraft('Merk dir, wo mein Pass liegt')).toBe('Denk daran, wo mein Pass liegt')
   })
 
   it('keeps drafts within the note limit', () => {

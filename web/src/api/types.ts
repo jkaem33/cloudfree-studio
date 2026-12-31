@@ -625,6 +625,8 @@ export interface Note {
   projekt_id?: string | null
   created_at?: string
   updated_at?: string
+  /** The notes whose place it took last; `restoreNote` brings them back. */
+  before?: { text: string; projekt_id?: string | null }[]
 }
 
 /** The base instruction (system prompt) in data/system-prompt.md (legacy: daten/grundanweisung.md). */

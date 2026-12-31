@@ -1,5 +1,5 @@
 /** Files and earlier chats for a question (@), research in the folders, and notes the model suggests (server: sources.py, chat_sources.py, research.py, note_tool.py). */
-import { json } from './client'
+import { ApiError, json } from './client'
 import type { ChatDocument, KnowledgePassage, Note } from './types'
 
 /** A file of a shared folder, as the @ list shows it. */
@@ -50,6 +50,16 @@ export interface NoteSuggestion {
   state: 'open' | 'saved' | 'refused'
 }
 
+/** What happens to notes that say something else: `ask` first (`knownNotes`), or take the place of these. Neither: stand beside them. */
+export interface NoteChoice {
+  ask?: boolean
+  replaces?: string[]
+}
+
+/** The notes the person has to decide about before this one is saved, or null for any other error. */
+export const knownNotes = (err: unknown): Note[] | null =>
+  err instanceof ApiError && err.code === 'note_known' && Array.isArray(err.data?.notes) ? (err.data.notes as Note[]) : null
+
 export interface ResearchQuestion {
   text: string
   round: number
@@ -93,14 +103,17 @@ export const sourcesApi = {
   readScan: (file: Pick<SourceFile, 'folder' | 'path'>, id: string, signal?: AbortSignal) =>
     json<ChatDocument>('/api/sources/files', { ...send('POST', { folder: file.folder, path: file.path, scan: true, id }), signal }),
 
-  addNote: (text: string, projektId: string | null) => json<Note>('/api/notizen', send('POST', { text, projekt_id: projektId })),
+  addNote: (text: string, projektId: string | null, choice: NoteChoice) =>
+    json<Note>('/api/notizen', send('POST', { text, projekt_id: projektId, ...choice })),
+  /** Back to what the note replaced; its text of now is then the earlier one. */
+  restoreNote: (id: string) => json<Note>(`/api/notizen/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   updateNote: (id: string, text: string, projektId: string | null) =>
     json<Note>(`/api/notizen/${encodeURIComponent(id)}`, send('PATCH', { text, projekt_id: projektId })),
   /** `withNotes`: its notes go too; otherwise they count in every chat from then on. */
   deleteProjekt: (id: string, withNotes: boolean) =>
     json<unknown>(`/api/projekte/${encodeURIComponent(id)}${withNotes ? '?notes=delete' : ''}`, { method: 'DELETE' }),
   /** "Remember" or "No" for a note the model suggested. */
-  decideNote: (chatId: string, id: string, decision: { action: 'save'; text: string; projekt_id: string | null } | { action: 'refuse' }) =>
+  decideNote: (chatId: string, id: string, decision: ({ action: 'save'; text: string; projekt_id: string | null } & NoteChoice) | { action: 'refuse' }) =>
     json<{ note: Note | null; note_suggestions: NoteSuggestion[] }>(
       `/api/chats/${encodeURIComponent(chatId)}/note-suggestions/${encodeURIComponent(id)}`, send('POST', decision)),
 }

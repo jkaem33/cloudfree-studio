@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, FoldVertical, ScrollText, Square } from 'lucide-react'
-import type { ChatContextInfo } from '../api/types'
+import type { NoteChoice } from '../api/sources'
+import type { ChatContextInfo, Note } from '../api/types'
 import { tokensShort } from '../lib/chatExport'
 import { meterLevel, type MeterLevel } from '../lib/meter'
 import { useUnsaved } from '../lib/unsaved'
@@ -502,9 +503,12 @@ export function NoteSuggest({
   title,
   hint,
   children,
+  place = null,
+  question,
 }: {
   initial: string
-  onSave: (text: string) => Promise<void>
+  /** Gives back the notes to decide about first, if there are any. */
+  onSave: (text: string, choice: NoteChoice) => Promise<Note[] | void>
   onDismiss: () => void
   /** Opened by the user (bookmark): focus the field with the draft selected, ready to edit. */
   focus?: boolean
@@ -512,14 +516,32 @@ export function NoteSuggest({
   title?: string
   hint?: string
   children?: ReactNode
+  /** Where the note will count: a question that was asked for another place is over. */
+  place?: string | null
+  /** What to ask about those notes; `save` answers. It goes away when the text changes. */
+  question?: (known: Note[], busy: boolean, save: (choice: NoteChoice) => void) => ReactNode
 }) {
   const t = useT()
   const [text, setText] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [known, setKnown] = useState<Note[] | null>(null)
   const id = useId()
+  const save = async (choice: NoteChoice) => {
+    if (!text.trim()) return
+    setBusy(true)
+    setError(null)
+    try {
+      setKnown((await onSave(text.trim(), choice)) ?? null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('chat.note.failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => setText(initial), [initial])
+  useEffect(() => setKnown(null), [place])
   useUnsaved(text !== initial)
   useEffect(() => {
     if (!focus) return
@@ -533,18 +555,9 @@ export function NoteSuggest({
     <form
       className="note-suggest"
       aria-labelledby={`${id}-t`}
-      onSubmit={async (e) => {
+      onSubmit={(e) => {
         e.preventDefault()
-        if (!text.trim()) return
-        setBusy(true)
-        setError(null)
-        try {
-          await onSave(text.trim())
-        } catch (err) {
-          setError(err instanceof Error ? err.message : t('chat.note.failed'))
-        } finally {
-          setBusy(false)
-        }
+        void save({ ask: true })
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
@@ -557,7 +570,7 @@ export function NoteSuggest({
       <p className="note-suggest__title" id={`${id}-t`}>
         {title ?? t('chat.note.title')}
       </p>
-      <p className="note-suggest__hint">{hint ?? t('chat.note.hint')}</p>
+      {!known && <p className="note-suggest__hint">{hint ?? t('chat.note.hint')}</p>}
       {children}
       <div className="note-suggest__row">
         {/* as high as its text: the click on Save confirms every word */}
@@ -569,7 +582,10 @@ export function NoteSuggest({
             rows={1}
             value={text}
             maxLength={500}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value)
+              setKnown(null)
+            }}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
               e.preventDefault()
@@ -580,11 +596,14 @@ export function NoteSuggest({
         <button type="button" className="btn btn--ghost btn--sm" onClick={onDismiss}>
           {t('chat.note.dismiss')}
         </button>
-        <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !text.trim()}>
-          {busy && <Spinner size={13} />}
-          {t('chat.note.save')}
-        </button>
+        {!known && (
+          <button type="submit" className="btn btn--primary btn--sm" disabled={busy || !text.trim()}>
+            {busy && <Spinner size={13} />}
+            {t('chat.note.save')}
+          </button>
+        )}
       </div>
+      {known && question?.(known, busy, (choice) => void save(choice))}
       {error && <ErrorNote>{error}</ErrorNote>}
     </form>
   )

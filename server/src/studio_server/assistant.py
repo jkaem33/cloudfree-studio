@@ -281,8 +281,10 @@ class Run:
     tool_raw: str = ""
     # skills the model fetched for this answer: [{id, name}]
     skills: list[dict[str, Any]] = field(default_factory=list)
-    # note about the person the model suggested (note_tool.py), and whether it had to be asked for its answer after it
+    # note about the person the model suggested (note_tool.py), the one it says is no longer true, and whether it had to
+    # be asked for its answer after it
     noted: str | None = None
+    noted_over: str | None = None
     noted_first: bool = False
     # calls of tools this answer does not have; the model was told so once
     wrong_tools: bool = False
@@ -1357,7 +1359,7 @@ class Assistant:
             if run.noted and not run.calls and not fields["stopped"]:
                 now = self.chats.get(chat_id) or chat
                 projekt = self.context.project_for(now) if self.context is not None and self.context.project_for is not None else None
-                note = note_tool.suggestion(run.noted, now, self.context.notes_for(projekt) if self.context is not None else [])
+                note = note_tool.suggestion(run.noted, now, self.context.notes_for(projekt) if self.context is not None else [], run.noted_over)
                 if note is not None:
                     fields["note_suggestions"] = [note]
             saved = None
@@ -2067,7 +2069,8 @@ class Assistant:
                 if not fetched and run.kind == "chat" and connections.PREFIX in run.tool_raw and not run.stop_async.is_set():
                     fetched = await self._call_programs(run, gen.get("tools") or [], stats)
                 if run.kind == "chat" and offered(note_tool.TOOL_NAME) and not run.stop_async.is_set():
-                    run.noted = run.noted or note_tool.suggested(run.tool_raw)
+                    if not run.noted and (noted := note_tool.suggested(run.tool_raw)):
+                        run.noted, run.noted_over = noted, note_tool.suggested(run.tool_raw, "replaces")
                     if not fetched and (fetched := note_tool.go_on(run.tool_raw, "".join(answer))):
                         run.noted_first = True
                         gen["tools"] = [t for t in gen["tools"] if t["function"]["name"] != note_tool.TOOL_NAME] or None

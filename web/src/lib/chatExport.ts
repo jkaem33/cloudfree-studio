@@ -129,7 +129,7 @@ function withoutDots(text: string): string {
 }
 
 /**
- * "Merk dir, dass ich in Hamburg wohne" → "Ich wohne in Hamburg"-ish draft for a note;
+ * "Merk dir, dass ich in Hamburg wohne" → "Ich wohne in Hamburg", the draft for a note;
  * "Remember that I live in Hamburg" → "I live in Hamburg".
  * Returns null when the message is not a request to remember something.
  */
@@ -145,31 +145,69 @@ export function rememberDraft(text: string): string | null {
   let rest = text.slice(m[0].length).trim()
   rest = withoutDots(rest.replace(/^(?:bitte\s+)/i, '')).trim()
   if (!rest) return null
-  if (dass) {
-    // "…, dass ich in Hamburg wohne" → "Ich wohne in Hamburg": the verb moves from the end to the front.
-    // Only for simple sentences; otherwise the subordinate clause stays as it is and the owner checks it.
-    const words = rest.split(/\s+/)
-    const verb = words[words.length - 1]
-    if (
-      words.length >= 3 &&
-      /^(ich|wir)$/i.test(words[0]) &&
-      /^[a-zäöüß]+$/.test(verb) &&
-      !/[,;]|\s(?:und|oder|aber|weil|wenn|dass|sowie)\s/i.test(rest) &&
-      !isSeparableVerb(verb)
-    ) {
-      rest = [words[0], verb, ...words.slice(1, -1)].join(' ')
-    } else {
-      rest = `Dass ${rest}`
-    }
-  }
+  // half a sentence ("dass ich …", "wo ich …") is no note: a whole one, or the person's own words behind words that make it whole
+  if (dass) rest = mainClause(rest) ?? `Denk daran, dass ${rest}`
+  else if (/^(?:wo|wie|was|wann|wer|warum|wohin|woher|welche[rsnm]?|ob)\s/i.test(rest)) rest = `Denk daran, ${rest.charAt(0).toLowerCase()}${rest.slice(1)}`
   return clip(rest.charAt(0).toUpperCase() + rest.slice(1))
 }
 
-// separable prefixes: "aufstehe" would become "stehe … auf" up front; Studio does not guess that
-const SEPARABLE = /^(?:ab|an|auf|aus|bei|dabei|ein|fest|fort|her|herein|heraus|hin|los|mit|nach|vor|vorbei|weg|weiter|zu|zurück|zusammen|um|teil|statt)(?=[a-zäöüß]{3,})/
+// Forms at the end of a clause that do not end like the others of "ich", "wir" and "meine Tochter"
+const VERBS = {
+  ich: /(?:e|^(?:bin|kann|muss|darf|will|soll|mag|weiß|war|hab))$/,
+  wir: /(?:n|^sind)$/,
+  one: /(?:t|^(?:kann|muss|darf|will|soll|mag|weiß|war|hatte))$/,
+}
+// "aufstehe" stands apart in a main clause ("stehe … auf"). Only these: "antworte" and "umarme" stay whole
+const SEPARABLE = /^(ab|an|auf|aus|bei|ein|fest|fort|her|hin|los|mit|nach|teil|vor|weg|weiter|zu|zurück|zusammen|um)(?=((?:arbeite|bau|bereit|bild|biet|bleib|bring|denk|ess|fahr|fang|führ|geb|geh|halt|hol|hör|kauf|kenn|komm|lad|lass|lauf|leg|lehn|les|mach|meld|nehm|nutz|pack|pass|probier|räum|richt|ruf|ruh|sag|schalt|schau|schlaf|schließ|schreib|seh|setz|sprech|spiel|steh|steig|stell|such|teil|trag|treff|trink|wach|wasch|werf|zahl|zieh)(?:e|en|t)$))/
+const PREFIX = /^(?:ab|an|auf|aus|bei|dabei|ein|fest|fort|gut|her|herein|heraus|hin|los|mit|nach|vor|vorbei|weg|weiter|zu|zurück|zusammen|um|teil|statt)(?=[a-zäöüß]{3,})/
+const ARTICLE = /^(?:(?:k|m|d|s)?ein|unser|der|die|das|den|dem|dies|jede|viel|alle|zwei|drei)[a-zäöüß]*$/
 
-function isSeparableVerb(word: string): boolean {
-  return SEPARABLE.test(word.toLowerCase())
+/**
+ * "ich Vegetarier bin und in Köln wohne" → "ich bin Vegetarier und wohne in Köln": in each part the verb moves from the
+ * end to behind the subject. Null when a part does not look like one of the few forms this knows: a wrong guess would
+ * put words into the person's mouth.
+ */
+function mainClause(clause: string): string | null {
+  if (/[;:()"„“]|\b(?:weil|wenn|dass|ob|falls|damit|obwohl|sobald|bevor|nachdem)\b/i.test(clause)) return null
+  const said = clause.split(/(,?\s+(?:und|aber|oder|sowie)\s+)/)
+  const out: string[] = []
+  let words: string[] = []
+  let verbs: RegExp | null = null
+  for (let i = 0; i < said.length; i += 2) {
+    if (said[i].includes(',')) return null
+    words.push(...said[i].trim().split(/\s+/))
+    const verb = words[words.length - 1]
+    // "Hunde und Katzen mag": the first part has no verb of its own
+    const own = subject(words)
+    const forms: RegExp | null = own ? own.verbs : verbs
+    const next = said[i + 2]?.trim().split(/\s+/) ?? []
+    if (!forms || !words[0]) return null
+    if (!forms.test(verb) || !/^[a-zäöüß]+$/.test(verb)) {
+      if (!next.length || said[i + 1].includes(',')) return null
+      words.push(said[i + 1].trim())
+      continue
+    }
+    // "gern alte und neue Filme mag": "alte" looks like a verb, but the word after "und" shows that it is none
+    if (/^[a-zäöüß]+e[nmrs]?$/.test(next[0] ?? '') && /^[A-ZÄÖÜ]/.test(next[1] ?? '') && !ARTICLE.test(next[0])) return null
+    const apart = SEPARABLE.exec(verb)
+    if (!apart && PREFIX.test(verb) && !/^(?:antwort|umarm|beicht|einig|angl|abonn)/.test(verb)) return null
+    const before = words.slice(0, own?.words ?? 0)
+    out.push([...before, apart ? apart[2] : verb, ...words.slice(before.length, -1), ...(apart ? [apart[1]] : [])].join(' '))
+    if (next.length) out.push(said[i + 1])
+    verbs = forms
+    words = []
+  }
+  return out.join('')
+}
+
+/** Who a part is about, with the verb forms that go with it; null if it says nobody or if where the name ends is not clear. */
+function subject(words: string[]): { words: number; verbs: RegExp } | null {
+  if (/^ich$/i.test(words[0])) return { words: 1, verbs: VERBS.ich }
+  if (/^wir$/i.test(words[0])) return { words: 1, verbs: VERBS.wir }
+  if (!/^(?:mein|unser)e?$/i.test(words[0]) || !/^[A-ZÄÖÜ]/.test(words[1] ?? '')) return null
+  // "meine Schwester Anna in Köln wohnt": Anna belongs to the subject; "meine Tochter Ida heißt": Ida does not
+  const rest = words.slice(2, -1)
+  return rest.length > 1 && /^[A-ZÄÖÜ]/.test(rest[0]) && words[words.length - 1] !== 'heißt' ? null : { words: 2, verbs: VERBS.one }
 }
 
 /** Notes may be at most 500 characters long (server limit). */

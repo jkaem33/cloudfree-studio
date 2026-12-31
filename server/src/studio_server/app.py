@@ -334,7 +334,7 @@ class PersonaPatchIn(BaseModel):
     profile: Profile | None = None
 
 
-class NoteIn(BaseModel):
+class NoteIn(note_tool.NoteChoice):
     text: str = Field(min_length=1, max_length=2000)
     # Only for the chats of this project (null: for every chat); omitted in a change: stays as it is
     projekt_id: str | None = Field(default=None, max_length=20)
@@ -2106,7 +2106,7 @@ def create_app(
 
     @app.exception_handler(ContextError)
     async def context_error(_request: Request, exc: ContextError):
-        return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+        return JSONResponse({"detail": exc.detail, **exc.extra}, status_code=exc.status)
 
     @app.exception_handler(DocumentError)
     async def document_error(_request: Request, exc: DocumentError):
@@ -3126,7 +3126,7 @@ def create_app(
 
     @app.post("/api/notizen", status_code=201)
     async def add_note(body: NoteIn):
-        return studio.context.notes.add(body.text, studio.projekte.check_id(body.projekt_id))
+        return note_tool.save(studio, body.text, body.projekt_id, body)
 
     @app.patch("/api/notizen/{note_id}")
     async def patch_note(note_id: str, body: NoteIn):

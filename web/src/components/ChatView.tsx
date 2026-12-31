@@ -53,7 +53,7 @@ import {
   X,
 } from 'lucide-react'
 import { ApiError, api } from '../api/client'
-import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile, Skill, ThinkingLevel } from '../api/types'
+import type { ChatDocument, KnowledgePassage, Note, Persona, SamplerProfile, Skill, ThinkingLevel } from '../api/types'
 import { BusyError, CHATS_NOTE, CONDENSE_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, canContinue, type ChatsApi, type SendMode, type StreamState, type UiMessage } from '../state/chats'
 import { QUEUE_MAX, enqueue } from '../state/queue'
 import { errorText, useStudio, type HelperState } from '../state/studio'
@@ -90,7 +90,7 @@ import { ModelsButton } from './ModelsButton'
 import { ChatAuftraege } from './BigIdeas'
 import { ProjektTag, useActiveProjekt } from './Projects'
 import { slashQuery, useSlashMenu } from './SlashMenu'
-import { sourcesApi } from '../api/sources'
+import { knownNotes, sourcesApi, type NoteChoice } from '../api/sources'
 import { RESEARCH_NOTE } from '../state/research'
 import { MessageChats } from './ChatSources'
 import { useComposerSources } from './ComposerSources'
@@ -880,16 +880,28 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     })
 
   /** `suggestion`: the id of a note the model suggested (Notes.tsx). */
-  const saveNote = async (text: string, projektId: string | null, suggestion?: string) => {
+  const saveNote = async (text: string, projektId: string | null, choice: NoteChoice, suggestion?: string): Promise<Note[] | void> => {
+    let note: Note | null
     try {
-      if (suggestion && activeId) await sourcesApi.decideNote(activeId, suggestion, { action: 'save', text, projekt_id: projektId })
-      else await sourcesApi.addNote(text, projektId)
+      note = suggestion && activeId
+        ? (await sourcesApi.decideNote(activeId, suggestion, { action: 'save', text, projekt_id: projektId, ...choice })).note
+        : await sourcesApi.addNote(text, projektId, choice)
     } catch (err) {
+      const known = knownNotes(err)
+      if (known) return known
       throw new Error(errorText(err), { cause: err })
     }
     const done = suggestion ?? noteDraft?.key
     if (done) setDismissedNotes((d) => new Set(d).add(done))
     if (!suggestion) setNoteFor(null)
+    if (note?.before && choice.replaces) {
+      const { id } = note
+      toast(t('sources.notes.replaced'), 'neutral', {
+        label: t('common.action.undo'),
+        onClick: () => void sourcesApi.restoreNote(id).then(() => toast(t('sources.notes.restored')), (err) => toast(errorText(err), 'error')),
+      })
+      return
+    }
     toast(t('chat.view.noteSaved'), 'neutral', {
       label: t('chat.view.notes'),
       onClick: () => openSettings('notizen'),
@@ -1406,7 +1418,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                       )}
                       {suggestion && !m.pending && (
                         <NoteCard key={suggestion.id} suggested initial={suggestion.text} projekt={chatProjekt}
-                          onSave={(text, projektId) => saveNote(text, projektId, suggestion.id)} onDismiss={() => refuseNote(suggestion.id)} />
+                          onSave={(text, projektId, choice) => saveNote(text, projektId, choice, suggestion.id)} onDismiss={() => refuseNote(suggestion.id)} />
                       )}
                     </> : undefined}
                   />

@@ -16,7 +16,10 @@
 - **Notes** ("Remember this", `daten/notizen.json` / `data/notes.json`): a visible,
   editable list about the user. Only what the user confirms is stored; Qwen never
   writes into it itself, it can only suggest one (note_tool.py). A note is for every
-  chat or for the chats of one project (`projekt_id`).
+  chat or for the chats of one project (`projekt_id`). Where two contradict each other
+  (note_match.py), the person decides when they save one; the text it took the place of
+  stays with the note (`before`) and can be brought back. From two notes on the model
+  gets the day of each and hears which one counts.
 - **Text from a file** (a package, a SKILL.md): the import marks the entry with `imported: true`, and the mark stays when
   it is edited. `ChatContext.imported` says whether the system message holds such text; a connected program then asks
   before each call (connections.py).
@@ -37,7 +40,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from . import i18n
+from . import i18n, note_match
 from .i18n import msg
 from .llm import THINKING_LEVELS
 from .storage import load_or_set_aside, now_iso, parse_json, read_json, write_json, write_private_text
@@ -57,6 +60,7 @@ PERSONA_PROMPT_MAX = 4000
 PERSONAS_MAX = 20
 NOTE_MAX = 500
 NOTES_MAX = 50
+BEFORE_MAX = 10  # so many steps back a note keeps
 
 PROFILES = ("praezise", "normal", "kreativ")
 
@@ -280,6 +284,23 @@ i18n.register({
         "en": "Notes about the user (confirmed by them; use them when they fit and do not mention them unprompted):",
         "de": "Notizen über den Nutzer (von ihm bestätigt; nutze sie, wenn sie passen, und erwähne sie nicht ungefragt):",
     },
+    # From two notes on: which one counts
+    "context.notes.dates": {
+        "en": "In brackets: the day the user said so, the newest last. If two notes contradict each other, only the newer one is true.",
+        "de": "In Klammern: der Tag, an dem der Nutzer das gesagt hat, das Neueste zuletzt. Widersprechen sich zwei Notizen, stimmt nur die neuere.",
+    },
+    "context.notes.project": {
+        "en": "Notes only for this project (they come before the others, also before newer ones):",
+        "de": "Notizen nur für dieses Projekt (sie gehen den anderen vor, auch neueren):",
+    },
+    "context.note_known": {
+        "en": "There is already a note about this.",
+        "de": "Dazu gibt es schon eine Notiz.",
+    },
+    "context.note_no_before": {
+        "en": "There is no earlier text of this note (anymore).",
+        "de": "Von dieser Notiz gibt es keinen früheren Text (mehr).",
+    },
     # Only beside the standard instruction, while the chat has no tool for it (`ChatContext.makes_images`)
     "context.no_images": {
         "en": "You cannot make a picture here yourself right now. If the user wants one, write an English image prompt in a "
@@ -337,6 +358,7 @@ class ContextError(Exception):
         super().__init__(detail)
         self.detail = detail
         self.status = status
+        self.extra: dict[str, Any] = {}  # more for the page beside the sentence
 
 
 def _clean_line(text: str, limit: int) -> str:
@@ -694,8 +716,17 @@ class NoteStore(_JsonList):
             "projekt_id": _project_of(item),
             "created_at": item.get("created_at"),
             "updated_at": item.get("updated_at"),
+            **({"before": last} if (last := self._last_before(item)) else {}),
             **origin_of(item),
         }
+
+    @staticmethod
+    def _last_before(item: dict[str, Any]) -> list[dict[str, Any]]:
+        """What the last step replaced: these notes `restore` brings back."""
+        steps = item.get("before")
+        notes = steps[0].get("notes") if isinstance(steps, list) and steps and isinstance(steps[0], dict) else None
+        return [{"text": n["text"], "projekt_id": _project_of(n)} for n in notes or []
+                if isinstance(n, dict) and isinstance(n.get("text"), str) and n["text"].strip()]
 
     def _text(self, text: str) -> str:
         clean = _clean_line(text, NOTE_MAX + 1)
@@ -711,16 +742,29 @@ class NoteStore(_JsonList):
         if sum(_project_of(i) == projekt_id for i in items) >= NOTES_MAX:
             raise ContextError(msg("context.too_many_project_notes" if projekt_id else "context.too_many_notes", max=NOTES_MAX), 409)
 
-    def add(self, text: str, projekt_id: str | None = None) -> dict[str, Any]:
+    def add(self, text: str, projekt_id: str | None = None, replaces: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+        """`replaces`: the notes whose place it takes. It then counts where they did: in every chat if one of them does."""
         clean = self._text(text)
         with self._lock:
             items = self._load()
-            same = [i for i in items if _clean_line(i.get("text") or "", NOTE_MAX).casefold() == clean.casefold()]
-            for item in same:
-                if _project_of(item) in (None, projekt_id):
-                    return self._normalize(item)  # already there: do not store twice
-            self._check_room(items, projekt_id)
             now = now_iso()
+            same = [i for i in items if _clean_line(i.get("text") or "", NOTE_MAX).casefold() == clean.casefold()]
+            old = [i for i in items if i["id"] in replaces and i not in same]
+            if old:
+                old += [i for i in same if _project_of(i) in (None, projekt_id)]
+                place = projekt_id if all(_project_of(i) for i in old) else None
+                if not any(_project_of(i) == place for i in old):
+                    self._check_room(items, place)
+                item = {"id": old[0]["id"], "text": clean, "created_at": now, "updated_at": now, "before": self._steps(old, now),
+                        **({"projekt_id": place} if place else {})}
+                self._save([item if i is old[0] else i for i in items if i is old[0] or i not in old])
+                return self._normalize(item)
+            for item in same:
+                if _project_of(item) in (None, projekt_id):  # already there: do not store twice, but it was said again today
+                    item["updated_at"] = now
+                    self._save(items)
+                    return self._normalize(item)
+            self._check_room(items, projekt_id)
             if same and projekt_id is None:  # so far only for a project: now for every chat
                 item = same[0]
                 item.pop("projekt_id", None)
@@ -731,6 +775,40 @@ class NoteStore(_JsonList):
                 items.append(item)
             self._save(items)
         return self._normalize(item)
+
+    @staticmethod
+    def _steps(old: list[dict[str, Any]], now: str) -> list[dict[str, Any]]:
+        """The way back of a note that takes the place of these: they themselves first, then what they had replaced."""
+        earlier = [s for i in old for s in (i.get("before") if isinstance(i.get("before"), list) else []) if isinstance(s, dict)]
+        earlier.sort(key=lambda s: str(s.get("at") or ""), reverse=True)
+        return [{"at": now, "notes": [{k: v for k, v in i.items() if k != "before"} for i in old]}, *earlier][:BEFORE_MAX]
+
+    def restore(self, item_id: str) -> dict[str, Any] | None:
+        """Back to what the last step replaced. The text of now becomes the earlier one, so this too can be undone."""
+        with self._lock:
+            items = self._load()
+            item = next((i for i in items if i["id"] == item_id), None)
+            if item is None:
+                return None
+            if not self._last_before(item):
+                raise ContextError(msg("context.note_no_before"), 404)
+            step, *earlier = item["before"]
+            taken = {i["id"] for i in items if i is not item}
+            back = []
+            for note in step["notes"]:
+                if not isinstance(note, dict) or not str(note.get("text") or "").strip():
+                    continue
+                own = item_id if not back else note.get("id")
+                back.append({**note, "id": own if isinstance(own, str) and own not in taken else secrets.token_hex(6)})
+                taken.add(back[-1]["id"])
+            back[0]["before"] = [{"at": now_iso(), "notes": [{k: v for k, v in item.items() if k != "before"}]}, *earlier]
+            rest = [i for i in items if i is not item]
+            for note in back:
+                self._check_room(rest, _project_of(note))
+                rest.append(note)
+            at = items.index(item)
+            self._save([*items[:at], *back, *items[at + 1:]])
+            return self._normalize(back[0])
 
     def update(self, item_id: str, text: str, **project: str | None) -> dict[str, Any] | None:
         """`projekt_id=`: move it to a project (None: to the general ones); left out, it stays where it is."""
@@ -753,10 +831,11 @@ class NoteStore(_JsonList):
         with self._lock:
             items = self._load()
             own = [i for i in items if _project_of(i) == projekt_id]
-            if not own:
-                return
             if delete:
                 items = [i for i in items if i not in own]
+                for item in (i for i in items if i.get("before")):  # what a general note replaced there goes as well
+                    steps = [{**s, "notes": [n for n in s.get("notes") or [] if _project_of(n) != projekt_id]} for s in item["before"]]
+                    item["before"] = [s for s in steps if s["notes"]]
             for item in own:
                 item.pop("projekt_id", None)
             self._save(items)
@@ -814,6 +893,19 @@ class ChatContext:
             known = self.project_ids()
             notes = [n if n["projekt_id"] in known else {**n, "projekt_id": None} for n in notes]
         return notes
+
+    def notes_against(self, text: str, projekt_id: str | None) -> list[dict[str, Any]]:
+        """The notes that say something else about the same thing, the newest first: the person decides which one counts.
+
+        A fact about the person holds everywhere, so a general note meets those of all projects. How the person wants
+        things may differ in a project, so there a rule meets only the rules of the same place."""
+        rule = note_match.is_rule(text)
+        found = [
+            n for n in self.notes_view()
+            if (n["projekt_id"] == projekt_id or (n["projekt_id"] is None or projekt_id is None) and not (rule and note_match.is_rule(n["text"])))
+            and note_match.against(n["text"], text)
+        ]
+        return sorted(found, key=lambda n: str(n.get("updated_at") or ""), reverse=True)
 
     def ensure_files(self) -> None:
         self.system.ensure()
@@ -897,9 +989,9 @@ class ChatContext:
             from .projects import context_text
 
             named.append(("project", context_text(projekt)))
-        if notes:
-            lines = "\n".join(f"- {n['text']}" for n in notes if n.get("text"))
-            named.append(("notes", msg("context.notes", lang) + "\n" + lines))
+        note_lines = _note_lines(notes, lang)
+        if note_lines:
+            named.append(("notes", "\n".join([msg("context.notes", lang), *note_lines])))
         if isinstance(summary, str) and summary.strip():
             origin = ((chat or {}).get("summary_of") or {}).get("title") or msg("context.earlier_chat", lang)
             named.append(("summary", msg("context.continues", lang, origin=origin) + "\n" + summary.strip()))
@@ -912,7 +1004,8 @@ class ChatContext:
                 "template": template,
                 "datum": values["datum"],
                 "persona": persona and {"name": persona["name"], "prompt": persona["prompt"]},
-                "notes": [n["text"] for n in notes],
+                # one alone has no day: its key stays as before
+                "notes": note_lines if len(note_lines) > 1 else [n["text"] for n in notes],
                 "summary": summary if isinstance(summary, str) else None,
                 "charts": msg("context.charts", lang) + msg("context.choice", lang),
                 # only with a project: without one the key stays as before (existing prompt caches stay valid)
@@ -927,6 +1020,21 @@ class ChatContext:
             sort_keys=True,
         )
         return text, hashlib.sha256(key_src.encode("utf-8")).hexdigest()[:24]
+
+
+def _note_lines(notes: list[dict[str, Any]], lang: str) -> list[str]:
+    """The notes for the model, the newest last, those of the project after the general ones. From two on each says its day."""
+    notes = sorted((n for n in notes if n.get("text")), key=lambda n: str(n.get("updated_at") or ""))
+    if len(notes) < 2:
+        return [f"- {n['text']}" for n in notes]
+
+    def line(note: dict[str, Any]) -> str:
+        day = _moment(note.get("updated_at"))
+        return f"- {note['text']}" + (f" ({day:%Y-%m-%d})" if day else "")
+
+    own = [line(n) for n in notes if n["projekt_id"]]
+    return [msg("context.notes.dates", lang), *(line(n) for n in notes if not n["projekt_id"]),
+            *([msg("context.notes.project", lang), *own] if own else [])]
 
 
 def history_key(system_key: str, messages: list[dict[str, str]]) -> str:

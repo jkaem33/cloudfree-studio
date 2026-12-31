@@ -349,6 +349,40 @@ describe('a note the model suggests', () => {
     expect(sent('POST', /note-suggestions/)[0].body).toMatchObject({ projekt_id: null })
   })
 
+  const KNOWN = { detail: 'There is already a note about this.', code: 'note_known', notes: [{ id: 'n7', text: 'I live in Berlin.', projekt_id: null, updated_at: '2026-03-12T10:00:00Z' }] }
+
+  it('asks about a note that says something else, replaces it and can take that back', async () => {
+    chat = { ...chat, messages: [Q('q1', 'Remember that I live in Hamburg.'), A('a1', 'Done.')] } as unknown as Chat
+    on('POST', /^\/api\/notizen$/, (c) => (c.body!.ask ? json(KNOWN, 409) : json({ id: 'n7', text: 'I live in Hamburg', before: [{ text: 'I live in Berlin.' }] })))
+    on('POST', /restore$/, () => json({ id: 'n7', text: 'I live in Berlin.' }))
+    await show()
+    await click('Remember')
+    const question = card()!.querySelector('.note-known')!
+    expect(question.textContent).toContain('There is already a note about this:“I live in Berlin.”As of Mar 12, 2026')
+    expect(document.activeElement!.textContent).toBe('Keep both')
+    expect(question.textContent).not.toContain('Add above')
+    // another text is another question
+    await type(card()!.querySelector('textarea')!, 'I live in Hamburg-Altona')
+    expect(card()!.querySelector('.note-known')).toBeNull()
+    await click('Remember')
+    await click('Replace it')
+    expect(sent('POST', /notizen$/).at(-1)!.body).toEqual({ text: 'I live in Hamburg-Altona', projekt_id: null, replaces: ['n7'] })
+    expect(card()).toBeNull()
+    await click('Undo')
+    expect(sent('POST', /restore$/)[0].path).toBe('/api/notizen/n7/restore')
+  })
+
+  it('keeps both on request, also for a suggestion in a project', async () => {
+    chat = WITH({ projekt_id: 'p-1' })
+    on('POST', /note-suggestions/, (c) => (c.body!.ask ? json(KNOWN, 409) : json({ note: { id: 'n8', text: 'x' }, note_suggestions: [] })))
+    await show()
+    await click('Remember')
+    expect(card()!.querySelector('.note-known')!.textContent).toContain('counts in every chat, like the old one')
+    await click('Keep both')
+    expect(sent('POST', /note-suggestions/)[1].body).toEqual({ action: 'save', text: 'I am a vegetarian.', projekt_id: 'p-1' })
+    expect(card()).toBeNull()
+  })
+
   it('keeps the card for “Remember that …” and saves for the project', async () => {
     chat = { ...chat, projekt_id: 'p-1', messages: [Q('q1', 'Remember that our landlady is Ms Brandt.'), A('a1', 'Done.')] } as unknown as Chat
     on('POST', /^\/api\/notizen$/, (c) => json({ id: 'n1', ...c.body }))
@@ -492,12 +526,37 @@ describe('the list of notes', () => {
     expect(rows()).toHaveLength(2)
   })
 
+  it('says how old a note is, what stood there before, and brings that back', async () => {
+    let now = [{ id: 'n1', text: 'I live in Kiel.', updated_at: '2026-03-12T10:00:00Z', before: [{ text: 'I live in Berlin.' }, { text: 'I live in Hamburg.' }] }] as unknown[]
+    on('GET', /^\/api\/notizen$/, () => json({ notizen: now }))
+    on('POST', /restore$/, () => { now = [{ id: 'n1', text: 'I live in Berlin.', before: [{ text: 'I live in Kiel.' }] }, { id: 'n9', text: 'I live in Hamburg.' }]; return json(now[0]) })
+    await open()
+    expect(rows()[0]).toContain('As of Mar 12, 2026Before: “I live in Berlin.” and “I live in Hamburg.”')
+    await click('Bring back')
+    expect(sent('POST', /restore$/)[0].path).toBe('/api/notizen/n1/restore')
+    expect(rows()).toHaveLength(2)
+    expect(rows()[0]).toContain('Before: “I live in Kiel.”')
+    expect(document.activeElement!.textContent).toBe('Bring back')
+  })
+
+  it('asks in the list too before two notes say different things', async () => {
+    on('POST', /^\/api\/notizen$/, (c) => (c.body!.ask ? json({ detail: 'x', code: 'note_known', notes: [{ ...notes[0], text: 'My name is Anna and I cycle.' }] }, 409) : json({ id: 'n1', ...c.body })))
+    await open()
+    await type(host.querySelector<HTMLInputElement>('.cs-note-add input')!, 'My name is Anne.')
+    await click('Add')
+    expect(host.querySelector('.note-known')!.textContent).toContain('“My name is Anna and I cycle.”Add above what is still true of it.')
+    await click('Replace it')
+    expect(sent('POST', /notizen$/)[1].body).toEqual({ text: 'My name is Anne.', projekt_id: null, replaces: ['n1'] })
+    expect(host.querySelector('.note-known')).toBeNull()
+    expect(host.querySelector<HTMLInputElement>('.cs-note-add input')!.value).toBe('')
+  })
+
   it('adds a note for the project that is shown', async () => {
     on('POST', /^\/api\/notizen$/, (c) => json({ id: 'n4', ...c.body }))
     await open()
     await pick(host.querySelector<HTMLSelectElement>('select[aria-label="Show notes"]')!, 'p-1')
     await type(host.querySelector<HTMLInputElement>('.cs-note-add input')!, 'The caretaker is Mr Lang.')
     await click('Add')
-    expect(sent('POST', /notizen$/)[0].body).toEqual({ text: 'The caretaker is Mr Lang.', projekt_id: 'p-1' })
+    expect(sent('POST', /notizen$/)[0].body).toEqual({ ask: true, text: 'The caretaker is Mr Lang.', projekt_id: 'p-1' })
   })
 })

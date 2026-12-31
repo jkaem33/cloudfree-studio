@@ -4,12 +4,13 @@ import { api } from '../api/client'
 import type { Note, Persona, SamplerProfile, Skill, SystemPrompt } from '../api/types'
 import { useUnsaved } from '../lib/unsaved'
 import { errorText } from '../state/studio'
-import { t as translate, useLang, useT, type MessageKey } from '../i18n'
+import { formatList, t as translate, useLang, useT, type MessageKey } from '../i18n'
 import { DeleteConfirm, useFocusAfterRender } from './settingsParts'
 import { SkillsPanel } from './Skills'
 import { MannersPanel } from './Manners'
-import { NoteSelect, NoteTag, projektIdOf, useNotePlaces } from './Notes'
-import { sourcesApi } from '../api/sources'
+import { NoteSelect, projektIdOf, useNotePlaces } from './Notes'
+import { KnownNotes, NoteDay, NoteTag } from './NoteKnown'
+import { knownNotes, sourcesApi, type NoteChoice } from '../api/sources'
 import { ErrorNote, IconButton, Segmented, Spinner, cx, useToastHost } from './ui'
 
 export type SettingsTab = 'personas' | 'notizen' | 'skills' | 'manners' | 'grundanweisung'
@@ -480,6 +481,7 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const [editing, setEditing] = useState<{ id: string; text: string; origin: string; place: string; from: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [known, setKnown] = useState<Note[] | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const { root, focusNext } = useFocusAfterRender()
   const { projekte, filter, setFilter, nameOf, placeOf, shown } = useNotePlaces(list)
@@ -515,6 +517,24 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
     } finally {
       setBusy(false)
     }
+  }
+
+  const add = async (choice: NoteChoice) => {
+    let asks: Note[] | null = null
+    const saved = await run(async () => {
+      try {
+        await sourcesApi.addNote(text, projektIdOf(place), choice)
+      } catch (err) {
+        asks = knownNotes(err)
+        if (!asks) throw err
+      }
+    })
+    setKnown(asks)
+    if (!saved || asks) return
+    setText('')
+    setChosenPlace(null)
+    if (filter && filter !== place) setFilter('') // the new note must not be hidden
+    focusNext('[data-act="add-note"]')
   }
 
   const stopEditing = (id: string) => {
@@ -589,7 +609,26 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
                 </form>
               ) : (
                 <>
-                  <p className="cs-row__note">{n.text}{nameOf(n) && <NoteTag name={nameOf(n)!} />}</p>
+                  <div className="cs-row__note">
+                    <p>{n.text}{nameOf(n) && <NoteTag name={nameOf(n)!} />}</p>
+                    <p className="note-meta">
+                      <NoteDay note={n} />
+                      {!!n.before?.length && (
+                        <>
+                          <span>{t('sources.notes.before', { texts: formatList(n.before.map((b) => t('sources.notes.quoted', { text: b.text }))) })}</span>
+                          <button
+                            type="button"
+                            className="link-btn"
+                            data-act="restore"
+                            disabled={busy}
+                            onClick={() => void run(() => sourcesApi.restoreNote(n.id)).then((ok) => { if (ok) focusNext(`[data-nid="${n.id}"] [data-act="restore"]`) })}
+                          >
+                            {t('sources.notes.bringBack')}
+                          </button>
+                        </>
+                      )}
+                    </p>
+                  </div>
                   {confirmDelete === n.id ? (
                     <DeleteConfirm
                       label={t('chat.notes.deleteAsk')}
@@ -625,12 +664,9 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
       {list && (
         <form
           className="cs-note-add"
-          onSubmit={async (e) => {
+          onSubmit={(e) => {
             e.preventDefault()
-            if (!(await run(() => sourcesApi.addNote(text, projektIdOf(place))))) return
-            setText('')
-            setChosenPlace(null)
-            if (filter && filter !== place) setFilter('') // the new note must not be hidden
+            void add({ ask: true })
           }}
         >
           <input
@@ -640,14 +676,20 @@ function NotesPanel({ onDirty }: { onDirty: (dirty: boolean) => void }) {
             placeholder={t('chat.notes.placeholder')}
             value={text}
             maxLength={500}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value)
+              setKnown(null)
+            }}
           />
-          {projekte.length > 0 && <NoteSelect value={place} onChange={setChosenPlace} projekte={projekte} label={t('sources.notes.place')} />}
-          <button type="submit" className="btn btn--secondary btn--sm" disabled={busy || !text.trim()}>
+          {projekte.length > 0 && <NoteSelect value={place} onChange={(to) => { setChosenPlace(to); setKnown(null) }} projekte={projekte} label={t('sources.notes.place')} />}
+          <button type="submit" className="btn btn--secondary btn--sm" disabled={busy || !!known || !text.trim()}>
             <Plus width={15} height={15} aria-hidden />
             {t('common.action.add')}
           </button>
         </form>
+      )}
+      {known && (
+        <KnownNotes notes={known} wide={!!projektIdOf(place)} busy={busy} onReplace={() => void add({ replaces: known.map((n) => n.id) })} onKeep={() => void add({})} />
       )}
     </section>
   )

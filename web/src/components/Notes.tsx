@@ -1,8 +1,10 @@
 import { useEffect, useId, useState } from 'react'
-import { ChevronDown, FolderOpen } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import type { Note, Projekt } from '../api/types'
 import { useT } from '../i18n'
+import type { NoteChoice } from '../api/sources'
 import { NoteSuggest } from './ChatExtras'
+import { KnownNotes } from './NoteKnown'
 import { useProjekte } from './Projects'
 import './sources.css'
 
@@ -32,35 +34,29 @@ export function NoteCard({ initial, projekt, suggested, onSave, onDismiss, focus
   initial: string
   projekt: Projekt | null
   suggested?: boolean
-  onSave: (text: string, projektId: string | null) => Promise<void>
+  /** Gives back the notes to decide about first, if there are any; then nothing is saved yet. */
+  onSave: (text: string, projektId: string | null, choice: NoteChoice) => Promise<Note[] | void>
   onDismiss: () => void
   focus?: boolean
 }) {
   const t = useT()
   const [only, setOnly] = useState(true)
+  const place = projekt && only ? projekt.id : null
   return (
     <NoteSuggest
       initial={initial}
-      onSave={(text) => onSave(text, projekt && only ? projekt.id : null)}
+      onSave={(text, choice) => onSave(text, place, choice)}
       onDismiss={onDismiss}
       focus={focus}
       title={suggested ? t('sources.notes.suggested') : undefined}
       hint={projekt ? t('sources.notes.hintProject') : suggested ? t('sources.notes.suggestedHint') : undefined}
+      place={place}
+      question={(known, busy, save) => (
+        <KnownNotes notes={known} wide={!!place} busy={busy} onReplace={() => save({ replaces: known.map((n) => n.id) })} onKeep={() => save({})} />
+      )}
     >
       {projekt && <NotePlace projekt={projekt} only={only} onChange={setOnly} />}
     </NoteSuggest>
-  )
-}
-
-/** Where a note of the list counts; nothing for one that counts everywhere. */
-export function NoteTag({ name }: { name: string }) {
-  const t = useT()
-  return (
-    <span className="note-tag" title={t('sources.notes.forProject', { name })}>
-      <FolderOpen width={12} height={12} strokeWidth={1.75} aria-hidden />
-      <span className="sr-only">{t('sources.notes.forProject', { name })}</span>
-      <span aria-hidden>{name}</span>
-    </span>
   )
 }
 

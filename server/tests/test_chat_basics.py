@@ -421,7 +421,8 @@ def test_notes_are_confirmed_list_and_go_into_system_prompt(client, fake_llm, se
     chat = client.post("/api/chats").json()
     send(client, chat["id"], "Wohin am Wochenende?")
     system = fake_llm.messages[-1][0]["content"]
-    assert "- Ich wohne in Altona\n- Ich fahre ein Lastenrad" in system
+    day = datetime.now().strftime("%Y-%m-%d")
+    assert f"- Ich fahre ein Lastenrad ({day})\n- Ich wohne in Altona ({day})" in system  # what was said last stands last
     saved = json.loads((settings.daten_dir / "notizen.json").read_text())
     assert [n["text"] for n in saved["notizen"]] == ["Ich wohne in Altona", "Ich fahre ein Lastenrad"]
 

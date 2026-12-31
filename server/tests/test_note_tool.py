@@ -5,7 +5,7 @@ import time
 import pytest
 
 from conftest import read_sse
-from studio_server import chat_tool, note_tool, skills
+from studio_server import chat_tool, note_match, note_tool, skills
 from studio_server.chats import has_foreign_text
 from studio_server.storage import write_json
 from test_chats_33 import Rounds
@@ -13,8 +13,9 @@ from test_chats_33 import Rounds
 NOTE = "Ich esse kein Fleisch."
 
 
-def call(text=NOTE):
-    return f"<tool_call>\n<function={note_tool.TOOL_NAME}>\n<parameter=text>\n{text}\n</parameter>\n</function>\n</tool_call>"
+def call(text=NOTE, replaces=None):
+    over = f"<parameter=replaces>\n{replaces}\n</parameter>\n" if replaces else ""
+    return f"<tool_call>\n<function={note_tool.TOOL_NAME}>\n<parameter=text>\n{text}\n</parameter>\n{over}</function>\n</tool_call>"
 
 
 def image(prompt="a cat"):
@@ -178,9 +179,159 @@ def test_unknown_suggestions(client, fake_llm):
     ("Ich wohne in Hamburg", "Ich wohne jetzt in Kiel", False),
     ("Meine Tochter heißt Ida", "Meine Tochter Ida ist sechs und mag Pferde", False),
     ("Ich bin da", "Ich bin da", True),
+    ("Antworte immer auf Deutsch", "Antworte bitte auf Deutsch", True),
+    ("Ich trinke Kaffee, aber keinen Alkohol", "Ich trinke keinen Alkohol", True),
+    ("Meine Tochter mag Käse", "Ich mag Käse", False),
 ])
 def test_what_counts_as_the_same_note(old, new, same):
-    assert note_tool._covers(old, new) is same
+    assert note_match.covers(old, new) is same
+    assert note_match.covers(old, new, note_match.SAME_SHARE) is same
+
+
+@pytest.mark.parametrize("old, new", [
+    ("Ich trinke Alkohol", "Ich trinke keinen Alkohol"),
+    ("Ich mag lange Antworten", "Ich mag keine langen Antworten"),
+    ("Ich arbeite bei Siemens", "Ich arbeite nicht mehr bei Siemens"),
+    ("I do not eat meat", "I eat meat again"),
+    ("I don’t eat meat", "I eat meat again"),
+    ("Ich war Lehrer", "Ich bin Lehrer"),
+    ("Ich trinke Kaffee ohne Milch", "Ich trinke Kaffee mit Milch"),
+    ("Ich wohne in Berlin", "Ich wohne in Hamburg"),
+    ("I live in Berlin", "I moved to Hamburg"),
+    ("Ich wohne in Hamburg und arbeite bei Siemens", "Ich wohne in Kiel"),
+    ("Antworte immer auf Deutsch", "Antworte immer auf Englisch"),
+    ("Ich mag kurze Antworten", "Antworte bitte ausführlich"),
+    ("Ich bin 34 Jahre alt", "Ich bin 35 Jahre alt"),
+    ("Meine Schuhgröße: 44", "Meine Schuhgröße: 45"),
+    ("Unsere Vermieterin ist Frau Brandt", "Unsere Vermieterin ist Frau Kock"),
+    ("Ich bin Lehrer", "Ich bin Lehrer und wohne in Kiel"),
+])
+def test_what_the_person_has_to_decide(old, new):
+    assert note_match.against(old, new) and not note_match.covers(old, new) and not note_match.covers(old, new, note_match.SAME_SHARE)
+
+
+@pytest.mark.parametrize("old, new", [
+    ("Ich mag Kaffee", "Ich mag Tee"), ("Ich wohne in Hamburg", "Ich arbeite bei Siemens"), ("Ich lebe vegan", "Ich lebe in Kiel"),
+    ("Meine Tochter heißt Ida", "Meine Tochter heißt Lea"), ("Meine Tochter ist 6 Jahre alt", "Ich bin 40 Jahre alt"),
+    ("Meine Tochter mag Käse", "Ich mag keinen Käse"), ("Answer in German", "I speak English"), ("I love hiking", "I love sailing"),
+    ("Ich arbeite in der IT", "Ich arbeite viel"), ("Ich fahre gern Rad", "Ich fahre nicht gern Auto"),
+])
+def test_what_stands_side_by_side(old, new):
+    assert not note_match.against(old, new) and not note_match.covers(old, new)
+
+
+def add(client, text, projekt_id=None, **body):
+    return client.post("/api/notizen", json={"text": text, "projekt_id": projekt_id, **body})
+
+
+def test_saving_asks_before_it_stands_beside_another_note(client):
+    old = add(client, "Ich wohne in Berlin").json()
+    add(client, "Ich mag Kaffee")
+    refused = add(client, "Ich wohne in Hamburg", ask=True)
+    assert refused.status_code == 409 and refused.json()["code"] == "note_known"
+    assert [n["text"] for n in refused.json()["notes"]] == ["Ich wohne in Berlin"]
+    assert notes(client) == ["Ich wohne in Berlin", "Ich mag Kaffee"]
+    new = add(client, "Ich wohne in Hamburg", ask=True, replaces=[old["id"]]).json()
+    assert new["before"] == [{"text": "Ich wohne in Berlin", "projekt_id": None}]
+    assert notes(client) == ["Ich wohne in Hamburg", "Ich mag Kaffee"]
+    assert add(client, "Ich wohne in Kiel").status_code == 201  # "Keep both", and every program from before that does not ask
+    assert notes(client) == ["Ich wohne in Hamburg", "Ich mag Kaffee", "Ich wohne in Kiel"]
+
+
+def test_a_replaced_note_comes_back_and_that_can_be_undone_too(client, settings):
+    ids = [add(client, f"Ich wohne in {town}").json()["id"] for town in ("Berlin", "Hamburg")]
+    note = add(client, "Ich wohne in Kiel", replaces=ids).json()
+    assert notes(client) == ["Ich wohne in Kiel"]
+    back = client.post(f"/api/notizen/{note['id']}/restore").json()
+    assert notes(client) == ["Ich wohne in Berlin", "Ich wohne in Hamburg"] and [n["id"] for n in client.get("/api/notizen").json()["notizen"]] == ids
+    assert back["before"] == [{"text": "Ich wohne in Kiel", "projekt_id": None}]
+    client.post(f"/api/notizen/{back['id']}/restore")
+    assert "Ich wohne in Kiel" in notes(client)
+    # step by step through several
+    client.delete(f"/api/notizen/{ids[1]}")
+    last = add(client, "Ich wohne in Ulm", replaces=[ids[0]]).json()
+    seen = []
+    for _ in range(2):
+        seen.append(client.post(f"/api/notizen/{last['id']}/restore").json()["text"])
+    assert seen == ["Ich wohne in Kiel", "Ich wohne in Ulm"]
+    other = add(client, "Ich mag Tee").json()
+    assert "before" not in other and client.post(f"/api/notizen/{other['id']}/restore").status_code == 404
+    assert client.post("/api/notizen/nope/restore").status_code == 404
+
+
+def test_the_note_takes_the_place_of_the_old_one(client):
+    pid = client.post("/api/projekte", json={"name": "Umzug"}).json()["id"]
+    general = add(client, "Ich wohne in Berlin").json()
+    known = add(client, "Ich wohne in Kiel", pid, ask=True)
+    assert known.status_code == 409
+    assert add(client, "Ich wohne in Kiel", pid, replaces=[general["id"]]).json()["projekt_id"] is None  # else other chats would lose it
+    # what holds for the person everywhere is also asked about when an old one stands in a project
+    own = add(client, "Ich heiße Anna", pid).json()
+    assert [n["id"] for n in add(client, "Ich heiße Anne", ask=True).json()["notes"]] == [own["id"]]
+    # how a project wants its answers is its own business
+    add(client, "Antworte immer auf Deutsch")
+    assert add(client, "Antworte immer auf Englisch", pid, ask=True).status_code == 201
+    assert add(client, "Antworte immer auf Französisch", pid, ask=True).status_code == 409
+
+
+def test_the_model_hears_which_note_counts(client, fake_llm):
+    pid = client.post("/api/projekte", json={"name": "Umzug"}).json()["id"]
+    first = add(client, "Ich wohne in Berlin").json()
+    system = lambda: fake_llm.messages[-1][0]["content"]  # noqa: E731
+    send(client, new_chat(client))
+    assert system().endswith("- Ich wohne in Berlin")  # one alone needs no day
+    add(client, "Ich wohne in Hamburg")
+    add(client, "Antworte immer auf Deutsch")
+    add(client, "Antworte immer auf Englisch", pid)
+    add(client, "ich wohne in berlin")  # said again: now it is the newest
+    send(client, new_chat(client, projekt_id=pid))
+    part = system()[system().index("Notizen über den Nutzer"):]
+    day = first["updated_at"][:4]
+    assert "stimmt nur die neuere" in part and part.count(f"({day}-") == 4
+    order = ["Ich wohne in Hamburg", "Antworte immer auf Deutsch", "Ich wohne in Berlin", "nur für dieses Projekt", "Antworte immer auf Englisch"]
+    assert [part.index(t) for t in order] == sorted(part.index(t) for t in order)
+
+
+def test_a_correction_is_suggested_and_asked_about(client, fake_llm):
+    old = add(client, "Ich trinke Alkohol").json()
+    fake_llm.script = ["Gut.", call("Ich trinke keinen Alkohol")]
+    cid = new_chat(client)
+    [entry] = send(client, cid)[-1][1]["message"]["note_suggestions"]
+    refused = answer_to(client, cid, entry, "save", ask=True)
+    assert refused.status_code == 409 and [n["id"] for n in refused.json()["notes"]] == [old["id"]]
+    assert client.get(f"/api/chats/{cid}").json()["messages"][-1]["note_suggestions"][0]["state"] == "open"
+    assert answer_to(client, cid, entry, "save", ask=True, replaces=[old["id"]]).json()["note_suggestions"][0]["state"] == "saved"
+    assert notes(client) == ["Ich trinke keinen Alkohol"]
+
+
+def test_a_note_the_model_says_is_over(client, fake_llm):
+    old = add(client, "Mein Mann heißt Paul").json()
+    fake_llm.script = ["Das tut mir leid.", call("Ich lebe allein", replaces="Mein Mann heißt Paul.")]
+    cid = new_chat(client)
+    [entry] = send(client, cid)[-1][1]["message"]["note_suggestions"]
+    assert entry["replaces"] == old["id"]
+    assert [n["id"] for n in answer_to(client, cid, entry, "save", ask=True).json()["notes"]] == [old["id"]]
+    fake_llm.script = ["Gut.", call("Ich mag Tee", replaces="Ich mag Kaffee")]  # there is no such note
+    assert "replaces" not in send(client, new_chat(client))[-1][1]["message"]["note_suggestions"][0]
+
+
+def test_what_an_older_note_says_is_suggested_again_when_a_newer_one_says_otherwise(client, fake_llm):
+    add(client, "Ich wohne in Kiel")
+    fake_llm.script = ["Gut.", call("Ich wohne in Kiel")]
+    assert "note_suggestions" not in send(client, new_chat(client))[-1][1]["message"]
+    newer = add(client, "Ich wohne in Berlin").json()
+    cid = new_chat(client)
+    [entry] = send(client, cid)[-1][1]["message"]["note_suggestions"]
+    answer_to(client, cid, entry, "save", ask=True, replaces=[newer["id"]])
+    assert notes(client) == ["Ich wohne in Kiel"]
+
+
+def test_notes_of_a_deleted_project_go_with_all_they_replaced(client, settings):
+    pid = client.post("/api/projekte", json={"name": "Umzug"}).json()["id"]
+    own = add(client, "Ich wohne in Berlin", pid).json()
+    add(client, "Ich wohne in Kiel", replaces=[own["id"]])
+    client.delete(f"/api/projekte/{pid}?notes=delete")
+    assert "Berlin" not in settings.data_path("notes").read_text(encoding="utf-8") and notes(client) == ["Ich wohne in Kiel"]
 
 
 @pytest.mark.parametrize("chat, suggests", [
