@@ -9,6 +9,7 @@ final (`decorate`: draft/final_id; `stapeln` hides drafts that have a final); ne
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import re
 import secrets
@@ -19,7 +20,9 @@ from pathlib import Path
 from typing import Any
 
 from .image_tools import PHOTO_MAX_PIXELS, PICTURE_FORMATS, fold, search_text
-from .storage import fitting, now_iso, read_json, unique_target, write_json
+from .storage import file_time, fitting, mend, name_damaged, now_iso, read_json, unique_target, write_json
+
+log = logging.getLogger("studio.images")
 
 SHEET_IN_NAME_RE = re.compile(r"B-(\d{1,9})(?![0-9])")
 THUMB_SIZE = 512
@@ -85,9 +88,19 @@ def _readable(meta: Any) -> dict[str, Any] | None:
     return meta
 
 
+def _measured(picture: Path) -> dict[str, int]:
+    from PIL import Image
+    try:
+        with Image.open(picture, formats=PICTURE_FORMATS) as image:
+            return {"width": image.width, "height": image.height}
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return {}
+
+
 class ImageStore:
-    def __init__(self, bilder_dir: Path, trash_dir: Path, thumbs_dir: Path | None = None) -> None:
+    def __init__(self, bilder_dir: Path, trash_dir: Path, thumbs_dir: Path | None = None, broken_dir: Path | None = None) -> None:
         self.dir = bilder_dir
+        self.broken_dir = broken_dir
         self.trash = trash_dir
         self.thumbs = thumbs_dir or bilder_dir.parent / "vorschau"
         self._index: dict[str, dict[str, Any]] = {}
@@ -111,7 +124,7 @@ class ImageStore:
             image_id = meta_path.stem
             if not ID_RE.match(image_id):
                 continue
-            meta = _readable(read_json(meta_path))
+            meta = _readable(read_json(meta_path)) or self._mended(meta_path)
             if meta is None:
                 continue
             file = meta.get("file")
@@ -123,6 +136,19 @@ class ImageStore:
             index[image_id] = meta
         self._index = index
         self._mtime = mtime
+
+    def _mended(self, note: Path) -> dict[str, Any] | None:
+        """A damaged note must not hide the picture beside it: what cannot be read of it is missing from then on."""
+        picture = next((p for ext in (".png", ".jpg", ".jpeg", ".webp") if (p := note.with_suffix(ext)).is_file()), None)
+        if picture is None or self.broken_dir is None:
+            return None
+        try:
+            return _readable(mend(note, lambda part: isinstance(part, dict) and "file" in part, self.broken_dir, lambda part: {
+                "prompt": "", "sheet": match[0] if (match := SHEET_IN_NAME_RE.search(note.stem)) else None, "created_at": file_time(picture), **_measured(picture),
+                **(part if isinstance(part, dict) else {}), "id": note.stem, "file": picture.name}))
+        except OSError:
+            name_damaged(log, note)
+            return None
 
     def _sorted_ids(self) -> list[str]:
         return sorted(self._index, reverse=True)

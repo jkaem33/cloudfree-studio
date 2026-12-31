@@ -154,9 +154,9 @@ export interface BetriebStatus {
   awake: { available: boolean; active: string[]; method?: 'caffeinate' | 'windows' | 'systemd-inhibit' | null }
   night: boolean
   worker: { state: 'idle' | 'sleeping' | 'working' | 'stopped'; restarts: number; last_restart: string | null }
-  /** Chat files that could not be read; a copy lies in data/broken/chats/ (legacy: daten/defekt/chats/). */
+  /** Damaged chats of the last two weeks; a copy lies in data/broken/chats/ (legacy: daten/defekt/chats/). */
   broken_chats: { file: string; copy: string | null; since: string }[]
-  /** Other damaged files that were set aside in the last two weeks (missing on older servers). */
+  /** Other damaged files (missing on older servers). */
   broken_files?: { file: string; copy: string; since: string }[]
 }
 
@@ -301,6 +301,8 @@ export type ProtectionAction = 'standard' | 'offline' | 'enterprise' | 'lock' | 
 
 export interface Status {
   enterprise?: boolean
+  /** What could not be read from the disk, one sentence each, and the folder with the copies; null once the person has read it. */
+  damaged?: { texts: string[]; folder: string } | null
   protection?: {
     mode: 'standard' | 'offline' | 'enterprise'
     switchable: boolean

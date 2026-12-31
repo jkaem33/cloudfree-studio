@@ -42,7 +42,7 @@ from .i18n import msg
 from .image_sdcpp import SdCppEngine
 from .images import TRASH_NOTICE, parse_time
 from .security import PATH_BODY_LIMITS
-from .storage import filled, fitting, name_damaged, now_iso, read_json, replace, write_json
+from .storage import file_time, filled, fitting, mend, name_damaged, now_iso, read_json, replace, write_json
 
 log = logging.getLogger("studio.videos")
 ENDPOINT = "/api/videos"
@@ -177,9 +177,14 @@ Pace = tuple[float | None, float | None]
 
 
 def _stored(note: Path) -> dict[str, Any] | None:
-    """The note of a video, or None if it is damaged. A restored backup can bring any other kind of value."""
-    row = fitting(read_json(note), _NOTE)
-    if not _ID.fullmatch(note.stem) or row is None or row.get("state") not in (WAITING, RUNNING, DONE, FAILED, STOPPED) \
+    """The note of a video, or None if it is damaged."""
+    return _sound(note.stem, read_json(note))
+
+
+def _sound(video_id: str, data: Any) -> dict[str, Any] | None:
+    """What a note may hold. A restored backup can bring any other kind of value."""
+    row = fitting(data, _NOTE)
+    if not _ID.fullmatch(video_id) or row is None or row.get("state") not in (WAITING, RUNNING, DONE, FAILED, STOPPED) \
             or row.get("kind") != "file" and (row.get("kind") not in ("clip", "film") or not re.fullmatch(r"\d{2,4}x\d{2,4}", row.get("size") or "")):
         return None
     for key in _NUMBERS:
@@ -275,7 +280,7 @@ class Videos:
         # The main folder last: a video that a backup brought back while it was in the trash is there again
         for folder in (self.trash, self.root):
             for note in folder.glob("*.json") if folder.is_dir() and not folder.is_symlink() else ():
-                row = _stored(note)
+                row = _stored(note) or self._mended(note)
                 if row is None:
                     name_damaged(log, note)
                     continue
@@ -287,6 +292,26 @@ class Videos:
                     self._after_restart(row)
                 self.rows[note.stem] = row
         self._tidy()
+
+    def _mended(self, note: Path) -> dict[str, Any] | None:
+        """A damaged note must not hide the film beside it: what cannot be read of it is missing from then on. Without a film
+        it was an order; its note stays as it is, with a copy among the damaged files."""
+        movie = next((path for suffix in _FILMS if (path := note.with_suffix(suffix)).is_file()), None)
+
+        def whole(part: Any) -> dict[str, Any] | None:
+            if movie is None:
+                return None
+            row = {"kind": "file", "title": "Video", "created_at": file_time(movie), **(part if isinstance(part, dict) else {}),
+                   "state": DONE, "suffix": movie.suffix}
+            if not row.get("duration"):
+                with contextlib.suppress(film.MediaError, ValueError, OSError):
+                    row.update(picture_film.facts(movie))
+            return row if _sound(note.stem, row) else {**row, "kind": "file"}
+
+        try:
+            return _sound(note.stem, mend(note, lambda part: _sound(note.stem, part) is not None, self.settings.broken_dir, whole))
+        except OSError:
+            return None
 
     def _tidy(self) -> None:
         """Pictures and songs that were sent more than a day ago: an order has its own copy."""

@@ -8,6 +8,7 @@ import { setLang } from '../i18n'
 import { ScheduleCards, useSchedules } from './Automations'
 import type { ScheduleTools } from './ScheduleEdit'
 import { BackupSection } from './BackupSection'
+import { DamageNotice } from './DamageNotice'
 import { BetriebRow } from './Operations'
 import { PersistNotice } from './PersistNotice'
 import { SETTINGS_EVENT, ToastProvider } from './ui'
@@ -247,6 +248,28 @@ it.each([
   studio.value = { connection: 'online', status: { ...more, betrieb: { ...betrieb, ...more.betrieb } } }
   await show(<BetriebRow />)
   expect(host.querySelector('.engine-row.is-warn')!.textContent).toContain(text)
+})
+
+it('says once what could not be read, and the click takes the notice away', async () => {
+  const damaged = { texts: ['The chat “Taxes” could not be read.', 'A second thing.', 'A third thing.'], folder: 'data/broken' }
+  studio.value = { connection: 'online', status: { damaged } }
+  const asked = vi.fn()
+  window.addEventListener('studio:more', asked)
+  answers['/api/self-check/understood'] = new Response(null, { status: 204 })
+  await show(<ToastProvider><DamageNotice /><section><button type="button">next</button></section></ToastProvider>)
+  const notice = host.querySelector('.sidebar__broken')!
+  expect(notice.textContent).toContain('Taxes')
+  expect(notice.textContent).toContain('A second thing.')
+  expect(notice.textContent).not.toContain('A third thing.')
+  expect(notice.textContent).toContain('One more note is under “What helps?”. Nothing was deleted; what was damaged is in data/broken.')
+  const [read, help] = notice.querySelectorAll('button')
+  await act(async () => help.click())
+  expect(asked).toHaveBeenCalledOnce()
+  read.focus()
+  await act(async () => read.click())
+  expect(calls.map((c) => c.url)).toContain('/api/self-check/understood')
+  expect(host.querySelector('.sidebar__broken')).toBeNull()
+  window.removeEventListener('studio:more', asked)
 })
 
 it('asks for a folder before the automatic backup starts, and shows when the next one comes', async () => {

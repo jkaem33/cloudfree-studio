@@ -666,7 +666,7 @@ If you replaced a model file on purpose, **Accept the current state …** there 
 - **Memory:** a picture waits up to 10 minutes until 10 to 11 GB are free. A video tries for about two minutes, then it says how much memory is missing and the next one starts. The model display at the top right shows what uses memory; **Free the memory** takes the chat model out of it.
 - **Export:** a ZIP to read elsewhere with your chats, the files and photos you sent in them, your images and your videos. Untick what you do not need; videos can be large. It leaves out everything else (storyboards, templates, notes, settings, the Trash), and `README.txt` in it says so. To move or save Studio, use a [backup](#backup).
 - **Log file:** `data/logs/studio.log`. It contains no prompts and no chat texts.
-- **Damaged files:** if a file cannot be read, Studio keeps a copy in `data/broken/` and says so.
+- **Damaged files:** if a file cannot be read, for example after a fault of the drive, Studio deletes nothing. The damaged file goes to `data/broken/`, what can still be read of it stays in use, and a yellow note in the sidebar says once what is missing: a chat goes on without its end, a picture may have lost its description, settings are back to how they were at the start. **Got it** takes the note away, otherwise it goes after two weeks. **What helps?** opens **Check Studio** with the way to your backups; restoring one puts all of Studio back to that state.
 
 ### Check Studio
 

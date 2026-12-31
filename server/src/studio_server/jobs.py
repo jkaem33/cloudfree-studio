@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from .diagnostics import Metrics
     from .templates import FigurenStore, VorlagenStore
 from .llm import LLMService
-from .storage import now_iso, parse_json, replace, write_json
+from .storage import RESCUED, aside_name, keep_copy, now_iso, parse_json, readable_part, remember, replace, write_json
 from .timing import Timing, Waerme, change_kind
 from .workbench import Holder, Workbench
 
@@ -375,9 +375,11 @@ class JobManager:
         vorlagen: "VorlagenStore | None" = None,
         figuren: "FigurenStore | None" = None,
         waerme: Waerme | None = None,
+        broken_dir: Path | None = None,
     ) -> None:
         self.on_output = None
         self.jobs_file = jobs_file
+        self.broken_dir = broken_dir or jobs_file.parent / "broken"
         # Learned throttle factor of the chip for the remaining time (LABOR.md l)
         self.waerme = waerme or Waerme(jobs_file.parent / "waerme.json", THERMAL_FACTOR)
         # Queue paused by hand (survives a restart)
@@ -426,7 +428,7 @@ class JobManager:
 
     # ---- Persistence ------------------------------------------------------
     def _read_jobs_file(self) -> dict[str, Any]:
-        """Read jobs.json. If it is broken, a backup copy is left behind."""
+        """Read jobs.json. If it is broken, a copy goes to the damaged files, and the jobs that can be read go on."""
         try:
             data = self.jobs_file.read_bytes()
         except FileNotFoundError:
@@ -442,24 +444,26 @@ class JobManager:
                 raise ValueError("not a list of jobs")
             safe = parse_json(data)  # without what no answer could send, in a field nobody checks
         except (ValueError, RecursionError) as exc:
-            self._keep_copy(type(exc).__name__)
-            return {}
+            raw = safe = readable_part(data)
+            some = isinstance(raw, dict) and isinstance(raw.get("jobs", []), list)
+            self._keep_copy(type(exc).__name__, data, bool(some and raw.get("jobs")))
+            if not some:
+                return {}
         rows = raw.get("jobs", [])
         raw = {**safe, "jobs": [good for good, row in zip(safe.get("jobs", []), rows, strict=True) if _usable(row)]}
         if len(raw["jobs"]) < len(rows):
-            self._keep_copy(f"{len(rows) - len(raw['jobs'])} unusable jobs")
+            self._keep_copy(f"{len(rows) - len(raw['jobs'])} unusable jobs", data, bool(raw["jobs"]))
         return raw
 
-    def _aside(self) -> Path:
-        return self.jobs_file.with_name(f"{self.jobs_file.name}.defekt-{datetime.now():%Y%m%d-%H%M%S}")
-
-    def _keep_copy(self, reason: str) -> None:
-        backup = self._aside()
+    def _keep_copy(self, reason: str, data: bytes, rescued: bool) -> None:
         try:
-            shutil.copy2(self.jobs_file, backup)
-            log.error("jobs.json is damaged (%s). Copy: %s", reason, backup)
+            copy = keep_copy(self.jobs_file, self.broken_dir, data)
+            log.error("jobs.json is damaged (%s). Copy: %s", reason, copy)
+            if rescued:
+                remember(self.broken_dir, [copy.name], RESCUED)
         except OSError as exc:
             log.error("jobs.json is damaged (%s), copy failed: %s", reason, exc)
+            self._unread = True
 
     def _load(self) -> None:
         raw = self._read_jobs_file()
@@ -526,7 +530,7 @@ class JobManager:
         if self._unread:
             # Renaming needs no right to read it. If even that fails, nothing is written over it.
             try:
-                replace(self.jobs_file, self._aside())
+                replace(self.jobs_file, aside_name(self.jobs_file, self.broken_dir))
             except FileNotFoundError:
                 pass
             self._unread = False

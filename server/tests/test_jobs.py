@@ -37,6 +37,7 @@ def make_manager(settings, llm_backend, fake_engine: FakeEngine, clock=None, **k
     clock = clock or Clock()
     mgr = JobManager(
         jobs_file=settings.jobs_file,
+        broken_dir=settings.broken_dir,
         engine=fake_engine.make(settings.arbeit_dir, clock=clock),
         llm=llm,
         workbench=wb,
@@ -641,7 +642,7 @@ async def test_a_damaged_stored_job_goes_alone_and_leaves_a_copy(settings, fake_
     again, *_ = make_manager(settings, fake_llm, fake_engine)
     assert list(again.jobs) == [good["id"]]
     assert [job["id"] for job in again.list()] == [good["id"]] and again.queue_status()["waiting"] == 1
-    copy, = settings.jobs_file.parent.glob("jobs.json.defekt-*")
+    copy, = settings.broken_dir.glob("jobs.*.json")
     assert bad["sheet"] in copy.read_text()
 
 
@@ -650,7 +651,7 @@ async def test_a_damaged_jobs_file_never_stops_the_start(settings, fake_llm, fak
     settings.ensure_dirs()
     settings.jobs_file.write_bytes(text if isinstance(text, bytes) else text.encode())
     mgr, *_ = make_manager(settings, fake_llm, fake_engine)
-    assert mgr.list() == [] and len(list(settings.jobs_file.parent.glob("jobs.json.defekt-*"))) == 1
+    assert mgr.list() == [] and len(list(settings.broken_dir.glob("jobs.*.json"))) == 1
 
 
 async def test_an_unreadable_jobs_file_is_kept_and_pauses_the_queue(settings, fake_llm, fake_engine, monkeypatch):
@@ -670,7 +671,7 @@ async def test_an_unreadable_jobs_file_is_kept_and_pauses_the_queue(settings, fa
     monkeypatch.undo()
     assert settings.jobs_file.read_bytes() == before  # nothing written yet: the next start finds everything
     new = new_job(mgr)
-    aside, = settings.jobs_file.parent.glob("jobs.json.defekt-*")
+    aside, = settings.broken_dir.glob("jobs.*.json")
     assert aside.read_bytes() == before and old["id"] in aside.read_text()
     assert [job["id"] for job in json.loads(settings.jobs_file.read_text())["jobs"]] == [new["id"]]
 

@@ -1,8 +1,9 @@
 """Chats as JSON files in data/chats (legacy: daten/chats); delete = move to the trash folder.
 
 Broken files (no JSON, wrong shape) are not hidden silently: Studio puts a copy into
-`data/broken/chats/` (legacy: `daten/defekt/chats/`) and reports it (`broken_view`). The
-original stays where it is, so a manual repair becomes visible again.
+`data/broken/chats/` (legacy: `daten/defekt/chats/`) and reports it (`broken_view`). The messages
+before the damage take the place of the file. If none can be read, the original stays where it is,
+so a manual repair becomes visible again.
 
 Answers in progress: while Qwen writes, the answer sits in the chat with `partial: true`
 and is saved regularly. If the server dies, `recover_interrupted()` turns it into
@@ -41,7 +42,9 @@ from typing import Any, Callable
 
 from . import i18n, platform_support
 from .chat_images import message_image_ids
-from .storage import filled, fitting, now_iso, parse_json, unique_target, write_json
+from .storage import (
+    RESCUED, SEEN, aside_since, filled, fitting, notices, now_iso, parse_json, readable_part, remember, unique_target, write_json,
+)
 
 log = logging.getLogger("studio.chats")
 
@@ -333,23 +336,24 @@ class ChatStore:
                 # untouched default title: shown in the UI language (not written back by itself)
                 data["title"] = display_title(data.get("title"))
             return data
-        self._quarantine(path, raw)
-        return None
+        return self._quarantine(path, raw, chat_id if chat_id is not None else path.stem)
 
     def _forget_broken(self, name: str) -> None:
         self.broken.pop(name, None)
         self._broken_keys.pop(name, None)
 
-    def _quarantine(self, path: Path, raw: bytes) -> None:
+    def _quarantine(self, path: Path, raw: bytes, chat_id: str) -> dict[str, Any] | None:
+        """Keep a copy of a damaged chat and go on with the messages before the damage. None: there are none."""
         try:
             st = path.stat()
             key = (st.st_size, st.st_mtime_ns)
         except OSError:
-            return
+            return None
         if self._broken_keys.get(path.name) == key:
-            return  # already reported and copied
+            return None  # already reported and copied
         self._broken_keys[path.name] = key
         copy_rel: str | None = None
+        since = datetime.fromtimestamp(st.st_mtime).astimezone()
         if self.defekt is not None:
             target_dir = self.defekt / "chats"
             digest = hashlib.sha256(raw).hexdigest()[:12]
@@ -362,12 +366,43 @@ class ChatStore:
                     shutil.copy2(path, existing)
                     log.error("Chat file %s is damaged, copy in %s", path.name, target_dir)
                 copy_rel = f"{self._data_label()}/{self.defekt.name}/chats/{existing.name}"
+                chat = self._what_is_left(raw, chat_id)
+                if chat is not None:
+                    write_json(path, chat)
+                    remember(self.defekt, [f"chats/{existing.name}"], RESCUED)
+                    self._forget_broken(path.name)
+                    return chat
             except OSError:
-                log.exception("Copying the damaged chat file %s failed", path.name)
-        self.broken[path.name] = {"file": f"{self._data_label()}/chats/{path.name}", "copy": copy_rel, "since": now_iso()}
+                log.exception("Keeping what is left of the damaged chat file %s failed", path.name)
+        self.broken[path.name] = {"file": f"{self._data_label()}/chats/{path.name}", "copy": copy_rel,
+                                  "since": since.isoformat(timespec="seconds"), "rescued": False}
+        return None
+
+    @staticmethod
+    def _what_is_left(raw: bytes, chat_id: str) -> dict[str, Any] | None:
+        part = readable_part(raw)
+        if not isinstance(part, dict) or not part.get("messages"):
+            return None
+        part.pop("temporary", None)
+        # These marks stand behind the messages: whether the chat had them is among what was lost
+        part.update(foreign="text", skilled=True)
+        return readable_chat(json.dumps(part).encode(), chat_id)
 
     def broken_view(self) -> list[dict[str, Any]]:
-        return sorted(self.broken.values(), key=lambda b: b["file"])
+        """Damaged chats of the last two weeks the person has not heard about: the ones that cannot be read, and the
+        ones that go on without their end (`rescued`)."""
+        found = [row for row in self.broken.values() if row["copy"] is None]
+        if self.defekt is not None:
+            known = notices(self.defekt)
+            left_out = {row["copy"].rpartition("/")[2]: row for row in self.broken.values() if row["copy"]}
+            for name in {*left_out, *(n.partition("/")[2] for n, state in known.items() if n.startswith("chats/") and state == RESCUED)}:
+                since = aside_since(name.split(".")[1]) if name.count(".") == 3 else None
+                if since is None or known.get(f"chats/{name}") == SEEN or not (self.defekt / "chats" / name).is_file():
+                    continue
+                row = left_out.get(name) or {"file": f"{self._data_label()}/chats/{name.partition('.')[0]}.json",
+                                             "copy": f"{self._data_label()}/{self.defekt.name}/chats/{name}", "rescued": True}
+                found.append({**row, "since": since.isoformat(timespec="seconds")})
+        return sorted(found, key=lambda b: b["file"])
 
     def _path(self, chat_id: str) -> Path | None:
         if not ID_RE.match(chat_id or ""):

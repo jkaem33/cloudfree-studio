@@ -147,7 +147,10 @@ export const backup: Shape<typeof en> = {
   files: {
     row: 'Beschädigte Dateien',
     summary: { one: '{count} beschädigte Datei', other: '{count} beschädigte Dateien' },
-    text: 'Studio konnte eine Datei nicht lesen und hat eine neue angefangen. Die alte wurde nicht gelöscht:',
+    more: { one: 'Unter „Was hilft?“ steht noch eine Meldung.', other: 'Unter „Was hilft?“ stehen noch {count} Meldungen.' },
+    kept: 'Gelöscht wurde nichts, das Beschädigte liegt in {folder}.',
+    read: 'Verstanden',
+    help: 'Was hilft?',
   },
   drive: {
     row: 'Modelle',

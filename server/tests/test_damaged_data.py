@@ -165,6 +165,157 @@ def test_a_file_that_is_left_out_is_named_once(studio, settings, caplog):
     assert path in storage._named and path.read_text(encoding="utf-8") == "{"
 
 
+# ---- What is left, and what the person hears --------------------------------------------------------------------------
+def written(path, data):
+    write_json(path, data)
+    return path
+
+
+def cut(path, after):
+    """The file ends in the middle of the value of this text."""
+    raw = path.read_text(encoding="utf-8")
+    path.write_text(raw[:raw.index(after) + len(after)], encoding="utf-8")
+    return raw
+
+
+def test_what_stands_before_the_damage_can_be_read(tmp_path):
+    path = tmp_path / "x.json"
+    whole = {"a": 1, "list": [{"n": 1, "of": [1, 2]}, {"n": 2, "text": "ä {"}], "more": {"x": {"y": 1}, "z": 2}}
+    left = lambda after: (written(path, whole), cut(path, after), storage.readable_part(path.read_bytes()))[2]  # noqa: E731
+    assert left('"z": 2\n  }\n}') == whole
+    assert left('"z"') == {**whole, "more": {"x": {"y": 1}}}
+    assert left('"y": 1') == {"a": 1, "list": whole["list"], "more": {}}  # half an entry could mean something else
+    assert left('"text": "ä') == {"a": 1, "list": whole["list"][:1]}
+    assert left('"of": [\n') == {"a": 1, "list": []}
+    assert left('"a": 1,\n') == {"a": 1}
+    write_json(path, [{"n": 1}, {"n": 2, "m": 3}])
+    cut(path, '"m"')
+    assert storage.readable_part(path.read_bytes()) == [{"n": 1}]
+    write_json(path, whole)
+    raw = path.read_bytes()
+    assert storage.readable_part(raw.replace(b"{\n      \"n\": 2", b"\0\0\0\0")) == {"a": 1, "list": whole["list"][:1]}
+    assert storage.readable_part(raw + raw) == whole
+    for nothing in (b"", b"{", b"\0" * 40, DEEP.encode(), b'{"a": 1, "b'):
+        assert storage.readable_part(nothing) in (None, {})
+
+
+def heard(client, lang="en"):
+    said = client.get("/api/status", headers={"X-Cloudfree-Lang": lang}).json()["damaged"]
+    return said["texts"] if said else []
+
+
+def test_half_a_settings_file_costs_only_what_was_cut_off(studio, settings):
+    path = written(settings.settings_file, {"language": "de", "standardformat": "breit", "papierkorb_tage": 30, "abkuehlen_minuten": 5})
+    raw = cut(path, '"papierkorb_tage": 3')
+    client = studio({})
+    now = client.get("/api/einstellungen").json()
+    assert (now["language"], now["standardformat"], now["papierkorb_tage"]) == ("de", "breit", None)
+    assert heard(client, "de") == ["Deine Einstellungen ließen sich nicht ganz lesen. Was fehlte, steht wieder auf Anfang."]
+    client.patch("/api/einstellungen", json={"papierkorb_tage": 14})
+    copy, = settings.broken_dir.glob(f"{path.stem}.*.json")
+    assert raw.startswith(copy.read_text(encoding="utf-8")) and read_json(path)["standardformat"] == "breit"
+
+
+def test_a_settings_file_that_is_no_text_is_kept_before_it_is_written_anew(studio, settings):
+    settings.ensure_dirs()
+    settings.settings_file.write_bytes(b"\0" * 300)
+    client = studio({})
+    assert heard(client) == ["Your settings could not be read. They are back to how they were at the start."]
+    copy, = settings.broken_dir.glob(f"{settings.settings_file.stem}.*.json")
+    assert copy.read_bytes() == b"\0" * 300
+
+
+def test_a_damaged_picture_and_a_damaged_video_stay_in_their_lists(studio, settings):
+    videos = settings.media_path("videos")
+    for folder in (settings.images_dir, videos):
+        folder.mkdir(parents=True)
+    name = "20261231-120000-B-0012"
+    Image.new("RGB", (30, 20)).save(settings.images_dir / f"{name}.png")
+    (videos / f"{3:016x}.mp4").write_bytes(b"film")
+    cut(written(settings.images_dir / f"{name}.json", {"prompt": "A bridge", "seed": 7, "file": f"{name}.png", "sheet": "B-0012"}), '"seed": 7,')
+    cut(written(videos / f"{3:016x}.json", {**VIDEO, "suffix": ".mp4", "favorite": True}), '"prompt": "p"')
+    cut(written(videos / f"{4:016x}.json", {**VIDEO, "state": "waiting", "title": "Later"}), '"prompt": "p"')
+    client = studio({})
+    picture, = client.get("/api/images").json()["items"]
+    assert (picture["prompt"], picture["sheet"], picture["width"], picture["height"]) == ("A bridge", "B-0012", 30, 20)
+    video, = client.get("/api/videos").json()["videos"]
+    assert (video["title"], video["state"], video["kind"]) == ("Good", "done", "file") and video["url"]
+    assert sorted(heard(client)) == [
+        "The image B-0012 is still here, but not all of the details could be read, such as the description.",
+        "The video “Good” is still here, but not all of the details could be read, such as the description.",
+        "The video “Later” could not be read and is missing from the list."]
+    assert (videos / f"{4:016x}.json").exists() and len(list(settings.broken_dir.glob("*.*-*.json"))) == 3
+
+
+def test_half_a_storyboard_keeps_its_whole_shots(studio, settings):
+    shots = [{"id": f"s-0000000{n}", "titel": f"Shot {n}", "prompt": "x"} for n in range(3)]
+    path = written(settings.data_path("storyboards") / "sb-000000000004.json", {**BOARD, "id": "sb-000000000004", "titel": "Trip", "shots": shots})
+    cut(path, '"Shot 2"')
+    client = studio({})
+    board = client.get("/api/storyboards/sb-000000000004").json()
+    assert [shot["titel"] for shot in board["shots"]] == ["Shot 0", "Shot 1"]
+    assert heard(client) == ["The storyboard “Trip” could not be read completely. What was readable is still here, the rest is missing."]
+
+
+@pytest.mark.parametrize("name, rows", [
+    ("notes", lambda n: {"version": 1, "notizen": n}), ("characters", lambda n: n), ("projects", lambda n: n)])
+def test_half_a_list_keeps_its_whole_entries(studio, settings, name, rows):
+    prefix, key = {"notes": ("n", "text"), "characters": ("f", "name"), "projects": ("p", "name")}[name]
+    path = settings.data_path(name)
+    route = {"notes": "/api/notizen", "characters": "/api/figuren", "projects": "/api/projekte"}[name]
+    first = studio({})
+    for text in ("Mia", "Tom"):
+        assert first.post(route, json={key: text}).status_code == 201, prefix
+    cut(path, '"Tom"' if path.read_text().index('"Mia"') < path.read_text().index('"Tom"') else '"Mia"')
+    client = studio({})
+    assert len(next(v for v in client.get(route).json().values() if isinstance(v, list))) == 1
+    said, = heard(client)
+    assert "could not be read completely" in said
+
+
+def test_half_a_chat_goes_on_without_its_end(studio, settings):
+    settings.chats_dir.mkdir(parents=True)
+    said = [{"id": str(n), "role": "assistant" if n % 2 else "user", "content": f"Text {n}"} for n in range(4)]
+    path = written(settings.chats_dir / f"{5:032x}.json", {**chat(5, title="Taxes", updated_at="2026-03-12T12:00:00.000Z"), "messages": said,
+                                                           "condensed": []})
+    raw = cut(path, '"Text 3"')
+    client = studio({})
+    row, = client.get("/api/chats").json()
+    assert (row["title"], row["message_count"]) == ("Taxes", 3)
+    assert heard(client) == ["The chat “Taxes” of March 12, 2026 could not be read completely. What was readable is still here, the rest is missing."]
+    copy, = (settings.broken_dir / "chats").glob("*.json")
+    assert raw.startswith(copy.read_text(encoding="utf-8"))
+    # nobody can say any more what else was in it: programs that may run without asking ask again
+    assert read_json(path)["foreign"] == "text" and read_json(path)["skilled"] is True
+    again = studio({})
+    assert len(heard(again)) == 1
+    assert again.post("/api/self-check/understood").status_code == 204
+    assert heard(again) == [] and again.get("/api/status").json()["betrieb"]["broken_chats"] == []
+    assert heard(studio({})) == [] and copy.exists()
+
+
+def test_a_notice_about_a_chat_ends_after_two_weeks(studio, settings):
+    client = studio({settings.chats_dir / f"{6:032x}.json": "{"})
+    client.get("/api/chats")
+    assert heard(client) == ["A chat could not be read and is missing from the list."]
+    copy, = (settings.broken_dir / "chats").glob("*.json")
+    name, stamp, rest = copy.name.split(".", 2)
+    copy.rename(copy.with_name(f"{name}.20200101-120000.{rest}"))
+    client = studio({})
+    client.get("/api/chats")
+    assert heard(client) == [] and (settings.chats_dir / f"{6:032x}.json").read_text() == "{"
+
+
+def test_files_of_a_lost_message_stay_as_long_as_its_copy(studio, settings):
+    picture = "cb-" + "a" * 16
+    path = written(settings.chats_dir / f"{7:032x}.json", {**chat(7), "messages": [
+        {"id": "a", "role": "user", "content": "Hello"}, {"id": "b", "role": "user", "content": "Look", "images": [{"id": picture}], "x": 1}]})
+    cut(path, picture + '"')
+    client = studio({})
+    assert client.get("/api/chats").json()[0]["message_count"] == 1
+    assert picture in client.app.state.studio.file_ids_in_use()
+
+
 # ---- Previews ------------------------------------------------------------------------------------------------------
 def test_a_picture_with_too_many_pixels_gets_no_preview(studio, settings, monkeypatch):
     settings.images_dir.mkdir(parents=True, exist_ok=True)

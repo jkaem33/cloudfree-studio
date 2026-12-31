@@ -29,7 +29,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from . import catalog as catalog_mod
-from . import enterprise, i18n, platform_support
+from . import damage, enterprise, i18n, platform_support
 from .i18n import msg
 from .model_download import ENGINE_BINARIES, current_build, remaining_bytes
 from .models import ModelError, fmt_bytes
@@ -133,34 +133,22 @@ i18n.register({
         "de": "Wenn hier niemand sonst ein Konto hat, musst du nichts tun. Sonst öffne im Explorer die Eigenschaften von Studios Ordner, dann Sicherheit und Erweitert. Deaktiviere die Vererbung und wandle die Einträge um, füg dein eigenes Konto mit Vollzugriff hinzu und entferne erst danach „Benutzer“, „Authentifizierte Benutzer“ und „Jeder“.",
     },
 
-    "check.broken_chats.one": {
-        "en": "One chat file is damaged",
-        "de": "Eine Chat-Datei ist beschädigt",
-    },
-    "check.broken_chats": {
-        "en": "{count} chat files are damaged",
-        "de": "{count} Chat-Dateien sind beschädigt",
-    },
-    "check.broken_chats.detail": {
-        "en": "Studio changed nothing about them and keeps a copy in {folder}. The other chats are not affected.",
-        "de": "Studio hat nichts daran geändert und hält eine Kopie in {folder}. Die anderen Chats sind nicht betroffen.",
-    },
     "check.broken_files.one": {
-        "en": "One saved file could not be read and was set aside",
-        "de": "Eine gespeicherte Datei ließ sich nicht lesen und liegt jetzt beiseite",
+        "en": "Studio could not read a saved file, or not all of it",
+        "de": "Eine gespeicherte Datei konnte Studio nicht oder nicht ganz lesen",
     },
     "check.broken_files": {
-        "en": "{count} saved files could not be read and were set aside",
-        "de": "{count} gespeicherte Dateien ließen sich nicht lesen und liegen jetzt beiseite",
+        "en": "Studio could not read {count} saved files, or not all of them",
+        "de": "{count} gespeicherte Dateien konnte Studio nicht oder nicht ganz lesen",
     },
-    "check.broken_files.detail": {
-        "en": "Studio began a new one so that it could start: {names}. The old one is in {folder}.",
-        "de": "Damit Studio starten konnte, hat es neu angefangen: {names}. Die alte liegt in {folder}.",
+    "check.broken_files.kept": {
+        "en": "Nothing was deleted: what was damaged is in {folder}.",
+        "de": "Gelöscht wurde nichts: Was beschädigt war, liegt in {folder}.",
     },
-    "check.open_backups": {"en": "Get it from a backup", "de": "Aus einer Sicherung holen"},
+    "check.understood": {"en": "Got it", "de": "Verstanden"},
     "check.broken.steps": {
-        "en": "If you have a backup, you can restore the content from it. This notice disappears by itself after two weeks.",
-        "de": "Wenn du eine Sicherung hast, kannst du den Inhalt daraus zurückholen. Dieser Hinweis verschwindet nach zwei Wochen von selbst.",
+        "en": "A backup may still hold all of it. Restoring one puts all of Studio back to the state of that backup, not only this file; what is here now is kept in a folder of its own. This notice disappears by itself after two weeks.",
+        "de": "In einer Sicherung kann noch alles stehen. Beim Wiederherstellen kommt aber ganz Studio auf den Stand der Sicherung, nicht nur diese Datei; was jetzt da ist, bleibt in einem eigenen Ordner erhalten. Dieser Hinweis verschwindet nach zwei Wochen von selbst.",
     },
 
     "check.model_changed": {"en": "“{name}” is damaged", "de": "„{name}“ ist beschädigt"},
@@ -412,21 +400,14 @@ def _private(studio: Any, slow: dict[str, Any]) -> list[Finding]:
 
 
 def _damaged(studio: Any, slow: dict[str, Any]) -> list[Finding]:
-    out = []
+    texts = damage.texts(studio, names=False)  # the person copies this page for others
+    if not texts:
+        return []
     settings = studio.settings
-    folder = settings.display_path(settings.broken_dir)
-    chats = studio.chats.broken_view()
-    if chats:
-        out.append(Finding("chats", PROBLEM, _count("check.broken_chats", len(chats)),
-                           msg("check.broken_chats.detail", folder=folder), msg("check.broken.steps"),
-                           [_open("backup", "check.open_backups")]))
-    files = set_aside_view(settings.broken_dir, folder)
-    if files:
-        names = ", ".join(sorted({f["file"] for f in files}))
-        out.append(Finding("files", PROBLEM, _count("check.broken_files", len(files)),
-                           msg("check.broken_files.detail", names=names, folder=folder), msg("check.broken.steps"),
-                           [_open("backup", "check.open_backups")]))
-    return out
+    files = len(studio.chats.broken_view()) + len(set_aside_view(settings.broken_dir, ""))
+    kept = msg("check.broken_files.kept", folder=settings.display_path(settings.broken_dir))
+    return [Finding("files", PROBLEM, _count("check.broken_files", files), " ".join([*texts, kept]), msg("check.broken.steps"),
+                    [Fix("understood", msg("check.understood"), run=lambda: damage.understood(studio)), _open("backup", "check.open_backup")])]
 
 
 def _models(studio: Any, slow: dict[str, Any]) -> list[Finding]:
@@ -723,6 +704,11 @@ def register(app: Any, studio: Any) -> None:
     @app.get(PREFIX)
     async def self_check():
         return await view()
+
+    @app.post(PREFIX + "/understood", status_code=204)
+    async def understood():
+        """The notice about damaged files goes, the files stay."""
+        damage.understood(studio)
 
     @app.post(PREFIX + "/fix")
     async def self_check_fix(body: FixIn):

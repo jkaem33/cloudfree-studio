@@ -4656,7 +4656,7 @@ textarea {
   margin-top: var(--s-1);
 }
 
-/* a chat file that could not be read: amber, never hidden */
+/* what could not be read from the disk: amber, until the person has read it */
 .sidebar__broken {
   display: flex;
   align-items: flex-start;
@@ -4674,6 +4674,18 @@ textarea {
 .sidebar__broken-icon {
   flex: none;
   margin-top: 1px;
+}
+.sidebar__broken p {
+  overflow-wrap: anywhere;
+}
+.sidebar__broken p + p {
+  margin-top: 4px;
+}
+.damage__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 6px;
 }
 
 .msg-again,

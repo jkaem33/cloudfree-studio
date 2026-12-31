@@ -144,7 +144,10 @@ export const backup = {
   files: {
     row: 'Damaged files',
     summary: { one: '{count} damaged file', other: '{count} damaged files' },
-    text: 'Studio could not read a file and started a new one. The old one was not deleted:',
+    more: { one: 'One more note is under “What helps?”.', other: '{count} more notes are under “What helps?”.' },
+    kept: 'Nothing was deleted; what was damaged is in {folder}.',
+    read: 'Got it',
+    help: 'What helps?',
   },
   drive: {
     row: 'Models',

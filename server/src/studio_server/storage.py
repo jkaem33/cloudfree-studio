@@ -8,7 +8,9 @@ import math
 import os
 import re
 import shutil
+import stat
 import tempfile
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -42,6 +44,11 @@ def replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def file_time(path: Path) -> str:
+    """When the file was written, in the same form as `now_iso`."""
+    return datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 MAX_DEPTH = 100  # deeper content can be read, but a copy or an answer of it ends in a RecursionError
@@ -92,6 +99,37 @@ def read_json(path: Path, default: Any = None) -> Any:
         return parse_json(path.read_bytes())
     except (ValueError, OSError):  # damaged, or not there
         return default
+
+
+def readable_part(raw: bytes) -> Any:
+    """What stands before the damage in a file that `write_json` wrote, with one value per line; None if there is nothing.
+
+    An entry the damage cuts through is left out whole: half of it could mean something else.
+    """
+    text = raw.decode("utf-8", "replace")
+    try:
+        _DECODER.decode(text)
+    except json.JSONDecodeError as exc:
+        lines = text[:exc.pos].split("\n")[:-1]
+    except RecursionError:
+        return None
+    else:
+        lines = [text]
+    begun: list[tuple[int, str]] = []
+    for number, line in enumerate(lines):
+        line = line.strip()
+        if line.endswith(("{", "[")):
+            begun.append((number, line))
+        elif begun and line.rstrip(",") in ("}", "]"):
+            begun.pop()
+    cut = next((depth for depth, (_, line) in enumerate(begun) if depth > 1 or depth and line in ("{", "[")), None)
+    if cut is not None:
+        lines, begun = lines[:begun[cut][0]], begun[:cut]
+    rest = "".join("}" if line.endswith("{") else "]" for _, line in reversed(begun))
+    try:
+        return parse_json(("\n".join(lines).rstrip().rstrip(",") + rest).encode("utf-8"))
+    except ValueError:
+        return None
 
 
 def fitting(value: Any, shape: Any) -> Any:
@@ -177,8 +215,8 @@ def write_private_text(path: Path, text: str) -> None:
 def load_or_set_aside(path: Path, valid: Callable[[Any], bool], broken_dir: Path) -> tuple[Any, Path | None]:
     """Read a JSON file that holds something a person made: `(data, None)`.
 
-    A damaged file moves to `broken_dir` instead of being replaced by the next save:
-    `(None, its new place)`. `(None, None)`: there is no file. A file that cannot be read at
+    A damaged file goes to `broken_dir` instead of being replaced by the next save, and what can still be read of it
+    takes its place: `(that or None, the copy)`. `(None, None)`: there is no file. A file that cannot be read at
     the moment (OSError) is not damaged; the error goes to the caller.
     """
     try:
@@ -191,44 +229,102 @@ def load_or_set_aside(path: Path, valid: Callable[[Any], bool], broken_dir: Path
         data = None
     if valid(data):
         return data, None
-    aside = _aside_name(path, broken_dir)
-    replace(path, aside)
-    return None, aside
+    part, aside = _save_what_is_left(path, raw, lambda part: valid(part) and _holds(part), broken_dir)
+    if part is None:
+        path.unlink()
+    return part, aside
 
 
-def _aside_name(path: Path, broken_dir: Path) -> Path:
+def mend(path: Path, valid: Callable[[Any], bool], broken_dir: Path, add: Callable[[Any], Any] = lambda part: part) -> Any:
+    """The same for a file that is one thing of many (a storyboard, the note of a picture): what stands in it now, or None.
+
+    One that is no JSON is copied to `broken_dir`. What can be read of it takes its place, completed by `add`; if that is
+    nothing, the file stays. One that is readable and still no use (from another version, say) stays without a copy.
+    """
+    raw = path.read_bytes()
+    try:
+        data = parse_json(raw)
+    except ValueError:
+        return _save_what_is_left(path, raw, valid, broken_dir, add)[0]
+    return data if valid(data) else None
+
+
+def _holds(part: Any) -> bool:
+    """Is there an entry in one of its lists, or a value if it has none? An empty list is no better than a new file."""
+    lists = [value for value in (part.values() if isinstance(part, dict) else part) if isinstance(value, (dict, list))]
+    return any(lists) if lists else bool(part)
+
+
+def _save_what_is_left(path: Path, raw: bytes, valid: Callable[[Any], bool], broken_dir: Path,
+                       add: Callable[[Any], Any] = lambda part: part) -> tuple[Any, Path]:
+    aside = keep_copy(path, broken_dir, raw)
+    part = add(readable_part(raw))
+    if not valid(part):
+        return None, aside
+    write_json(path, part, stat.S_IMODE(path.stat().st_mode))
+    remember(broken_dir, [aside.name], RESCUED)
+    return part, aside
+
+
+def aside_name(path: Path, broken_dir: Path) -> Path:
     broken_dir.mkdir(parents=True, exist_ok=True)
     return unique_target(broken_dir, f"{path.stem}.{datetime.now():%Y%m%d-%H%M%S}{path.suffix}")
 
 
-def keep_copy(path: Path, broken_dir: Path) -> Path:
-    """A copy next to the files `load_or_set_aside` moves away: the file stays in use, but not all of its content."""
-    aside = _aside_name(path, broken_dir)
+def keep_copy(path: Path, broken_dir: Path, raw: bytes | None = None) -> Path:
+    """A copy in the folder of the damaged files. With `raw`, what `path` holds: one that is there already is enough."""
+    if raw is not None and broken_dir.is_dir():
+        for there in broken_dir.glob("*.????????-??????*"):
+            name = SET_ASIDE_NAME.fullmatch(there.name)
+            if name and name["stem"] == path.stem and there.stat().st_size == len(raw) and there.read_bytes() == raw:
+                return there
+    aside = aside_name(path, broken_dir)
     shutil.copy(path, aside)
     return aside
 
 
 SET_ASIDE_DAYS = 14
+# In the folder of the damaged files: what became of each. Its readable part is back in use, or the person knows about it
+NOTICES = "notices.json"
+RESCUED, SEEN = "rescued", "seen"
+_noticing = threading.Lock()
+
+
+def notices(broken_dir: Path) -> dict[str, str]:
+    """Name of a copy -> RESCUED or SEEN."""
+    return fitting(read_json(broken_dir / NOTICES), {}) or {}
+
+
+def remember(broken_dir: Path, names: list[str], state: str) -> None:
+    with _noticing:
+        kept = {name: old for name, old in notices(broken_dir).items() if (broken_dir / name).exists()}
+        write_json(broken_dir / NOTICES, {**kept, **dict.fromkeys(names, state)}, mode=0o600)
+
+
+def aside_since(stamp: str) -> datetime | None:
+    """When the copy with this stamp was made, if that is less than two weeks ago."""
+    try:
+        since = datetime.strptime(stamp, "%Y%m%d-%H%M%S").astimezone()
+    except ValueError:
+        return None
+    return since if datetime.now(timezone.utc) - since < timedelta(days=SET_ASIDE_DAYS) else None
 
 
 def set_aside_view(broken_dir: Path, label: str) -> list[dict[str, Any]]:
-    """Files `load_or_set_aside` moved away in the last two weeks, for the notice in the app.
+    """Damaged files of the last two weeks the person has not heard about, for the notice in the app.
 
     Read from the folder, so the notice is still there after a restart. `label` is the name of
     the folder as shown to the person.
     """
     found = []
+    known = notices(broken_dir)
     for path in sorted(broken_dir.glob("*.????????-??????*")) if broken_dir.is_dir() else []:
         name = SET_ASIDE_NAME.fullmatch(path.name)
-        if name is None or not path.is_file():
+        if name is None or known.get(path.name) == SEEN or not path.is_file():
             continue
-        try:
-            since = datetime.strptime(name["stamp"], "%Y%m%d-%H%M%S").astimezone()
-        except ValueError:
-            continue
-        if datetime.now(timezone.utc) - since < timedelta(days=SET_ASIDE_DAYS):
+        if since := aside_since(name["stamp"]):
             found.append({"file": name["stem"] + name["suffix"], "copy": f"{label}/{path.name}",
-                          "since": since.isoformat(timespec="seconds")})
+                          "since": since.isoformat(timespec="seconds"), "rescued": known.get(path.name) == RESCUED})
     return found
 
 

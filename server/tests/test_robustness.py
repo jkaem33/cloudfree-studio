@@ -288,7 +288,7 @@ async def test_sheet_counter_survives_corrupt_jobs_file(settings, fake_llm, fake
     settings.jobs_file.write_text("")  # e.g. after a power loss
     mgr, *_ = make_manager(settings, fake_llm, fake_engine)
     assert new_job(mgr)["sheet"] == "B-0012"
-    backups = list(settings.daten_dir.glob("jobs.json.defekt-*"))
+    backups = list(settings.broken_dir.glob("jobs.*.json"))
     assert len(backups) == 1 and backups[0].read_text() == ""
 
 

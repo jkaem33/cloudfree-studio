@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CircleAlert, Clapperboard, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Package, Pencil, Pin, PinOff, RotateCw, Save, Search, Settings, SquarePen, Star, Trash2, X } from 'lucide-react'
+import { Clapperboard, Ellipsis, FolderInput, ImagePlus, Images, MessageSquare, Package, Pencil, Pin, PinOff, RotateCw, Save, Search, Settings, SquarePen, Star, Trash2, X } from 'lucide-react'
 import type { ChatsApi } from '../state/chats'
 import { errorText, useStudio } from '../state/studio'
 import { CHAT_GROUP_IDS, chatDate, chatGroupId, chatGroupLabel, dateValue, integer, isActive, type GalleryFilter } from '../lib/format'
@@ -10,6 +10,7 @@ import { StatusRows } from './StatusRows'
 import { VideoNav } from './VideoNav'
 import { isWorking, useVideos, type VideoStart } from '../state/videos'
 import { ChatImportLink } from './ChatImportEntry'
+import { DamageNotice } from './DamageNotice'
 import { DeletedChats } from './DeletedChats'
 import { api } from '../api/client'
 import { SearchField, SearchResults, useChatSearch } from './ChatSearch'
@@ -366,7 +367,7 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
             </p>
           )}
           {chats.chatsLoaded && chats.chats.length === 0 && <ChatImportLink />}
-          <BrokenChats />
+          <DamageNotice />
           {drawnGroups.map((g) => (
             <section key={g.id} className="chat-group" aria-label={g.label}>
               {g.id === 'archived'
@@ -819,35 +820,6 @@ function RenameRow({ initial, onDone }: { initial: string; onDone: (title: strin
       />
     </div>
   )
-}
-
-/**
- * Chat files the server could not read: not hidden silently. A copy lies in the data folder's
- * broken-files folder (data/broken/chats/, or daten/defekt/chats/ in legacy installs), the original stays so a
- * repair by hand shows up again.
- */
-function BrokenChats() {
-  const { status } = useStudio()
-  const tr = useT()
-  const broken = status?.betrieb?.broken_chats ?? []
-  if (broken.length === 0) return null
-  const folder = copyFolder(broken)
-  return (
-    <p className="sidebar__broken" role="status">
-      <CircleAlert width={14} height={14} strokeWidth={1.75} aria-hidden className="sidebar__broken-icon" />
-      <span>
-        {tr('shell.sidebar.broken', { count: broken.length })}{' '}
-        {folder ? tr('shell.sidebar.brokenCopyIn', { folder }) : tr('shell.sidebar.brokenCopy')}
-      </span>
-    </p>
-  )
-}
-
-/** The folder of the copies of broken chats ("data/broken/chats/", legacy "daten/defekt/chats/"), when all lie in one. */
-function copyFolder(broken: { copy?: string | null }[]): string | null {
-  const dirs = new Set(broken.map((b) => (b.copy && b.copy.includes('/') ? b.copy.slice(0, b.copy.lastIndexOf('/') + 1) : null)))
-  if (dirs.size !== 1) return null
-  return [...dirs][0]
 }
 
 /**

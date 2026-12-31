@@ -65,7 +65,7 @@ from .documents import (
     text_tokens,
 )
 from . import app_messages  # noqa: F401 - registers the app.* messages
-from . import i18n, preferences
+from . import damage, i18n, preferences
 from .config import MODEL_NAME, TOP_DIRS, Settings, load_settings, remember_models_drive
 from .i18n import msg
 from .diagnostics import Metrics, engine_builds, graphics, versions
@@ -496,6 +496,7 @@ class Studio:
     ) -> None:
         first_language = preferences.first_language(settings)
         settings.ensure_dirs()
+        damage.look(settings)
         self.settings = settings
         # Version of the running server (for /api/status, the update check and exports)
         self.version = current_version()
@@ -547,7 +548,7 @@ class Studio:
         # Remove leftovers of an interrupted run (server stopped, power failure)
         self.engine.clean_work_dir()
         self.workspace = workspace_state.WorkspaceState(settings)
-        self.images = ImageStore(settings.images_dir, settings.images_trash_dir, settings.previews_dir)
+        self.images = ImageStore(settings.images_dir, settings.images_trash_dir, settings.previews_dir, settings.broken_dir)
         self.chats = ChatStore(settings.chats_dir, settings.chats_trash_dir, settings.broken_dir)
         self.search = ChatSearch(self.chats)
         # Documents in the chat: uploaded but not sent yet, and the original files
@@ -632,6 +633,7 @@ class Studio:
         self.figuren = FigurenStore(settings.data_path("characters"), self.vorlagen)
         self.jobs = JobManager(
             jobs_file=settings.jobs_file,
+            broken_dir=settings.broken_dir,
             engine=self.engine,
             llm=self.llm,
             workbench=self.workbench,
@@ -894,6 +896,8 @@ class Studio:
         # The trash twice: a chat can move in either direction meanwhile
         for folder in (self.settings.chats_trash_dir, self.settings.chats_dir, self.settings.chats_trash_dir):
             used |= shown_files(folder)
+        if (damaged := self.settings.broken_dir / "chats").is_dir():  # what a chat lost with its end is still in the copy
+            used |= shown_files(damaged)
         return used
 
     async def forget_files(self, ids: set[str]) -> None:
@@ -1433,6 +1437,7 @@ class Studio:
             "enterprise": enterprise.enabled(),
             "protection": enterprise.state(),
             "betrieb": self.betrieb_view(),
+            "damaged": damage.notice(self),
             "security": self.security_view(),
             "llm": self.llm_view(),
             "helper": {**self.helper.view(), "prompt": self.prompt_helper_view()},

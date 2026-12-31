@@ -8,6 +8,7 @@ import { approx, hourStyle, parseDate } from '../lib/format'
 import { BETRIEB_EVENT, ErrorNote, IconButton, Spinner, copyText, cx, useCopyAllowed, useToastHost } from './ui'
 import { dateFormat, formatList, numberFormat, t, useLang, useT } from '../i18n'
 import { formatBytes } from '../lib/models'
+import { DamageButtons } from './DamageNotice'
 import { MoreButtons } from './MoreSection'
 
 type Tone = 'ok' | 'warn' | 'idle'
@@ -47,13 +48,6 @@ function powerLine(b: BetriebStatus): string {
   if (source === 'netzteil') return t(charging ? 'shell.ops.power.adapterCharging' : 'shell.ops.power.adapterBattery', { battery: pct })
   if (source === 'akku') return t('shell.ops.power.discharging', { battery: pct })
   return pct
-}
-
-/** The folder of the copies of broken chats ("data/broken/chats/", legacy "daten/defekt/chats/"), when all lie in one. */
-function copyFolder(broken: { copy?: string | null }[]): string | null {
-  const dirs = new Set(broken.map((b) => (b.copy && b.copy.includes('/') ? b.copy.slice(0, b.copy.lastIndexOf('/') + 1) : null)))
-  if (dirs.size !== 1) return null
-  return [...dirs][0]
 }
 
 /** The footer row: the first thing that holds the queue, otherwise power and free disk. */
@@ -234,7 +228,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
   const b = status?.betrieb ?? data?.betrieb
   const usage = data?.usage
   const exportSize = usage ? EXPORT.reduce((sum, [part, key]) => sum + (wanted[part] ? usage[key] : 0), 0) : null
-  const brokenChats = b?.broken_chats ?? []
+  const damaged = status?.damaged
   const restarted = (b?.worker.restarts ?? 0) > 0
 
   // Outside the sidebar: the palette opens it while the sidebar is collapsed (display: none), and a
@@ -343,27 +337,14 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
                     <span className="bt-note bt-note--warn">{tr('backup.drive.text', { path: status.models.drive_missing })}</span>
                   </Row>
                 )}
-                {!!b.broken_files?.length && (
+                {damaged && (
                   <Row name={tr('backup.files.row')} tone="warn">
-                    <span>{tr('backup.files.text')}</span>
-                    {b.broken_files.map((f) => (
-                      <span className="bt-sub" key={f.copy}>
-                        {f.copy}
-                      </span>
-                    ))}
-                  </Row>
-                )}
-                {brokenChats.length > 0 && (
-                  <Row name={tr('shell.ops.chats')} tone="warn">
-                    <span>
-                      {tr('shell.sidebar.broken', { count: brokenChats.length })}{' '}
-                      {copyFolder(brokenChats) ? tr('shell.ops.copyIn', { folder: copyFolder(brokenChats) ?? '' }) : tr('shell.ops.copyBelow')}
-                    </span>
+                    {damaged.texts.map((said) => <span key={said}>{said}</span>)}
+                    <span>{tr('backup.files.kept', { folder: damaged.folder })}</span>
                     <ul className="bt-files">
-                      {brokenChats.map((c) => (
-                        <li key={c.file}>{c.copy ?? c.file}</li>
-                      ))}
+                      {[...b.broken_chats, ...(b.broken_files ?? [])].map((f) => <li key={f.copy ?? f.file}>{f.copy ?? f.file}</li>)}
                     </ul>
+                    <DamageButtons onHelp={onClose} />
                   </Row>
                 )}
               </dl>

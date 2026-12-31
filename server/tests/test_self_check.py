@@ -89,10 +89,13 @@ def test_damaged_files_are_named_with_the_way_to_the_backup(make_app, settings):
     chat = settings.chats_dir / "11111111111111111111111111111111.json"
     chat.write_text("{")
     with TestClient(make_app(), base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
-        c.get("/api/personas")
+        c.headers["X-Cloudfree-Lang"] = "en"
         c.get("/api/chats")
         findings = found(c)
-        assert findings["files"]["fixes"][0]["open"] == "backup" and "personas.json" in findings["files"]["detail"]
+        assert [f["open"] for f in findings["files"]["fixes"]] == [None, "backup"]
+        assert "personas" in findings["files"]["detail"] and "A chat could not be read" in findings["files"]["detail"]
+        repair(c, "understood")
+        assert "files" not in found(c) and chat.exists() and list(settings.broken_dir.glob("personas.*.json"))
 
 
 def test_a_folder_without_access_is_a_problem(client, monkeypatch):
