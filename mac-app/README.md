@@ -40,7 +40,8 @@ There are two builds of it:
 - **Menu bar:** an icon with the current state (ready, chat model loaded, rendering), "Unload Chat Model" and Quit.
 - Provides what a browser does on its own: file pickers, downloads (save dialog), microphone access for
   dictation, JavaScript dialogs, external links (opened in the default browser after a click) and web notifications
-  (turned into macOS notifications; clicking one opens the image).
+  (turned into macOS notifications; clicking one opens the image). A picture alone (`/media/`) never loads in the window,
+  and Reload leads to the start page of Studio if the window shows anything else.
 - No autostart. Data stays in `~/Projekte/studio/` (or `STUDIO_HOME`). The app never downloads anything itself; models are managed on Studio's Models page. Log: `app.log` in the server's log folder,
   `daten/logs/` in existing installs (German folder layout) and `data/logs/` in new ones.
 

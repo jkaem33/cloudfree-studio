@@ -67,7 +67,7 @@ function storedTuning(): { now: Tuning; raw: string } {
 }
 
 /** The same picture with the settings of the model and with your own, side by side. Both go through the image queue. */
-export function CompareSettings({ busy, perform }: { busy: boolean; perform: Perform }) {
+export function CompareSettings({ busy, perform, onOpen }: { busy: boolean; perform: Perform; onOpen?: (id: string, from: HTMLElement) => void }) {
   const t = useT()
   const { jobs } = useStudio()
   const [source] = useDraft('work.prompt')
@@ -144,9 +144,10 @@ export function CompareSettings({ busy, perform }: { busy: boolean; perform: Per
     {!!pair.length && <section className="tool-result" aria-label={t('work.look.pictures')}>
       <div className="render-pair">{pair.map((id, index) => {
         const job = jobs.find(item => item.job.id === id)?.job
+        const name = compared ? t(index ? 'work.look.own' : 'work.look.recommended') : job?.sheet
         return job && <div key={id}>
-          <h4>{compared ? t(index ? 'work.look.own' : 'work.look.recommended') : job.sheet}</h4>
-          {job.image_id ? <PairImage id={job.image_id} prompt={job.prompt} /> : <p className="is-working">{job.error || job.note || t('work.look.queued')}</p>}
+          <h4>{name}</h4>
+          {job.image_id ? <PairImage id={job.image_id} label={t('work.look.enlarge', { name: name! })} onOpen={onOpen} /> : <p className="is-working">{job.error || job.note || t('work.look.queued')}</p>}
           {job.finished_at && job.started_at && <p>{formatNumber((Date.parse(job.finished_at) - Date.parse(job.started_at)) / 1000, { maximumFractionDigits: 1 })} s</p>}
         </div>
       })}</div>
@@ -446,14 +447,14 @@ export function ToTimeline({blob,disabled,onAdd}:{blob:Blob;disabled:boolean;onA
   }}>{t('models.workspace.addTimeline')}</button>
 }
 
-function PairImage({ id, prompt }: { id: string; prompt: string }) {
+function PairImage({ id, label, onOpen }: { id: string; label: string; onOpen?: (id: string, from: HTMLElement) => void }) {
   const [url, setUrl] = useState('')
   useEffect(() => {
     let live = true
     api.image(id).then(img => { if (live) setUrl(imageUrl(img)) }).catch(() => {})
     return () => { live = false }
   }, [id])
-  return url ? <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={prompt} /></a> : null
+  return url ? <button type="button" className="render-pair__open" aria-label={label} onClick={event => onOpen?.(id, event.currentTarget)}><img src={url} alt="" draggable={false} /></button> : null
 }
 
 function ImageComparison({ ids: [first, second] }: { ids: (string | null | undefined)[] }) {

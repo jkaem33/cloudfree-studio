@@ -197,7 +197,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         let web = webView ?? makeWebView()
         webView = web
         window?.contentView = web
-        if reload || web.url == nil || !config.isStudio(web.url!) {
+        if reload || web.url.map(config.isPage) != true {
             Task { @MainActor in
                 do {
                     if AppConfig.restricted { try await fence(web) }
@@ -267,7 +267,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             if await hasUnsavedWork(), !Self.confirm(Text.reloadAnywayTitle, Text.unsavedWork, Text.reload) { return }
             guard window?.contentView === web else { return } // stopped or failed while the question was open
             closeTools()
-            web.reload()
+            if web.url.map(config.isPage) == true { web.reload() } else { open(web) }
         }
     }
 
@@ -407,6 +407,9 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             return
         }
         guard let url = action.request.url else { return decisionHandler(.cancel) }
+        if config.isStudio(url), url.path().hasPrefix("/media/"), action.targetFrame?.isMainFrame != false {
+            return decisionHandler(.cancel) // a picture alone
+        }
         if ["blob", "data", "about"].contains(url.scheme ?? "") || config.isStudio(url) {
             decisionHandler(.allow)
             return
@@ -558,7 +561,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             return tool
         }
         if let url = action.request.url {
-            if config.isStudio(url) { webView.load(action.request) } else { openOutside(action) }
+            if config.isPage(url) { webView.load(action.request) } else if !config.isStudio(url) { openOutside(action) }
         }
         return nil
     }

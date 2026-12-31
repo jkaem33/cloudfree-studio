@@ -390,7 +390,7 @@ Everything in this section needs an installed model and, except for [Match lips 
 
 ### Compare settings
 
-Describe a picture and change at least one setting: steps, guidance, detail or noise reduction. **Make both pictures** makes one as the model recommends and one with your settings, with the same start number (seed), in the normal queue. Your settings can also make up to four pictures on their own.
+Describe a picture and change at least one setting: steps, guidance, detail or noise reduction. **Make both pictures** makes one as the model recommends and one with your settings, with the same start number (seed), in the normal queue. A click on one of the pictures shows it large; close it and you are back at the comparison. Your settings can also make up to four pictures on their own.
 
 ### Other models and styles
 

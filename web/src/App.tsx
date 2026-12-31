@@ -19,7 +19,7 @@ import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, Toas
 import { CommandPalette, ShortcutsDialog, modalOpen } from './components/Controls'
 import { pressed } from './lib/shortcuts'
 import { SettingsPage } from './components/Settings'
-import { OPEN_IMAGE_EVENT, StoryboardPage, useStoryboards } from './components/BigIdeas'
+import { OPEN_IMAGE_EVENT, StoryboardPage, openImage as showImage, useStoryboards } from './components/BigIdeas'
 import { NachtschichtPage } from './components/NightShift'
 import { ModelsPage } from './components/Models'
 import { Onboarding } from './components/Onboarding'
@@ -32,7 +32,7 @@ import { useVideoNotice } from './state/videoNotice'
 import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
 import { useOpenedFiles } from './lib/openedFiles'
 import { useSavedFiles } from './lib/savedFiles'
-import { renamePage, useWorkspacePlace } from './lib/workspaceAddress'
+import { inAddress, renamePage, useWorkspacePlace } from './lib/workspaceAddress'
 import { CHAT_WITH_EVENT } from './state/area'
 import { quoted } from './components/useChatFlow'
 import { chatDraft, setDraft } from './lib/drafts'
@@ -102,6 +102,8 @@ const INPUT_OF: Record<Mode, string> = { chat: 'composer-input', bild: 'image-pr
 /** history.state marker: this entry was pushed by opening the viewer, so closing it can go back. */
 interface HistoryMark {
   viewer?: boolean
+  /** The step back leads into the workspace, not to a page. */
+  fromWorkspace?: boolean
 }
 
 function Shell() {
@@ -367,11 +369,13 @@ function Shell() {
     return () => window.removeEventListener(NACHTSCHICHT_EVENT, on)
   }, [openNachtschicht, toast])
 
-  // a job card in the chat or a contact sheet tile opens the image in the viewer
+  // a job card in the chat, a contact sheet tile or a notice opens the image in the viewer
   useEffect(() => {
     const on = (e: Event) => {
       const id = (e as CustomEvent).detail?.id
-      if (typeof id === 'string') navigate(imagePath(id), { mark: { viewer: true } })
+      if (typeof id !== 'string') return
+      setDrawerOpen(false)
+      navigate(imagePath(id), { mark: { viewer: true, fromWorkspace: !!inAddress() } })
     }
     window.addEventListener(OPEN_IMAGE_EVENT, on)
     return () => window.removeEventListener(OPEN_IMAGE_EVENT, on)
@@ -545,7 +549,7 @@ function Shell() {
         : t(fromOriginal ? 'shell.app.takenKeepSizeOriginal' : 'shell.app.takenKeepSize'),
     )
     const mark = window.history.state as HistoryMark | null
-    if (mark?.viewer) {
+    if (mark?.viewer && !mark.fromWorkspace) {
       // the viewer pushed its own entry: step back instead of stacking a second /bild
       const after = () => {
         const r = parseRoute(window.location.pathname)
@@ -723,21 +727,11 @@ function Shell() {
   // a job finished or failed: say so where the owner is looking. A Mac notification when
   // Studio is not in front (opt-in), a toast otherwise; in Image mode only when its tile is not
   // in sight (viewer open, scrolled away, another view), since the image takes its tile's place.
-  const { subscribeJobTransitions, imageById } = studio
-  const imageByIdRef = useRef(imageById)
-  imageByIdRef.current = imageById
+  const { subscribeJobTransitions } = studio
   const viewerOpenRef = useRef(false)
   useEffect(
     () =>
       subscribeJobTransitions(({ job }) => {
-        const open = async (imageId: string) => {
-          const known = imageByIdRef.current.get(imageId)
-          try {
-            openImage(known ?? (await api.image(imageId)))
-          } catch {
-            navigate('/bild')
-          }
-        }
         const away = studioInBackground()
         if (job.state === 'fehler') {
           // neutral text: macOS keeps notifications in its history and may show them on the lock screen
@@ -756,7 +750,7 @@ function Shell() {
           // no prompt and no thumbnail: they would stay in the Mac's notification history
           notifyMac(t('shell.app.jobDoneNotify', { sheet: job.sheet }), t('shell.app.jobDoneNotifyBody'), {
             tag: job.id,
-            onOpen: () => void open(imageId),
+            onOpen: () => showImage(imageId),
           })
         }
         // its own page is open: the image appears there, a message for each one would only cover it
@@ -768,9 +762,9 @@ function Shell() {
           announce(t('shell.app.jobDone', { sheet: job.sheet }))
           return
         }
-        toast(t('shell.app.jobDone', { sheet: job.sheet }), 'neutral', { label: t('shell.app.view'), onClick: () => void open(imageId) })
+        toast(t('shell.app.jobDone', { sheet: job.sheet }), 'neutral', { label: t('shell.app.view'), onClick: () => showImage(imageId) })
       }),
-    [subscribeJobTransitions, announce, toast, openImage, navigate],
+    [subscribeJobTransitions, announce, toast],
   )
 
   viewerOpenRef.current = !!viewerId

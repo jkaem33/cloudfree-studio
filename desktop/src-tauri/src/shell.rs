@@ -121,6 +121,11 @@ pub fn is_studio(url: &Url, port: u16) -> bool {
     studio_address(url, port, modes::restricted())
 }
 
+/// A page of Studio, not one of its files: a picture in the window would take the place of Studio, and nothing leads back.
+pub fn is_page(url: &Url, port: u16) -> bool {
+    is_studio(url, port) && !["/media/", "/api/"].iter().any(|files| url.path().starts_with(files))
+}
+
 /// `restricted`: Offline and Enterprise, only the one address that has the session cookie.
 fn studio_address(url: &Url, port: u16, restricted: bool) -> bool {
     let host = match url.host_str() {
@@ -165,19 +170,20 @@ pub fn open_external(app: &AppHandle, url: &Url) {
     });
 }
 
-/// `on_navigation`: only Studio and the bundled page load in the window. Nothing opens the browser from here: the call
-/// does not say whether a person clicked, and on Linux it also comes from the frame that shows HTML from an answer. All
-/// links of Studio to the outside ask for a new window (`on_new_window`).
+/// `on_navigation`: only Studio and the bundled page load in the window, and no picture alone. Nothing opens the browser
+/// from here: the call does not say whether a person clicked, and on Linux it also comes from the frame that shows HTML
+/// from an answer. All links of Studio to the outside ask for a new window (`on_new_window`).
 pub fn on_navigation(s: &Shared, url: &Url) -> bool {
-    classify(url, s.port(), modes::restricted()) == Nav::Allow
+    let picture = is_studio(url, s.port()) && url.path().starts_with("/media/");
+    classify(url, s.port(), modes::restricted()) == Nav::Allow && !picture
 }
 
-/// `on_new_window` (target=_blank, window.open): Studio pages load in the main window, everything
-/// else opens in the browser. The shell never opens a second web view.
+/// `on_new_window` (target=_blank, window.open): Studio pages load in the main window, its files (a picture) not at all,
+/// everything else opens in the browser. The shell never opens a second web view.
 pub fn on_new_window(app: &AppHandle, s: &Shared, url: Url) {
     match classify(&url, s.port(), modes::restricted()) {
         Nav::Allow if is_studio(&url, s.port()) && url.path() == DOWNLOADS_PATH => open_downloads(app, s),
-        Nav::Allow if is_studio(&url, s.port()) => {
+        Nav::Allow if is_page(&url, s.port()) => {
             let app = app.clone();
             thread::spawn(move || {
                 if let Some(win) = app.get_webview_window(MAIN) {
@@ -240,7 +246,7 @@ fn open_studio(app: &AppHandle, s: &Shared) {
     s.misses.store(0, Ordering::SeqCst);
     *lock(&s.view) = View::Studio;
     if let Some(win) = app.get_webview_window(MAIN) {
-        let already = win.url().map(|u| is_studio(&u, port)).unwrap_or(false);
+        let already = win.url().map(|u| is_page(&u, port)).unwrap_or(false);
         if !already {
             if let Some(key) = status::session() {
                 // The cookie is set on the main thread, before the navigation below is.
@@ -1011,7 +1017,8 @@ pub fn reload(app: &AppHandle) {
     let s = shared(app);
     if matches!(current_view(&s), View::Studio) {
         if let Some(win) = app.get_webview_window(MAIN) {
-            let _ = win.reload();
+            let page = win.url().map(|u| is_page(&u, s.port())).unwrap_or(false);
+            let _ = if page { win.reload() } else { win.navigate(studio_url(s.port())) };
         }
     } else {
         start(app);
@@ -1247,6 +1254,17 @@ mod tests {
         assert_eq!(classify(&url("mailto:a@example.org"), 8790, false), Nav::External);
         assert_eq!(classify(&url("file:///etc/passwd"), 8790, false), Nav::Block);
         assert_eq!(classify(&url("https://localhost:8790/"), 8790, false), Nav::External);
+    }
+
+    #[test]
+    fn a_picture_is_no_page_of_studio() {
+        for page in ["http://localhost:8790/", "http://127.0.0.1:8790/bild/B-0001", "http://localhost:8790/chat#workspace/compare"] {
+            assert!(is_page(&url(page), 8790), "{page}");
+        }
+        for file in ["http://localhost:8790/media/B-0001.png", "http://127.0.0.1:8790/media/vorschau/a.webp", "http://localhost:8790/api/status"] {
+            assert!(!is_page(&url(file), 8790), "{file}");
+        }
+        assert!(!is_page(&splash_url(), 8790));
     }
 
     #[test]

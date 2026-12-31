@@ -433,6 +433,9 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 .workspace .result-error { color: var(--err-ink); }
 .workspace .render-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 20px; }
 .workspace :is(.render-pair, .render-result) :is(img, video) { display: block; width: 100%; margin-block: 10px; border-radius: var(--r-md); }
+.render-pair__open { display: block; width: 100%; margin-block: 10px; padding: 0; border-radius: var(--r-md); cursor: zoom-in; }
+.workspace .render-pair__open img { margin: 0; }
+.render-pair__open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .workspace .compare-viewport { max-height: 60vh; overflow: auto; margin-block: 12px; }
 .workspace .compare-viewport img { width: 100%; max-width: none; display: block; }
 .batch-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 20px; border-top: 1px solid var(--line); }

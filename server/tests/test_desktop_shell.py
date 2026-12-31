@@ -48,6 +48,15 @@ def test_only_a_link_to_a_new_window_opens_the_browser():
     assert "open_external" not in navigation
 
 
+def test_a_picture_never_takes_the_place_of_studio_in_the_window():
+    shell = source("src/shell.rs")
+    parts = {name: re.search(rf"fn {name}\(.*?\n}}\n", shell, re.S)[0] for name in ("on_navigation", "on_new_window", "open_studio", "reload")}
+    assert '"/media/"' in parts["on_navigation"]
+    assert "if is_page(&url, s.port()) => {" in parts["on_new_window"]
+    assert "is_page(&u, port)" in parts["open_studio"]
+    assert "win.reload() } else { win.navigate(studio_url(" in parts["reload"], "Reload leads back to Studio"
+
+
 def test_the_bundled_server_wins_in_the_protected_modes():
     restricted = re.search(r"if modes::restricted\(\) \{(.*?)\n    \} else", source("src/main.rs"), re.S)[1]
     assert restricted.index("dir.is_dir()") < restricted.index("paths::env_repo()")

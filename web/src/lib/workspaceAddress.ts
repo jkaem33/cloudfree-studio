@@ -6,7 +6,8 @@ import { ALL_TOOLS, type Tool } from './workspaceTools'
  * Back closes it, and a reload or a bookmark opens it again where it was.
  */
 const MARK = '#workspace'
-const inAddress = () => (location.hash === MARK || location.hash.startsWith(`${MARK}/`) ? location.hash : '')
+/** The part of the address for the open workspace, else ''. */
+export const inAddress = () => (location.hash === MARK || location.hash.startsWith(`${MARK}/`) ? location.hash : '')
 /** An unknown tool leads to the overview, and so does the one that only leads out of the workspace. */
 const toolIn = (hash: string) => ALL_TOOLS.find(tool => tool !== 'clip' && hash === `${MARK}/${tool}`)
 

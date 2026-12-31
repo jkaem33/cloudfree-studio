@@ -119,6 +119,15 @@ def test_only_the_page_itself_talks_to_the_app():
     assert source("WebWindowController.swift").count("NSWorkspace.shared.open(url)") == 1
 
 
+def test_a_picture_never_takes_the_place_of_studio_in_the_window():
+    web = "WebWindowController.swift"
+    assert "config.isPage" in body(web, "func showStudio(")
+    assert "web.reload() } else { open(web) }" in body(web, "func reload()"), "Reload leads back to Studio"
+    assert "if config.isPage(url) { webView.load(action.request) }" in source(web)
+    policy = source(web).split("decidePolicyFor action: WKNavigationAction")[1]
+    assert policy.index("shouldPerformDownload") < policy.index('hasPrefix("/media/")') < policy.index("config.isStudio(url) {\n            decisionHandler(.allow)")
+
+
 def test_switches_for_tests_do_nothing_in_the_protected_modes():
     assert "restricted ? nil" in body("AppConfig.swift", "static func testSwitch(")
     for file in SOURCES.glob("*.swift"):

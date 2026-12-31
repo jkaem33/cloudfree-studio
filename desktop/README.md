@@ -27,7 +27,8 @@ Python and the interface (`scripts/portable.py`); a repo and setup are not neede
   Zoom Out Ctrl+-, Actual Size Ctrl+0, Full Screen F11). F5 reloads as well. Studio's own shortcuts
   (Ctrl+K, Ctrl+1, Ctrl+2, Ctrl+,) are never taken by the app.
 - **Links** to other sites open in the default browser, but only links that ask for a new window, as all of Studio's do;
-  links inside Studio stay in the window.
+  links inside Studio stay in the window. A picture alone (`/media/`) never loads there, and Reload leads to the start
+  page of Studio if the window shows anything else.
   **Downloads** (image export, ZIP) are saved into the Downloads folder (`name (2).png` if the name
   is taken). Studio's page says so, also that a large file is on its way, with **Open folder** (an address the app takes
   for itself, `DOWNLOADS_PATH`). File pickers are the native ones of the web view.

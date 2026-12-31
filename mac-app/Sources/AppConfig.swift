@@ -136,6 +136,11 @@ struct AppConfig: Sendable {
         return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) && (url.port ?? 80) == port
     }
 
+    /// A page of Studio, not one of its files: a picture in the window would take the place of Studio, and nothing leads back.
+    func isPage(_ url: URL) -> Bool {
+        isStudio(url) && !["/media/", "/api/"].contains { url.path().hasPrefix($0) }
+    }
+
     static func load() -> AppConfig {
         let info = Bundle.main.infoDictionary ?? [:]
         let fallback = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Projekte/studio/website").path

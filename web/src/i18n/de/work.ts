@@ -174,6 +174,7 @@ export const work: Shape<typeof en> = {
     only: { one: 'Nur mit meinen Einstellungen', other: '{count} Bilder mit meinen Einstellungen' },
     seed: 'Derselbe Seed (Startzahl) ergibt wieder dasselbe Bild. Eine andere Zahl ergibt ein anderes.',
     pictures: 'Die Bilder',
+    enlarge: 'Groß ansehen: {name}',
     queued: 'Wartet in der Bildwarteschlange oder entsteht gerade …',
     model: 'Modell oder Stil',
     pick: 'Auswählen …',

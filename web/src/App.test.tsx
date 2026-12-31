@@ -77,6 +77,18 @@ it('closes the viewer although the page renders while the browser steps back', a
   expect(host.textContent).not.toContain('use prompt')
 })
 
+it('lands at the images, not in the workspace, with the prompt of a picture that was opened from there', async () => {
+  seen.image = picture({})
+  window.history.replaceState(null, '', '/chat#workspace/compare')
+  await act(async () => root.render(<App />))
+  act(() => { window.dispatchEvent(new CustomEvent('studio:open-image', { detail: { id: 'one' } })) })
+  expect(window.location.pathname + window.location.hash).toBe('/bild/one')
+  await press('use prompt')
+  expect(window.location.pathname + window.location.hash).toBe('/bild')
+  expect(host.textContent).not.toContain('use prompt')
+  expect(seen.focus).toHaveBeenCalledOnce()
+})
+
 it.each([undefined, 7])('leaves the written prompt alone when the picture has none (seed %s)', async seed => {
   await open({ prompt: '', seed, art: 'werkzeug' })
   await press('use prompt')

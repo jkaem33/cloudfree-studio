@@ -18,6 +18,7 @@ import type { ScheduleTools } from './ScheduleEdit'
 import { newSchedule, ScheduleSource } from './ScheduleForm'
 import { SHOW_RESULT_EVENT, useScheduleNotices } from '../lib/schedules'
 import { CompareSettings, RenderModels, ToTimeline } from './Creative'
+import { OPEN_IMAGE_EVENT, openImage } from './BigIdeas'
 import { agent, OBSERVED_CHARS, PLAN_CHARS, type Plan } from '../lib/agent'
 import { runStep, withPassages } from '../lib/step'
 import { toolBlocked } from '../lib/policy'
@@ -204,10 +205,22 @@ export function Workspace() {
     setOpen(true)
     if (!dialog.current!.open) dialog.current!.showModal()
     visit(wanted ? areaOf(wanted) : 'overview', wanted)
+    const at = lookedAt.current
+    lookedAt.current = null
+    if (at) requestAnimationFrame(() => at.focus())
+  }
+  /** A picture in the viewer. Closing it opens the workspace again, at the same place. */
+  const lookedAt = useRef<HTMLElement>(null)
+  function look(id: string, from: HTMLElement) {
+    lookedAt.current = dialog.current!.open ? from : null
+    openImage(id)
+    window.focus() // the tool can stand in a window of its own
   }
 
   /* Ways in from outside. `launch` stays the one that opens the window. */
   const arrive = useEffectEvent((next: Tab, wanted?: Tool) => show(next, wanted))
+  // the viewer belongs to the page below, and so does all it leads to
+  const makeWay = useEffectEvent(() => { if (!held) dialog.current?.close() })
   useEffect(() => {
     function launch(event: Event) {
       const model = (event as CustomEvent<Model>).detail
@@ -240,6 +253,8 @@ export function Workspace() {
     const one = (event: Event) => { const wanted = (event as CustomEvent<Tool>).detail; enter(areaOf(wanted), wanted) }
     // before the panel's own listener: it reads there what is wanted (FolderAgent.tsx)
     const folder = (event: Event) => { wantAgent((event as CustomEvent<string | undefined>).detail); enter('textTab', 'folder') }
+    const picture = () => makeWay()
+    window.addEventListener(OPEN_IMAGE_EVENT, picture)
     window.addEventListener('studio:clip', cut)
     window.addEventListener('studio:workspace', launch)
     window.addEventListener(SHOW_RESULT_EVENT, result)
@@ -247,6 +262,7 @@ export function Workspace() {
     window.addEventListener(WORKSPACE_TOOL_EVENT, one)
     window.addEventListener(OPEN_AGENT_EVENT, folder, true)
     return () => {
+      window.removeEventListener(OPEN_IMAGE_EVENT, picture)
       window.removeEventListener('studio:clip', cut)
       window.removeEventListener('studio:workspace', launch)
       window.removeEventListener(SHOW_RESULT_EVENT, result)
@@ -706,7 +722,7 @@ export function Workspace() {
                 </ToolWindow></div>
               <div hidden={tool !== 'compare'}>
                 <ToolWindow title={t('work.tool.compare.name')} hint={t('work.tool.compare.how')} id="compare" {...frame('compare')}>
-                  <Crash tool={t('work.tool.compare.name')}><CompareSettings busy={busy} perform={performAt('compare')} /></Crash>
+                  <Crash tool={t('work.tool.compare.name')}><CompareSettings busy={busy} perform={performAt('compare')} onOpen={look} /></Crash>
                 </ToolWindow></div>
               <div hidden={tool !== 'render'}>
                 <ToolWindow title={t('work.tool.render.name')} hint={t('work.tool.render.how')} id="render" {...frame('render')}>

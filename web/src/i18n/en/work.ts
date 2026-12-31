@@ -181,6 +181,7 @@ export const work = {
     only: { one: 'Only with my settings', other: '{count} pictures with my settings' },
     seed: 'The same seed (start number) gives the same picture again. Another number gives another picture.',
     pictures: 'The pictures',
+    enlarge: 'View large: {name}',
     queued: 'Waits in the image queue or is being made …',
     model: 'Model or style',
     pick: 'Choose …',

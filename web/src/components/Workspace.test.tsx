@@ -970,6 +970,31 @@ it('stands in the address, so that Back closes it and Forward opens it where it 
   expect([dialog().open, location.pathname + location.hash, history.length]).toEqual([false, '/chat/abc', entries])
 })
 
+it('makes way for a compared picture in the viewer and comes back to it', async () => {
+  const shot = (id: string) => ({ job: { id: 'job-' + id, image_id: id, sheet: 'B-' + id, state: 'fertig' } })
+  Object.assign(studio, { jobs: [shot('1'), shot('2')] })
+  let made = 0
+  answer = call => call.path === '/api/jobs' ? { id: 'job-' + ++made } : call.path.startsWith('/api/images/') ? { id: call.path.at(-1), file: 'a.png' } : []
+  await tool('compare')
+  await type(visible<HTMLTextAreaElement>('.work-text textarea')[0], 'a lake')
+  await click(button('Fine edges'))
+  await click(button('Make both pictures'))
+  await act(async () => { await new Promise(done => setTimeout(done, 20)) })
+  expect(all('a[href*="/media/"]')).toEqual([])
+  const pictures = all<HTMLButtonElement>('.render-pair__open')
+  expect(pictures.map(e => e.getAttribute('aria-label'))).toEqual(['View large: As the model recommends', 'View large: Your settings'])
+  // the page below shows the viewer
+  const seen: string[] = []
+  const page = (event: Event) => { seen.push((event as CustomEvent<{ id: string }>).detail.id); history.pushState(null, '', '/bild/2') }
+  window.addEventListener('studio:open-image', page)
+  await travel(() => pictures[1].click())
+  window.removeEventListener('studio:open-image', page)
+  expect([seen, dialog().open, location.pathname + location.hash]).toEqual([['2'], false, '/bild/2'])
+  await travel(() => history.back())
+  expect([dialog().open, location.hash, all('.work-area:not([hidden])')[0].dataset.area]).toEqual([true, '#workspace/compare', 'visualTab'])
+  expect(document.activeElement).toBe(pictures[1])
+})
+
 it('opens again at the same tool after a reload, and at the overview for an address it does not know', async () => {
   for (const [hash, area] of [['#workspace/speak', 'soundTab'], ['#workspace/gone', undefined]] as const) {
     act(() => root.unmount())
