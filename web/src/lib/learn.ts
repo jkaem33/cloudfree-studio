@@ -17,6 +17,17 @@ export interface Card {
 }
 /** What a set asks about, as it stands in the list. */
 export const asked = (item: Question | Card) => 'front' in item ? item.front : item.question
+/**
+ * Where an entry stands now: at its place, or elsewhere if another window moved the entries. Two can ask the same and have
+ * different answers, so the whole entry counts, without how well it is known; what it asks decides only when it was changed
+ * there. -1: it is gone.
+ */
+export function placeOf<T extends Question | Card>(items: T[], item: T, at: number) {
+  const whole = (entry: T) => JSON.stringify({ ...entry, hard: undefined }), one = whole(item)
+  if (items[at] && whole(items[at]) === one) return at
+  const same = items.findIndex((entry) => whole(entry) === one)
+  return same < 0 ? items.findIndex((entry) => asked(entry) === asked(item)) : same
+}
 export type LearnKind = 'quiz' | 'cards' | 'summary'
 export interface LearnSet {
   id: string
@@ -132,7 +143,8 @@ export function freeName(name: string, sets: LearnSet[]): string {
 /** A set to print or to pass on (Markdown): the questions first, what is right on a list of its own below them. */
 export function setText({ questions, cards, summary }: LearnSet, t: (key: 'work.learn.solutions' | 'work.learn.field.front' | 'work.learn.field.back') => string): string {
   const letter = (i: number) => String.fromCharCode(65 + i)
-  const line = (value: string) => value.replace(/\s+/g, ' ')
+  // the page shows these words as they are: in Markdown "5*3*2" would lose its stars and "<b>" would vanish
+  const line = (value: string) => value.replace(/\s+/g, ' ').replace(/[`*[<~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\$&')
   if (questions) return [
     ...questions.map((q, n) => `**${n + 1}. ${line(q.question)}**\n\n${q.options.map((option, i) => `- ${letter(i)}: ${line(option)}`).join('\n')}`),
     `## ${t('work.learn.solutions')}`,

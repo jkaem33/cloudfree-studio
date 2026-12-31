@@ -205,3 +205,40 @@ it('changes a wrong question and takes one out of the set, with a way back', asy
   expect(stored().questions.map((q: { question: string }) => q.question)).toEqual(['Two?'])
 })
 
+it('keeps two cards that ask the same apart', async () => {
+  reply = { text: '{"cards": [{"front": "die Bank", "back": "bench"}, {"front": "das Geldhaus", "back": "bank"}]}' }
+  await click('Make flash cards')
+  await click('Show the answer')
+  await click('I knew it')
+  await click('Change this card')
+  await field('Front', 'die Bank')
+  await click('Save the changes')
+  await click('Show the answer')
+  await click('Not yet')
+  const both = [{ front: 'die Bank', back: 'bench' }, { front: 'die Bank', back: 'bank', hard: true }]
+  expect(stored().cards).toEqual(both)
+  await click('Delete this card')
+  expect(stored().cards).toEqual([both[0]])
+  await click('Undo')
+  expect(stored().cards).toEqual(both)
+})
+
+it('asks before what was typed into a question goes', async () => {
+  reply = quiz('One?')
+  await click('Make a quiz')
+  await click('Change this question')
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  // nothing was changed yet: there is nothing to ask
+  await click('Cancel')
+  await click('Change this question')
+  expect(confirm).not.toHaveBeenCalled()
+  await field('Question', 'Two?')
+  for (const way of ['Back to your material', 'The lease · Quiz', 'Cancel', 'Delete The lease · Quiz']) await click(way)
+  expect(confirm).toHaveBeenCalledTimes(4)
+  expect(host.querySelector<HTMLTextAreaElement>('.learn__edit textarea')!.value).toBe('Two?')
+  confirm.mockReturnValue(true)
+  await click('The lease · Quiz')
+  expect(host.querySelector('.learn__edit')).toBeNull()
+  expect(stored().questions[0].question).toBe('One?')
+})

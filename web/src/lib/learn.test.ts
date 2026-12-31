@@ -62,6 +62,8 @@ it('writes a set down to print: what is asked first, what is right below it', ()
     .toBe('**1. How long?**\n\n- A: 1 | 2\n- B: 3\n\n**2. Who?**\n\n- A: me\n- B: you\n\n## Answers\n\n1. B: 3. Line 4.\n2. A: me')
   expect(setText({ ...base, kind: 'cards', cards: [{ front: 'a|b', back: 'c' }] }, t)).toBe('| Front | Back |\n| --- | --- |\n| a\\|b | c |')
   expect(setText({ ...base, kind: 'summary', summary: 'Short.' }, t)).toBe('Short.')
+  // the page shows a card as it is, and so does the sheet
+  expect(setText({ ...base, kind: 'cards', cards: [{ front: '5*3*2', back: '<b> or snake_case' }] }, t)).toContain('| 5\\*3\\*2 | \\<b> or snake_case |')
 })
 
 it('keeps how the last practice went, and leaves out what is damaged there', () => {
