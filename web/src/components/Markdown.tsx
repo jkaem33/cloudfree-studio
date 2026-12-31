@@ -6,7 +6,7 @@ import { ChartNoAxesColumn, Check, ChevronDown, Code, Copy, Eye, FileText, Image
 import { HtmlRun } from './HtmlRun'
 import { Spinner, copyText, cx, useAnnounce, useCopyAllowed } from './ui'
 import { t as translate, useLang, useT } from '../i18n'
-import { remarkLimits, splitMarkdownBlocks, tooMuchMarkdown } from '../lib/markdownBlocks'
+import { remarkLimits, remarkLineBreaks, splitMarkdownBlocks, tooMuchMarkdown } from '../lib/markdownBlocks'
 import { ChoiceBlock, ChoiceWait } from './ChoiceBlock'
 import { ChartTable, DRAWN_LANGS, DrawingView, readDrawing } from './Diagram'
 import { parseChoice, settleChoice } from '../lib/choice'
@@ -426,7 +426,8 @@ function loadMath(): Promise<MathPlugins> {
   return mathLoading
 }
 
-function useMath(needed: boolean): MathPlugins | null {
+/** The plugins for formulas; null while they load or none is needed. */
+export function useMath(needed: boolean): MathPlugins | null {
   const [plugins, setPlugins] = useState<MathPlugins | null>(mathLoaded)
   useEffect(() => {
     if (!needed || plugins) return
@@ -441,7 +442,7 @@ function useMath(needed: boolean): MathPlugins | null {
   return needed ? (plugins ?? mathLoaded) : null
 }
 
-const BASE_PLUGINS: Plugins = [remarkGfm, remarkLimits]
+const BASE_PLUGINS: Plugins = [remarkGfm, remarkLimits, remarkLineBreaks]
 const NO_PLUGINS: Plugins = []
 
 /** One parsed piece of Markdown. Memoised on its text: finished blocks are not parsed again. */
@@ -576,6 +577,7 @@ function Formatted({
       remarkGfm,
       ...(math ? math.remark : []),
       remarkLimits, // behind the signs of the others
+      remarkLineBreaks,
       ...(pages ? [[remarkPageLinks, { maxPage: pages }]] : []),
       ...(sources ? [[remarkSourceLinks, { max: sources }]] : []),
     ] as Plugins

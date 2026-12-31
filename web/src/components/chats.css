@@ -103,18 +103,120 @@
 .answer-editor__bar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--s-3);
+  gap: var(--s-2) var(--s-4);
   min-height: 34px;
   padding: var(--s-3) var(--s-6) var(--s-2);
+}
+.answer-editor__bar > .seg {
+  flex: none;
+  white-space: nowrap;
+}
+.answer-editor__steps {
+  display: flex;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+@media (max-width: 743px) {
+  .answer-editor__bar {
+    gap: var(--s-1) var(--s-2);
+  }
+  .answer-editor__bar .rich-bar {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .rich-bar .btn {
+    padding-inline: 8px;
+  }
+}
+.answer-editor__view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.answer-editor__view > .input {
+  margin: 0 var(--s-6) var(--s-4);
 }
 .answer-editor__body {
   display: flex;
   flex-direction: column;
 }
-.answer-editor__body > .md {
+.answer-editor__body > * {
   flex: none;
+}
+.answer-editor__offer {
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.answer-editor__same {
+  margin: 0 0 var(--s-3);
+  color: var(--ink-3);
+}
+
+/* the answer as a page to write on */
+.rich-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+.rich-bar .chip-select {
+  margin-inline-end: 6px;
+}
+.rich-bar .chip-select.is-off {
+  opacity: 0.5;
+}
+.rich-bar .is-on {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.rich {
+  flex: 1;
+  min-height: 160px;
+  margin: 0 var(--s-6) var(--s-4);
+  padding: var(--s-4) var(--s-5);
+  overflow-y: auto;
+  border: 1px solid var(--line-control);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  outline: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-nbsp-mode: space;
+}
+.rich:focus {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
+.rich > :first-child {
+  margin-top: 0;
+}
+.rich :is(td, th) {
+  min-width: 8ch;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+}
+.rich input[type='checkbox'] {
+  margin-inline-end: 8px;
+}
+.rich a {
+  cursor: text;
+}
+.rich [data-md] {
+  white-space: normal;
+}
+.rich > div[data-md] {
+  margin-bottom: 0.75em;
+}
+.rich span[data-md] :is(div, p) {
+  display: inline;
+}
+::highlight(studio-passage) {
+  background-color: var(--mark-bg);
+  color: var(--mark-ink);
 }
 .answer-editor__text {
   flex: 1;

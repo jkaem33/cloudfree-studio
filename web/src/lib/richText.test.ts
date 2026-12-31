@@ -1,0 +1,220 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest'
+import { remarkMathPlugins } from './mathPlugins'
+import { addTable, changeTable, eraseBeside, nextCell, setLine, setList, tickNewItem, tidy } from './richCommands'
+import { markdownOf, parser, RichPage, wordsIn } from './richText'
+
+const parse = parser(remarkMathPlugins)
+function page(text: string) {
+  const page = new RichPage(document.createElement('div'), parse)
+  page.show(text)
+  return page
+}
+/** The page with every block written anew, as if each had been changed. */
+const anew = (text: string) => markdownOf(page(text).root.childNodes)
+
+const LETTER = `# Kündigung
+
+Sehr geehrte Frau **Klein**,
+
+hiermit kündige ich den Vertrag *Nr. 4711* zum ~~30.04.~~ 31.05.2026 [W1]. Mehr unter https://example.org/a_b und [hier](https://example.org/x?a=1&b=2 "Titel").
+Das ist dieselbe Zeile.
+
+* Schlüssel
+* Zähler
+    1. Strom
+    2. Gas
+
+- [x] Angebot
+- [ ] Bank
+
+| Posten | Betrag |
+| :-- | --: |
+| Miete | 600 € |
+| Zeile<br>zwei | a \\| b |
+
+> Zitat
+
+---
+
+\`\`\`python
+print("*")
+\`\`\`
+
+Formel \\(x^2\\) und $$y$$.[^1]
+
+$$
+a = b
+$$
+
+[^1]: Eine Fußnote.
+
+[ref]: https://example.org
+`
+
+describe('an answer on the page', () => {
+  it('stays the same to the letter where nobody wrote', () => {
+    for (const text of [LETTER, '\n\nText\n\n\n', 'Eins\n## Zwei\nDrei', '', '1. a\n\n2. b\n', '```\nohne Ende', '- a\n\n      code\n\n- b', '<b>x</b>\n\n<!-- y -->', 'a\\\nb  \nc', '50 $ und 60 $, 3 * 4 * 5']) {
+      expect(page(text).read()).toBe(text)
+    }
+  })
+
+  it('shows a note beside a formula as a note', () => {
+    const { root } = page('Das sind $x^2$ Euro.[^1]\n\n[^1]: Ohne Strom.')
+    expect(root.querySelector('p')!.textContent).toBe('Das sind  Euro.1')
+    expect(root.querySelectorAll('p')).toHaveLength(2)
+  })
+
+  it('changes only the block that was written in', () => {
+    const one = page(LETTER)
+    one.root.querySelector('h1')!.textContent = 'Kündigung der Wohnung'
+    expect(one.read()).toBe(LETTER.replace('# Kündigung', '# Kündigung der Wohnung'))
+    one.root.querySelectorAll('td')[1].textContent = '650 €'
+    expect(one.read()).toBe(LETTER.replace('# Kündigung', '# Kündigung der Wohnung').replace(/\| Posten[\s\S]*?b \|\n/,
+      '| Posten | Betrag |\n| :--- | ---: |\n| Miete | 650 € |\n| Zeile<br>zwei | a \\| b |\n'))
+    one.root.querySelector('h1')!.textContent = 'Kündigung'
+    one.root.querySelectorAll('td')[1].textContent = '600 €'
+    expect(one.read()).toBe(LETTER)
+  })
+
+  it('writes every block so that it means the same', () => {
+    const again = anew(LETTER)
+    expect(again).toContain('**Klein**')
+    expect(again).toContain('*Nr. 4711* zum ~~30.04.~~ 31.05.2026 [W1]. Mehr unter https://example.org/a_b und [hier](https://example.org/x?a=1&b=2).')
+    expect(again).toContain('- Schlüssel\n- Zähler\n  1. Strom\n  2. Gas')
+    expect(again).toContain('- [x] Angebot\n- [ ] Bank')
+    expect(again).toContain('```python\nprint("*")\n```')
+    expect(again).toContain('Formel $$x^2$$ und $$y$$.[^1]')
+    expect(again).toContain('$$\na = b\n$$\n\n[^1]: Eine Fußnote.\n\n[ref]: https://example.org')
+    expect(anew(again).replace('Gas\n- [x]', 'Gas\n\n- [x]')).toBe(again) // two lists in a row become one
+  })
+
+  it('keeps signs that would mean something in Markdown', () => {
+    for (const words of ['2*3*4', '# kein Titel', '1. März', '- 5 Grad', '<b>fett</b>', '[a](b)', 'a_b_ c', '`x`', '$x^2$', '&amp;', '---', '**x**', '| a | b |', '> 3 Tage', '~a~ b ~~c~~', '[ ] offen', 'C:\\_neu\\*']) {
+      const one = page('Text')
+      one.root.firstChild!.textContent = words
+      expect(page(one.read()).root.textContent, one.read()).toBe(words)
+      const list = page('- a\n- b')
+      list.root.querySelector('li')!.textContent = words
+      expect(page(list.read()).root.querySelector('li')!.textContent, list.read()).toBe(words)
+      const cell = page('| a |\n|---|\n| b |')
+      cell.root.querySelector('td')!.textContent = words
+      expect(page(cell.read()).root.querySelector('td')!.textContent, cell.read()).toBe(words)
+    }
+  })
+
+  it('takes what browsers write and what comes from other programs', () => {
+    const from = (html: string) => {
+      const box = document.createElement('div')
+      box.innerHTML = html
+      return markdownOf(box.childNodes)
+    }
+    expect(from('<p>Ein <b>fettes </b>Wort</p><div>und<br></div><p><br></p>')).toBe('Ein **fettes** Wort\n\nund')
+    expect(from('<p><b>eins</b> <b>zwei</b><b><i> drei</i></b></p>')).toBe('**eins zwei *drei***')
+    expect(from('<p><b>Ende <code>a</code> mit <a href="https://b.de">Link</a></b> da</p>')).toBe('**Ende `a` mit [Link](https://b.de)** da')
+    expect(from('<ol><li>a</li><ul><li>b</li></ul></ol>')).toBe('1. a\n   - b')
+    expect(from('<b style="font-weight:normal"><h2>Titel</h2><p style="x"><span style="font-weight:700">fett</span></p></b>')).toBe('## Titel\n\n**fett**')
+    expect(from('<style>p{}</style><p class="MsoNormal">Text<o:p></o:p></p><ul><li><p>a</p></li><ul><li>b</li></ul></ul>')).toBe('Text\n\n- a\n  - b')
+    expect(from('<a href="javascript:x">a</a> <a href="https://b.de">b</a> <a href="https://c.de">https://c.de</a>')).toBe('a [b](https://b.de) https://c.de')
+    expect(from('<table><tr><td>a</td><td><p>b</p><p>c</p></td></tr><tr><td>d</td></tr></table>')).toBe('| a | b<br>c |\n| --- | --- |\n| d |  |')
+  })
+
+  it('finds a marked part in the source, and the place of a part on the page', () => {
+    const text = 'Ein **fettes Wort** steht hier.\n\n- eins\n- zwei \\* drei\n\n| a | b |\n|---|---|\n| c | d |'
+    const one = page(text)
+    const texts = (root: Node): Text[] => root.nodeType === 3 ? [root as Text] : [...root.childNodes].flatMap(texts)
+    const marked = (from: string, to: string) => {
+      const all = texts(one.root)
+      const [first, last] = [all.find((t) => t.data.includes(from))!, all.find((t) => t.data.includes(to))!]
+      const range = document.createRange()
+      range.setStart(first, first.data.indexOf(from))
+      range.setEnd(last, last.data.indexOf(to) + to.length)
+      const found = one.sourceOf(range, text)!
+      expect(one.rangeOf(...found, text)!.toString()).toContain(from)
+      return text.slice(...found)
+    }
+    expect(marked('Wort', 'Wort')).toBe('Wort')
+    expect(marked('Wort', 'steht')).toBe('**fettes Wort** steht')
+    expect(marked('hier', 'eins')).toBe('hier.\n\n- eins')
+    expect(marked('drei', 'drei')).toBe('drei')
+    expect(marked('zwei', 'drei')).toBe('zwei \\* drei')
+    expect(marked('d', 'd')).toBe('d')
+    expect(wordsIn('## Titel\n\nEin **fettes** Wort\n- eins\n- zwei')).toBe('Titel Ein fettes Wort eins zwei')
+  })
+})
+
+describe('the buttons of the page', () => {
+  const words = (root: Node): Text[] => root.nodeType === 3 ? [root as Text] : [...root.childNodes].flatMap(words)
+  const select = (root: Node, from: string, to = from) => {
+    const range = document.createRange()
+    range.setStart(words(root).find((t) => t.data.includes(from))!, 0)
+    const end = words(root).find((t) => t.data.includes(to))!
+    range.setEnd(end, end.length)
+    return range
+  }
+
+  it('makes headings and lists of what is selected, and plain text again', () => {
+    const one = page('eins\n\nzwei\n\ndrei')
+    const range = setLine(one.root, select(one.root, 'zwei'), 'h2')
+    expect(range.toString()).toBe('zwei')
+    expect(one.read()).toBe('eins\n\n## zwei\n\ndrei')
+    expect(setList(one.root, select(one.root, 'eins', 'zwei'), 'ul').toString()).toBe('einszwei')
+    expect(one.read()).toBe('- eins\n- zwei\n\ndrei')
+    setList(one.root, select(one.root, 'eins'), 'ol')
+    expect(one.read()).toBe('1. eins\n2. zwei\n\ndrei')
+    setList(one.root, select(one.root, 'eins'), 'ol')
+    expect(one.read()).toBe('eins\n\n1. zwei\n\ndrei')
+  })
+
+  it('leaves the paragraph out that a triple click only touches', () => {
+    const { root } = page('eins\n\nzwei')
+    const range = select(root, 'eins')
+    range.setEnd(root.lastChild!, 0)
+    expect(tidy(root, range).toString()).toBe('eins')
+    setLine(root, range, 'h1')
+    expect(root.innerHTML).toBe('<h1>eins</h1><p>zwei</p>')
+  })
+
+  it('gives a new item of a checklist its box', () => {
+    const one = page('- [x] eins')
+    const item = document.createElement('li')
+    item.append('zwei')
+    one.root.querySelector('ul')!.append(item)
+    tickNewItem(select(one.root, 'zwei'))
+    expect(one.read()).toBe('- [x] eins\n- [ ] zwei')
+  })
+
+  it('takes away only the code or the line beside the cursor', () => {
+    const one = page('eins\n\n```\nx\n```\n\nzwei\n\n| a |\n|---|\n| b |\n\ndrei')
+    const at = (word: string, end = false) => {
+      const range = select(one.root, word)
+      range.collapse(!end)
+      return range
+    }
+    expect(eraseBeside(one.root, at('eins'), true)).toBeNull()
+    expect(eraseBeside(one.root, at('eins', true), false)).not.toBeNull()
+    expect(one.read()).toBe('eins\n\nzwei\n\n| a |\n|---|\n| b |\n\ndrei')
+    expect(eraseBeside(one.root, at('zwei'), true)).toBeNull() // the browser joins the two paragraphs
+    expect(eraseBeside(one.root, at('drei'), true)!.startContainer.textContent).toBe('b')
+  })
+
+  it('makes tables and changes their rows and columns', () => {
+    const one = page('eins')
+    let at = addTable(one.root, select(one.root, 'eins'))
+    const write = (word: string) => at.startContainer.appendChild(document.createTextNode(word))
+    write('Name')
+    at = nextCell(at, 'on')!
+    write('Preis')
+    at = changeTable(at, 'addColumn')
+    write('Ort')
+    at = nextCell(at, 'down')!
+    write('Ulm')
+    at = changeTable(at, 'addRow')
+    at = changeTable(at, 'dropRow')
+    at = changeTable(at, 'dropRow')
+    expect(one.read()).toBe('eins\n\n| Name | Preis | Ort |  |\n| --- | --- | --- | --- |\n|  |  | Ulm |  |')
+    for (let i = 0; i < 4; i++) at = changeTable(at, 'dropColumn')
+    expect(one.read()).toBe('eins')
+    expect(nextCell(at, 'on')).toBeNull()
+  })
+})

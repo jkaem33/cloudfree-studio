@@ -2578,7 +2578,8 @@ textarea {
 .md .md-h1,
 .md .md-h2,
 .md .md-h3,
-.md .md-h4 {
+.md .md-h4,
+.rich :is(h1, h2, h3, h4, h5, h6) {
   margin: 1.3em 0 0.45em;
   line-height: 1.3;
   font-weight: 600;
@@ -2589,11 +2590,17 @@ textarea {
   font-size: var(--fs-lg);
   letter-spacing: var(--track-lg);
 }
-.md .md-h2 {
+.rich h1 {
+  font-size: var(--fs-xl); /* the choice "Title" must look like more than "Heading" */
+  letter-spacing: var(--track-lg);
+}
+.md .md-h2,
+.rich h2 {
   font-size: var(--fs-lg);
 }
 .md .md-h3,
-.md .md-h4 {
+.md .md-h4,
+.rich :is(h3, h4, h5, h6) {
   font-size: var(--fs-md);
 }
 .md strong {

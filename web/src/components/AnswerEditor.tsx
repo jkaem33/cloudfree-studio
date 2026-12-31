@@ -1,16 +1,22 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { Undo2, X } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Redo2, Undo2, X } from 'lucide-react'
 import { errorText } from '../state/studio'
 import { lostConditions, newNumbers, passageAt, passageCompared, passageFits, passageFrom, passageRequest, turned } from '../lib/passage'
+import { useHistory } from '../lib/history'
+import { tooMuchMarkdown } from '../lib/markdownBlocks'
+import { wordsIn } from '../lib/richText'
 import { runStep, STEP_CHARS } from '../lib/step'
 import { useUnsaved } from '../lib/unsaved'
 import { useT } from '../i18n'
 import { DiffView } from './DiffView'
 import { Markdown } from './Markdown'
+import { RichText, type RichTextHandle } from './RichText'
 import { ErrorNote, IconButton, Segmented, Spinner, useToast, useToastHost } from './ui'
 import './chats.css'
 
 const QUICK = ['shorter', 'simpler', 'formal', 'correct'] as const
+/** After this pause in typing the next words are a step of their own for "Undo". */
+const PAUSE = 1500
 
 /** An answer as a document: edit it by hand, or mark a passage and have only that one changed. */
 export function AnswerEditor({ answer, onSave, onClose }: {
@@ -58,8 +64,14 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
   const id = useId()
   const area = useRef<HTMLTextAreaElement>(null)
   const field = useRef<HTMLInputElement>(null)
-  const [text, setText] = useState(answer)
-  const [view, setView] = useState<'text' | 'preview'>('text')
+  const page = useRef<RichTextHandle>(null)
+  /** `at`: where the cursor was then. */
+  const steps = useHistory({ text: answer, at: 0 })
+  const { text } = steps.now
+  const typed = useRef(0)
+  const plainOnly = tooMuchMarkdown(text)
+  const [chosen, setView] = useState<'page' | 'text'>('page')
+  const view = plainOnly ? 'text' : chosen
   /** Marked passage; [n, n]: none, then the whole text is meant. */
   const [marked, setMarked] = useState<[number, number]>([0, 0])
   const [wish, setWish] = useState('')
@@ -67,7 +79,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
   const [comparing, setComparing] = useState(false)
   /** What the model suggests for one passage. Nothing changes until it is taken over. */
   const [offer, setOffer] = useState<{ start: number; end: number; text: string; checks: string[] } | null>(null)
-  const [past, setPast] = useState<string[]>([])
+  const [offerView, setOfferView] = useState<'new' | 'diff'>('new')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [asking, setAsking] = useState(false)
@@ -86,6 +98,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
   const [start, end] = passageAt(text, ...marked)
   const some = !!text.slice(...marked).trim() && text.slice(start, end) !== text.trim()
   const passage = text.slice(start, end)
+  const quoted = useMemo(() => (some ? (view === 'page' ? wordsIn(passage) : passage.replace(/\s+/g, ' ')) : ''), [some, view, passage])
 
   /** What the person should look at before taking the suggestion. `said`: what they asked for; numbers from there are not
    * made up, and who asks freely may want something to go. */
@@ -160,17 +173,22 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
     }
   }
 
+  const write = (next: string, at: number, typing: boolean) => {
+    if (performance.now() - typed.current > PAUSE) steps.settle()
+    typed.current = performance.now()
+    steps.change(() => ({ text: next, at }), typing ? 'typing' : undefined)
+  }
   const select = (from: number, to: number) => {
     setMarked([from, to])
     requestAnimationFrame(() => {
+      page.current?.select(from, to)
       area.current?.focus()
       area.current?.setSelectionRange(from, to)
     })
   }
   const take = () => {
     if (!offer) return
-    setPast((all) => [...all, text].slice(-50))
-    setText(text.slice(0, offer.start) + offer.text + text.slice(offer.end))
+    steps.change(() => ({ text: text.slice(0, offer.start) + offer.text + text.slice(offer.end), at: offer.start }))
     setOffer(null)
     setWish('')
     select(offer.start, offer.start + offer.text.length)
@@ -179,11 +197,13 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
     setOffer(null)
     requestAnimationFrame(() => field.current?.focus())
   }
-  const undo = () => {
-    setText(past.at(-1)!)
-    setPast(past.slice(0, -1))
-    select(0, 0)
+  const step = (to: { text: string; at: number } | undefined, go: () => void) => {
+    if (!to || locked) return
+    go()
+    select(to.at, to.at)
   }
+  const undo = () => step(steps.past.at(-1), steps.undo)
+  const redo = () => step(steps.future.at(-1), steps.redo)
   const save = async () => {
     setSaving(true)
     setError(null)
@@ -195,6 +215,38 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
       setError(errorText(err))
       setSaving(false)
     }
+  }
+
+  const bar = (buttons?: ReactNode) => (
+    <div className="answer-editor__bar">
+      {!plainOnly && (
+        <Segmented
+          options={[{ value: 'page', label: t('chatTools.editor.page') }, { value: 'text', label: t('chatTools.editor.text') }]}
+          value={view}
+          onChange={(next) => { setView(next); if (some) select(start, end) }}
+          label={t('chatTools.editor.view')}
+          name={`${id}-view`}
+          size="sm"
+        />
+      )}
+      {buttons}
+      <div className="answer-editor__steps">
+        <IconButton label={t('chatTools.editor.undo')} size="sm" disabled={locked || !steps.past.length} onClick={undo}>
+          <Undo2 width={16} height={16} strokeWidth={1.75} aria-hidden />
+        </IconButton>
+        <IconButton label={t('chatTools.editor.redo')} size="sm" disabled={locked || !steps.future.length} onClick={redo}>
+          <Redo2 width={16} height={16} strokeWidth={1.75} aria-hidden />
+        </IconButton>
+      </div>
+    </div>
+  )
+  /** Undo for the page and the plain text; the field for the wish has its own. */
+  const keys = (event: React.KeyboardEvent) => {
+    const key = event.key.toLowerCase()
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || (key !== 'z' && !(key === 'y' && event.ctrlKey))) return
+    event.preventDefault()
+    if (event.shiftKey || key === 'y') redo()
+    else undo()
   }
 
   return (
@@ -212,46 +264,50 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
           <button type="button" className="btn btn--danger btn--sm" onClick={onClose}>{t('chat.settings.discard')}</button>
         </div>
       )}
-      {!offer && <div className="answer-editor__bar">
-        <Segmented
-          options={[{ value: 'text', label: t('chatTools.editor.text') }, { value: 'preview', label: t('chat.md.preview') }]}
-          value={view}
-          onChange={setView}
-          label={t('chatTools.editor.view')}
-          name={`${id}-view`}
-          size="sm"
-        />
-        {past.length > 0 && (
-          <button type="button" className="btn btn--ghost btn--sm" disabled={locked} onClick={undo}>
-            <Undo2 width={14} height={14} strokeWidth={1.75} aria-hidden />
-            {t('chatTools.editor.undo')}
-          </button>
-        )}
-      </div>}
-      <div className="bt__body answer-editor__body">
-        {offer ? (
-          <>
+      {offer ? (
+        <>
+          <div className="answer-editor__bar">
+            <Segmented
+              options={[{ value: 'new', label: t('chatTools.editor.offerNew') }, { value: 'diff', label: t('chatTools.editor.offerDiff') }]}
+              value={offerView}
+              onChange={setOfferView}
+              label={t('chatTools.editor.offerView')}
+              name={`${id}-offer`}
+              size="sm"
+            />
+          </div>
+          <div className="bt__body answer-editor__body">
             {offer.checks.length > 0 && (
               <div id={`${id}-checks`} className="answer-editor__check">
                 {offer.checks.map((check) => <p key={check}>{check}</p>)}
               </div>
             )}
-            <DiffView before={text.slice(offer.start, offer.end)} after={offer.text} label={t('chatTools.editor.offer')} />
-          </>
-        ) : view === 'preview' ? (
-          <Markdown text={text} />
-        ) : (
+            {offer.text === passage && offerView === 'new' && <p className="answer-editor__same">{t('chatTools.editor.nothing')}</p>}
+            {offerView === 'new' ? (
+              <section className="answer-editor__offer" aria-label={t('chatTools.editor.offer')}><Markdown text={offer.text} /></section>
+            ) : (
+              <DiffView before={passage} after={offer.text} label={t('chatTools.editor.offer')} />
+            )}
+          </div>
+        </>
+      ) : view === 'page' ? (
+        <div className="answer-editor__view" onKeyDown={keys} {...steps.events}>
+          <RichText ref={page} text={text} label={t('chatTools.editor.title')} locked={locked} onWrite={write} onMark={(from, to) => setMarked([from, to])} bar={bar} />
+        </div>
+      ) : (
+        <div className="answer-editor__view" onKeyDown={keys} {...steps.events}>
+          {bar()}
           <textarea
             ref={area}
             className="input answer-editor__text"
             aria-label={t('chatTools.editor.title')}
             value={text}
             readOnly={locked}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => write(e.target.value, e.target.selectionEnd, true)}
             onSelect={(e) => !locked && setMarked([e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
           />
-        )}
-      </div>
+        </div>
+      )}
       {error && <div className="answer-editor__error"><ErrorNote>{error}</ErrorNote></div>}
       {offer ? (
         <footer className="bt__foot dc-foot">
@@ -269,7 +325,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
           >
             <label htmlFor={`${id}-wish`} className="answer-editor__scope">
               <strong>{some ? t('chatTools.editor.onlyPassage') : t('chatTools.editor.whole')}</strong>
-              <span>{some ? `“${passage.replace(/\s+/g, ' ').slice(0, 90)}${passage.length > 90 ? '…' : ''}”` : t('chatTools.editor.howTo')}</span>
+              <span>{some ? t('chatTools.editor.quote', { text: quoted.length > 90 ? `${quoted.slice(0, 90)}…` : quoted }) : t('chatTools.editor.howTo')}</span>
             </label>
             <div className="answer-editor__row">
               <input

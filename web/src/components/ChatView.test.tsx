@@ -1323,7 +1323,7 @@ describe('an answer as a document', () => {
     area().dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }))
   })
   const chip = async (name: string) => {
-    act(() => [...host.querySelectorAll<HTMLButtonElement>('.answer-editor button')].find((b) => b.textContent === name)!.click())
+    act(() => [...host.querySelectorAll<HTMLButtonElement>('.answer-editor button')].find((b) => (b.ariaLabel ?? b.getAttribute('aria-label') ?? b.textContent) === name)!.click())
     await settle()
   }
   beforeEach(async () => {
@@ -1332,6 +1332,7 @@ describe('an answer as a document', () => {
     chat = CHAT([Q('q1', 'First'), A('a1', 'The quick fox. The slow snail.')])
     await open()
     await choose('More for this answer', 'Edit as a document')
+    await chip('Plain text')
   })
 
   it('has only the marked passage changed, and only after it was taken over', async () => {
@@ -1344,6 +1345,10 @@ describe('an answer as a document', () => {
     expect(step.body!.text).toBe('The quick fox. The <passage>slow snail</passage>.')
     expect(step.body!.instruction).toContain('Make it clearly shorter')
     expect(step.body!.profile).toBe('praezise') // no penalty for words that come again: it makes the model invent some
+    // first as it will look, the comparison only on request
+    expect(host.querySelector('.answer-editor__offer')!.textContent).toBe('lazy snail')
+    expect(host.querySelector('.answer-editor .diff')).toBeNull()
+    await chip('Differences')
     expect(host.querySelector('.answer-editor .diff')!.textContent).toContain('lazy')
     await chip('Discard')
     expect(area().value).toBe('The quick fox. The slow snail.')
@@ -1351,7 +1356,7 @@ describe('an answer as a document', () => {
     await chip('Simpler')
     await chip('Use this change')
     expect(area().value).toBe('The quick fox. The lazy snail.')
-    await chip('Undo the change')
+    await chip('Undo')
     expect(area().value).toBe('The quick fox. The slow snail.')
   })
 
@@ -1366,7 +1371,7 @@ describe('an answer as a document', () => {
     expect(note()).toBeNull()
     type(host.querySelector<HTMLInputElement>('.answer-editor__row input')!, 'Say that it came on May 3, 2026 at five')
     await chip('Change')
-    expect(host.querySelector('.answer-editor .diff')).not.toBeNull()
+    expect(host.querySelector('.answer-editor__offer')).not.toBeNull()
     expect(note()).toBeNull()
     expect(sent(/workspace\/step$/)[1].body!.instruction).toContain('Say that it came on May 3, 2026 at five')
   })
@@ -1386,7 +1391,7 @@ describe('an answer as a document', () => {
     reply('Cancel.')
     type(host.querySelector<HTMLInputElement>('.answer-editor__row input')!, 'Turn it around, without the date')
     await chip('Change')
-    expect(host.querySelector('.answer-editor .diff')).not.toBeNull()
+    expect(host.querySelector('.answer-editor__offer')).not.toBeNull()
     expect(notes()).toEqual([])
     await chip('Use this change')
     reply('Never cancel.')
@@ -1492,6 +1497,46 @@ describe('an answer as a document', () => {
     expect(host.querySelector('.answer-editor__text')).toBeNull()
     expect(host.textContent).toMatch(/Mine.*edited/s)
     expect(anyUnsaved()).toBe(false)
+  })
+
+  it('opens as it will look, and what is written on the page is saved as Markdown', async () => {
+    await chip('Formatted')
+    const page = () => host.querySelector<HTMLElement>('.rich')!
+    const cursor = (node: Node, from: number, to = from) => act(() => {
+      page().focus()
+      getSelection()!.setBaseAndExtent(node, from, node, to)
+      document.dispatchEvent(new Event('selectionchange'))
+    })
+    const write = (node: Node, words: string) => act(() => {
+      node.nodeValue = words
+      node.parentElement!.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+    })
+    expect(page().innerHTML).toBe('<p>The quick fox. The slow snail.</p>')
+    cursor(page().firstChild!.firstChild!, 19, 29)
+    expect(text()).toContain('Only this passage:“slow snail”')
+    cursor(page().firstChild!.firstChild!, 3)
+    act(() => {
+      const kind = host.querySelector<HTMLSelectElement>('.rich-bar select')!
+      kind.value = 'h2'
+      kind.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(page().innerHTML).toBe('<h2>The quick fox. The slow snail.</h2>')
+    write(page().firstChild!.firstChild!, 'Animals')
+    await chip('Insert a table')
+    expect(page().querySelectorAll('th')).toHaveLength(3)
+    write(page().querySelector('th')!.appendChild(document.createTextNode('')), 'Name')
+    await chip('Delete column')
+    await chip('Undo')
+    expect(page().querySelectorAll('th')).toHaveLength(3)
+    await chip('Redo')
+    expect(page().querySelectorAll('th')).toHaveLength(2)
+    await chip('Undo')
+    await chip('Plain text')
+    expect(area().value).toBe('## Animals\n\n| Name |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |')
+    on('PATCH', /messages\/a1$/, (call) => json(CHAT([Q('q1', 'First'), A('a1', String(call.body!.content))])))
+    await chip('Save')
+    expect(calls.find((c) => c.method === 'PATCH')!.body!.content).toContain('## Animals')
+    expect(document.body.textContent).toContain('stays as an earlier answer')
   })
 
   it('stays open with its text when saving fails', async () => {
