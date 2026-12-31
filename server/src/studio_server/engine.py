@@ -415,6 +415,8 @@ class RunOptions:
       Draw Things ignores it (it reads everything from the images and the strength).
     - `mask`: the retouch mask (white = change) next to the canvas; Draw Things ignores it
       (it reads the transparent spots of the canvas).
+    - `refit`: the picture to change has a size no model renders: how the result goes back
+      into it (image_tools.Refit). Only the queue reads it.
     """
 
     images: list[Path] = field(default_factory=list)
@@ -426,6 +428,7 @@ class RunOptions:
     kind: str | None = None
     mask: Path | None = None
     tuning: dict[str, Any] = field(default_factory=dict)
+    refit: Any = None
 
     def output_size(self, width: int, height: int) -> tuple[int, int]:
         f = self.upscale_factor if self.upscaler else 1

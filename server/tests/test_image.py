@@ -478,18 +478,119 @@ def test_upscale_needs_the_file_and_doubles_the_size(client, fake_engine):
     assert image["model_name"] == "Qwen Image 2.1 Turbo" and image["steps"] == 8 and image["preset"] == "entwurf"
     again = client.post(f"/api/images/{image['id']}/hochskalieren", json={"faktor": 2})
     assert again.status_code == 422
+    # An enlarged picture can be changed too: the engine works in its usual size, and because all of it
+    # is new, the result has that size as well
     edit = client.post(f"/api/images/{image['id']}/aendern", json={"anweisung": "x"})
-    assert edit.status_code == 422
+    assert edit.status_code == 201 and (edit.json()["width"], edit.json()["height"]) == (1216, 896)
+    wait_for(lambda: job_state(client, edit.json()["id"]) == "fertig")
+    changed = client.get(f"/api/images/{client.get(f'/api/jobs/{edit.json()['id']}').json()['image_id']}").json()
+    assert (changed["width"], changed["height"]) == (1216, 896)
 
 
-def test_a_picture_of_any_size_can_be_upscaled(client, fake_engine, tmp_path):
+def saved_picture(client, picture: Image.Image) -> dict:
+    """A picture from the image editor: any size, and clear where something was cut out."""
+    buf = io.BytesIO()
+    picture.save(buf, "PNG")
+    client.post("/api/workspace/picture", content=buf.getvalue(),
+                headers={"Content-Type": "image/png"}).raise_for_status()
+    return client.get("/api/images").json()["items"][0]
+
+
+def change(client, source: dict, mask: Image.Image | str | None = None) -> dict:
+    body = {"anweisung": "a sign"}
+    if isinstance(mask, str):
+        body["mask_id"] = mask
+    elif mask is not None:
+        buf = io.BytesIO()
+        mask.save(buf, "PNG")
+        body["mask_id"] = upload(client, buf.getvalue(), name="maske.png", zweck="maske").json()["id"]
+    r = client.post(f"/api/images/{source['id']}/aendern", json=body)
+    assert r.status_code == 201, r.text
+    wait_for(lambda: job_state(client, r.json()["id"]) in ("fertig", "fehler"))
+    done = client.get(f"/api/jobs/{r.json()['id']}").json()
+    assert done["state"] == "fertig", done["error"]
+    return client.get(f"/api/images/{done['image_id']}").json()
+
+
+def marked(size: tuple[int, int], box: tuple[int, int, int, int]) -> Image.Image:
+    mask = Image.new("RGBA", size, (0, 0, 0, 0))
+    mask.paste((255, 0, 0, 255), box)
+    return mask
+
+
+@pytest.mark.parametrize("size", [(100, 70), (1000, 700), (640, 1600)])
+def test_a_cut_picture_keeps_its_size_when_it_is_changed(client, fake_engine, settings, size):
+    source = saved_picture(client, Image.effect_noise(size, 80).convert("RGB"))
+    result = change(client, source)
+    assert (result["width"], result["height"]) == size
+    with Image.open(settings.images_dir / result["file"]) as im:
+        assert im.size == size
+    assert fake_engine.calls[-1]["image_sizes"] == [list(image_tools.working_size(*size))]
+
+
+@pytest.mark.parametrize("size", [(100, 70), (1216, 896), (1080, 1350), (4864, 3584), (6144, 512), (300, 6144)])
+def test_the_working_size_is_one_the_models_render(size):
+    w, h = image_tools.working_size(*size)
+    assert w % 64 == h % 64 == 0 and 0.75e6 < w * h < 1.25e6
+    ratio = min(4, max(1 / 4, size[0] / size[1]))
+    assert abs(w / h / ratio - 1) < 0.07
+
+
+def test_a_marked_area_of_an_enlarged_picture_leaves_the_rest_untouched(client, fake_engine, settings):
+    source = saved_picture(client, Image.effect_noise((2432, 1792), 60).convert("RGB"))
+    fake_engine.configure(mode="invert")
+    # The interface draws its mask on at most 2048 pixels
+    result = change(client, source, marked((1216, 896), (900, 600, 1000, 700)))
+    with Image.open(settings.images_dir / source["file"]) as a, Image.open(settings.images_dir / result["file"]) as b:
+        assert b.size == a.size == (2432, 1792)
+        orig, new = np.asarray(a.convert("RGB")), np.asarray(b.convert("RGB"))
+    ys, xs = np.nonzero((orig != new).any(axis=2))
+    assert 1190 <= ys.min() and ys.max() <= 1410 and 1790 <= xs.min() and xs.max() <= 2010
+    assert (orig[1300, 1900] != new[1300, 1900]).any()
+
+
+def test_a_marked_area_of_a_cut_out_motif_keeps_the_clear_background(client, fake_engine, settings):
+    motif = Image.new("RGBA", (900, 900), (10, 200, 30, 0))
+    motif.paste((40, 60, 200, 255), (200, 200, 700, 700))
+    source = saved_picture(client, motif)
+    fake_engine.configure(mode="invert")
+    result = change(client, source, marked((900, 900), (400, 400, 500, 500)))
+    with Image.open(settings.images_dir / result["file"]) as im:
+        assert im.size == (900, 900) and im.getpixel((50, 50))[3] == 0
+        assert im.getpixel((250, 250)) == (40, 60, 200, 255) and im.getpixel((450, 450)) != (40, 60, 200, 255)
+
+
+def test_a_cut_out_motif_reaches_the_engine_on_white(client, fake_engine, tmp_path):
+    motif = Image.new("RGBA", (1216, 896), (10, 200, 30, 0))
+    motif.save(tmp_path / "motif.png")
+    image_tools.fit_for_change(tmp_path / "motif.png", 1216, 896, tmp_path)
+    with Image.open(tmp_path / "ausgang.png") as im:
+        assert im.mode == "RGB" and im.getpixel((9, 9)) == (255, 255, 255)
+    assert image_tools.needs_refit(tmp_path / "motif.png", 1216, 896)
+
+
+def test_more_around_a_picture_of_any_size_keeps_its_shape(client, fake_engine, settings):
+    result = change(client, saved_picture(client, Image.effect_noise((1000, 700), 60).convert("RGB")), "outpaint")
+    assert abs(result["width"] / result["height"] - 1000 / 700) < 0.01
+
+
+def test_a_cut_out_motif_stays_cut_out_when_it_is_enlarged(client, fake_engine, settings):
+    install_upscaler(fake_engine)
+    motif = Image.new("RGBA", (128, 64), (10, 200, 30, 0))
+    motif.paste((40, 60, 200, 255), (0, 0, 64, 64))
+    source = saved_picture(client, motif)
+    job = client.post(f"/api/images/{source['id']}/hochskalieren", json={"faktor": 2}).json()
+    wait_for(lambda: job_state(client, job["id"]) in ("fertig", "fehler"))
+    done = client.get(f"/api/jobs/{job['id']}").json()
+    image = client.get(f"/api/images/{done['image_id']}").json()
+    with Image.open(settings.images_dir / image["file"]) as im:
+        assert im.size == (256, 128) and im.getpixel((20, 20))[3] == 255 and im.getpixel((240, 20))[3] == 0
+
+
+def test_a_picture_of_any_size_can_be_upscaled(client, fake_engine):
     """The image editor saves free sizes; the engines work only in steps of 64 pixels."""
     install_upscaler(fake_engine)
-    picture = Image.effect_noise((100, 70), 80).convert("RGB")
-    picture.save(tmp_path / "frei.png")
-    client.post("/api/workspace/picture", content=(tmp_path / "frei.png").read_bytes(),
-                headers={"Content-Type": "image/png"}).raise_for_status()
-    source = client.get("/api/images").json()["items"][0]
+    source = saved_picture(client, Image.effect_noise((100, 70), 80).convert("RGB"))
     assert (source["width"], source["height"]) == (100, 70)
     job = client.post(f"/api/images/{source['id']}/hochskalieren", json={"faktor": 2}).json()
     wait_for(lambda: job_state(client, job["id"]) in ("fertig", "fehler"))

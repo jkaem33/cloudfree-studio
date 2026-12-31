@@ -130,10 +130,6 @@ i18n.register({
         "en": "This image is not a PNG and cannot be used as a source image.",
         "de": "Dieses Bild ist kein PNG und lässt sich nicht als Ausgangsbild nutzen.",
     },
-    "jobs.upscaled_no_edit": {
-        "en": "Upscaled images cannot be edited further. Use the original.",
-        "de": "Hochskalierte Bilder lassen sich nicht weiter bearbeiten. Nimm das Original.",
-    },
     "jobs.mask_missing": {
         "en": "The mask is missing. First mark the area that should change.",
         "de": "Die Maske fehlt. Markier zuerst die Stelle, die sich ändern soll.",
@@ -878,11 +874,11 @@ class JobManager:
                 raise JobError(404, msg("jobs.source_gone"))
             if not str(source.get("file") or "").lower().endswith(".png"):
                 raise JobError(422, msg("jobs.source_not_png"))
-            src_size = (int(source.get("width") or 0), int(source.get("height") or 0))
+            src_size = (int(source.get("width") or 1), int(source.get("height") or 1))
             spec.update(source_image_id=source["id"], width=src_size[0], height=src_size[1],
                         parent_id=source.get("job_id"))
             if art != "hochskalieren" and src_size not in ALLOWED_SIZES:
-                raise JobError(422, msg("jobs.upscaled_no_edit"))
+                spec["width"], spec["height"] = image_tools.working_size(*src_size)
         if art in ("bearbeiten", "retusche"):
             spec.update(preset="entwurf", strength=EDIT_STRENGTH, steps=self._preset_steps("entwurf"),
                         model=TURBO_MODEL, seed=source.get("seed") if source else None)
@@ -1710,12 +1706,17 @@ class JobManager:
         try:
             images: list[Path] = []
             w, h = int(job["width"]), int(job["height"])
+            refit = None
             if art in ("bearbeiten", "retusche", "hochskalieren"):
                 src = self._source_path(job)
                 canvas = prep / "ausgang.png"
-                if art == "retusche":
-                    if job.get("mask_id") == "outpaint":
-                        image_tools.outpaint_canvas(src, w, h, prep)
+                outpaint = job.get("mask_id") == "outpaint"
+                if art != "hochskalieren" and not outpaint and image_tools.needs_refit(src, w, h):
+                    refit = image_tools.fit_for_change(
+                        src, w, h, prep, self._vorlage_path(job.get("mask_id"), "mask") if art == "retusche" else None)
+                elif art == "retusche":
+                    if outpaint:
+                        refit = image_tools.outpaint_canvas(src, w, h, prep)
                     else:
                         mask = self._vorlage_path(job.get("mask_id"), "mask")
                         image_tools.fit_cover(src, w, h, prep / "original.png")
@@ -1723,6 +1724,8 @@ class JobManager:
                     image_tools.masked_canvas(prep / "original.png", prep / "maske.png", canvas)
                 else:
                     image_tools.fit_cover(src, w, h, canvas)
+                    if art == "hochskalieren":
+                        image_tools.save_alpha(src, prep / "deckkraft.png")
                 images.append(canvas)
             elif art == "vorlage":
                 photo = self._vorlage_path((job.get("vorlage") or {}).get("id"), "photo")
@@ -1744,6 +1747,7 @@ class JobManager:
                 upscale_factor=int(upscale or 1),
                 kind=art,
                 mask=prep / "maske.png" if art == "retusche" else None,
+                refit=refit,
             )
             return prep, options
         except BaseException:
@@ -1804,7 +1808,9 @@ class JobManager:
         except Exception:  # noqa: BLE001 - the estimate is secondary, the image is not
             log.exception("Could not write timing.json")
         art = job.get("art") or "text"
-        out_w, out_h = options.output_size(job["width"], job["height"]) if options else (job["width"], job["height"])
+        refit = options.refit if options else None
+        out_w, out_h = (refit.output if refit else options.output_size(job["width"], job["height"]) if options
+                        else (job["width"], job["height"]))
         meta = {
             "job_id": job["id"],
             "parent_id": job.get("parent_id"),
@@ -1847,7 +1853,7 @@ class JobManager:
             # Pillow work and rewriting the PNG (up to 6144 px per side) in a thread, never on the event loop
             await asyncio.to_thread(self._postprocess_file, art, result.path, prep,
                                     image_tools.metadata_items({**meta, "sheet": job["sheet"]}),
-                                    job.get("mask_id") == "outpaint")
+                                    job.get("mask_id") == "outpaint", refit)
         except Exception as exc:  # noqa: BLE001
             log.exception("Could not post-process image %s", job["sheet"])
             job.update(state=FAILED, phase=None, finished_at=now_iso(),
@@ -1868,11 +1874,15 @@ class JobManager:
 
     @staticmethod
     def _postprocess_file(art: str, path: Path, prep: Path | None, items: dict[str, str],
-                          outpaint: bool = False) -> None:
-        if art == "retusche" and prep is not None:
+                          outpaint: bool = False, refit: image_tools.Refit | None = None) -> None:
+        if prep is not None and art == "retusche" and (refit is None or refit.window is None):
             # Mix the original back outside the mask (lab f: bit-identical outside)
             image_tools.blend_back(prep / "original.png", path, prep / "maske.png", path,
                                    empty_outside=outpaint)
+        if prep is not None and refit is not None:
+            image_tools.refit(path, prep, refit)
+        if prep is not None and art == "hochskalieren":
+            image_tools.put_alpha(path, prep / "deckkraft.png")
         path.write_bytes(image_tools.add_png_text(path.read_bytes(), items))
 
     async def _tick(self, job: dict[str, Any]) -> None:

@@ -20,10 +20,12 @@ event loop for large images). Measured and explained in the lab notes
 from __future__ import annotations
 
 import io
+import math
 import re
 import struct
 import unicodedata
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -460,7 +462,7 @@ def fit_cover(src: Path, width: int, height: int, dest: Path) -> None:
     from PIL import Image, ImageOps
 
     with Image.open(src, formats=PICTURE_FORMATS) as im:
-        rgb = im.convert("RGB")
+        rgb = _opaque(im)
     if rgb.size != (width, height):
         rgb = ImageOps.fit(rgb, (width, height), Image.Resampling.LANCZOS, centering=(0.5, 0.5))
     rgb.info = {}
@@ -485,20 +487,163 @@ def reference_crop(src: Path, width: int, height: int, dest: Path) -> tuple[int,
     return size
 
 
-def outpaint_canvas(src: Path, width: int, height: int, prep: Path) -> None:
+def _opaque(im):
+    """RGB on white. A plain conversion would bring back what was cut out: the colours are still there."""
+    from PIL import Image
+
+    if not im.has_transparency_data:
+        return im.convert("RGB")
+    rgba = im.convert("RGBA")
+    paper = Image.new("RGB", im.size, "white")
+    paper.paste(rgba, mask=rgba.getchannel("A"))
+    return paper
+
+
+# ---- Changing a picture whose size no model renders (cut to size, enlarged, from the image editor) ----
+# The models are made for about one megapixel in steps of 64 (engine.SIZES)
+WORK_PIXELS = 1216 * 896
+WORK_STEP = 64
+WORK_MAX_RATIO = 4
+# Up to this many times the working size, a wholly changed picture keeps its own size. Beyond that
+# it would only be blown up.
+KEEP_SIZE_UP_TO = 1.5
+# The part of a picture the engine sees around a marked area: at least this share of each side
+WINDOW_MIN_SHARE = 0.5
+WINDOW_MARGIN = 1.6
+
+
+@dataclass(frozen=True)
+class Refit:
+    """How the result of a change goes back into the picture it came from."""
+
+    output: tuple[int, int]
+    # The part that was rendered (left, top, width, height), for a marked area
+    window: tuple[int, int, int, int] | None = None
+
+
+def working_size(width: int, height: int) -> tuple[int, int]:
+    """The size in which a picture of this size is changed: same shape, about one megapixel."""
+    ratio = min(WORK_MAX_RATIO, max(1 / WORK_MAX_RATIO, width / height))
+    best = None
+    for h in range(WORK_STEP * 8, WORK_STEP * 33, WORK_STEP):
+        w = max(1, round(h * ratio / WORK_STEP)) * WORK_STEP
+        share = w * h / WORK_PIXELS
+        if 0.8 <= share <= 1.1:
+            off = abs(math.log(w / h / ratio)) + 0.1 * abs(share - 1)
+            if best is None or off < best[0]:
+                best = (off, w, h)
+    assert best is not None
+    return best[1], best[2]
+
+
+def needs_refit(src: Path, width: int, height: int) -> bool:
+    from PIL import Image
+
+    with Image.open(src, formats=PICTURE_FORMATS) as im:
+        return im.size != (width, height) or im.has_transparency_data
+
+
+def fit_for_change(src: Path, width: int, height: int, prep: Path, mask_png: Path | None = None) -> Refit:
+    """Input for changing a picture of any size: `ausgang.png` in the size of the run, and what `refit` needs.
+
+    With a mask only a window around it is rendered, so that a large picture keeps its sharpness;
+    `original.png` and `maske.png` are this window in the picture's own resolution.
+    """
+    from PIL import Image
+
+    with Image.open(src, formats=PICTURE_FORMATS) as im:
+        rgb = _opaque(im)
+    size = rgb.size
+    if mask_png is None:
+        _save_png(rgb.resize((width, height), Image.Resampling.LANCZOS), prep / "ausgang.png")
+        large = size[0] * size[1] > KEEP_SIZE_UP_TO * width * height
+        return Refit(output=_same_shape(size, width * height) if large else size)
+    mask = _load_mask(mask_png, size)
+    box = mask.getbbox()
+    if box is None:
+        raise BildwerkError(msg("bildwerk.mask_empty"))
+    share = min(1.0, max(WINDOW_MIN_SHARE, width / size[0], WINDOW_MARGIN * (box[2] - box[0]) / size[0],
+                         WINDOW_MARGIN * (box[3] - box[1]) / size[1]))
+    w, h = max(1, round(size[0] * share)), max(1, round(size[1] * share))
+    x = min(size[0] - w, max(0, (box[0] + box[2] - w) // 2))
+    y = min(size[1] - h, max(0, (box[1] + box[3] - h) // 2))
+    part = (x, y, x + w, y + h)
+    _save_png(rgb.crop(part), prep / "original.png")
+    _save_png(mask.crop(part), prep / "maske.png")
+    _save_png(rgb.crop(part).resize((width, height), Image.Resampling.LANCZOS), prep / "ausschnitt.png")
+    masked_canvas(prep / "ausschnitt.png", prep / "maske.png", prep / "ausgang.png")
+    (prep / "quelle.png").write_bytes(src.read_bytes())
+    return Refit(output=size, window=(x, y, w, h))
+
+
+def refit(result: Path, prep: Path, back: Refit) -> None:
+    """Bring the result of `fit_for_change` back to the picture: its size, and only the marked area in it."""
+    from PIL import Image
+
+    with Image.open(result, formats=("PNG",)) as im:
+        new = im.convert("RGB")
+    size = back.window[2:] if back.window else back.output
+    if new.size != size:
+        new = new.resize(size, Image.Resampling.LANCZOS)
+    _save_png(new, result)
+    if back.window is None:
+        return
+    blend_back(prep / "original.png", result, prep / "maske.png", result)
+    with Image.open(result, formats=("PNG",)) as im:
+        new = im.convert("RGB")
+    with Image.open(prep / "quelle.png", formats=PICTURE_FORMATS) as im:
+        clear = im.has_transparency_data
+        out = im.convert("RGBA" if clear else "RGB")
+    changed = None
+    if clear:  # outside the marked area everything stays as clear as it was
+        with Image.open(prep / "maske.png", formats=("PNG",)) as m:
+            changed = _soft_edge(m.convert("L")).point(lambda v: 255 if v else 0)
+    out.paste(new, back.window[:2], changed)
+    out.info = {}
+    _save_png(out, result)
+
+
+def _same_shape(size: tuple[int, int], pixels: int) -> tuple[int, int]:
+    scale = math.sqrt(pixels / (size[0] * size[1]))
+    return max(1, round(size[0] * scale)), max(1, round(size[1] * scale))
+
+
+def outpaint_canvas(src: Path, width: int, height: int, prep: Path) -> Refit | None:
     """Preserve the engine's supported resolution and reserve the outer eighth on each edge."""
     from PIL import Image
 
     dx, dy = width // 8, height // 8
     center = (dx, dy, width - dx, height - dy)
     with Image.open(src, formats=PICTURE_FORMATS) as source:
-        small = source.convert("RGB").resize((width - 2 * dx, height - 2 * dy), Image.Resampling.LANCZOS)
+        small = _opaque(source).resize((width - 2 * dx, height - 2 * dy), Image.Resampling.LANCZOS)
     original = Image.new("RGB", (width, height))
     original.paste(small, center)
     mask = Image.new("L", (width, height), 255)
     mask.paste(0, center)
     _save_png(original, prep / "original.png")
     _save_png(mask, prep / "maske.png")
+    return None if source.size == (width, height) else Refit(output=_same_shape(source.size, width * height))
+
+
+def save_alpha(src: Path, dest: Path) -> None:
+    """The opacity of a cut-out picture: an upscaler only knows colours."""
+    from PIL import Image
+
+    with Image.open(src, formats=PICTURE_FORMATS) as im:
+        if im.has_transparency_data:
+            _save_png(im.convert("RGBA").getchannel("A"), dest)
+
+
+def put_alpha(result: Path, alpha_png: Path) -> None:
+    from PIL import Image
+
+    if not alpha_png.is_file():
+        return
+    with Image.open(result, formats=("PNG",)) as im, Image.open(alpha_png, formats=("PNG",)) as a:
+        out = im.convert("RGB")
+        out.putalpha(a.resize(out.size, Image.Resampling.LANCZOS))
+    out.info = {}
+    _save_png(out, result)
 
 
 def masked_canvas(src: Path, mask_png: Path, dest: Path) -> None:
