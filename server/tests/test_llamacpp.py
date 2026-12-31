@@ -21,6 +21,8 @@ from types import SimpleNamespace
 import pytest
 
 from studio_server import hardware, i18n, llm, llm_llamacpp
+from studio_server.assistant import Assistant
+from studio_server.chats import ChatStore
 from studio_server.llm import CONTEXT_LIMIT, ContextFull, LLMService, MlxBackend, Unresponsive
 from studio_server.llm_backends import backend_info, choose_backend, create_llm_backend, detect_format, normalize_backend
 from studio_server.llm_llamacpp import (
@@ -439,6 +441,56 @@ async def test_stop_frees_the_chat_from_a_server_that_hangs(setup, soon, monkeyp
         configure(exe, log=str(log_path))
         await svc.ensure_loaded()
         assert (await collect(svc, MESSAGES))[-1][1]["finish_reason"] == "stop"
+    finally:
+        svc.shutdown()
+
+
+@pytest.mark.anyio
+async def test_the_answer_comes_by_itself_when_the_server_hung(setup, soon, settings, monkeypatch):
+    """The connection breaks a moment before the process is gone: the second try must not go to the one that is ending."""
+    make, exe, log_path = setup
+    configure(exe, log=str(log_path), script=["Ja."])
+    svc = LLMService(make(), idle_minutes=0)
+
+    def ends_late(proc, grace, terminate=llm_llamacpp._terminate):
+        if svc.backend._guard is not None:
+            svc.backend._guard.cut()
+            time.sleep(0.4)
+        terminate(proc, grace)
+
+    monkeypatch.setattr(llm_llamacpp, "_terminate", ends_late)
+    settings.ensure_dirs()
+    chats = ChatStore(settings.chats_dir, settings.chats_trash_dir)
+    assistant = Assistant(llm=svc, workbench=Workbench(), chats=chats)
+    try:
+        await svc.ensure_loaded()
+        hung = svc.backend.proc
+        os.kill(hung.pid, signal.SIGSTOP)
+        run = assistant.start_chat(chats.create(None)["id"], "Hallo", False)
+        events = [item async for _, *item in run.follow()]
+        assert [name for name, _ in events if name != "token"] == ["reading", "loading", "reading", "done"]
+        assert events[-1][1]["message"]["content"] == "Ja."
+        assert svc.backend.proc is not hung and not alive(hung.pid)
+    finally:
+        svc.shutdown()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("free", [60, 0.5])
+async def test_after_a_stop_a_server_may_finish_the_part_it_reads(setup, soon, monkeypatch, free):
+    """It says that it lives, but takes nothing new until then: it is ended only if that has no end."""
+    make, exe, log_path = setup
+    monkeypatch.setattr(llm_llamacpp, "FREE_SECONDS", free)
+    configure(exe, log=str(log_path), prompt_seconds=2.5, script=["Ja."])
+    svc = LLMService(make(), idle_minutes=0)
+    stop = threading.Event()
+    try:
+        await svc.ensure_loaded()
+        proc = svc.backend.proc
+        threading.Timer(0.3, stop.set).start()
+        assert (await collect(svc, MESSAGES, stop=stop))[-1][1]["finish_reason"] == "stopped"
+        await asyncio.sleep(1.5)
+        assert alive(proc.pid) is (free > 1)
     finally:
         svc.shutdown()
 

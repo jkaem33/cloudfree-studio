@@ -79,6 +79,7 @@ STARTED = time.monotonic()
 LOCK = threading.Lock()
 PIECES = [0]
 REQUESTS = [0]
+READING = threading.Lock()
 
 
 def arg(name, default=None):
@@ -178,6 +179,9 @@ class Handler(BaseHTTPRequestHandler):
                 "bos_token": "<|endoftext|>",
                 "eos_token": "<|endoftext|>",
             })
+        if self.path == "/slots":
+            with READING:  # like the real server: the answer comes between two parts of a prompt
+                return self._json(200, [])
         self._json(404, {"error": {"code": 404, "message": "File Not Found", "type": "not_found_error"}})
 
     def do_POST(self):
@@ -297,7 +301,8 @@ class Handler(BaseHTTPRequestHandler):
         reading = float(CONFIG.get("prompt_seconds") or 0)
         parts = int(CONFIG.get("prompt_parts") or 0) if body.get("return_progress") else 0
         if not parts:
-            time.sleep(reading)
+            with READING:
+                time.sleep(reading)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")

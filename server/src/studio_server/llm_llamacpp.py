@@ -350,8 +350,9 @@ def answers(port: int, timeout: float = 2.0) -> bool:
 QUIET_SECONDS = 15.0
 PROBE_SECONDS = 3.0
 PROBES = 3
-# After a Stop: until then the server must take another task. The part it computes at that moment runs to its end.
-FREE_SECONDS = 60.0
+# After a Stop: until then the server must take another task. The part it computes at that moment runs to its end, and
+# without a graphics card that can take minutes (2048 tokens, or a picture)
+FREE_SECONDS = 300.0
 # It does not react, so it hardly ends by itself
 HUNG_GRACE_SECONDS = 1.0
 
@@ -692,7 +693,8 @@ class LlamaCppBackend:
     # ---- Process -------------------------------------------------------------
     def alive(self) -> bool:
         proc = self.proc
-        return proc is not None and proc.poll() is None
+        # one that hung is on its way out, also while its process is still there
+        return proc is not None and proc is not self._hung and proc.poll() is None
 
     def pids(self) -> list[int]:
         proc = self.proc
