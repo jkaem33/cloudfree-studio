@@ -282,9 +282,9 @@ i18n.register({
     # Only beside the standard instruction, while the chat has no tool for it (`ChatContext.makes_images`)
     "context.no_images": {
         "en": "You cannot make a picture here yourself right now. If the user wants one, write an English image prompt in a "
-              "code block; one click takes it over into the Image area.",
+              "code block with the language prompt; one click takes it over into the Image area.",
         "de": "Du kannst hier gerade selbst kein Bild machen. Möchte der Nutzer eins, schreib einen englischen Bild-Prompt in "
-              "einen Codeblock; ein Klick übernimmt ihn in den Bereich Bild.",
+              "einen Codeblock mit der Sprache prompt; ein Klick übernimmt ihn in den Bereich Bild.",
     },
     # In front of a question that comes later than the time in the base instruction (`ChatContext.clock`)
     "context.clock": {"en": "[Cloudfree Studio: it is now {time}.]", "de": "[Cloudfree Studio: Es ist jetzt {time} Uhr.]"},

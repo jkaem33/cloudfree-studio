@@ -1,9 +1,9 @@
 /** Charts, flowcharts and sequence diagrams of an answer, drawn as SVG. What is read and where things go: lib/chart.ts, mermaid.ts, diagram.ts. */
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { tableOnly, parseChart, slices, ticks, type ChartSpec } from '../lib/chart'
+import { formatted, tableOnly, parseChart, slices, ticks, withUnit, type ChartSpec } from '../lib/chart'
 import { FONT, LINE_HEIGHT, placeFlow, placeSequence, textWidth, type PlacedEdge, type PlacedFlow, type PlacedNode, type PlacedSequence } from '../lib/diagram'
 import { parseMermaid } from '../lib/mermaid'
-import { useLang, useT, type Lang } from '../i18n'
+import { useLang, useT } from '../i18n'
 import { ChartKey, ChartPatterns, dashOf, patternOf, useChartMarks } from './ChartMarks'
 import './diagram.css'
 
@@ -33,15 +33,6 @@ export function DrawingView({ drawing }: { drawing: Drawing }) {
 }
 
 /* ---------- charts ---------- */
-
-const formats = new Map<string, Intl.NumberFormat>()
-function formatted(value: number, lang: Lang, compact = false): string {
-  const key = `${lang}${compact}`
-  if (!formats.has(key)) formats.set(key, new Intl.NumberFormat(lang, compact ? { notation: 'compact', maximumFractionDigits: 1 } : { maximumFractionDigits: 2 }))
-  return formats.get(key)!.format(value).replace(/^-/, '−')
-}
-const withUnit = (value: number | null, unit: string, lang: Lang) =>
-  value === null ? '–' : `${formatted(value, lang)}${unit ? (unit === '%' && lang === 'en' ? unit : `\u00a0${unit}`) : ''}`
 
 export function ChartTable({ chart }: { chart: ChartSpec }) {
   const lang = useLang()

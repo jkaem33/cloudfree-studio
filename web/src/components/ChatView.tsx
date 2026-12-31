@@ -58,7 +58,6 @@ import { BusyError, CHATS_NOTE, CONDENSE_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION
 import { QUEUE_MAX, enqueue } from '../state/queue'
 import { errorText, useStudio, type HelperState } from '../state/studio'
 import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
-import { plainChoices } from '../lib/choice'
 import { approx, decimal, loadingText } from '../lib/format'
 import { loadedModelName } from '../lib/models'
 import { askedFormat } from '../lib/madeFormat'
@@ -85,6 +84,7 @@ import type { ChatImage } from '../api/types'
 import { CHAT_FOCUS_EVENT, bestRange, focusChatMessage, highlightRanges, termRanges, type ChatFocus } from '../lib/chatSearch'
 import { ModelPill } from './ModelPill'
 import { OwnText } from './OwnText'
+import { copyOf } from '../lib/copyAnswer'
 import { openFor } from './ChatFind'
 import { ModelsButton } from './ModelsButton'
 import { ChatAuftraege } from './BigIdeas'
@@ -2137,7 +2137,8 @@ function CopyText({ text }: { text: string }) {
   if (!useCopyAllowed() || !text) return null
   return (
     <button type="button" className="btn btn--secondary btn--xs" onClick={async () => {
-      if (!(await copyText(plainChoices(text)))) return
+      const copy = copyOf(text)
+      if (!(await copyText(copy.text, copy.html))) return
       announce(t('chat.answer.copied'))
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1600)
@@ -2527,7 +2528,8 @@ function AssistantMessage({
                 type="button"
                 className="msg__copy"
                 onClick={async () => {
-                  if (await copyText(plainChoices(m.content))) {
+                  const { text, html } = copyOf(m.content)
+                  if (await copyText(text, html)) {
                     announce(t('chat.answer.copied'))
                     setCopied(true)
                     window.setTimeout(() => setCopied(false), 1600)

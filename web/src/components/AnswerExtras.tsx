@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
-import { Bookmark, CornerDownRight, Ellipsis, Eye, FilePenLine, FoldVertical, GitFork, History, SquarePen, X } from 'lucide-react'
+import { Bookmark, Copy, CornerDownRight, Ellipsis, Eye, FilePenLine, FoldVertical, GitFork, History, SquarePen, X } from 'lucide-react'
 import type { AnswerCheck } from '../api/chatView'
+import { plainChoices } from '../lib/choice'
 import { calm, chatAction } from '../lib/chatView'
 import { clearView } from '../lib/underlap'
 import { useBookmark } from '../state/chatShelf'
@@ -9,7 +10,7 @@ import type { UiMessage } from '../state/chats'
 import { errorText } from '../state/studio'
 import { useT } from '../i18n'
 import { MenuButton, NOTHING, type MenuEntry } from './ChatExtras'
-import { IconButton, Spinner, useToast } from './ui'
+import { IconButton, Spinner, copyText, useCopyAllowed, useToast } from './ui'
 import './chat-surface.css'
 
 /** What the menu of an answer also offers. */
@@ -36,10 +37,16 @@ export function AnswerButtons({ chat, m, hints, more }: { chat: string; m: UiMes
       toast(t('chatView.bookmark.failed', { error: errorText(err) }), 'error')
     }
   }
+  const mayCopy = useCopyAllowed()
+  const copySigns = async () => {
+    if (await copyText(plainChoices(m.content))) toast(t('chat.answer.copied'))
+    else toast(t('chat.menu.copyFailed'), 'error')
+  }
   const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
   const items: MenuEntry[] = [
     { key: 'bookmark', label, icon: <Bookmark {...icon} fill={on ? 'currentColor' : 'none'} />, onSelect: () => void mark() },
     ...(more.edit ? [{ key: 'edit', label: t('chatTools.editor.open'), hint: t('chatView.more.editHint'), icon: <FilePenLine {...icon} />, onSelect: more.edit }] : []),
+    ...(mayCopy ? [{ key: 'signs', label: t('chatView.more.signs'), hint: t('chatView.more.signsHint'), icon: <Copy {...icon} />, onSelect: () => void copySigns() }] : []),
     {
       key: 'check',
       label: t('chatView.more.check'),

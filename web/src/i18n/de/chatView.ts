@@ -74,6 +74,8 @@ export const chatView: Shape<typeof en> = {
     check: 'Was übersehe ich?',
     checkHint: 'Das Chatmodell liest Frage und Antwort noch einmal',
     editHint: 'von Hand oder mit einem Wunsch',
+    signs: 'Mit Formatzeichen kopieren',
+    signsHint: 'Sterne und Rauten bleiben, für Programme mit Markdown',
     newChat: 'In einem neuen Chat weiter',
     branch: 'Mit allem bis hier',
     branchHint: 'Eine Kopie dieses Chats bis zu dieser Antwort',

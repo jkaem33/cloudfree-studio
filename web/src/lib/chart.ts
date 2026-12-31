@@ -5,6 +5,8 @@
  * Models write JSON with small mistakes. What can be read without guessing is read: numbers as
  * text ("1.200", "12,5 %"), a missing comma does not. Without a valid chart the block stays code.
  */
+import type { Lang } from '../i18n'
+
 export type ChartType = 'bar' | 'line' | 'area' | 'pie'
 export interface ChartSeries {
   name: string
@@ -97,3 +99,12 @@ export function slices(chart: ChartSpec): { label: string; value: number; rest: 
   const small = all.slice(SERIES_MAX - 1)
   return [...all.slice(0, SERIES_MAX - 1), { label: '', value: small.reduce((sum, s) => sum + s.value, 0), rest: small.length }]
 }
+
+const formats = new Map<string, Intl.NumberFormat>()
+export function formatted(value: number, lang: Lang, compact = false): string {
+  const key = `${lang}${compact}`
+  if (!formats.has(key)) formats.set(key, new Intl.NumberFormat(lang, compact ? { notation: 'compact', maximumFractionDigits: 1 } : { maximumFractionDigits: 2 }))
+  return formats.get(key)!.format(value).replace(/^-/, '−')
+}
+export const withUnit = (value: number | null, unit: string, lang: Lang) =>
+  value === null ? '–' : `${formatted(value, lang)}${unit ? (unit === '%' && lang === 'en' ? unit : `\u00a0${unit}`) : ''}`

@@ -644,11 +644,14 @@ export function useCopyAllowed(): boolean {
   )
 }
 
-/** Copies text; true only if it really is on the clipboard. */
-export async function copyText(text: string): Promise<boolean> {
+/** Copies text; true only if it really is on the clipboard. `html`: the same for programs that keep formatting. */
+export async function copyText(text: string, html?: string): Promise<boolean> {
   if (copyOff) return false
   try {
-    await navigator.clipboard.writeText(text)
+    if (html && typeof ClipboardItem !== 'undefined') {
+      const as = (type: string, value: string) => ({ [type]: new Blob([value], { type }) })
+      await navigator.clipboard.write([new ClipboardItem({ ...as('text/plain', text), ...as('text/html', html) })])
+    } else await navigator.clipboard.writeText(text)
     return true
   } catch {
     // Clipboard API needs a secure context; LAN over http is not one.
@@ -661,8 +664,12 @@ export async function copyText(text: string): Promise<boolean> {
     ta.select()
     // execCommand answers true even if a listener cancelled the copy: watch the event itself
     let copied = false
-    const watch = (e: Event) => {
+    const watch = (e: ClipboardEvent) => {
       copied = !e.defaultPrevented
+      if (!copied || !html || !e.clipboardData) return
+      e.clipboardData.setData('text/plain', text)
+      e.clipboardData.setData('text/html', html)
+      e.preventDefault()
     }
     window.addEventListener('copy', watch)
     let ok: boolean

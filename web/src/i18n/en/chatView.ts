@@ -71,6 +71,8 @@ export const chatView = {
     check: 'What am I missing?',
     checkHint: 'The chat model reads question and answer again',
     editHint: 'by hand or with a request',
+    signs: 'Copy with the signs of formatting',
+    signsHint: 'Keeps stars and hashes, for programs that use Markdown',
     newChat: 'Go on in a new chat',
     branch: 'With everything up to here',
     branchHint: 'A copy of this chat up to this answer',

@@ -74,3 +74,17 @@ it('a <br> in a table is a new line', async () => {
   expect(host.querySelector('td')!.innerHTML).toMatch(/^eins<br>\s*zwei$/)
   expect(host.querySelectorAll('td')[1].innerHTML).toBe('x')
 })
+
+it('offers a picture for a description of one, not for a letter in the same kind of box', async () => {
+  const use = vi.fn()
+  const box = (text: string, lang = '') => `\`\`\`${lang}\n${text}\n\`\`\``
+  const letter = 'Dear Sir or Madam,\n\nI hereby cancel my contract. Please send me a detailed confirmation; the background is my move.\n\nKind regards'
+  const picture = 'A red bicycle leaning against a white wall in Lisbon, soft morning light, shallow depth of field, 35mm photograph, warm palette'
+  for (const [text, offered] of [
+    [box(letter), false], [box('Milch, Brot, Butter und zwei Flaschen Wasser für das ganze Wochenende bitte'), false], [box('Sommerfest am 14. Mai um 15 Uhr im Garten der Familie Berger, bitte bring gute Laune mit', 'text'), false],
+    [box(picture), true], [box(picture, 'text'), true], [box('Ein rotes Fahrrad', 'prompt'), true],
+  ] as const) {
+    await act(async () => root.render(<Markdown text={text} onUsePrompt={use} />))
+    expect(!!host.querySelector('.md-code__btn--accent'), text).toBe(offered)
+  }
+})

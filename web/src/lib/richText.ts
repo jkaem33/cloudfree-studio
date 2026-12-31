@@ -12,7 +12,7 @@ import { remarkPlainStars, writtenNumbers } from './writtenAs'
 
 type Plugins = NonNullable<Options['remarkPlugins']>
 
-interface Md {
+export interface Md {
   type: string
   children?: Md[]
   value?: string
@@ -25,6 +25,7 @@ interface Md {
   lang?: string | null
   meta?: string | null
   url?: string
+  alt?: string | null
   label?: string | null
   identifier?: string
   position?: { start: { offset?: number }; end: { offset?: number } }

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, Check, Copy, FileText, MessagesSquare, Pencil, X } from 'lucide-react'
 import type { ChatsApi, UiMessage } from '../state/chats'
+import { copyOf } from '../lib/copyAnswer'
 import { chatDate } from '../lib/format'
 import { useT } from '../i18n'
 import { Markdown } from './Markdown'
@@ -289,7 +290,8 @@ function Message({ m }: { m: UiMessage }) {
           <div className="msg__foot">
             <button type="button" className="msg__copy" aria-label={t('chatView.beside.copy')} title={t('chatView.beside.copy')}
               onClick={async () => {
-                if (!(await copyText(m.content))) return
+                const { text, html } = copyOf(m.content)
+                if (!(await copyText(text, html))) return
                 announce(t('chat.answer.copied'))
                 setCopied(true)
                 window.setTimeout(() => setCopied(false), 1600)

@@ -12,6 +12,7 @@ import { ChartTable, DRAWN_LANGS, DrawingView, readDrawing } from './Diagram'
 import { parseChoice, settleChoice } from '../lib/choice'
 import { remarkPlainStars, remarkWrittenNumbers } from '../lib/writtenAs'
 import { cachedHighlight, highlight } from '../lib/highlight'
+import { isImagePrompt } from '../lib/imagePrompt'
 import { mightHaveMath, normalizeMath, withoutOpenFormula } from '../lib/math'
 import { pageFromHref, remarkPageLinks } from '../lib/pageLinks'
 import { remarkSourceLinks, sourceFromHref } from '../lib/knowledgeLinks'
@@ -142,7 +143,7 @@ function CodeBlock({
   // a question with buttons; one that is not complete or not readable stays code
   const asks = lang?.toLowerCase() === 'choice'
   const choice = useMemo(() => (asks ? parseChoice(code) : null), [asks, code])
-  // a fence without a language is how Qwen hands over prose, above all image prompts: wrap it
+  // a fence without a language is how models hand over prose, such as a letter or an image prompt: wrap it
   const prose = !lang || lang === 'text' || lang === 'plaintext' || lang === 'prompt'
   const lines = useHighlight(code, lang, !live && !prose)
   const lineCount = code ? code.split('\n').length : 0
@@ -202,7 +203,7 @@ function CodeBlock({
       <div className="md-code__bar">
         <span className="md-code__lang">{prose ? t('chat.md.text') : lang}</span>
         <span className="md-code__actions">
-          {prose && onUsePrompt && (
+          {onUsePrompt && (lang === 'prompt' || (prose && !live && isImagePrompt(code))) && (
             <button type="button" className="md-code__btn md-code__btn--accent" onClick={() => onUsePrompt(code)}>
               <ImagePlus width={14} height={14} strokeWidth={1.75} aria-hidden />
               {t('chat.helper.useInImage')}
