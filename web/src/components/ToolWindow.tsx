@@ -20,11 +20,13 @@ function start(id:string):Bounds{
   return clamp({x:innerWidth*.35,y:innerHeight*.15,width:560,height:540})
 }
 
+/** In the workspace, over it as a panel, or in a browser window of its own. */
+export type Where='page'|'float'|'window'
 type Props={children:ReactNode;title:string;
   /** How to begin, under the title while the tool stands in its place. */
   hint?:string
-  id:string;open:boolean;onDetached?:(value:boolean)=>void
-  /** Opens the area the tool belongs to: docked into a hidden one it would vanish. */
+  id:string;/** The workspace is open. A window of its own stays when it closes. */ open:boolean;onPlace?:(where:Where)=>void
+  /** Opens the workspace at the tool: docked into a hidden area it would vanish. */
   reveal?:()=>void
   /** What runs in the workspace. A tool in its own window shows it as well: the main window can be hidden behind it. */
   run?:{busy:boolean;text:string;error:string;stop:()=>void}}
@@ -38,7 +40,7 @@ function place(host:HTMLElement,target:HTMLElement){
     inner.dispatchEvent(new Event('close'))
   }
 }
-export function ToolWindow({children,title,hint,id,open,onDetached,reveal,run}:Props){
+export function ToolWindow({children,title,hint,id,open,onPlace,reveal,run}:Props){
   const t=useT()
   const app=shellApp()  // the one for Windows and Linux opens no further windows
   const [host]=useState(()=>document.createElement('div'))
@@ -53,7 +55,7 @@ export function ToolWindow({children,title,hint,id,open,onDetached,reveal,run}:P
   const lift=useCallback(()=>{host.style.zIndex=String(++topLayer)},[host])
   const dock=()=>{
     float(false);attach(undefined);warn(false)
-    if(slot.current?.closest('[hidden]'))reveal?.()
+    if(!open||slot.current?.closest('[hidden]'))reveal?.()
     else docked.current=true
   }
   function separate(){
@@ -78,10 +80,13 @@ export function ToolWindow({children,title,hint,id,open,onDetached,reveal,run}:P
     if(detached||docked.current)host.querySelector('button')?.focus()
     if(detached)lift()
     docked.current=false
-    onDetached?.(detached)
     return ()=>{host.remove()}
   // The host stays mounted while its document changes so controls retain edits.
-  },[host,popup,floating,detached,onDetached,lift])
+  },[host,popup,floating,detached,lift])
+  const placed=useEffectEvent(()=>onPlace?.(popup?'window':floating?'float':'page'))
+  useLayoutEffect(()=>{placed()},[popup,floating])
+  // Closed by the person while something runs: it goes on where it can be seen and stopped
+  const closed=useEffectEvent(()=>{if(!open&&run?.busy)reveal?.()})
   useLayoutEffect(()=>{
     if(!floating){host.removeAttribute('style');return}
     const {x,y,width,height}=box
@@ -111,6 +116,7 @@ export function ToolWindow({children,title,hint,id,open,onDetached,reveal,run}:P
       // Adopt the live subtree back synchronously before React's state update.
       if(slot.current && host.ownerDocument!==document)place(host,slot.current)
       attach(active=>active===popup?undefined:active)
+      closed()
     }
     const stop=()=>popup.close()
     const poll=setInterval(()=>{if(popup.closed)close()},350)
@@ -166,9 +172,7 @@ export function ToolWindow({children,title,hint,id,open,onDetached,reveal,run}:P
     window.addEventListener('resize',resize)
     return ()=>{window.removeEventListener('studio:dockAll',reset);window.removeEventListener('resize',resize)}
   },[])
-  useEffect(()=>{
-    if(!open && detached)window.dispatchEvent(new Event('studio:dockAll'))
-  },[open,detached])
+  useEffect(()=>{if(!open)float(false)},[open])
   const label=t('models.workspace.dockTool')+' · '+title
   const move=t('models.workspace.moveTool')
   const controls=(size:boolean)=>({
@@ -203,7 +207,7 @@ export function ToolWindow({children,title,hint,id,open,onDetached,reveal,run}:P
       if(at!==halt.current)used.current=at
     }}>
       <div className="tool-strip">
-        {floating?<button type="button" className="tool-handle" {...controls(false)} title={move} aria-label={title+' · '+move}><GripHorizontal size={16}/>{title}</button>:hint?<h3>{title}</h3>:<span className="tool-strip__name" />}
+        {floating?<button type="button" className="tool-handle" {...controls(false)} title={move} aria-label={title+' · '+move}><GripHorizontal size={16}/>{title}</button>:hint||popup?<h3>{title}</h3>:<span className="tool-strip__name" />}
         {detached?<button type="button" className="icon-btn" onClick={dock} aria-label={label} title={label}><PanelsTopLeft size={17}/></button>:
           <button type="button" className="icon-btn" onClick={()=>float(true)} aria-label={t('models.workspace.floatTool')+' · '+title} title={t('models.workspace.floatTool')}><PictureInPicture2 size={17}/></button>}
         {!popup&&app!=='desktop'&&<button type="button" className="icon-btn" onClick={separate} aria-label={t('models.workspace.externalTool')+' · '+title} title={t('models.workspace.externalTool')}><AppWindow size={17}/></button>}

@@ -197,3 +197,43 @@ it('offers a window of its own only where the app opens one, and names the limit
     vi.unstubAllGlobals()
   }
 })
+
+it('keeps its own window when the workspace closes, and leads back to what still runs there', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  vi.stubGlobal('localStorage',{getItem:()=>null,setItem:vi.fn()})
+  const dialog = document.createElement('dialog')
+  document.body.append(dialog)
+  const root = createRoot(dialog)
+  const popup = Object.assign(new EventTarget(), {closed:false, document:document.implementation.createHTMLDocument(), close:vi.fn()})
+  const window_ = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  const reveal = vi.fn(), places:string[] = []
+  const show = (open:boolean,busy=false) => act(()=>root.render(<ToolWindow open={open} id="stay" title="Test" reveal={reveal} onPlace={at=>places.push(at)}
+    run={{busy,text:'',error:'',stop:()=>{}}}><Counter/></ToolWindow>))
+  const strip = (at:number) => act(()=>dialog.querySelectorAll<HTMLButtonElement>('.tool-strip button')[at].click())
+  const shut = () => act(()=>{popup.dispatchEvent(new Event('pagehide'))})
+  try {
+    show(true)
+    strip(0)
+    // a panel lies over the workspace and goes with it
+    show(false)
+    expect(dialog.querySelector('.tool-float')).toBeNull()
+    show(true)
+    strip(1)
+    show(false)
+    expect(popup.document.querySelector('.counter')).toBeTruthy()
+    shut()
+    expect(dialog.querySelector('.counter')).toBeTruthy()
+    expect(reveal).not.toHaveBeenCalled()
+    show(true)
+    strip(1)
+    show(false,true)
+    shut()
+    expect(reveal).toHaveBeenCalledOnce()
+    expect(places).toEqual(['page','float','page','window','page','window','page'])
+  } finally {
+    act(()=>root.unmount())
+    dialog.remove()
+    window_.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})

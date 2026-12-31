@@ -6,6 +6,7 @@ import type { Model } from '../api/models'
 import type { Status } from '../api/types'
 import { setDraft } from '../lib/drafts'
 import { openTool, TOOLS, type Tool } from '../lib/workspaceTools'
+import { renamePage } from '../lib/workspaceAddress'
 import { ToastProvider } from './ui'
 import { Workspace } from './Workspace'
 
@@ -44,6 +45,7 @@ beforeEach(async () => {
   answer = () => ({ text: 'answer', model: 'alpha', stats: {} })
   studio.status = { diktat: undefined }
   localStorage.clear()
+  history.replaceState(null, '', '/chat')
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
     const call = { path, method: init.method ?? 'GET', signal: init.signal,
@@ -944,4 +946,90 @@ it('has no second page header: screen readers list one for the whole window', as
   expect(landmarks()).toEqual([])
   await tool('compose')
   expect(landmarks()).toEqual([])
+})
+
+const CLOSE = '.workspace-bar__side > .icon-btn:last-child'
+/** The browser steps through its history a moment later. */
+const travel = (step: () => void) => act(async () => { step(); await new Promise(ok => setTimeout(ok, 40)) })
+
+it('stands in the address, so that Back closes it and Forward opens it where it was', async () => {
+  expect(location.hash).toBe('#workspace')
+  const entries = history.length
+  await tool('learn')
+  expect(location.pathname + location.hash).toBe('/chat#workspace/learn')
+  // a new chat got its id meanwhile: Back must not lead to an empty one
+  renamePage('/chat/abc', null)
+  expect(location.pathname + location.hash).toBe('/chat/abc#workspace/learn')
+  await travel(() => history.back())
+  expect([dialog().open, location.pathname + location.hash]).toEqual([false, '/chat/abc'])
+  await travel(() => history.forward())
+  expect([dialog().open, all('.work-area:not([hidden])')[0].dataset.area]).toEqual([true, 'learnTab'])
+  // the close button takes the entry away again
+  await click(dialog().querySelector<HTMLButtonElement>(CLOSE)!)
+  await travel(() => {})
+  expect([dialog().open, location.pathname + location.hash, history.length]).toEqual([false, '/chat/abc', entries])
+})
+
+it('opens again at the same tool after a reload, and at the overview for an address it does not know', async () => {
+  for (const [hash, area] of [['#workspace/speak', 'soundTab'], ['#workspace/gone', undefined]] as const) {
+    act(() => root.unmount())
+    history.replaceState(null, '', `/chat${hash}`)
+    root = createRoot(host)
+    await act(async () => root.render(<ToastProvider><Workspace /></ToastProvider>))
+    expect([dialog().open, all('.work-area:not([hidden])')[0]?.dataset.area]).toEqual([true, area])
+    act(() => dialog().close())
+    expect(location.hash).toBe('')
+  }
+})
+
+it('asks before Back stops a run, and closes what lies on top first', async () => {
+  answer = call => call.path.endsWith('/step') ? new Promise(() => {}) : []
+  await tool('steps')
+  await type(input(), 'source')
+  await click(button('Run steps'))
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  await travel(() => history.back())
+  expect([dialog().open, location.hash, steps()[0].signal!.aborted]).toEqual([true, '#workspace/steps', false])
+  confirm.mockReturnValue(true)
+  await travel(() => history.back())
+  expect([dialog().open, location.hash, steps()[0].signal!.aborted]).toEqual([false, '', true])
+
+  await tool('layers')
+  await click(button('Start with an empty page'))
+  const editor = document.querySelector<HTMLDialogElement>('dialog.layer-editor')!
+  await travel(() => history.back())
+  expect([editor.open, dialog().open, location.hash]).toEqual([false, true, '#workspace/layers'])
+})
+
+it('leaves a tool in its own window at work when it closes', async () => {
+  const popup = Object.assign(new EventTarget(), { closed: false, document: document.implementation.createHTMLDocument(), close: vi.fn() })
+  vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  let finish = (_: unknown) => {}
+  answer = call => call.path.endsWith('/step') ? new Promise(resolve => { finish = resolve }) : []
+  await tool('graph')
+  const inWindow = (text: string) => Array.from(popup.document.querySelectorAll('button')).find(b => (b.getAttribute('aria-label') ?? b.textContent)!.includes(text))!
+  await type(input(), 'source')
+  await type(all<HTMLTextAreaElement>('.flow-editor textarea[aria-label*="step 1"]')[0], 'Shorten it')
+  await click(all<HTMLButtonElement>('[data-pane=graph] .tool-strip button')[1])
+  await click(inWindow('Run workflow'))
+  // nothing here runs, so nothing is asked and nothing stops
+  await click(dialog().querySelector<HTMLButtonElement>(CLOSE)!)
+  expect([dialog().open, steps()[0].signal!.aborted, popup.close.mock.calls.length]).toEqual([false, false, 0])
+  await act(async () => finish({ text: 'short text', model: 'alpha', stats: {} }))
+  expect(popup.document.body.textContent).toContain('short text')
+  // the way back leads to the tool
+  await click(inWindow('Dock tool'))
+  expect([dialog().open, location.hash, dialog().querySelector('.flow-editor')?.textContent?.includes('short text')]).toEqual([true, '#workspace/graph', true])
+})
+
+it('remembers where the columns stand and how wide it is', async () => {
+  const view = () => dialog().querySelector<HTMLElement>('.studio-layouts')!
+  await type(view().querySelector('select')!, 'rightDock')
+  await click(view().querySelector<HTMLInputElement>('input[type=checkbox]')!)
+  act(() => root.unmount())
+  root = createRoot(host)
+  await act(async () => root.render(<ToastProvider><Workspace /></ToastProvider>))
+  expect(view().querySelector('select')!.value).toBe('rightDock')
+  expect(document.querySelector('dialog.workspace')!.classList).toContain('workspace-wide')
 })

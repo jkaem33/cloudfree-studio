@@ -32,6 +32,7 @@ import { useVideoNotice } from './state/videoNotice'
 import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
 import { useOpenedFiles } from './lib/openedFiles'
 import { useSavedFiles } from './lib/savedFiles'
+import { renamePage, useWorkspacePlace } from './lib/workspaceAddress'
 import { CHAT_WITH_EVENT } from './state/area'
 import { quoted } from './components/useChatFlow'
 import { chatDraft, setDraft } from './lib/drafts'
@@ -156,7 +157,7 @@ function Shell() {
 
   const navigate = useCallback((path: string, opts: { replace?: boolean; mark?: HistoryMark } = {}) => {
     const state = opts.mark ?? null
-    if (opts.replace) window.history.replaceState(state, '', path)
+    if (opts.replace) renamePage(path, state)
     else if (window.location.pathname !== path) window.history.pushState(state, '', path)
     setRoute(parseRoute(path))
   }, [])
@@ -1051,6 +1052,7 @@ function TabTitle({ view }: { view: string | { storyboard: string | null } }) {
       : sbId
         ? tr('shell.title.storyboardNamed', { title: storyboards?.find((b) => b.id === sbId)?.titel || tr('shell.title.storyboard') })
         : tr('shell.title.storyboard')
+  const work = useWorkspacePlace()
   const [prefs] = useNotifyPrefs()
   const active = jobs.filter((t) => isActive(t.job))
   const running = active.find((t) => t.job.state !== 'wartet') ?? null
@@ -1083,7 +1085,8 @@ function TabTitle({ view }: { view: string | { storyboard: string | null } }) {
   useEffect(() => dockProgress(onDock), [onDock])
 
   // the job progress stays in front, then the view, then "Studio"
-  const base = `${viewText} · Cloudfree Studio`
+  const workspace = tr('models.workspace.title')
+  const base = `${!work ? viewText : work === 'overview' ? workspace : `${tr(`work.tool.${work}.name`)} · ${workspace}`} · Cloudfree Studio`
   let title = base
   if (!prefs.titel) {
     title = active.length > 0 ? `(${active.length}) ${base}` : base

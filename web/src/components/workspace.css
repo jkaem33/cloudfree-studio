@@ -548,6 +548,9 @@ dialog.layer-editor { width: min(1380px, 96vw); }
 .tool-float > .tool-content, .tool-browser > .tool-content { display: flex; flex-direction: column; height: 100%; }
 .tool-float .tool-strip, .tool-browser .tool-strip { align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); }
 .tool-float .tool-body, .tool-browser .tool-body { margin: 0; padding: 16px 18px 24px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+/* down to the edge of the window: nothing of the form shows below the bar */
+.tool-float .tool-go, .tool-browser .tool-go { bottom: -24px; }
+.tool-browser .tool-run { padding-inline: 18px; }
 .tool-resize { position: absolute; inset: auto 0 0 auto; cursor: nwse-resize; touch-action: none; background: var(--bg-raised); }
 body.studio-tool-page { margin: 0; display: block; background: var(--bg-raised); color: var(--ink); height: 100dvh; font-size: var(--fs-base); }
 .tool-browser { height: 100dvh; container: work / inline-size; }

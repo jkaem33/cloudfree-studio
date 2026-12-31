@@ -5,7 +5,8 @@ import { useDraft } from '../lib/drafts'
 import { useUndoable } from '../lib/undoable'
 import { FIRST, TABS, TOOLS, type Tab, type Tool } from '../lib/workspaceTools'
 
-export type Dock = 'leftDock' | 'rightDock' | 'stackDock'
+export const DOCKS = ['leftDock', 'rightDock', 'stackDock'] as const
+export type Dock = (typeof DOCKS)[number]
 /** How the workspace is arranged. A saved one brings its area and tool along. */
 export interface View { tab: Tab; tool?: Tool; split: number; dock: Dock; wide: boolean; expert: boolean }
 type Layout = Partial<Pick<View, 'dock' | 'wide' | 'tool'>> & Omit<View, 'dock' | 'wide' | 'tool'> & { name: string }
@@ -59,7 +60,7 @@ export function WorkspaceView({ view, apply, busy, fail }: { view: View; apply: 
     <fieldset disabled={busy} className="studio-layouts__panel pop">
       <legend>{t('work.shell.view')}</legend>
       <label>{t('models.workspace.dock')} <select value={view.dock} onChange={event => apply({ ...view, dock: event.target.value as Dock })}>
-        {(['leftDock', 'rightDock', 'stackDock'] as const).map(key => <option key={key} value={key}>{t(`models.workspace.${key}`)}</option>)}
+        {DOCKS.map(key => <option key={key} value={key}>{t(`models.workspace.${key}`)}</option>)}
       </select></label>
       <label><input type="checkbox" checked={view.wide} onChange={event => apply({ ...view, wide: event.target.checked })} /> {t('models.workspace.wideDock')}</label>
       <button type="button" className="btn btn--secondary btn--sm" onClick={() => window.dispatchEvent(new Event('studio:dockAll'))}>{t('models.workspace.toolReset')}</button>

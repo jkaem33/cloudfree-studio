@@ -3,7 +3,7 @@ import { AreaTabs } from './AreaTabs'
 import { LostFilms } from './LostFilms'
 import { ToolChoice } from './ToolChoice'
 import { Go, ToolHead } from './ToolPane'
-import { ToolWindow } from './ToolWindow'
+import { ToolWindow, type Where } from './ToolWindow'
 import { SongStudio } from './SongStudio'
 import { Guided } from './Guided'
 import { keepGraph, openGraph } from '../lib/flow'
@@ -41,7 +41,7 @@ import { MAX_STEPS, readStep } from './StepList'
 import { ReadAloud, SplitMusic, SYSTEM_VOICE, Talk, Transcribe, type Recognition, type Voices } from './SoundTools'
 import { WorkspaceGuide } from './WorkspaceGuide'
 import { WorkspaceOverview } from './WorkspaceOverview'
-import { WorkspaceView, type Dock } from './WorkspaceView'
+import { DOCKS, WorkspaceView, type Dock } from './WorkspaceView'
 import { WorkText, type Put } from './WorkText'
 import { IconButton, Segmented, useToastHost } from './ui'
 import { useModelList } from '../state/models'
@@ -63,12 +63,18 @@ import { downloadText } from '../lib/chatExport'
 import { canRender, featureReason } from '../lib/platform'
 import { fileKind, textOf, writeDown } from '../lib/readFiles'
 import { openVideo } from '../state/videos'
+import { useWorkspaceAddress } from '../lib/workspaceAddress'
 import { areaOf, FIRST, openTool, TABS, toolFor, WORKSPACE_TOOL_EVENT, type Area, type Tab, type Tool } from '../lib/workspaceTools'
 import { errorText, useStudio } from '../state/studio'
 import './workspace.css'
 
 /** What takes less than this (ms) is seen without a message about it. */
 const AT_ONCE = 700
+
+/** How the window is arranged, for the next time. */
+function remember(what: 'split' | 'expert' | 'dock' | 'wide', value: string | number | boolean) {
+  try { localStorage.setItem(`studio.${what}`, String(value)) } catch { /* only this window remembers it then */ }
+}
 
 export function Workspace() {
   const t = useT()
@@ -80,21 +86,24 @@ export function Workspace() {
   /* Where the person is */
   const [tab, setTab] = useState<Tab>('overview')
   const [chosen, choose] = useState<Record<Area, Tool>>(FIRST)
-  const [dock, setDock] = useState<Dock>('leftDock')
-  const [wide, setWide] = useState(false)
+  const [dock, setDock] = useState<Dock>(() => DOCKS.find(d => d === localStorage.getItem('studio.dock')) ?? 'leftDock')
+  const [wide, setWide] = useState(() => localStorage.getItem('studio.wide') === 'true')
   const [guide, setGuide] = useState(false)
-  const [cutWindow, separateCut] = useState(false)
   const [expert, setExpert] = useState(() => localStorage.getItem('studio.expert') === 'true')
   const [split, setSplit] = useState(() => Math.min(64, Math.max(36, Number(localStorage.getItem('studio.split')) || 50)))
+  /** Where the tools stand that can leave their place. */
+  const [places, setPlaces] = useState<Partial<Record<Tool, Where>>>({})
+  const inWindow = (id?: Tool) => !!id && places[id] === 'window'
+  const apart = Object.values(places).includes('window')
   /** The width of the first column in percent; every way of changing it ends here. */
   function resize(percent: number) {
     const next = Math.min(64, Math.max(36, Math.round(percent)))
     setSplit(next)
-    try { localStorage.setItem('studio.split', String(next)) } catch { /* only this window remembers it then */ }
+    remember('split', next)
   }
   function unfold(open: boolean) {
     setExpert(open)
-    try { localStorage.setItem('studio.expert', String(open)) } catch { /* only this window remembers it then */ }
+    remember('expert', open)
   }
   const [open, setOpen] = useState(false)
   // Tools with unsaved work are built at the first opening and stay: closing the window loses nothing
@@ -108,7 +117,7 @@ export function Workspace() {
   }
 
   /* What the tools work with */
-  const { list, reload } = useModelList(open)
+  const { list, reload } = useModelList(open || apart)
   const installed = list?.models.filter(m => m.roles.includes('chat') && m.verified && m.supported &&
     !m.retired && m.state === 'installed' && m.requires.every(r => r.installed)) ?? []
   const available = list?.models.filter(m => m.verified && m.supported && !m.retired && m.compatibility?.level !== 'incompatible' && (!m.license.requires_acceptance || m.license.accepted) && m.state === 'installed') ?? []
@@ -189,6 +198,12 @@ export function Workspace() {
   const go = (wanted: Tool) => {
     if (wanted === 'clip') { dialog.current?.close(); openTool('clip') }
     else visit(areaOf(wanted), wanted)
+  }
+  /** Opens the workspace, or stays in it: from the address, and for a tool that comes back from its own window. */
+  function reveal(wanted?: Tool) {
+    setOpen(true)
+    if (!dialog.current!.open) dialog.current!.showModal()
+    visit(wanted ? areaOf(wanted) : 'overview', wanted)
   }
 
   /* Ways in from outside. `launch` stays the one that opens the window. */
@@ -281,9 +296,26 @@ export function Workspace() {
   const opener = useRef<HTMLElement | null>(null)
   const stop = useRef<HTMLButtonElement>(null)
   const busy = !!controller
+  /** What runs in a window of its own goes on without the workspace. */
+  const held = busy && !inWindow(ranAt)
   const message = progress || [done && (done !== 'done' || !notice) ? t('work.done') : '', notice].filter(Boolean).join(' ')
   const running = { busy, text: message, error, stop: () => controller?.abort() }
   const fail = (e: unknown) => setError(typeof e === 'string' ? e : errorText(e))
+
+  /** The Back button of the browser. */
+  function leave() {
+    const box = dialog.current!
+    // what lies on top is closed first, as Escape does it
+    const above = [...document.querySelectorAll('dialog')].filter(d => d.open && box.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)
+    if (above) {
+      if (above.dispatchEvent(new Event('cancel', { cancelable: true }))) above.close()
+      return false
+    }
+    if (held && !window.confirm(t('creative.stopAsk'))) return false
+    box.close()
+    return true
+  }
+  useWorkspaceAddress(open, tool, reveal, leave)
 
   // Everything is disabled during a longer task: the focus goes to Stop and afterwards back
   useEffect(() => {
@@ -307,7 +339,7 @@ export function Workspace() {
   }, [talking, controller, t])
 
   const canSwitch = !!list?.active.chat && installed.length > 1
-  const measured = open ? timings() : []
+  const measured = open || apart ? timings() : []
   const economical = status?.betrieb?.power.source === 'akku' || ['kritisch', 'erhoeht'].includes(status?.betrieb?.memory.pressure ?? '')
   const pick = ({ choice }: StepOptions, complex: boolean) => canSwitch ? chooseChat(installed, choice === 'auto' && economical ? 'speed' : choice, complex, measured) : undefined
   const picked = pick(options, knowledge || instructions.length > 1 || source.length > 2000 || tab === 'workflowTab' && chosen.workflowTab === 'schedule' && plan.fresh)
@@ -326,15 +358,16 @@ export function Workspace() {
     speak: !voice, transcribe: !canTranscribe, talk: !voice || !canTranscribe || canInstall, split: !stemModel,
   } as Partial<Record<Tool, boolean>>)[id] === true
 
-  async function perform(task: (signal: AbortSignal) => Promise<void>, result: boolean | 'own' | 'goes on' = false) {
+  /** `at`: a tool in its own window is not always the one that is open here. */
+  async function perform(task: (signal: AbortSignal) => Promise<void>, result: boolean | 'own' | 'goes on' = false, at = tool) {
     const current = new AbortController()
     opener.current = document.activeElement as HTMLElement | null
     setController(current)
     setError('')
     setNotice('')
     finish('')
-    setRanAt(tool)
-    if (result === true && tool) maker.current = tool
+    setRanAt(at)
+    if (result === true && at) maker.current = at
     // Speech, vocals and songs take minutes and have no steps of their own to show
     setProgress(t('creative.tool.running'))
     const began = Date.now()
@@ -503,6 +536,9 @@ export function Workspace() {
   const area = (id: Area) => ({ className: 'work-area', hidden: tab !== id, 'data-area': id })
   const pane = (id: Tool) => ({ className: 'tool-pane', hidden: tool !== id, 'data-pane': id })
   const tools = (id: Area) => <ToolChoice area={id} value={tab === id && tool ? tool : chosen[id]} offered={offered} needs={needs} disabled={busy} onChoose={wanted => wanted === 'clip' ? go('clip') : show(id, wanted)} />
+  /** For a tool that can stand in a window of its own. */
+  const frame = (id: Tool) => ({ open, run: running, reveal: () => reveal(id), onPlace: (where: Where) => setPlaces(old => (old[id] ?? 'page') === where ? old : { ...old, [id]: where }) })
+  const performAt = (id: Tool) => (task: Parameters<typeof perform>[0], result?: Parameters<typeof perform>[1]) => perform(task, result, id)
   const missingForTalk = [!voice && 'Voice', !canTranscribe && 'Ears', !canDictate() && 'Mic'].filter(Boolean) as ('Voice' | 'Ears' | 'Mic')[]
 
   return <>
@@ -514,12 +550,12 @@ export function Workspace() {
       onClose={event => {
         // React also hands over 'close' and 'cancel' of dialogs and file pickers inside this one
         if (event.target !== event.currentTarget) return
-        controller?.abort()
+        if (held) controller?.abort()
         dialog.current?.querySelectorAll<HTMLMediaElement>('audio, video').forEach(media => media.pause())
         setOpen(false); setOpened(true); selectPinned('')
       }}
       onCancel={event => {
-        if (event.target !== event.currentTarget || !busy) return
+        if (event.target !== event.currentTarget || !held) return
         event.preventDefault()
         // A film can have taken hours; the Stop button does it without a question
         if (window.confirm(t('creative.stopAsk'))) controller?.abort()
@@ -547,10 +583,11 @@ export function Workspace() {
           </nav>
           <div className="workspace-bar__side">
             <WorkspaceView busy={busy} fail={fail} view={{ tab, tool, split, dock, wide, expert }} apply={next => {
-              show(next.tab, next.tool); setSplit(next.split); setDock(next.dock); setWide(next.wide); setExpert(next.expert)
+              show(next.tab, next.tool); resize(next.split); unfold(next.expert)
+              setDock(next.dock); remember('dock', next.dock); setWide(next.wide); remember('wide', next.wide)
             }} />
             <IconButton label={withKeys('work.shell.help', 'workspace.guide')} aria-pressed={guide} onClick={() => setGuide(!guide)}><CircleHelp size={18} strokeWidth={1.75} aria-hidden /></IconButton>
-            <IconButton label={t('models.workspace.close')} disabled={busy} onClick={() => dialog.current?.close()}><X size={18} strokeWidth={1.75} aria-hidden /></IconButton>
+            <IconButton label={t('models.workspace.close')} disabled={held} onClick={() => dialog.current?.close()}><X size={18} strokeWidth={1.75} aria-hidden /></IconButton>
           </div>
         </div>
         <div className="workspace-state">
@@ -614,9 +651,11 @@ export function Workspace() {
                     <BatchFiles busy={busy} blocked={needsChat} profile={profile} model={picked?.id} perform={perform} progress={setProgress} fail={fail}>{flow === 'batch' && settings}</BatchFiles>
                   </div>
                   <div hidden={flow !== 'graph'}>
-                    <ToolWindow title={t('work.tool.graph.name')} open={open} id="flow" reveal={() => visit('workflowTab', 'graph')} run={running}>
+                    <ToolWindow title={t('work.tool.graph.name')} id="flow" {...frame('graph')}>
                       <Crash tool={t('work.tool.graph.name')}><FlowEditor models={installed} model={picked?.id} nodes={nodes} set={setNodes} busy={busy} source={source} steps={instructions} onOutput={takeAsInput}
-                        profile={profile} perform={perform} material={material} progress={setProgress} blocked={needsChat} propose={wanted => {
+                        profile={profile} perform={performAt('graph')} material={material} progress={setProgress} blocked={needsChat} propose={wanted => {
+                          // what to confirm stands in the workspace, also for a tool in its own window
+                          if (!open || tool !== 'graph') reveal('graph')
                           setProposal(wanted, 'graph')
                           requestAnimationFrame(() => dialog.current?.querySelector<HTMLElement>('.action-preview')?.focus())
                         }} /></Crash>
@@ -643,12 +682,12 @@ export function Workspace() {
             <div {...pane('talk')}><ToolHead tool="talk" />
               <Talk voices={voices} missing={noAudio ? [] : missingForTalk} busy={busy} blocked={noAudio ?? needsChat} start={() => void perform(conversation, true)} /></div>
             <div {...pane('song')}>
-              <ToolWindow title={t('work.tool.song.name')} hint={t('work.tool.song.how')} open={open} id="song" reveal={() => visit('soundTab', 'song')} run={running}>
-                {toolsReady && songModel && <Crash tool={t('work.tool.song.name')}><SongStudio model={songModel} blocked={noAudio} busy={busy} perform={perform} /></Crash>}
+              <ToolWindow title={t('work.tool.song.name')} hint={t('work.tool.song.how')} id="song" {...frame('song')}>
+                {toolsReady && songModel && <Crash tool={t('work.tool.song.name')}><SongStudio model={songModel} blocked={noAudio} busy={busy} perform={performAt('song')} /></Crash>}
               </ToolWindow></div>
             <div {...pane('compose')}>
-              <ToolWindow title={t('work.tool.compose.name')} hint={t('work.tool.compose.how')} open={open} id="music" reveal={() => visit('soundTab', 'compose')} run={running}>
-                {toolsReady && <Crash tool={t('work.tool.compose.name')}><Composer singers={[...available.filter(m => m.backend === 'diffsinger'), ...speech]} selected={pinned} busy={busy} perform={perform} blocked={needsChat} /></Crash>}
+              <ToolWindow title={t('work.tool.compose.name')} hint={t('work.tool.compose.how')} id="music" {...frame('compose')}>
+                {toolsReady && <Crash tool={t('work.tool.compose.name')}><Composer singers={[...available.filter(m => m.backend === 'diffsinger'), ...speech]} selected={pinned} busy={busy} perform={performAt('compose')} blocked={needsChat} /></Crash>}
               </ToolWindow></div>
             <div {...pane('split')}><ToolHead tool="split" />
               <SplitMusic models={stemModels} chosen={stemModel} pick={chooseStems} busy={busy} blocked={noAudio} perform={perform} /></div>
@@ -662,24 +701,25 @@ export function Workspace() {
               <div hidden={tool !== 'layers'}><ToolHead tool="layers" />
                 <Crash tool={t('creative.layers.title')}><div className="tool-form"><LayerEditor draft="workspace" place /></div></Crash></div>
               <div hidden={tool !== 'convert'}>
-                <ToolWindow title={t('work.tool.convert.name')} hint={t('work.tool.convert.how')} open={open} id="visual" reveal={() => visit('visualTab', 'convert')} run={running}>
-                  {toolsReady && offered('convert') && <Crash tool={t('work.tool.convert.name')}><Guided selected={pinned} models={available} busy={busy} perform={perform} progress={setProgress} /></Crash>}
+                <ToolWindow title={t('work.tool.convert.name')} hint={t('work.tool.convert.how')} id="visual" {...frame('convert')}>
+                  {toolsReady && offered('convert') && <Crash tool={t('work.tool.convert.name')}><Guided selected={pinned} models={available} busy={busy} perform={performAt('convert')} progress={setProgress} /></Crash>}
                 </ToolWindow></div>
               <div hidden={tool !== 'compare'}>
-                <ToolWindow title={t('work.tool.compare.name')} hint={t('work.tool.compare.how')} open={open} id="compare" reveal={() => visit('visualTab', 'compare')} run={running}>
-                  <Crash tool={t('work.tool.compare.name')}><CompareSettings busy={busy} perform={perform} /></Crash>
+                <ToolWindow title={t('work.tool.compare.name')} hint={t('work.tool.compare.how')} id="compare" {...frame('compare')}>
+                  <Crash tool={t('work.tool.compare.name')}><CompareSettings busy={busy} perform={performAt('compare')} /></Crash>
                 </ToolWindow></div>
               <div hidden={tool !== 'render'}>
-                <ToolWindow title={t('work.tool.render.name')} hint={t('work.tool.render.how')} open={open} id="render" reveal={() => visit('visualTab', 'render')} run={running}>
-                  <Crash tool={t('work.tool.render.name')}><RenderModels shown={tool === 'render'} busy={busy} perform={perform} progress={setProgress} /></Crash>
+                <ToolWindow title={t('work.tool.render.name')} hint={t('work.tool.render.how')} id="render" {...frame('render')}>
+                  <Crash tool={t('work.tool.render.name')}><RenderModels shown={tool === 'render'} busy={busy} perform={performAt('render')} progress={setProgress} /></Crash>
                 </ToolWindow></div>
             </div>
           </div>
 
           <div {...area('timeline')}>
             <div className="tool-pane">
-              <ToolWindow title={t('work.tool.film.name')} hint={t('work.tool.film.how')} open={open} id="cut" reveal={() => visit('timeline')} run={running} onDetached={separateCut}>
-                <Crash tool={t('models.workspace.timeline')}><Timeline busy={busy} perform={perform} progress={setProgress} cpu={cpu} newClip={canRender(status) ? () => go('clip') : undefined} noFilm={status?.protection?.profile === 'high' ? t('models.workspace.toolBlocked') : undefined} onShow={id => { dialog.current?.close(); openVideo(id) }} active={open && (cutWindow || tab === 'timeline')}
+              <ToolWindow title={t('work.tool.film.name')} hint={t('work.tool.film.how')} id="cut" {...frame('film')}>
+                <Crash tool={t('models.workspace.timeline')}><Timeline busy={busy} perform={performAt('film')} progress={setProgress} cpu={cpu} newClip={canRender(status) ? () => go('clip') : undefined} noFilm={status?.protection?.profile === 'high' ? t('models.workspace.toolBlocked') : undefined}
+                  onShow={id => { dialog.current?.close(); openVideo(id) }} active={inWindow('film') || open && (tab === 'timeline' || places.film === 'float')}
                   noCaptions={noAudio ?? (canTranscribe ? null : t('work.talk.noCaptions'))} canInstall={!noAudio} /></Crash>
               </ToolWindow>
             </div>
