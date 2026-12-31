@@ -154,6 +154,8 @@ PROVEN_ONLY = (
     ("POST", "/api/wissen/suche"),
     ("", "/api/sources/"),
     ("POST", "/api/workspace/schedules"),
+    ("PUT", "/api/workspace/schedules"),
+    ("GET", "/api/workspace/schedules/files"),  # names in a folder of the person
     ("GET", "/api/local-api/token"),
     ("POST", "/api/local-api/token"),
 )

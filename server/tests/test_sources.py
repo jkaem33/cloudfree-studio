@@ -1,5 +1,6 @@
 """Files of the shared folders and earlier chats chosen with @ for one question."""
 
+import contextlib
 import os
 
 import pytest
@@ -141,6 +142,7 @@ def test_a_scan_is_offered_like_with_an_upload_and_read_on_request(shared, knowl
         return {"text": "Seite 1\n\nEingescannter Brief"}
 
     monkeypatch.setattr(sources.workflows, "watched", recognised)
+    monkeypatch.setattr(sources.workflows, "_room", lambda *_: contextlib.nullcontext())  # it looks for the installed model
     r = attach(shared, "scan.pdf", scan=True, id="abc")
     assert r.status_code == 201, r.text
     assert "Eingescannter Brief" in r.json()["preview"]

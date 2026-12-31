@@ -246,7 +246,8 @@ def test_it_is_refused_before_its_text_is_read(client):
 CLOSED = [("GET", "/api/agent/runs/x"), ("POST", "/api/agent/runs"), ("POST", "/api/agent/runs/x/decide"), ("DELETE", "/api/agent/states"),
           ("GET", "/api/agent/runs/x/changes/x"), ("GET", "/api/wissen/durchsuchen"), ("POST", "/api/wissen/ordner"),
           ("GET", "/api/sources/search"), ("POST", "/api/sources/files"), ("POST", "/api/workspace/schedules"),
-          ("POST", "/api/workspace/schedules/x/run"), ("GET", "/api/local-api/token"), ("POST", "/api/local-api/token"),
+          ("POST", "/api/workspace/schedules/x/run"), ("PUT", "/api/workspace/schedules/x"), ("GET", "/api/workspace/schedules/files?folder=x"),
+          ("GET", "/api/local-api/token"), ("POST", "/api/local-api/token"),
           ("PATCH", "/api/connections"), ("POST", "/api/connections/servers"), ("POST", "/api/connections/servers/x/start"),
           ("PUT", "/api/chats/x/connections"), ("POST", "/api/chats/x/calls/x"), ("GET", "/api/connections"),
           ("POST", "/api/wissen/suche"), ("POST", "/api/update/apply"), ("GET", "/api/backup/folders"), ("POST", "/api/backup/create"),
@@ -277,12 +278,13 @@ def test_the_list_of_closed_routes_names_real_ones(client):
 # What stays open when this computer cannot say whose program asks. Whole groups work only with what is in Studio's folder
 OPEN = """bookmarks chat-import chatbilder chats diagnose diktat dokumente einstellungen events export figuren grundanweisung hardware images
     jobs llm manners models nachtschicht notizen pack papierkorb personas presets preview projekte prompt-helper self-check sicherheit skills
-    speicher status storyboards usage videos vorlagen warteschlange workspace/adapter workspace/audio workspace/earlier-layers workspace/films workspace/layers
+    speicher status storyboards usage videos vorlagen warteschlange workspace/adapter workspace/audio workspace/document workspace/earlier-layers workspace/films workspace/layers
     workspace/picture workspace/render workspace/state workspace/step workspace/transform workspace/vision""".split()
 # and in the groups that have closed routes, these. `app`: only for the desktop app, with a token of its own or as a wish it decides on
 OPEN_ROUTES = {
     ("GET", "/api/agent"), ("GET", "/api/backup"), ("GET", "/api/wissen"), ("DELETE", "/api/wissen/ordner/x"), ("POST", "/api/wissen/neu-indizieren"),
-    ("GET", "/api/local-api"), ("PATCH", "/api/local-api"), ("GET", "/api/update"), ("POST", "/api/update/check"), ("POST", "/api/update/restart"),
+    ("GET", "/api/local-api"), ("PATCH", "/api/local-api"), ("GET", "/api/update"), ("POST", "/api/update/check"), ("POST", "/api/update/later"),
+    ("POST", "/api/update/restart"),
     ("GET", "/api/workspace/schedules"), ("GET", "/api/app/pending"), ("POST", "/api/app/mode"), ("POST", "/api/app/shutdown")}
 # A field with such a name leads out of Studio's folder. A project holds only the ids of shared folders; the chat looks itself
 LEADS_OUT = {"path", "pfad", "folder", "folders", "command", "url"}
