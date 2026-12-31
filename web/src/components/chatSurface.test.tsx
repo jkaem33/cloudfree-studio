@@ -372,6 +372,19 @@ describe('a second chat beside the first', () => {
     await key('Escape', {}, side()!)
     expect(api().besideId).toBeNull()
   })
+  it('shows the pictures of the chat, its own and those the model made', async () => {
+    studio.value = { ...studio.value, imageById: new Map([['i1', { id: 'i1', url: '/media/i1.png', thumb_url: '/media/i1.webp' }]]), missingImages: new Set(), ensureImage: nothing } as never
+    chats.c2 = chat('c2', 'Bicycle', [
+      M('q3', 'user', 'Like this one, but red.', { images: [{ id: 'cb-1', name: 'bike.jpg', width: 4, height: 3 }] }),
+      M('a3', 'assistant', '', { auftraege: [{ job_id: 'j1', prompt: 'a red bicycle', state: 'fertig', image_id: 'i1' }] as never }),
+    ])
+    await open()
+    await act(async () => chatAction({ do: 'beside', id: 'c2' }))
+    await settle()
+    expect($('.cb .auftrag img')?.getAttribute('src')).toBe('/media/i1.webp')
+    await click('View bike.jpg larger')
+    expect($('.cb dialog[open]')?.textContent).toContain('bike.jpg')
+  })
   it('takes the place of the open one when that is deleted', async () => {
     await open()
     await act(async () => chatAction({ do: 'beside', id: 'c2' }))

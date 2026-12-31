@@ -1,9 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, Check, Copy, FileText, MessagesSquare, Pencil, X } from 'lucide-react'
+import type { ChatImage } from '../api/types'
 import type { ChatsApi, UiMessage } from '../state/chats'
 import { copyOf } from '../lib/copyAnswer'
 import { chatDate } from '../lib/format'
 import { useT } from '../i18n'
+import { ChatAuftraege } from './BigIdeas'
+import { ChatImageViewer, MessageImages } from './ChatImages'
 import { Markdown } from './Markdown'
 import { OwnText } from './OwnText'
 import { ErrorNote, IconButton, Spinner, copyText, cx, useAnnounce, useCopyAllowed, usePresence, useToastHost } from './ui'
@@ -234,6 +237,7 @@ function Conversation({ chats, id }: { chats: ChatsApi; id: string }) {
   const inner = useRef<HTMLDivElement>(null)
   /** At the end: new text keeps the end in view. */
   const stick = useRef(true)
+  const [large, setLarge] = useState<ChatImage | null>(null)
   const loaded = !!conv?.loaded
   useLayoutEffect(() => {
     const [el, content] = [scroller.current, inner.current]
@@ -256,13 +260,14 @@ function Conversation({ chats, id }: { chats: ChatsApi; id: string }) {
         {conv?.error && !loaded && <ErrorNote onRetry={() => void chats.retryConversation(id)}>{t('chat.view.loadFailed', { error: conv.error })}</ErrorNote>}
         {conv?.deleted && <ErrorNote>{t('chatView.beside.gone')}</ErrorNote>}
         {loaded && !messages.length && <p className="cb-note">{t('chatView.beside.noMessages')}</p>}
-        {messages.map((m) => <Message key={m.key} m={m} />)}
+        {messages.map((m) => <Message key={m.key} m={m} chatId={id} onOpenImage={setLarge} />)}
       </div>
+      <ChatImageViewer image={large} onClose={() => setLarge(null)} />
     </div>
   )
 }
 
-function Message({ m }: { m: UiMessage }) {
+function Message({ m, chatId, onOpenImage }: { m: UiMessage; chatId: string; onOpenImage: (image: ChatImage) => void }) {
   const t = useT()
   const mayCopy = useCopyAllowed()
   const announce = useAnnounce()
@@ -270,12 +275,13 @@ function Message({ m }: { m: UiMessage }) {
   if (m.role === 'user') return (
     <div className="msg-turn">
       <h3 className="sr-only">{t('chat.view.you')}</h3>
-      {!!(m.documents?.length || m.images?.length) && (
+      {!!m.documents?.length && (
         <p className="cb-files">
           <FileText width={13} height={13} strokeWidth={1.75} aria-hidden />
-          {[...(m.documents ?? []).map((d) => d.name), ...(m.images?.length ? [t('common.count.images', { count: m.images.length })] : [])].join(', ')}
+          {m.documents.map((d) => d.name).join(', ')}
         </p>
       )}
+      {!!m.images?.length && <MessageImages images={m.images} onOpen={onOpenImage} />}
       <div className="msg msg--user"><OwnText text={m.content} /></div>
     </div>
   )
@@ -284,6 +290,7 @@ function Message({ m }: { m: UiMessage }) {
       <div className="msg__body">
         <h3 className="sr-only">{t('chat.answer.heading')}</h3>
         {m.content && <Markdown answer text={m.content} streaming={!!m.pending} />}
+        {!!m.auftraege?.length && <ChatAuftraege auftraege={m.auftraege} chatId={chatId} messageId={m.id} zuViele={m.auftraege_zu_viele} />}
         {m.pending && <p className="msg-status"><Spinner size={15} /> <span>{t('chatView.beside.answering')}</span></p>}
         {m.error && <ErrorNote>{m.error}</ErrorNote>}
         {m.content && !m.pending && mayCopy && (
