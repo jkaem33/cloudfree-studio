@@ -106,7 +106,7 @@ Everything you said and every answer is in the chat as usual, the sound is not s
 
 ### Images from the chat
 
-Ask for a picture, for example "Paint me the workshop at night". The model orders the image, and a card shows the job and then the picture. At most 4 images per answer are ordered. If a photo, a document or something from your folders is in the chat, the card is only a suggestion until you click **Order image**. Settings › **How the chat answers** › **Images in the chat** turns this off.
+Ask for a picture, for example "Paint me the workshop at night". The model orders the image, and a card shows the job and then the picture. At most 4 images per answer are ordered. If there is no image model yet, the card says so and leads to the models; the image waits as a suggestion until you have one. If an image fails, **Again** on the card makes it once more in the same place. If the queue is paused, **Resume** on the card lets it go on. If a photo, a document or something from your folders is in the chat, the card is only a suggestion until you click **Order image**. Settings › **How the chat answers** › **Images in the chat** turns this off.
 
 ## Knowledge from your folders
 
@@ -148,7 +148,7 @@ Ask "What had we decided about the invoices?", and Studio looks through your oth
 
 - Say what you want to see and choose **Create image**. The line below the field says which model draws and how long it takes. There is no choice of quality: Studio 3.0 removed the former **Final**, because the fast model gives the better pictures. Your older finals stay in the gallery.
 - **Improve description** turns your idea into a more precise description in English, because image models understand that best. **Back to my own words** undoes it.
-- **+** adds something of yours. **Photo:** your own picture as a starting image or as a reference for people, clothing and mood. Up to 100 megapixels; Studio keeps a copy without location data and removes it later. **Characters:** create one with a name, a description, a photo and a fixed start number. `@Mia` in a description brings them all along; you can also type `@` yourself. Characters look similar, not identical. At most two per image.
+- **+** adds something of yours. **Photo:** your own picture as a starting image or as a reference for people, clothing and mood. Up to 100 megapixels; Studio keeps a copy without location data and removes it later. **Characters:** create one with a name, a description, a photo and a fixed start number. `@Mia` in a description brings them all along; you can also type `@` yourself. Characters look similar, not identical. At most two per image. On Windows, Linux and a Mac with an Intel processor, not every image model can go by a photo, Z-Image Turbo for example cannot: if another installed model can, it makes these pictures, and Studio says which one and how long it takes; otherwise Studio says that the photo is left out and names a model that can. A picture made without the photo says so in the viewer.
 - **Format:** ten formats from square to 21:9.
 - **Style:** how it should look, for example like a watercolor or on 35mm film. Studio adds the style in English to your description.
 - **1 image** or **4 images:** four different pictures of the same description, to choose from.
@@ -169,7 +169,7 @@ Click an image to open the viewer. The ⋯ button on a picture in the gallery ha
 | Image editor | layers, masks, text and more, see [below](#image-editor) |
 | Talk about it in the chat, Suggest a better description | sends the image to a chat; needs a model that understands images |
 | Enlarge | 2× or 4× larger, without new content |
-| Download | PNG with description and start number, or without any metadata |
+| Download | PNG with description and start number, or without any metadata. For several pictures at once see [Gallery](#gallery) |
 
 Changing works well for lettering and single objects, poorly for light and time of day. Pictures of any size can be changed, also cut or enlarged ones: when only one area changes, the picture keeps its size; a large picture that changes as a whole or gets more around it becomes smaller, and you can enlarge it again. On a PC, an image model may only be able to change one area. If another installed model can change the whole picture, Studio uses it for this one change; otherwise the panel offers one to download. **All details** at the end has size, model, start number and time.
 
@@ -177,11 +177,15 @@ Changing works well for lettering and single objects, poorly for light and time 
 
 Search finds your descriptions, image numbers such as B-0012, characters and the descriptions Studio wrote. With the helper model, Studio describes images while idle (Settings › Knowledge › **Describe images**). On a PC the helper is the chat model Qwen3.5 4B (GGUF); it is not yet tested on real PC hardware.
 
-⌘-click selects several images, ⇧-click a range. The bar that appears then moves them to a project or to the Trash, marks them as favorites, or opens a new film with them (**Make a film from them**). A deleted image goes to Studio's Trash with **Undo**. The Trash is emptied only if you set a deadline in the settings.
+⌘-click selects several images, ⇧-click a range. The bar that appears then moves them to a project or to the Trash, marks them as favorites, saves them together as a ZIP (**Download**), or opens a new film with them (**Make a film from them**).
+
+Give a picture one to five **stars** in the viewer. They stand on the picture in the gallery, and the star beside the search shows only pictures with, for example, four stars or more.
+
+A deleted image goes to Studio's **Trash** with **Undo**. There you restore it, or take it out of Studio: the trash button on a picture takes out this one, **Empty the trash** all of them. Studio asks first and says how many pictures and how much space it is. They then lie in the Trash of your Mac or computer or in the Recycle Bin of Windows, in a folder named "Images from Cloudfree Studio", and are deleted only when you empty that one too. If the drive has no Trash, Studio names the folder they are in instead. By themselves, images leave the Trash only if you set a deadline in the settings.
 
 ### Queue
 
-Jobs run one after another. Drag them to change the order, or **Pause** the queue: the running job finishes. The moon symbol means **Create later**: on power, when nothing else waits, with a pause to cool down. While an image renders, the chat model is not loaded; your message waits and starts afterwards.
+Jobs run one after another. Drag them to change the order, or **Pause** the queue: the running job finishes. The × takes a waiting image out, **Cancel all** every waiting one after a question, and **Undo** puts them back in their places. The times follow what the last pictures really took. The moon symbol means **Create later**: on power, when nothing else waits, with a pause to cool down. Images that failed for the same reason share one card with their descriptions; **All again** makes all of them once more. While an image renders, the chat model is not loaded; your message waits and starts afterwards.
 
 ## Storyboards
 
@@ -189,9 +193,10 @@ A storyboard turns a story into a series of images: for a picture book, a comic,
 
 1. In image mode choose **New storyboard** and tell the story (up to 6,000 characters), or click an example. Choose how many images (2 to 12), a format and a style, then **Plan the scenes**.
 2. The chat model splits the story into scenes. Read them and change titles, descriptions, captions and the order. Nothing is drawn yet.
-3. **Make 6 images** draws every scene. **Images** shows them side by side; the round arrow under an image makes a new one of the same scene. When all are done, **Make a film from them** opens a film with them in this order.
+3. **Make 6 images** draws every scene. **Images** shows them side by side; the round arrow under an image makes a new one of the same scene. If you change what a scene shows after its image was made, Studio marks it and offers to make the image again.
+4. When all are done, **Make a film from them** opens a film with them in this order. **Print or save as PDF …** makes a book of them, with one image, its title and its caption on each page; in the window that opens, choose a printer or PDF.
 
-**Keep the images similar to each other** under **More settings** starts all images from the same number, so they look like one series.
+**Keep the images similar to each other** under **More settings** starts all images from the same number, so they look like one series. The sidebar shows the newest 12 storyboards, **Show all** the older ones too, and ⌘K finds each by its title.
 
 ## Projects
 
@@ -202,7 +207,7 @@ A project keeps chats, images and an image style together. Choose or create one 
 
 ## Night shift
 
-Your computer makes many images while you sleep, and in the morning you choose the best ones. Choose **Plan a night shift** in image mode, write down up to 8 ideas with up to 12 images each, at most 48 in all, then **Plan for tonight** or **Start now**. The images run on power, after your own jobs. If your chat model understands images, it can also rate each one from 1 to 10 and pick out up to three. The points are the model's opinion, not a measurement. If too little memory is free for the chat model for ten minutes, the night shift ends without the rating and says so; the images are there, and you choose yourself.
+Your computer makes many images while you sleep, and in the morning you choose the best ones. Choose **Plan a night shift** in image mode, write down up to 8 ideas with up to 12 images each, at most 48 in all, then **Plan for tonight** or **Start now**. The images run on power, after your own jobs. If your chat model understands images, it can also rate each one from 1 to 10 and pick out up to three. The points are the model's opinion, not a measurement. If too little memory is free for the chat model for ten minutes, the night shift ends without the rating and says so; the images are there, and you choose yourself. The sidebar shows the newest five, **Show all** the older ones too, and ⌘K finds them.
 
 Keep the computer on power. A MacBook with a closed lid goes to sleep.
 
