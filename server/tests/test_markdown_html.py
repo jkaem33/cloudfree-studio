@@ -217,6 +217,12 @@ def test_a_link_holds_no_other_link():
         '<p><a href="http://z.test" rel="noopener noreferrer">a http://x.test [b](http://y.test) <strong>c</strong></a></p>')
 
 
+def test_a_br_in_a_table_is_a_new_line_and_stays_as_it_is_in_code():
+    html = render("| a | b |\n|---|---|\n| **eins<br>zwei** | `<br>` <i>x</i> |")
+    assert "<td><strong>eins<br>zwei</strong></td>" in html
+    assert "<code>&lt;br&gt;</code> &lt;i&gt;x&lt;/i&gt;" in html
+
+
 def test_a_table_that_would_fill_the_memory_stays_text():
     from studio_server.markdown_html import MAX_CELLS, Room
 

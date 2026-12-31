@@ -68,3 +68,9 @@ it('footnotes speak the language of the person, and each answer keeps its own', 
   await show('One[^1]\n\n[^1]: Text')
   expect(host.querySelector('h6')!.textContent).toBe('Footnotes')
 })
+
+it('a <br> in a table is a new line', async () => {
+  await show('| a | b |\n|---|---|\n| eins<br>zwei | <i>x</i> |')
+  expect(host.querySelector('td')!.innerHTML).toMatch(/^eins<br>\s*zwei$/)
+  expect(host.querySelectorAll('td')[1].innerHTML).toBe('x')
+})

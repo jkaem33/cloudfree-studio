@@ -94,6 +94,15 @@ const endsLine = (code: Code) => code === null || code < -2
 /** Marks of a chat template: an answer about them means them as words, and HTML is not shown. */
 const TEMPLATE_MARK = /^<\/?(?:think|tools|function|parameter|pad|bos|eos|unk|mask)>/
 
+/** remark plugin: `<br>`, which models write in the cells of a table, is a new line. Other HTML is not shown. */
+export function remarkLineBreaks() {
+  const walk = (node: Node) => {
+    if (node.type === 'html' && /^<br\s*\/?>$/i.test(node.value ?? '')) Object.assign(node, { type: 'break', value: undefined })
+    node.children?.forEach(walk)
+  }
+  return walk
+}
+
 /**
  * remark plugin: limits that are counted while the parser reads, so nothing can stand for it as something else than what
  * was counted. Beyond them the rest of a paragraph is text without formatting. It comes behind the plugins with signs of

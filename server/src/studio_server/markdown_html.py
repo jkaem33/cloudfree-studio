@@ -539,6 +539,7 @@ def _paragraph_inline(lines: list[str], notes: _Notes | None = None) -> str:
 
 # ---- inline ------------------------------------------------------------------------------
 _ESCAPABLE = set("\\`*_{}[]()#+-.!|~<>$\"'")
+_BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^\s<>]+)>", re.IGNORECASE)
 _BARE_URL = re.compile(r"(?<![\w/@])((?:https?://|www\.)[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)", re.IGNORECASE)
 _TRAIL_PUNCT = ".,:;!?'\""
@@ -647,6 +648,10 @@ class _Inline:
                     self.out.append(self._token(math_html(body, display=display)))
                     i = end
                     continue
+            if c == "<" and (m := _BREAK.match(s, i)):  # models write it in the cells of a table
+                buf.append(self._token("<br>"))
+                i = m.end()
+                continue
             if c == "<" and self.links:
                 m = _AUTOLINK.match(s, i)
                 if m:
