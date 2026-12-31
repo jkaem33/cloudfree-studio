@@ -2388,6 +2388,14 @@ textarea {
   border: 1px solid var(--wait-line);
   color: var(--wait-ink);
 }
+.msg-status__more {
+  display: block;
+  font-size: var(--fs-sm);
+}
+/* mostly it stops at once: only a wait is worth a word */
+.msg-status--late {
+  animation: fade-in 200ms var(--ease-out) 600ms both;
+}
 .msg-status__left {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -4626,6 +4634,16 @@ textarea {
   margin-top: 1px;
 }
 
+.msg-again,
+.msg-cut__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.msg-again {
+  margin-top: var(--s-2);
+}
+
 /* an answer that broke off: what is there stays, one step to answer again */
 .msg-cut {
   display: flex;
@@ -4645,8 +4663,7 @@ textarea {
   color: var(--wait-ink);
 }
 .msg-cut__why {
-  flex: 1;
-  min-width: 12em;
+  flex: 1 1 16em;
   color: var(--wait-ink);
 }
 

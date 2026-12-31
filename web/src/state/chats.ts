@@ -43,6 +43,8 @@ export interface ChatMeta {
   imported?: Chat['imported']
   /** Parts the model reads as a short version. */
   condensed?: CondensedPart[]
+  /** A full disk did not take the last answer yet. */
+  unsaved?: boolean
 }
 
 export interface Conversation {
@@ -116,20 +118,28 @@ const withDelta = (m: UiMessage, d: TextDelta): UiMessage => ({
   thinking: d.thinking ? (m.thinking ?? '') + d.thinking : m.thinking,
 })
 
+/** How much of a long text the model has read. The server says it only for long ones. */
+function readShare(data: unknown): number | null {
+  const { done, total } = (data ?? {}) as { done?: unknown; total?: unknown }
+  return typeof done === 'number' && typeof total === 'number' && total > 0 ? Math.min(1, done / total) : null
+}
+
 const withSkill = (m: UiMessage, data: unknown): UiMessage => {
   const name = (data as { name?: unknown } | null)?.name
   return typeof name !== 'string' || m.skills?.some((s) => s.name === name) ? m : { ...m, skills: [...(m.skills ?? []), { id: '', name }] }
 }
 
-export type StreamPhase = 'sending' | 'waiting' | 'loading' | 'thinking' | 'writing'
+export type StreamPhase = 'sending' | 'waiting' | 'loading' | 'reading' | 'thinking' | 'writing'
 
 export interface StreamState {
   chatId: string
   phase: StreamPhase
   note: string | null
   waitSeconds: number | null
-  /** Date.now() when waitSeconds arrived (the server refreshes it every few seconds). */
+  /** Date.now() when waitSeconds arrived (the server refreshes it every few seconds), or when reading began. */
   waitAt: number
+  /** While the model reads a long text: how much of it (0 to 1), and Date.now() of the last news about it. */
+  read?: { share: number | null; at: number }
   stopping: boolean
 }
 
@@ -172,6 +182,12 @@ function fromServer(saved: ChatMessage[] | undefined, shown: UiMessage[], runnin
   if (last?.role === 'user' && last.answer_error && !running)
     messages.push({ ...toUi({ role: 'assistant', content: '', error: last.answer_error }), key: `${last.key}:failed` })
   return messages
+}
+
+/** Did the model not get to the end of this answer? Then "Continue" goes on with it (like `can_continue` in assistant.py). */
+export function canContinue(m: UiMessage): boolean {
+  if (!m.id || m.pending || !(m.content || m.thinking)) return false
+  return m.stats?.finish_reason === 'length' || (!!(m.stopped || m.interrupted || m.error) && !m.calls?.length)
 }
 
 /** The last message with an id: up to there this page knows the chat. */
@@ -222,6 +238,7 @@ function metaOf(chat: Chat): ChatMeta {
     temporary: !!chat.temporary,
     manner: chat.manner ?? null,
     imported: chat.imported ?? null,
+    unsaved: chat.unsaved === true,
     condensed: chat.condensed ?? [],
   }
 }
@@ -481,6 +498,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               case 'loading':
                 patchPending((m) => ({ ...m, note: t('chat.answer.loadingModel', { name: modelOf(ev.data) }) }))
                 break
+              case 'reading': {
+                const share = readShare(ev.data)
+                patchPending((m) => ({ ...m, note: m.content ? liveNote() : share == null ? t('chat.answer.reading') : t('chat.answer.readingPart', { percent: Math.round(share * 100) }) }))
+                break
+              }
               case 'werkzeug':
                 patchPending((m) => ({ ...m, note: t('chat.answer.orderingImage') }))
                 break
@@ -752,7 +774,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         })
       } else if (mode.kind === 'continue') {
         // the cut answer streams on in place
-        patchConv(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.key === aKey ? { ...m, pending: true, error: null } : m)) }))
+        patchConv(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.key === aKey ? { ...m, pending: true, error: null, stopped: false, interrupted: false } : m)) }))
       } else {
         patchConv(chatId, (c) => ({ ...c, messages: [...c.messages, userMsg, assistant] }))
       }
@@ -839,6 +861,13 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               (s) =>
                 s && { ...s, phase: 'loading', note: vision ? VISION_NOTE : null, waitSeconds: waitSecondsOf(ev.data), waitAt: Date.now() },
             )
+            break
+          }
+          case 'reading': {
+            // the model has the question: nothing is waited for or loaded any more
+            phaseNow = 'reading'
+            const read = { share: readShare(ev.data), at: Date.now() }
+            setStream((s) => s && (s.phase === 'reading' ? { ...s, read } : { ...s, phase: 'reading', note: null, waitSeconds: null, waitAt: read.at, read }))
             break
           }
           case 'werkzeug':
@@ -1133,10 +1162,18 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   // interrupted, so there may have been news
   useEffect(() => {
     const on = (e: Event) => {
-      const d = (e as CustomEvent<{ id?: unknown; generating?: unknown; run?: unknown; last_message_id?: unknown; missed?: unknown; deleted?: unknown; condensed?: unknown }>).detail
-      if (d?.missed) return catchUp(activeId)
+      const d = (e as CustomEvent<{ id?: unknown; generating?: unknown; run?: unknown; last_message_id?: unknown; missed?: unknown; deleted?: unknown; condensed?: unknown; unsaved?: unknown }>).detail
+      if (d?.missed) {
+        // an answer that was on its way when the connection broke: is it still?
+        for (const id of remoteChats.current) if (!attachments.current.has(id)) void syncRef.current(id)
+        return catchUp(activeId)
+      }
       if (typeof d?.id !== 'string') return
       if (d.condensed === true) return void refreshMeta(d.id)
+      if (typeof d.unsaved === 'boolean' && convRef.current[d.id] && !!convRef.current[d.id].meta.unsaved !== d.unsaved) {
+        const unsaved = d.unsaved
+        patchConv(d.id, (c) => ({ ...c, meta: { ...c.meta, unsaved } }))
+      }
       if (d.deleted === true && !ownDeletes.current.has(d.id)) {
         // the chat stays readable where it is open, and the page says why nothing can be sent
         const id = d.id

@@ -123,7 +123,7 @@ export function useChatFlow({ chats, visible, offline, busy, input, scroller, te
   const { refreshMeta } = chats
 
   /* ---------- another model ---------- */
-  const { list } = useModelList(visible && !offline && answers)
+  const { list } = useModelList(visible && !offline && (answers || !!messages.at(-1)?.error))
   const others = list?.models.filter((m) => m.roles.includes('chat') && m.verified && m.supported && !m.retired && !m.active
     && m.id !== list.active.chat && m.state === 'installed' && m.requires.every((r) => r.installed)) ?? []
   const again: MenuEntry[] = others.length ? [

@@ -27,7 +27,7 @@ export const storyboard = {
     waiting: 'Waiting',
     image: 'Image',
     viewLarge: 'View {sheet} large',
-    proposalHint: 'The answer draws on documents or knowledge. So Cloudfree Studio only renders once you order.',
+    proposalHint: 'This chat holds photos, documents or other content you did not write. That is why Cloudfree Studio only starts once you order.',
     order: 'Order image',
     drop: 'Drop',
     viewLabel: 'View: {sheet}',

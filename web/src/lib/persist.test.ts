@@ -209,6 +209,20 @@ it('tells when something is too large, and that it is saved again once it fits',
   expect(anyUnsaved()).toBe(false)
 })
 
+it('names a full disk, and is quiet again once it was saved', async () => {
+  const server = fakeServer()
+  const persist = await page()
+  await persist.hydrate()
+  server.answer = { status: 507, body: { detail: 'Your disk is full.', code: 'disk_full' } }
+  localStorage.setItem(FLOWS, '[1]')
+  await persist.flush()
+  expect(persist.persistProblem()).toEqual({ kind: 'full' })
+  server.answer = null
+  await persist.flush()
+  expect(server.values[FLOWS]).toBe('[1]')
+  expect(persist.persistProblem()).toBeNull()
+})
+
 it('keeps working in this browser where the server does not store it', async () => {
   const server = fakeServer()
   server.answer = { status: 403, body: { detail: 'off' } }

@@ -70,7 +70,7 @@ type Content = { id: string; values: Record<string, string | null>; tags?: Recor
  * late: the server answered after the start; replaced: a restore took place; joined: the server
  * has more in a list than this page shows; failed: not saved
  */
-export type PersistProblem = { kind: 'late' | 'replaced' | 'joined' } | { kind: 'failed'; detail: string }
+export type PersistProblem = { kind: 'late' | 'replaced' | 'joined' | 'full' } | { kind: 'failed'; detail: string }
 
 let store: Storage
 let native: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -372,7 +372,7 @@ async function deliver(key: string): Promise<void> {
       known.set(key, { mine, theirs: answer.value ?? null, tag: answer.tag ?? '' })
       return await deliver(key)
     } else {
-      report({ kind: 'failed', detail: typeof answer.detail === 'string' ? answer.detail : '' })
+      report(answer.code === 'disk_full' ? { kind: 'full' } : { kind: 'failed', detail: typeof answer.detail === 'string' ? answer.detail : '' })
       if (res.status === 413) refused.add(key)
       else waiting.add(key)
     }

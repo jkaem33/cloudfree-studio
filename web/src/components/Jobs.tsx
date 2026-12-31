@@ -44,13 +44,18 @@ export function useActiveJobs() {
  * When everything is done: running job's real remaining time, then the waiting jobs one after
  * the other. Re-computed every 5 s, so the clock times stay right while the queue waits.
  */
+const NO_TIMES = new Map<string, number>()
+
 export function useQueueSchedule() {
   const { status } = useStudio()
   const { running, waiting } = useActiveJobs()
   const now = useNow(running.length > 0 || waiting.length > 0, 5000)
   const runningLeft = running.reduce((sum, t) => sum + (jobProgress(t.job, t.at, now).remaining ?? 0), 0)
   const schedule = queueSchedule(runningLeft, waiting.map((t) => t.job), status)
-  return { ...schedule, now, running, waiting, paused: !!status?.queue?.paused }
+  const paused = !!status?.queue?.paused
+  /** Studio starts nothing right now, and nobody knows for how long: then a time would be made up. */
+  const held = !paused && waiting.length > 0 ? (status?.betrieb?.pause_kind ?? null) : null
+  return { ...schedule, ...(held ? { finishIn: NO_TIMES, allIn: null } : {}), now, running, waiting, paused, held }
 }
 
 /** Live progress of a running job, re-rendered every second. */
@@ -195,12 +200,14 @@ function ShortLeft({ p }: { p: JobProgress }) {
 
 export function SideJobs({ onShow }: { onShow: (id: string) => void }) {
   const t = useT()
-  const { running, waiting, allIn, now, paused } = useQueueSchedule()
+  const { running, waiting, allIn, now, paused, held } = useQueueSchedule()
   if (running.length === 0 && waiting.length === 0 && !paused) return null
   const count = t('image.jobs.side.waiting', { count: waiting.length })
   const later = waiting.filter((w) => w.job.spaeter).length
   const eta = paused
     ? t('image.jobs.side.paused')
+    : held
+      ? t(`image.jobs.side.held.${held}`)
     : allIn != null
       ? t('image.jobs.side.etaUntil', { time: clockAt(allIn, now) })
       : later
@@ -225,7 +232,7 @@ export function SideJobs({ onShow }: { onShow: (id: string) => void }) {
               >
                 {/* the name starts with the visible text ("2 waiting paused"), for voice control too */}
                 <span className="side-queue__label">{count}</span>
-                {eta && <span className={cx('side-queue__eta', paused && 'is-paused')}>{eta}</span>}
+                {eta && <span className={cx('side-queue__eta', (paused || held) && 'is-paused')}>{eta}</span>}
                 <span className="sr-only">
                   {!paused && allIn != null ? t('image.jobs.side.allDoneAt', { time: clockAt(allIn, now) }) : ''}
                   {t('image.jobs.side.showFeed')}
@@ -443,7 +450,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
   const t = useT()
   const { reorderJobs, moveJobNext } = useStudio()
   const toast = useToast()
-  const { running, finishIn, allIn, now, paused } = useQueueSchedule()
+  const { running, finishIn, allIn, now, paused, held } = useQueueSchedule()
   const collapse = waiting.length > QUEUE_SHOWN + 1
   const shown = collapse && !open ? waiting.slice(0, QUEUE_SHOWN) : waiting
   const hidden = collapse ? waiting.slice(QUEUE_SHOWN) : []
@@ -590,12 +597,13 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
 
   const hiddenTotal = hidden.reduce((sum, w) => sum + (w.tracked.job.expected_seconds ?? 0), 0)
   return (
-    <div className={cx('queue', paused && 'is-paused')}>
+    <div className={cx('queue', (paused || held) && 'is-paused')}>
       <div className="queue-head">
         <h3 className="queue-head__title">{t('image.jobs.queue.title')}</h3>
         <span className="queue-head__eta">
           {paused
             ? running.length ? t('image.jobs.queue.paused') : t('image.jobs.side.paused')
+            : held ? t(`image.jobs.queue.held.${held}`)
             : allIn != null && waiting.length > 0
               ? t('image.jobs.queue.allDoneAt', { time: clockAt(allIn, now) })
               : null}

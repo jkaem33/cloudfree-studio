@@ -786,6 +786,8 @@ export interface Chat extends ChatSummary {
   title_source?: 'ki' | null
   /** Manner of answering: 'short', 'explain', 'learn' or the id of an own one; without it "Standard". */
   manner?: string | null
+  /** A full disk did not take the last answer yet. */
+  unsaved?: boolean
   /** Taken over from another app (ChatImport.tsx). */
   imported?: { from: 'chatgpt' | 'claude' | 'studio' | 'file'; at: string } | null
 }

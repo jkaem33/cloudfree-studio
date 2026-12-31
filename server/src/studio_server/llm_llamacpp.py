@@ -102,8 +102,8 @@ i18n.register({
         "de": "Modelldatei fehlt: {path}",
     },
     "llm.llama.start_failed": {
-        "en": "llama-server stopped while loading the model (exit code {code}). {detail}",
-        "de": "llama-server hat sich beim Laden des Modells beendet (Exit-Code {code}). {detail}",
+        "en": "The chat model did not start (exit code {code}). {detail}",
+        "de": "Das Chatmodell ist nicht gestartet (Code {code}). {detail}",
     },
     "llm.llama.no_graphics_memory": {
         "en": "There is not enough free graphics memory for this model. Close apps that use the graphics card, such as games or video editing, or choose a smaller chat model under Models.",
@@ -818,8 +818,8 @@ class LlamaCppBackend:
                     raise _PortTaken(detail)
                 if full := graphics_memory_error(self._tail):
                     log.warning("llama-server found too little free graphics memory: %s", full)
-                    raise RuntimeError(msg("llm.llama.no_graphics_memory"))
-                raise RuntimeError(msg("llm.llama.start_failed", code=code, detail=detail[-600:]).strip())
+                    raise BackendGone(msg("llm.llama.no_graphics_memory"))
+                raise BackendGone(msg("llm.llama.start_failed", code=code, detail=detail[-600:]).strip())
             if answers(port):
                 whose = listener.of_child(self.proc.pid, HOST, port)
                 if whose == listener.OTHER:

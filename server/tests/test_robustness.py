@@ -8,7 +8,7 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-from studio_server.assistant import Assistant
+from studio_server.assistant import Assistant, Run
 from studio_server.chats import ChatStore
 from studio_server.images import ImageStore
 from studio_server.i18n import msg
@@ -43,6 +43,32 @@ async def drain(run, timeout=2.0):
         if item is None:
             return events
         events.append(item)
+
+
+async def test_a_waiting_question_says_what_it_waits_for(settings, fake_llm, monkeypatch):
+    """The answer in another chat by the name of that chat; Studio's own small work is not called an answer."""
+    assistant, wb, _, chats = make_assistant(settings, fake_llm)
+    go = threading.Event()
+    stream = fake_llm.stream
+    monkeypatch.setattr(fake_llm, "stream", lambda *a, **k: (go.wait(5), stream(*a, **k))[1])
+    roses, trees = chats.create(None), chats.create(None)
+    first = assistant.start_chat(roses["id"], "Wie schneide ich Rosen?", False)
+    while (await next_event(first))[0] != "reading":
+        pass
+    second = assistant.start_chat(trees["id"], "Und Bäume?", False)
+    ev, data = await next_event(second)
+    assert ev == "waiting" and data["reason"] == msg("assistant.other_answer_in", title=chats.get(roses["id"])["title"])
+    go.set()
+    await drain(first), await drain(second)
+
+    await wb.acquire(Holder("bild"))
+    title = Run(kind="titel")
+    assistant._spawn(title, [{"role": "user", "content": "Titel"}], False, None)
+    await asyncio.sleep(0.05)
+    third = assistant.start_chat(trees["id"], "Noch eins", False)
+    wb.release()
+    said = [data["reason"] for ev, data in await drain(third) if ev == "waiting"]
+    assert msg("assistant.own_work") in said
 
 
 async def test_stop_while_waiting_for_image_job_frees_chat(settings, fake_llm, log):

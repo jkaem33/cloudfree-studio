@@ -209,6 +209,7 @@ i18n.register({
     },
     "assistant.prompt_helper_failed": {"en": "The prompt helper failed: {error}", "de": "Der Prompt-Helfer ist fehlgeschlagen: {error}"},
     "assistant.other_answer": {"en": "Another answer is being generated right now.", "de": "Eine andere Antwort wird gerade erzeugt."},
+    "assistant.other_answer_in": {"en": "Studio is still answering in “{title}”.", "de": "Studio antwortet noch in „{title}“."},
     "assistant.own_work": {
         "en": "Studio is just finishing a small task of its own.",
         "de": "Studio macht gerade noch eine Kleinigkeit fertig.",
@@ -1848,7 +1849,9 @@ class Assistant:
         **gen: Any,
     ) -> None:
         # nobody asked for a title or a hint: whoever waits for it did not start "another answer"
-        holder = Holder(kind="text", label=msg("assistant.own_work" if run.kind in ("titel", "hint") else "assistant.other_answer"))
+        title = (self.chats.get(run.chat_id) or {}).get("title") if run.kind == "chat" and run.chat_id else None
+        holder = Holder(kind="text", label=msg("assistant.own_work") if run.kind in ("titel", "hint")
+                        else msg("assistant.other_answer_in", title=title) if title else msg("assistant.other_answer"))
         refresher: asyncio.Task | None = None
         acquired = False
         loader: asyncio.Future | None = None

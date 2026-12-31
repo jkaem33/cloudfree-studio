@@ -29,7 +29,7 @@ export const storyboard: Shape<typeof en> = {
     waiting: 'Wartet',
     image: 'Bild',
     viewLarge: '{sheet} groß ansehen',
-    proposalHint: 'Die Antwort stützt sich auf Dokumente oder Wissen. Darum rechnet Cloudfree Studio erst, wenn du bestellst.',
+    proposalHint: 'In diesem Chat sind Fotos, Dokumente oder andere fremde Inhalte. Darum rechnet Cloudfree Studio erst, wenn du bestellst.',
     order: 'Bild bestellen',
     drop: 'Verwerfen',
     viewLabel: 'Ansehen: {sheet}',

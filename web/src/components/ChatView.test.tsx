@@ -504,6 +504,218 @@ describe('a chat another window writes in', () => {
   })
 })
 
+describe('waiting for the first word', () => {
+  /** An answer whose events come one by one. */
+  const answer = async () => {
+    let push!: (event: string, data?: unknown) => void
+    let n = 0
+    const body = new ReadableStream<Uint8Array>({ start(ctrl) {
+      push = (event, data = {}) => ctrl.enqueue(new TextEncoder().encode(`id: r1-${++n}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
+    } })
+    on('POST', /messages$/, () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
+    await open()
+    await send('Third')
+    return async (event: string, data?: unknown) => { push(event, data); await settle() }
+  }
+  const status = () => host.querySelector('.msg-status')?.textContent
+  const later = async (seconds: number) => {
+    vi.setSystemTime(Date.now() + seconds * 1000)
+    await act(() => new Promise((r) => setTimeout(r, 1050)))
+  }
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }))
+  afterEach(() => void vi.useRealTimers())
+
+  it('says what happens: loading only while it loads, then reading, with its progress for a long text', async () => {
+    const tell = await answer()
+    await tell('loading', { model: 'Gemma' })
+    expect(status()).toContain('is loading')
+    await tell('reading')
+    expect(status()).toBe('') // a short question is read in a moment: three dots
+    await later(12)
+    expect(status()).toMatch(/^Reading your message · 1[23] s$/)
+    await tell('reading', { done: 3000, total: 7500 })
+    expect(status()).toMatch(/^Reading your message · 40% · 1\d s$/)
+    await later(200)
+    expect(status()).toContain('quit Studio and open it again')
+    await tell('reading', { done: 6000, total: 7500 })
+    expect(status()).toMatch(/80% · 4 min$/)
+    await tell('token', { text: 'So' })
+    expect(status()).toBeUndefined()
+  })
+
+  it('forgets what it waited for as soon as the question is read', async () => {
+    const tell = await answer()
+    await tell('waiting', { reason: 'Studio is still answering in “Other”.' })
+    expect(status()).toContain('Other')
+    await tell('reading')
+    expect(status()).toBe('')
+  })
+
+  it('shows that it goes on after the model used a tool', async () => {
+    const tell = await answer()
+    await tell('reading')
+    await tell('token', { text: 'I will look.' })
+    await tell('reading')
+    await later(5)
+    expect(status()).toMatch(/^Going on · [56] s$/)
+    expect(host.querySelector('.msg--ai.is-streaming .md')?.textContent).toContain('I will look.')
+  })
+
+  it('says beside the circle that it stops', async () => {
+    on('POST', /stop$/, () => json({ stopped: true }))
+    const tell = await answer()
+    await tell('reading')
+    await click('Stop answer')
+    expect(status()).toContain('Stopping')
+  })
+})
+
+describe('an answer that did not come', () => {
+  const failed = (answer: unknown[]) => () => {
+    chat = CHAT([Q('q1', 'First', answer.length ? {} : { answer_error: 'The chat model stopped.' }), ...answer])
+    return sse(...(answer.length ? [['token', { text: 'Half' }] as [string, unknown]] : []), ['error', { detail: 'The chat model stopped.' }])
+  }
+  const last = () => [...host.querySelectorAll('.msg--ai')].at(-1)!
+  /** What stands there and what can be done about it. */
+  const seen = () => [last().querySelector('.error-note, .msg-cut')?.className, last().textContent]
+  const reload = async () => {
+    act(() => root.unmount())
+    root = createRoot(host)
+    await open()
+  }
+  beforeEach(() => { chat = CHAT([]) })
+
+  it('can be asked for again with one click, with other models beside it, and looks the same after a reload', async () => {
+    const model = (id: string, name: string) => ({ id, name, roles: ['chat'], state: 'installed', active: id === 'a', verified: true, supported: true, requires: [] })
+    on('GET', /^\/api\/models/, () => json({ models: [model('a', 'Qwen'), model('b', 'Gemma')], active: { chat: 'a' } }))
+    on('POST', /messages$/, failed([]))
+    await open()
+    await send('First')
+    const before = seen()
+    expect(last().textContent).toMatch(/The chat model stopped\..*Try again.*Try another model/)
+    await reload()
+    expect(seen()).toEqual(before)
+    on('POST', /regenerate$/, () => {
+      chat = CHAT([Q('q1', 'First'), A('a1', 'Here')])
+      return sse(['token', { text: 'Here' }], ['done', { message: A('a1', 'Here') }])
+    })
+    await click('Try again')
+    expect(sent(/regenerate$/)).toHaveLength(1)
+    expect(host.querySelectorAll('.msg--user')).toHaveLength(1)
+    expect(last().textContent).toContain('Here')
+    expect(alerts()).toBe('')
+  })
+
+  it('keeps what was written of it, before and after a reload', async () => {
+    on('POST', /messages$/, failed([A('a1', 'Half', { interrupted: true, error: 'The chat model stopped.' })]))
+    await open()
+    await send('First')
+    const before = seen()
+    expect(last().textContent).toMatch(/Half.*Interrupted.*The chat model stopped\..*Continue.*Regenerate/)
+    await reload()
+    expect(seen()).toEqual(before)
+  })
+
+  it('has no button to try again without a chat model, but the way to one', async () => {
+    studio.value.status = { llm: { state: 'idle' }, features: { chat: { reason: 'model_missing' } } } as unknown as Status
+    chat = CHAT([Q('q1', 'First', { answer_error: 'No chat model.' })])
+    await open()
+    expect(button('Try again')).toBeUndefined()
+    expect(host.querySelector('.error-note .btn')).toBeTruthy()
+  })
+
+  it('a new answer that failed can be asked for again from the message', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One')])
+    on('POST', /regenerate$/, () => sse(['error', { detail: 'The chat model stopped.' }]))
+    await open()
+    await click('Regenerate')
+    expect(alerts()).toContain('The chat model stopped.')
+    await click('Try again')
+    expect(sent(/regenerate$/)).toHaveLength(2)
+  })
+})
+
+describe('an answer that was stopped', () => {
+  it('goes on from where it stopped', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One, two', { stopped: true })])
+    on('POST', /continue$/, () => {
+      chat = CHAT([Q('q1', 'First'), A('a1', 'One, two, three')])
+      return sse(['token', { text: ', three' }], ['done', { message: A('a1', 'One, two, three') }])
+    })
+    await open()
+    expect(host.querySelector('.msg__foot')?.textContent).toContain('stopped')
+    await click('Continue')
+    expect(sent(/continue$/)).toHaveLength(1)
+    expect(host.querySelector('.msg--ai .md')?.textContent).toBe('One, two, three')
+    expect(host.querySelector('.msg__foot')?.textContent).not.toContain('stopped')
+    expect(button('Continue')).toBeUndefined()
+  })
+
+  it('does not go on where a program was asked: its result would be missing', async () => {
+    const call = { id: 'k', tool: 'x', name: 'x', server: 's', server_name: 'S', arguments: {}, state: 'done' }
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One, two', { stopped: true, calls: [call] })])
+    await open()
+    expect(button('Continue')).toBeUndefined()
+  })
+})
+
+describe('when Studio is gone while it answers', () => {
+  const gone = async (more = {}) => {
+    chat = CHAT([Q('q1', 'First')], { generating: true, ...more })
+    on('GET', /stream/, () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('id: r1-1\nevent: token\ndata: {"text":"Half of it"}\n\n')) }), { headers: { 'content-type': 'text/event-stream' } }))
+    await open()
+    expect(button('Stop answer')).toBeTruthy()
+    studio.value = { ...studio.value, connection: 'offline' }
+    act(() => root.render(<View />))
+    await settle()
+  }
+
+  it('says so instead of “still being written”, and offers nothing that cannot work', async () => {
+    await gone()
+    expect(alerts()).toMatch(/not answering any more.*saved/)
+    expect(host.querySelector('.msg--ai')?.textContent).toContain('Half of it')
+    expect(host.querySelector('.msg-status')).toBeNull()
+    expect(host.querySelector('.composer-above')?.textContent).toBe('')
+    expect(button('Stop answer')).toBeUndefined()
+  })
+
+  it('does not call a temporary chat saved, and lets its text be copied', async () => {
+    await gone({ temporary: true })
+    expect(alerts()).toContain('A temporary chat is not saved.')
+    expect(button('Copy text')).toBeTruthy()
+  })
+})
+
+describe('an answer in another chat', () => {
+  it('is named, with a way there', async () => {
+    on('GET', /^\/api\/chats$/, () => json([{ id: 'c1', title: 'Contracts', updated_at: '2026-12-20T08:00:00Z' }, { id: 'c2', title: 'Garden', updated_at: '2026-12-19T08:00:00Z' }]))
+    on('GET', /^\/api\/chats\/c2$/, () => json({ ...CHAT([Q('g1', 'Roses?'), A('g2', 'Yes')]), id: 'c2' }))
+    on('POST', /messages$/, () => new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } }))
+    await open()
+    await send('Third')
+    act(() => current.selectChat('c2'))
+    await settle()
+    expect(host.querySelector('.composer-info')?.textContent).toContain('Studio is still answering in “Contracts”.')
+    await click('Go to that chat')
+    expect(current.activeId).toBe('c1')
+    expect(host.querySelector('.composer-info')).toBeNull()
+  })
+})
+
+describe('an answer that a full disk did not take', () => {
+  it('stays with its text to copy, says why, and that it is saved later', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', 'A long answer')], { unsaved: true })
+    await open()
+    const strip = () => host.querySelector('.msg-cut')?.textContent
+    expect(strip()).toMatch(/Not saved yet.*disk is full/)
+    expect(button('Copy text')).toBeTruthy()
+    act(() => void window.dispatchEvent(new CustomEvent(CHAT_EVENT, { detail: { id: 'c1', generating: false, unsaved: false, last_message_id: 'a1' } })))
+    await settle()
+    expect(strip()).toBeUndefined()
+    expect(document.body.textContent).toContain('The answer is saved now.')
+  })
+})
+
 describe('while an answer streams', () => {
   it('finished parts and earlier answers are not built again', async () => {
     let push!: (n: number, text: string) => void

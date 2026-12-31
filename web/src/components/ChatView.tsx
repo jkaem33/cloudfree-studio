@@ -52,7 +52,7 @@ import {
 } from 'lucide-react'
 import { ApiError, api } from '../api/client'
 import type { ChatDocument, KnowledgePassage, Persona, SamplerProfile, Skill, ThinkingLevel } from '../api/types'
-import { BusyError, CHATS_NOTE, CONDENSE_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, type ChatsApi, type SendMode, type UiMessage } from '../state/chats'
+import { BusyError, CHATS_NOTE, CONDENSE_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, canContinue, type ChatsApi, type SendMode, type StreamState, type UiMessage } from '../state/chats'
 import { QUEUE_MAX, enqueue } from '../state/queue'
 import { errorText, useStudio, type HelperState } from '../state/studio'
 import { chatToMarkdown, downloadText, markdownFileName, noteDraftFrom, rememberDraft } from '../lib/chatExport'
@@ -184,11 +184,12 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const late = useMemo(() => ({ ...draftWriter(here), moves }), [here, moves])
   // a longer text cannot be sent anyway
   const redacted = useMemo(() => status?.protection?.mode === 'enterprise' && text.length <= MESSAGE_MAX ? redactDraft(text) : text, [text, status?.protection?.mode])
-  const [errors, setErrors] = useState<Record<string, string | null>>({})
+  /** `again`: what the button "Try again" repeats. */
+  const [errors, setErrors] = useState<Record<string, { text: string; again?: SendMode } | null>>({})
   const [notes, setNotes] = useState<Record<string, string | null>>({})
   const sendError = errors[here]
   const sendNote = notes[here]
-  const setSendError = useCallback((chat: string, error: string | null) => setErrors((all) => ({ ...all, [chat]: error })), [])
+  const setSendError = useCallback((chat: string, error: string | null, again?: SendMode) => setErrors((all) => ({ ...all, [chat]: error ? { text: error, again } : null })), [])
   const setSendNote = useCallback((chat: string, note: string | null) => setNotes((all) => ({ ...all, [chat]: note })), [])
   const [atBottom, setAtBottom] = useState(true)
   /** Room below the newest question so the answer grows downward without moving the page. */
@@ -325,6 +326,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const offline = connection === 'offline'
   // the Mac is still writing an answer here that this device does not stream (e.g. after a drop)
   const remoteHere = !!active?.remote && !streamingHere
+  /** An answer is on its way here, and Studio is there to be told to stop. */
+  const running = (streamingHere || remoteHere) && !offline
 
   const title = activeSummary?.title || (activeId ? t('chat.view.chatTitle') : t('chat.view.newChat'))
   // the open chat's project (a new chat joins the active one): its context goes to Qwen
@@ -512,19 +515,29 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       const say: Record<string, string> = {
         waiting: translate('chat.announce.waiting'),
         loading: translate('chat.announce.loading', { name: modelName ?? translate('format.loading.noName') }),
+        reading: translate('chat.answer.reading'),
         thinking: translate('chat.announce.thinking'),
         writing: translate('chat.announce.writing'),
       }
       // waiting: say what the answer waits for (image job, another answer, an unload), without the suffix
       const note = phase === 'waiting' ? waitNote?.replace(/ · .*$/, '').replace(/\.$/, '') : null
       if (note) setAnnounce(note)
-      else if (say[phase]) setAnnounce(say[phase])
+      else if (phase === 'reading') {
+        // mostly over in a moment
+        const timer = window.setTimeout(() => setAnnounce(say.reading), READING_QUIET_MS)
+        return () => window.clearTimeout(timer)
+      } else if (say[phase]) setAnnounce(say[phase])
     } else if (wasStreaming.current) {
       wasStreaming.current = false
       // an error speaks for itself (role="alert"); null: the server is still writing
       setAnnounce(outcome === 'done' ? translate('chat.announce.done') : outcome === 'stopped' ? translate('chatMore.announce.stopped') : '')
     }
   }, [phase, waitNote, outcome, modelName])
+
+  // an answer that another window or a reload left running: the line under it is no live region
+  useEffect(() => {
+    if (remoteHere) setAnnounce(translate('chat.view.stillAnswering'))
+  }, [remoteHere, activeId])
 
   // the long-chat note is no live region (its numbers change after every answer):
   // say it once when the chat becomes long or full
@@ -705,7 +718,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   // Escape stops too, but only from the message field or the page itself: elsewhere it closes
   // the menu, dialog or panel that has the focus
   const stopRef = useRef<(() => void) | null>(null)
-  stopRef.current = visible && !drawerOpen && !stopping && (streamingHere || remoteHere) ? () => void stop() : null
+  stopRef.current = visible && !drawerOpen && !stopping && running ? () => void stop() : null
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !stopRef.current) return
@@ -746,7 +759,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     } catch (err) {
       pinNext.current = false
       if (err instanceof BusyError) setSendNote(here, err.message)
-      else setSendError(here, errorText(err))
+      // a changed question comes back in its box, with the button to send it
+      else setSendError(here, errorText(err), mode.kind === 'regenerate' || mode.kind === 'continue' ? mode : undefined)
       return false
     }
   }
@@ -926,6 +940,15 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       toast(err instanceof ApiError && err.status === 404 ? t('sources.chats.gone') : errorText(err), 'error')
     }
   }
+
+  const unsaved = useRef<{ chat: string | null; is: boolean }>({ chat: null, is: false })
+  useEffect(() => {
+    const before = unsaved.current
+    unsaved.current = { chat: activeId, is: !!meta?.unsaved }
+    if (before.chat !== activeId || !before.is || !meta || meta.unsaved) return
+    toast(translate('chat.unsaved.saved'))
+    setSendError(here, null) // a question was refused for the same reason
+  }, [activeId, meta, toast, here, setSendError])
 
   const pinned = !!activeSummary?.pinned
   const temporaryHere = !!activeId && chats.temporary
@@ -1260,14 +1283,14 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     m={m}
                     chatId={activeId}
                     modelName={modelName}
-                    live={streamingHere && !!m.pending}
-                    stream={stream}
+                    stream={streamingHere && m.pending ? stream : null}
+                    offline={offline && !!m.pending ? (chats.temporary ? 'temporary' : 'saved') : null}
                     last={m.key === lastAssistantKey}
                     minHeight={tail?.key === m.key ? tail.px : undefined}
                     onUsePrompt={onUsePrompt}
                     onOpenFile={activeId && m.id && !m.pending && m.content && !active?.deleted ? () => openMade(askedFormat(messages[i - 1]?.content), m.id) : undefined}
                     onRegenerate={isLastMsg && !m.pending ? () => regenerate() : undefined}
-                    onContinue={isLastMsg && !m.pending && m.stats?.finish_reason === 'length' && !chatFull ? continueAnswer : undefined}
+                    onContinue={isLastMsg && canContinue(m) && !chatFull ? continueAnswer : undefined}
                     canRegenerate={canResend}
                     pageDocs={answerDocs.get(m.key)}
                     onOpenPage={openPage}
@@ -1283,6 +1306,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                       ? { onAnswer: answerChoice, onOther: () => inputRef.current?.focus() }
                       : { answered: next?.role === 'user' ? next.content : null }}
                   >
+                    {meta?.unsaved && isLastMsg && !m.pending && <NotSaved text={m.content} />}
                     {noteDraft && isLastMsg && messages[i - 1]?.key === noteDraft.key && (
                       <NoteCard
                         initial={noteDraft.text}
@@ -1426,9 +1450,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               <button type="button" className="link-btn" onClick={() => void keepChat()}>{t('chatTools.temporary.keep')}</button>
             </p>
           )}
-          {sendError && (
+          {/* a new answer that broke off can stay in the chat: then it says so itself */}
+          {sendError && sendError.text !== messages.at(-1)?.error && (
             <div className="composer-error">
-              <ErrorNote>{sendError}</ErrorNote>
+              <ErrorNote onRetry={sendError.again && canResend ? () => void run('', sendError.again!, sendError.again!.kind !== 'continue') : undefined}>{sendError.text}</ErrorNote>
             </div>
           )}
           {sendNote ? (
@@ -1437,10 +1462,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               {sendNote}
             </p>
           ) : (
-            (streamingElsewhere || remoteHere) && (
+            streamingElsewhere && !offline && (
               <p className="composer-info" role="status">
                 <Hourglass width={14} height={14} aria-hidden />
-                {streamingElsewhere ? t('chat.view.busyElsewhere') : t('chat.view.stillAnswering')}
+                <span>{t('chat.view.busyElsewhere', { title: chats.chats.find((c) => c.id === stream.chatId)?.title || t('chat.view.newChat') })}</span>
+                {stream.chatId && <button type="button" className="link-btn" onClick={() => chats.selectChat(stream.chatId)}>{t('chat.view.goThere')}</button>}
               </p>
             )
           )}
@@ -1569,7 +1595,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             <span className="composer__gap" />
             <DictateChip inputRef={inputRef} onInsert={late.write} onDone={afterDictation} keys="chat.dictate" disabled={chatFull} label={t('chat.composer.dictate')} />
             <TalkChip onTalk={startTalk} disabled={offline || chatFull} />
-            {(streamingHere || remoteHere) && (
+            {running && (
               <button
                 type="button"
                 className="send send--stop"
@@ -1581,11 +1607,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                 {stopping ? <Spinner size={16} /> : <Square width={14} height={14} fill="currentColor" aria-hidden />}
               </button>
             )}
-            {waiting && activeId && (written || !(streamingHere || remoteHere)) ? (
+            {waiting && activeId && !offline && (written || !running) ? (
               <button type="submit" className="send" aria-label={t('flow.queue.addShort')} title={coarse ? t('flow.queue.addShort') : t('flow.queue.add')} disabled={!written}>
                 <ListPlus width={18} height={18} aria-hidden strokeWidth={2} />
               </button>
-            ) : !(streamingHere || remoteHere) && (
+            ) : !running && (
               <button
                 type="submit"
                 className="send"
@@ -1809,6 +1835,129 @@ function OtherModel({ again, disabled }: { again: MenuEntry[]; disabled: boolean
   )
 }
 
+/** What helps when a question got no answer. Without a chat model the way to one stands in the message instead. */
+function TryAgain({ onAgain, again, disabled }: { onAgain: () => void; again: MenuEntry[]; disabled: boolean }) {
+  const t = useT()
+  const { status } = useStudio()
+  if (status?.features?.chat?.reason === 'model_missing') return null
+  return (
+    <div className="msg-again">
+      <button type="button" className="btn btn--secondary btn--xs" onClick={onAgain} disabled={disabled}>
+        <RotateCw width={13} height={13} aria-hidden />
+        {t('common.action.retry')}
+      </button>
+      <OtherModel again={again} disabled={disabled} />
+    </div>
+  )
+}
+
+function ContinueButton({ onContinue, disabled }: { onContinue: () => void; disabled: boolean }) {
+  const t = useT()
+  return (
+    <button type="button" className="btn btn--secondary btn--xs" onClick={onContinue} disabled={disabled} title={t('chat.answer.continueTitle')}>
+      <StepForward width={13} height={13} aria-hidden />
+      {t('chat.answer.continue')}
+    </button>
+  )
+}
+
+/** Reading a short question takes a moment: until then the three dots say enough. */
+const READING_QUIET_MS = 3000
+/** So long without any news from the model is unusual, on a slow computer too. */
+const READING_LONG_MS = 180_000
+
+/** What happens until the first word, and between two parts of an answer (`begun`). */
+function LiveStatus({ stream, modelName, begun, thought }: { stream: StreamState; modelName: string | null; begun: boolean; thought: boolean }) {
+  const t = useT()
+  const { phase, note } = stream
+  const now = useNow(phase === 'waiting' || phase === 'loading' || phase === 'reading')
+  const passed = Math.max(0, now - stream.waitAt)
+  const working = (text: string, more?: string) => (
+    <div className="msg-status">
+      <Spinner size={15} />
+      <span>{text}{more && <span className="msg-status__more">{more}</span>}</span>
+    </div>
+  )
+  if (stream.stopping) return <div className="msg-status msg-status--late"><Spinner size={15} /><span>{t('chat.answer.stopping')}</span></div>
+  if (phase === 'waiting') {
+    const left = stream.waitSeconds != null ? Math.max(0, stream.waitSeconds - passed / 1000) : null
+    return (
+      <div className="msg-status msg-status--wait">
+        <Hourglass width={15} height={15} aria-hidden />
+        <span>
+          {note || t('chat.answer.waitImage')}
+          {left != null && left > 0 ? <span className="msg-status__left">{t('chat.answer.left', { time: approx(left) })}</span> : null}
+        </span>
+      </div>
+    )
+  }
+  if (phase === 'loading') return working(loadingText(Math.round(passed / 1000), { name: modelName, vision: note === VISION_NOTE }))
+  if (phase === 'reading' && passed >= READING_QUIET_MS) {
+    const share = stream.read?.share
+    const time = approx(passed / 1000)
+    return working(
+      begun ? t('chat.answer.goesOnFor', { time }) : share == null ? t('chat.answer.readingFor', { time }) : t('chat.answer.readingPartFor', { percent: Math.round(share * 100), time }),
+      now - (stream.read?.at ?? now) >= READING_LONG_MS ? t('chat.answer.readingLong') : undefined,
+    )
+  }
+  if (phase === 'sending' && note === RESEARCH_NOTE) return null // ResearchCard
+  if (phase === 'sending' && note === CONDENSE_NOTE) return working(t('flow.condense.first'))
+  if (phase === 'sending' && (note === KNOWLEDGE_NOTE || note === CHATS_NOTE)) return working(note === CHATS_NOTE ? t('chatTools.past.searching') : t('chat.answer.searching'))
+  // the words themselves show that it goes on
+  if (phase === 'thinking' || (phase === 'writing' && (begun || thought))) return null
+  return (
+    <div className="msg-status">
+      <span className="typing" aria-hidden>
+        <i />
+        <i />
+        <i />
+      </span>
+    </div>
+  )
+}
+
+/** Studio itself is gone while an answer was on its way. */
+function OutOfReach({ saved, text }: { saved: boolean; text: string }) {
+  const t = useT()
+  return (
+    <div className="msg-cut" role="alert">
+      <span className="msg-cut__label">{t('chat.answer.outOfReach')}</span>
+      <span className="msg-cut__why">{!saved ? t('chat.answer.outOfReachTemporary') : text ? t('chat.answer.outOfReachPart') : t('chat.answer.outOfReachNothing')}</span>
+      {!saved && <CopyText text={text} />}
+    </div>
+  )
+}
+
+/** A full disk did not take this answer; Studio keeps trying (ChatStore.save_unsaved). */
+function NotSaved({ text }: { text: string }) {
+  const t = useT()
+  return (
+    <div className="msg-cut" role="status">
+      <span className="msg-cut__label">{t('chat.unsaved.label')}</span>
+      <span className="msg-cut__why">{t('chat.unsaved.why')}</span>
+      <CopyText text={text} />
+    </div>
+  )
+}
+
+function CopyText({ text }: { text: string }) {
+  const t = useT()
+  const announce = useAnnounce()
+  const [copied, setCopied] = useState(false)
+  if (!useCopyAllowed() || !text) return null
+  return (
+    <button type="button" className="btn btn--secondary btn--xs" onClick={async () => {
+      if (!(await copyText(plainChoices(text)))) return
+      announce(t('chat.answer.copied'))
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    }}>
+      {copied ? <Check width={13} height={13} aria-hidden /> : <Copy width={13} height={13} aria-hidden />}
+      {copied ? t('common.state.copied') : t('chat.unsaved.copy')}
+    </button>
+  )
+}
+
 /** The way out of an error that comes from a missing chat model. */
 function NoModelHelp() {
   const { status } = useStudio()
@@ -1943,8 +2092,8 @@ function AssistantMessage({
   m,
   chatId,
   modelName,
-  live,
   stream,
+  offline,
   last,
   minHeight,
   onUsePrompt,
@@ -1966,8 +2115,10 @@ function AssistantMessage({
   chatId?: string | null
   /** The active chat model: names the answer while it is written (then its stats do). */
   modelName: string | null
-  live: boolean
+  /** Only while this answer comes in here. */
   stream: ChatsApi['stream']
+  /** Studio does not answer while this answer is on its way; is the chat one it saves? */
+  offline: 'saved' | 'temporary' | null
   last: boolean
   minHeight?: number
   onUsePrompt: (prompt: string) => void
@@ -1975,7 +2126,7 @@ function AssistantMessage({
   onOpenFile?: () => void
   /** Only for the last answer: "Regenerate" (in the foot, and in the "Interrupted" strip). */
   onRegenerate?: () => void
-  /** Only for the last answer when it was cut at the length limit: "Continue". */
+  /** Only for the last answer when it did not get to its end: "Continue". */
   onContinue?: () => void
   canRegenerate?: boolean
   /** PDFs this answer is about: "(p. 3)" in the text opens that page. */
@@ -2037,77 +2188,28 @@ function AssistantMessage({
     [t],
   )
   const [showThinking, setShowThinking] = useFolded()
-  const phase = live ? stream?.phase : undefined
-  const isThinking = phase === 'thinking'
-  const startedAt = useRef(Date.now())
-  const now = useNow(!!live && (phase === 'waiting' || phase === 'loading'))
+  const live = !!stream
+  const isThinking = stream?.phase === 'thinking'
   const remotePending = !live && !!m.pending
   const hasThinking = !!m.thinking && m.thinking.trim().length > 0
   // the foot fades in only for an answer that finished while this view was open
   const wasLive = useRef(live)
   if (live) wasLive.current = true
 
-  const statusLine = (() => {
-    if (remotePending && !m.content)
-      return (
-        <div className="msg-status">
-          <Spinner size={15} />
-          <span>{m.note || t('chat.answer.remote')}</span>
-        </div>
-      )
-    if (!live || m.content || stream?.note === TOOL_NOTE) return null
-    if (phase === 'waiting') {
-      const elapsed = (now - (stream?.waitAt ?? startedAt.current)) / 1000
-      const left = stream?.waitSeconds != null ? Math.max(0, stream.waitSeconds - elapsed) : null
-      return (
-        <div className="msg-status msg-status--wait">
-          <Hourglass width={15} height={15} aria-hidden />
-          <span>
-            {stream?.note || t('chat.answer.waitImage')}
-            {left != null && left > 0 ? <span className="msg-status__left">{t('chat.answer.left', { time: approx(left) })}</span> : null}
-          </span>
-        </div>
-      )
-    }
-    if (phase === 'loading') {
-      const secs = Math.max(0, Math.round((now - (stream?.waitAt ?? startedAt.current)) / 1000))
-      return (
-        <div className="msg-status">
-          <Spinner size={15} />
-          <span>{loadingText(secs, { name: modelName, vision: stream?.note === VISION_NOTE })}</span>
-        </div>
-      )
-    }
-    if (phase === 'sending' && stream?.note === RESEARCH_NOTE) return null // ResearchCard
-    if (phase === 'sending' && stream?.note === CONDENSE_NOTE)
-      return (
-        <div className="msg-status">
-          <Spinner size={15} />
-          <span>{t('flow.condense.first')}</span>
-        </div>
-      )
-    if (phase === 'sending' && (stream?.note === KNOWLEDGE_NOTE || stream?.note === CHATS_NOTE))
-      return (
-        <div className="msg-status">
-          <Spinner size={15} />
-          <span>{stream.note === CHATS_NOTE ? t('chatTools.past.searching') : t('chat.answer.searching')}</span>
-        </div>
-      )
-    if (phase === 'sending' || (!isThinking && !hasThinking))
-      return (
-        <div className="msg-status">
-          <span className="typing" aria-hidden>
-            <i />
-            <i />
-            <i />
-          </span>
-        </div>
-      )
-    return null
-  })()
+  const statusLine = offline ? <OutOfReach saved={offline === 'saved'} text={m.content} />
+    : m.calls?.some(callOpen) ? null
+    : stream ? stream.note !== TOOL_NOTE && <LiveStatus stream={stream} modelName={modelName} begun={!!m.content || !!m.calls?.length} thought={hasThinking} />
+    : remotePending && (
+      <div className="msg-status">
+        <Spinner size={15} />
+        <span>{m.note || t('chat.answer.remote')}</span>
+      </div>
+    )
 
   const stats = m.stats
   const cut = stats?.finish_reason === 'length'
+  /** It stopped before its end; what came until then stands. Looks the same before and after a reload. */
+  const broken = !m.pending && (!!m.interrupted || (!!m.error && (!!m.content || hasThinking)))
   /** For people who want to know how fast it was: in the view "All details", and at the end of the menu. */
   const numbers = [
     stats?.tokens_per_second != null && t('chat.answer.tokensPerSecond', { n: decimal(stats.tokens_per_second) }),
@@ -2115,7 +2217,7 @@ function AssistantMessage({
     stats?.tokens != null && t('chat.answer.tokens', { count: stats.tokens }),
   ].filter(Boolean).join(' · ')
   const state = [cut && !onContinue && t('chat.answer.cut'), m.stopped && t('chat.answer.stopped'), m.edited_at && t('chat.user.edited')].filter(Boolean).join(' · ')
-  const done = !live && !m.pending && (!!m.content || !!m.stopped || !!m.interrupted || cut || !!m.auftraege?.length)
+  const done = !live && !m.pending && (!!m.content || !!m.stopped || broken || cut || !!m.auftraege?.length)
   /** The model can end its turn while it still thinks: then there is nothing below the question. */
   const empty = !live && !m.pending && !done && !!stats && !m.error && !m.calls?.length
 
@@ -2151,7 +2253,7 @@ function AssistantMessage({
         )}
         {!!m.skills?.length && <SkillsUsed skills={m.skills} />}
         <ConnectionCalls calls={m.calls?.filter((call) => !callOpen(call))} />
-        {!m.calls?.some(callOpen) && statusLine}
+        {!m.content && statusLine}
         {m.content && (
           <ChoiceContext value={choice}>
           <Markdown
@@ -2168,7 +2270,7 @@ function AssistantMessage({
           />
           </ChoiceContext>
         )}
-        {live && stream?.note === TOOL_NOTE && (
+        {stream?.note === TOOL_NOTE && !offline && (
           <div className="msg-status">
             <Spinner size={15} />
             <span>{t('chat.answer.orderingImage')}</span>
@@ -2178,14 +2280,13 @@ function AssistantMessage({
           <ChatAuftraege auftraege={m.auftraege} chatId={chatId} messageId={m.id} zuViele={m.auftraege_zu_viele} />
         )}
         <ConnectionCalls calls={m.calls?.filter(callOpen)} />
-        {remotePending && m.content && (
-          <div className="msg-status">
-            <Spinner size={15} />
-            <span>{m.note || t('chat.answer.remote')}</span>
-          </div>
+        {m.content && statusLine}
+        {m.error && !m.pending && !broken && (
+          <>
+            <ErrorNote>{m.error} <NoModelHelp /></ErrorNote>
+            {onRegenerate && <TryAgain onAgain={onRegenerate} again={again} disabled={!canRegenerate} />}
+          </>
         )}
-        {m.error && !m.interrupted && <ErrorNote>{m.error} <NoModelHelp /></ErrorNote>}
-        {m.error && !m.interrupted && !done && onRegenerate && <div className="msg-again"><OtherModel again={again} disabled={!canRegenerate} /></div>}
         {empty && onRegenerate && (
           <div className="msg-cut">
             <span className="msg-cut__label">{t('chat.lost.text')}</span>
@@ -2197,45 +2298,40 @@ function AssistantMessage({
           </div>
         )}
         {live && <div className="msg__foot is-pending" aria-hidden />}
-        {done && m.interrupted && (
-          <div className="msg-cut" title={m.error ?? undefined}>
+        {broken && (
+          <div className="msg-cut">
             <span className="msg-cut__label">{t('chat.answer.interrupted')}</span>
-            <span className="msg-cut__why">{m.error ?? t('chat.answer.notFinished')}</span>
-            {onRegenerate && (
-              <button
-                type="button"
-                className="btn btn--secondary btn--xs"
-                onClick={onRegenerate}
-                disabled={!canRegenerate}
-                title={t('chat.answer.regenerateTitle')}
-              >
-                <RotateCw width={13} height={13} aria-hidden />
-                {t('chat.answer.regenerate')}
-              </button>
-            )}
-            {onRegenerate && <OtherModel again={again} disabled={!canRegenerate} />}
+            <span className="msg-cut__why" role={wasLive.current ? 'alert' : undefined}>{m.error ?? t('chat.answer.notFinished')}</span>
+            <span className="msg-cut__acts">
+              {onContinue && <ContinueButton onContinue={onContinue} disabled={!canRegenerate} />}
+              {onRegenerate && (
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--xs"
+                  onClick={onRegenerate}
+                  disabled={!canRegenerate}
+                  title={t('chat.answer.regenerateTitle')}
+                >
+                  <RotateCw width={13} height={13} aria-hidden />
+                  {t('chat.answer.regenerate')}
+                </button>
+              )}
+              {onRegenerate && <OtherModel again={again} disabled={!canRegenerate} />}
+            </span>
           </div>
         )}
-        {done && cut && !m.interrupted && onContinue && (
+        {done && cut && !broken && onContinue && (
           <div className="msg-cut msg-cut--length">
             <span className="msg-cut__label">{t('chat.answer.cutLabel')}</span>
             <span className="msg-cut__why">{m.stats?.continued ? t('chat.answer.hitLimitAgain') : t('chat.answer.hitLimit')}</span>
-            <button
-              type="button"
-              className="btn btn--secondary btn--xs"
-              onClick={onContinue}
-              disabled={!canRegenerate}
-              title={t('chat.answer.continueTitle')}
-            >
-              <StepForward width={13} height={13} aria-hidden />
-              {t('chat.answer.continue')}
-            </button>
+            <ContinueButton onContinue={onContinue} disabled={!canRegenerate} />
           </div>
         )}
         {done && (
           <div className={cx('msg__foot', wasLive.current && 'is-fresh')}>
             {numbers && <span className="msg__stats msg__numbers" title={t('chat.answer.statsTitle')}>{numbers}</span>}
             {state && <span className="msg__stats">{state}</span>}
+            {m.stopped && !cut && !broken && onContinue && <ContinueButton onContinue={onContinue} disabled={!canRegenerate} />}
             {m.content && mayCopy && (
               <button
                 type="button"
@@ -2254,12 +2350,12 @@ function AssistantMessage({
               </button>
             )}
             {m.content && !live && <Speech text={m.content} />}
-            {onRegenerate && !m.interrupted && again.length > 0 && canRegenerate && (
+            {onRegenerate && !broken && again.length > 0 && canRegenerate && (
               <MenuButton label={t('flow.model.regenerate')} title={t('chat.answer.regenerateFootTitle')} className="msg__copy" placement="up" items={again}>
                 <RotateCw width={15} height={15} strokeWidth={1.75} aria-hidden />
               </MenuButton>
             )}
-            {onRegenerate && !m.interrupted && !(again.length > 0 && canRegenerate) && (
+            {onRegenerate && !broken && !(again.length > 0 && canRegenerate) && (
               <button
                 type="button"
                 className="msg__copy"

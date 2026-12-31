@@ -18,7 +18,8 @@ export const chat = {
     emptyTitle: 'What are you working on?',
     emptyText: 'The chat model runs on this computer, not on the internet.',
     jumpDown: 'Scroll to the bottom',
-    busyElsewhere: 'Another chat is being answered right now. You can send once that answer is done.',
+    busyElsewhere: 'Studio is still answering in “{title}”. After that it is your turn here.',
+    goThere: 'Go to that chat',
     stillAnswering: 'The answer is still being written.',
     critiqueWaiting: 'Another chat is being answered right now. The image critique is ready; send it once that answer is done.',
     noVision: 'The chat model cannot look at images here: its image part is missing.',
@@ -219,6 +220,19 @@ export const chat = {
     live: 'The answer goes on …',
     busy: 'An answer is still being written in this chat. You can send again once it is here.',
     loadingModel: '{name} is loading …',
+    /** While the model reads before its first word: a long text takes a while. */
+    reading: 'Reading your message …',
+    readingFor: 'Reading your message · {time}',
+    readingPart: 'Reading your message · {percent}%',
+    readingPartFor: 'Reading your message · {percent}% · {time}',
+    readingLong: 'This takes unusually long. You can keep waiting. If “Stop” does not help either, quit Studio and open it again.',
+    goesOnFor: 'Going on · {time}',
+    stopping: 'Stopping in a moment …',
+    /** Studio itself is gone while an answer was on its way. */
+    outOfReach: 'Studio is not answering any more',
+    outOfReachPart: 'What stands here is saved except for the last few words. Once Studio is running again, you can continue the answer or start it over.',
+    outOfReachNothing: 'Your question is saved. Once Studio is running again, you can have it answered.',
+    outOfReachTemporary: 'A temporary chat is not saved. Copy what you want to keep now.',
     failed: 'The answer failed.',
     waitImage: 'Waiting for the image job to finish',
     left: ' · ~{time} left',
@@ -245,6 +259,13 @@ export const chat = {
     stopped: 'stopped',
     copy: 'Copy answer',
     copied: 'Answer copied',
+  },
+  /** A full disk did not take an answer. */
+  unsaved: {
+    label: 'Not saved yet',
+    why: 'Your disk is full. Free up some space, then Studio saves this answer by itself.',
+    copy: 'Copy text',
+    saved: 'The answer is saved now.',
   },
   /** Sent when a message has only images or documents; same wording as the server (app.default_question.*). */
   defaultQuestion: {

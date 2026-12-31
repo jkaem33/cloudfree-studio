@@ -22,6 +22,7 @@ export const jobs = {
     paused: 'paused',
     etaUntil: 'until {time}',
     later: 'later',
+    held: { platz: 'disk is full', akku: 'needs power', engine: 'check running' },
     title: 'In progress',
     allDoneAt: ', all done around {time}',
     showFeed: ', show in the feed',
@@ -59,6 +60,8 @@ export const jobs = {
     title: 'Queue',
     paused: 'Paused · the running job finishes',
     allDoneAt: 'all done around {time}',
+    /** Nothing starts right now: why, instead of a time. */
+    held: { platz: 'waiting for free disk space', akku: 'waiting until this computer is plugged in', engine: 'waiting for the check of the image engine' },
     move: 'Move {sheet}, place {n}',
     moveTitle: 'Drag, or move with ↑ ↓',
     hint: 'Move with the up and down arrows; fn and the left arrow move to the start, fn and the right arrow to the end.',

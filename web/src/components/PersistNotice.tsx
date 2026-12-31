@@ -87,7 +87,7 @@ export function PersistNotice() {
       {problem && (
         <Notice
           tone="warn"
-          action={problem.kind === 'failed' ? undefined : t('backup.notice.reload')}
+          action={problem.kind === 'failed' || problem.kind === 'full' ? undefined : t('backup.notice.reload')}
           onAction={() => window.location.reload()}
         >
           <p>{t(`backup.notice.${problem.kind}`)}</p>

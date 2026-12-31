@@ -679,7 +679,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       everOpened.current = true
     }
     es.onerror = () => {
+      if (!esOpen.current) return
       esOpen.current = false
+      // ask for the status now: the next time can be half a minute away, and until then everything would seem fine
+      setRetryTick((n) => n + 1)
     }
     es.addEventListener('status', (e) => {
       const s = parse(e)
