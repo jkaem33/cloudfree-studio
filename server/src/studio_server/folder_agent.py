@@ -451,6 +451,7 @@ class FolderAgent:
         self._free()
         folders = self.studio.wissen.folders
         root = await asyncio.to_thread(folders.check, body.folder)
+        await asyncio.to_thread(folders.remember, root)  # first: another drive can have had this letter
         folder = Folder(root, folders)
         if folder._own(root):
             raise HTTPException(422, Refused("agent.file.studio", path=folders.display(root)).text())

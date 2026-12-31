@@ -416,7 +416,7 @@ def blocked(method, path):
     path = path.rstrip("/").lower()
     if managed() and (
         path.startswith(("/api/wissen/durchsuchen", "/api/wissen/neu-indizieren"))
-        or path == "/api/wissen/ordner"
+        or (path == "/api/wissen/ordner" or path.startswith("/api/wissen/ordner/"))
         and method == "POST"
     ):
         return True

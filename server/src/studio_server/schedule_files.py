@@ -32,6 +32,8 @@ log = logging.getLogger(__name__)
 i18n.register({
     "schedule.save.gone": {"en": "Not saved: the folder {folder} is no longer there or no longer allowed.",
                            "de": "Nicht gespeichert: Der Ordner {folder} ist nicht mehr da oder nicht mehr erlaubt."},
+    "schedule.save.away": {"en": "Not saved: the folder {folder} is on the drive “{drive}”, which is not connected.",
+                           "de": "Nicht gespeichert: Der Ordner {folder} liegt auf der Platte „{drive}“, und die ist nicht angeschlossen."},
     "schedule.save.full": {"en": "Not saved: the drive of the folder {folder} is full.",
                            "de": "Nicht gespeichert: Das Laufwerk des Ordners {folder} ist voll."},
     "schedule.save.denied": {"en": "Not saved: Studio may not write in the folder {folder}.",
@@ -40,6 +42,8 @@ i18n.register({
                            "de": "Nicht gespeichert: Im Ordner {folder} liegen zu viele Dateien mit diesem Namen."},
     "schedule.watch.gone": {"en": "The folder {folder} is no longer there or no longer allowed.",
                             "de": "Der Ordner {folder} ist nicht mehr da oder nicht mehr erlaubt."},
+    "schedule.watch.away": {"en": "The folder {folder} is on the drive “{drive}”, which is not connected.",
+                            "de": "Der Ordner {folder} liegt auf der Platte „{drive}“, und die ist nicht angeschlossen."},
     "schedule.watch.many": {"en": "The folder {folder} has more than {max} files of these types. Choose a folder of its own "
                                   "for them.",
                             "de": "Im Ordner {folder} liegen mehr als {max} Dateien dieser Arten. Nimm dafür einen eigenen "
@@ -95,12 +99,20 @@ def folder_of(folders: knowledge.Folders, raw: str) -> Path | None:
     return folders.allowed({"pfad": raw})
 
 
+def no_folder(folders: knowledge.Folders, raw: str, what: str = "watch") -> WissenError:
+    """Why `folder_of` found nothing."""
+    drive = folders.unplugged(raw)
+    shown = folders.display(Path(raw))
+    return WissenError(404, i18n.msg(f"schedule.{what}.gone", folder=shown) if drive is None else
+                       i18n.msg(f"schedule.{what}.away", folder=shown, drive=drive))
+
+
 def save(folders: knowledge.Folders, target: dict[str, str], name: str, text: str, lines: bool = False) -> Path:
     """Write a result as a new file and return its path. `lines`: every sign means itself. WissenError: why not."""
     shown = folders.display(Path(target["folder"]))
     folder = folder_of(folders, target["folder"])
     if folder is None:
-        raise WissenError(404, i18n.msg("schedule.save.gone", folder=shown))
+        raise no_folder(folders, target["folder"], "save")
     fmt = target["format"]
     if fmt == "docx":
         data = office_export.answer(text, name, "docx", lines=lines)[1]
@@ -165,16 +177,16 @@ def _present(folder: Path, types: list[str]) -> dict[str, str] | None:
     return found
 
 
-def files_in(folders: knowledge.Folders, raw: str, types: list[str] | None = None) -> dict[str, str]:
-    """`_present` of a folder that Studio may read. WissenError: why not."""
+def files_in(folders: knowledge.Folders, raw: str, types: list[str] | None = None, folder: Path | None = None) -> dict[str, str]:
+    """`_present` of a folder that Studio may read. `folder`: it was just checked. WissenError: why not."""
     shown = folders.display(Path(raw))
-    folder = folder_of(folders, raw)
+    folder = folder or folder_of(folders, raw)
     try:
         present = _present(folder, types or list(EXTENSIONS)) if folder else None
     except OSError:
         folder = present = None
     if folder is None:
-        raise WissenError(404, i18n.msg("schedule.watch.gone", folder=shown))
+        raise no_folder(folders, raw)
     if present is None:
         raise WissenError(413, i18n.msg("schedule.watch.many", folder=shown, max=MAX_FILES))
     return present
@@ -192,7 +204,7 @@ async def file_text(folders: knowledge.Folders, raw: str, name: str, room: int =
     """The text of a file and whether it is only the beginning. WissenError, DocumentError: why not."""
     folder = folder_of(folders, raw)
     if folder is None:
-        raise WissenError(404, i18n.msg("schedule.watch.gone", folder=folders.display(Path(raw))))
+        raise no_folder(folders, raw)
     path = folder / Path(name).name
     from .sources import read_file  # that module needs this one
 
@@ -353,12 +365,12 @@ class Inbox:
             if rows:
                 self.store()
 
-    def material(self, raw: str) -> dict[str, str]:
+    def material(self, raw: str, folder: Path | None = None) -> dict[str, str]:
         """`files_in` without the results saved there by the schedules that work on this folder. One that somebody changed since
         counts: only its size tells, because a copy or a cloud folder can give a file another date."""
-        present = files_in(self.folders, raw)
+        present = files_in(self.folders, raw, folder=folder)
         with self.lock:
-            results = self.known.get(RESULTS + str(folder_of(self.folders, raw)), {}).get("files", {})
+            results = self.known.get(RESULTS + str(folder or folder_of(self.folders, raw)), {}).get("files", {})
             return {name: sign for name, sign in present.items() if sign.split(":")[0] != str(results.get(name)).split(":")[0]}
 
     async def text(self, watch: dict[str, Any], name: str) -> tuple[str, bool]:

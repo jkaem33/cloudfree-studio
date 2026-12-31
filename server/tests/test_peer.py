@@ -244,7 +244,7 @@ def test_it_is_refused_before_its_text_is_read(client):
 
 
 CLOSED = [("GET", "/api/agent/runs/x"), ("POST", "/api/agent/runs"), ("POST", "/api/agent/runs/x/decide"), ("DELETE", "/api/agent/states"),
-          ("GET", "/api/agent/runs/x/changes/x"), ("GET", "/api/wissen/durchsuchen"), ("POST", "/api/wissen/ordner"),
+          ("GET", "/api/agent/runs/x/changes/x"), ("GET", "/api/wissen/durchsuchen"), ("POST", "/api/wissen/ordner"), ("POST", "/api/wissen/ordner/x/ort"),
           ("GET", "/api/sources/search"), ("POST", "/api/sources/files"), ("POST", "/api/workspace/schedules"),
           ("POST", "/api/workspace/schedules/x/run"), ("PUT", "/api/workspace/schedules/x"), ("GET", "/api/workspace/schedules/files?folder=x"),
           ("GET", "/api/local-api/token"), ("POST", "/api/local-api/token"),

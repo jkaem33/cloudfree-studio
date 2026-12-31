@@ -185,7 +185,7 @@ def locate(folders: Folders, folder_id: str, rel: str) -> tuple[Path, Path]:
         raise HTTPException(404, msg("wissen_api.folder_gone"))
     base = folders.allowed(item)
     if base is None:
-        raise HTTPException(409, msg("sources.folder_blocked"))
+        raise HTTPException(409, folders.away(item) or msg("sources.folder_blocked"))
     parts = rel.split("/")
     gone = HTTPException(404, msg("sources.file_gone", name=parts[-1][:120]))
     path = base

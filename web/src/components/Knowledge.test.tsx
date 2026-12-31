@@ -31,6 +31,8 @@ const section = <KnowledgeSection settings={{} as Settings} save={async () => tr
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!
 
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
   fetched = []
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -104,6 +106,74 @@ it('says what to do about a folder that a link replaced', async () => {
   await show(section, 'standard', { gesperrt: true, ersetzt: true })
   expect(host.textContent).toContain('a link to another place stands where it was')
   expect(host.textContent).not.toContain('No access to this folder')
+})
+
+const home = { pfad: '/Users/x', name: 'Home', anzeige: '~', eltern: null, ordner: [{ name: 'Documents', pfad: '/Users/x/Documents' }], mehr: 0, waehlbar: false,
+  grund: 'Your whole home folder is too much.', laufwerke: [{ name: 'Archive', pfad: '/Volumes/Archive', netz: false }, { name: 'NAS', pfad: '/Volumes/NAS', netz: true }] }
+const drive = { ...home, pfad: '/Volumes/Archive', name: 'Archive', anzeige: 'Archive', ordner: [{ name: 'Contracts', pfad: '/Volumes/Archive/Contracts' }], grund: 'A whole drive is too much.' }
+const there = { ...drive, pfad: '/Volumes/Archive/Contracts', name: 'Contracts', anzeige: 'Archive/Contracts', eltern: '/Volumes/Archive', ordner: [], waehlbar: true, grund: null }
+
+/** The server with a drive: what is asked of it, and an answer for the new place of a folder. */
+async function withDrive(more: object, moved: () => Response = () => new Response(JSON.stringify(folder))) {
+  const posted: [string, unknown][] = []
+  await show(section, 'standard')
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      posted.push([path, JSON.parse(String(init.body))])
+      return moved()
+    }
+    const pfad = new URL(path, 'http://x').searchParams.get('pfad')
+    const answer = path.startsWith('/api/wissen/durchsuchen') ? { [drive.pfad]: drive, [there.pfad]: there }[pfad ?? ''] ?? home
+      : { ordner: [{ ...folder, ...more }], fehler: [], schnellwahl: [{ name: 'Documents', pfad: '/Users/x/Documents' }], status: {} }
+    return new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } })
+  })
+  await act(async () => { root.unmount(); root = createRoot(host) })
+  await act(async () => root.render(<ToastProvider>{section}</ToastProvider>))
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+  return posted
+}
+const click = async (text: string) => { await act(async () => button(text).click()) }
+const picker = () => host.querySelector('dialog[open].fp-dialog')!
+
+it('shares a folder on another drive, but neither the drive itself nor a network drive', async () => {
+  const posted = await withDrive({})
+  await click('Add folder')
+  expect(picker().textContent).toContain('Your whole home folder is too much.')
+  expect(picker().textContent).toContain('NAS is a network drive.')
+  expect([...picker().querySelectorAll('.fp-shortcuts button')].map((b) => [b.textContent?.trim(), b.getAttribute('aria-pressed')])).toEqual([
+    ['Home folder', 'true'], ['Documents', 'false'], ['Archive', 'false']])
+  await act(async () => picker().querySelector<HTMLButtonElement>('[aria-label="Drive Archive"]')!.click())
+  expect(picker().textContent).toContain('A whole drive is too much.')
+  expect(button('Share this folder').disabled).toBe(true)
+  await click('Contracts')
+  expect(picker().querySelector('.fp-where')?.textContent).toContain('Archive/Contracts')
+  await act(async () => [...picker().querySelectorAll('button')].find((b) => b.textContent === 'Share “Contracts”')!.click())
+  expect(posted).toEqual([['/api/wissen/ordner', { pfad: '/Volumes/Archive/Contracts' }]])
+})
+
+it('notices a drive that was plugged in or pulled out while another window was in front', async () => {
+  await show(section, 'standard')
+  await show(section, 'standard', { fehlt: true, warum: 'The drive “Archive” is not connected.' })
+  expect(host.textContent).not.toContain('is not connected')
+  await act(async () => { window.dispatchEvent(new Event('focus')); await new Promise((r) => setTimeout(r, 20)) })
+  expect(host.textContent).toContain('The drive “Archive” is not connected.')
+})
+
+it('says why a folder is not there, and takes its new place', async () => {
+  let answer = () => new Response(JSON.stringify({ detail: 'You have already shared this folder.' }), { status: 409 })
+  const posted = await withDrive({ fehlt: true, warum: 'The drive “Archive” is not connected.' }, () => answer())
+  expect(host.querySelector('.kn-folder')?.textContent).toContain('The drive “Archive” is not connected.')
+  await click('Choose the new place …')
+  expect(picker().querySelector('h2')?.textContent).toBe('Where is “Contracts” now?')
+  await act(async () => picker().querySelector<HTMLButtonElement>('[aria-label="Drive Archive"]')!.click())
+  await act(async () => [...picker().querySelectorAll<HTMLButtonElement>('.fp-item')][0].click())
+  await click('Use “Contracts”')
+  expect(picker().textContent).toContain('You have already shared this folder.') // and the window stays open
+  answer = () => new Response(JSON.stringify(folder), { headers: { 'content-type': 'application/json' } })
+  await click('Use “Contracts”')
+  expect(posted.at(-1)).toEqual(['/api/wissen/ordner/f1/ort', { pfad: '/Volumes/Archive/Contracts' }])
+  expect(host.querySelector('dialog[open].fp-dialog')).toBeNull()
+  expect(document.body.textContent).toContain('Studio has found Contracts again')
 })
 
 it.each(['offline', 'enterprise'] as const)('keeps the local API section in %s with the reason', async (mode) => {

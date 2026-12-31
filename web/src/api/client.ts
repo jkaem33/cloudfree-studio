@@ -223,6 +223,9 @@ export const api = {
   browseFolders: (pfad?: string | null, signal?: AbortSignal) =>
     json<FolderListing>(`/api/wissen/durchsuchen${pfad ? `?${new URLSearchParams({ pfad })}` : ''}`, { signal }),
   addKnowledgeFolder: (pfad: string) => json<KnowledgeFolder>('/api/wissen/ordner', body({ pfad })),
+  /** The folder was moved or renamed: it keeps its id and what was read of it. */
+  moveKnowledgeFolder: (id: string, pfad: string) =>
+    json<KnowledgeFolder>(`/api/wissen/ordner/${encodeURIComponent(id)}/ort`, body({ pfad })),
   removeKnowledgeFolder: (id: string) => json<unknown>(`/api/wissen/ordner/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   reindexKnowledge: () => json<unknown>('/api/wissen/neu-indizieren', { method: 'POST' }),
   /** Probe: what Qwen would get for this question. */

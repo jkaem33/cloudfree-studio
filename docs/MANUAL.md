@@ -113,13 +113,20 @@ Ask for a picture, for example "Paint me the workshop at night". The model order
 Studio can look up answers in folders you choose.
 
 1. Install **Qwen3 Embedding** on the Models page.
-2. Open Settings › **Knowledge** › **Add folder …**. Only folders inside your home folder are possible, not hidden ones and nothing inside Studio's own folder.
+2. Open Settings › **Knowledge** › **Add folder …**. You can choose folders in your home folder and on [another drive](#folders-on-another-drive), not hidden ones and nothing inside Studio's own folder.
 3. Studio reads the folder right away and shows how far it is, for example "12 of 20 files read". An answer or an image goes first. Files that are added or changed later are read by themselves while nothing else runs and the computer is on power, or at once with **Read now**.
 4. Turn on **Knowledge** below the chat field and ask. The answer names its sources with numbers in the text (1, 2 and so on); a click shows the passage, and **View document** opens the file beside the chat at that place. **Knowledge collection** limits the search to some folders. A [project](#projects) can have its own folders.
 
 It reads PDF, Word, Excel, PowerPoint, LibreOffice, RTF, tables (CSV), TXT and Markdown. Old Excel and PowerPoint files (.xls, .ppt) and files from Pages, Numbers and Keynote it cannot read; the settings say how many of them lie in a folder and what to save them as. Limits: 20 folders with 5,000 files each, 25 MB per file (text files 5 MB), and one million sections in all, more than 100,000 ordinary notes. The settings show how many files were skipped or could not be read, and why. Scanned PDFs are read with the text recognition, up to 25 pages and 20 MB each; on Windows and Linux the settings offer its download once a scan lies in one of your folders. It can misread, so check important numbers. **Try a question** shows what the model would get.
 
 Studio never changes your files and never downloads files that are only in the cloud, such as iCloud or OneDrive. An answer uses at most six passages, so knowledge suits questions about details, not "summarize the whole folder". For one particular file, type `@` instead (see [Documents and images](#documents-and-images)). In the Enterprise mode, folders cannot be shared.
+
+### Folders on another drive
+
+A folder may also lie on a second or an external drive or on a stick. If one is connected, the window for choosing a folder shows it beside **Home folder**. Open the drive and choose a folder on it. A whole drive cannot be shared, nor can system folders, the folders of other people, or a network drive (NAS): Studio only uses drives that are connected to the computer itself. The same goes for the folders of schedules and of the agent.
+
+- **You unplug the drive:** the folder stays in the list and says which drive is missing. What Studio has already read can still be found; to open a file, connect the drive again. Studio goes on by itself then, also if Windows gives the drive another letter.
+- **You moved or renamed the folder:** choose **Choose the new place …** at the folder. Studio keeps what it has read and only reads what is new.
 
 ### Research thoroughly
 
@@ -276,7 +283,7 @@ If one tool of the workspace breaks, it says so and offers **Start again**. The 
 
 The agent lists, searches and reads the files of one folder and proposes changes. It reads texts, Word, Excel, PowerPoint, LibreOffice and PDF files; it can change and write only text files. You find it at the top of **Texts and code**, or with ⌘K and "agent". It is not available in Enterprise.
 
-1. **Choose a folder** inside your home folder. The same rules apply as for a knowledge folder. The agent sees nothing outside it. Below the folder you see how many files it can change, how many it can only read, and which ones it cannot read.
+1. **Choose a folder** in your home folder or on another drive. The same rules apply as for a [knowledge folder](#folders-on-another-drive). The agent sees nothing outside it. Below the folder you see how many files it can change, how many it can only read, and which ones it cannot read.
 2. Say **what the agent should do**. The buttons below the field are ideas to start with.
 3. Choose **what it may do**:
 
@@ -362,7 +369,7 @@ Under **Run on a schedule** a workflow runs at an interval (15 minutes to a week
 - The time of your computer counts, also after the clocks change. If Studio was closed at that time, it makes up for the run once and says so. An entry for one time switches itself off afterwards.
 - **Run now** starts a schedule by hand, also a paused one. Its regular time stays the same.
 - **Notify me when a result is there** shows a system notification with the name of the workflow while Studio is not in front. A click opens the result. The app for Windows and Linux shows no notifications.
-- **Save each result as a file** adds a new Markdown, text or Word file to a folder you choose, with the date in its name. Nothing is overwritten. If the folder is gone or the drive is full, the entry says so and the result stays in the list.
+- **Save each result as a file** adds a new Markdown, text or Word file to a folder you choose, with the date in its name. Nothing is overwritten. If the folder is gone, its drive is not connected or full, the entry says so and the result stays in the list.
 - **When a new file arrives**, Studio takes its text as the input. It looks about once a minute, waits until nobody writes to the file any more, and uses each file once. If several arrive together, they run one after the other, and the schedule says how many still wait. Files that were there before do not count, and neither do subfolders. Files that arrive while the schedule is paused run after you resume it. The file itself is never changed. The list keeps the last 20 results; save them as files if you need all of them.
 - A schedule uses the text and steps you approved, up to 50,000 characters. What you change later in the fields of the page does not affect it; only **Change** does.
 - If a run fails because Studio was busy or was closed, it tries again after 1, 5 and 15 minutes.

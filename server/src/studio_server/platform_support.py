@@ -32,6 +32,7 @@ import os
 import platform
 import plistlib
 import queue
+import re
 import select
 import shutil
 import signal
@@ -42,7 +43,7 @@ import sys
 import threading
 import time
 from pathlib import Path, PurePath
-from typing import Any, Callable, Iterator, Mapping, Protocol
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Protocol
 from urllib.parse import quote
 
 log = logging.getLogger("studio.platform")
@@ -957,15 +958,31 @@ def unmounted(path: Path) -> bool:
     return not volume.is_symlink() and not os.path.ismount(volume)
 
 
-def _hidden_mounts() -> set[str]:
-    """macOS: volumes the Finder does not show (Recovery, the encrypted workspace)."""
+def _mac_mounts() -> dict[str, tuple[str, ...]]:
+    """macOS: what is mounted where, with its options ("apfs", "local", "nobrowse" …)."""
     out = subprocess.run(["/sbin/mount"], capture_output=True, text=True, timeout=5, check=False).stdout
     lines = [line.partition(" on ")[2].rpartition(" (") for line in out.splitlines()]
-    return {place for place, _, options in lines if "nobrowse" in options}
+    return {place: tuple(word.strip() for word in options.rstrip(")").split(",")) for place, _, options in lines if place}
+
+
+def _hidden_mounts() -> set[str]:
+    """macOS: volumes the Finder does not show (Recovery, the encrypted workspace)."""
+    return {place for place, options in _mac_mounts().items() if "nobrowse" in options}
+
+
+def _linux_mounts() -> dict[str, tuple[str, str]]:
+    """Linux: what is mounted where: (kind of file system, device). The last mount on a folder counts."""
+    found = {}
+    for line in Path("/proc/self/mountinfo").read_text("utf-8", "surrogateescape").splitlines():
+        head, _, tail = line.partition(" - ")
+        place, kind = head.split(" ")[4], tail.split(" ")
+        if len(kind) > 1:
+            found[re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), place)] = kind[0], kind[1]
+    return found
 
 
 def external_drives() -> list[Path]:
-    """Mounted drives besides the one the system runs from, for choosing a backup folder."""
+    """Mounted drives besides the one the system runs from: for a backup, and for sharing a folder on them."""
     found: list[Path] = []
     try:
         if IS_MACOS:
@@ -974,9 +991,8 @@ def external_drives() -> list[Path]:
             found = [p for p in Path("/Volumes").iterdir()
                      if not p.is_symlink() and not p.name.startswith(".") and str(p) not in hidden]
         elif IS_LINUX:
-            user = Path.home().name
-            for base in (Path("/media") / user, Path("/run/media") / user, Path("/mnt")):
-                found += list(base.iterdir()) if base.is_dir() else []
+            for base in _linux_places():
+                found += [base, *(base.iterdir() if base.is_dir() else [])]
         elif IS_WINDOWS:
             system = os.environ.get("SystemDrive", "C:").upper()
             return [Path(f"{c}:\\") for c in "DEFGHIJKLMNOPQRSTUVWXYZABC" if f"{c}:" != system and os.path.isdir(f"{c}:\\")]
@@ -984,6 +1000,106 @@ def external_drives() -> list[Path]:
     except (OSError, subprocess.SubprocessError):
         log.debug("Drives not readable", exc_info=True)
         return []
+
+
+def _linux_places() -> tuple[Path, ...]:
+    """Where Linux mounts drives, the more exact folders first."""
+    user = Path.home().name
+    return Path("/run/media") / user, Path("/media") / user, Path("/media"), Path("/mnt")
+
+
+def drive_place(path: Path | str) -> Path | None:
+    """Where the drive that holds `path` would be mounted, also while it is not connected. None: no place for drives."""
+    path = Path(path)
+    if IS_WINDOWS:
+        letter = ntpath.splitdrive(str(path))[0].upper()
+        system = os.environ.get("SystemDrive", "C:").upper()
+        return Path(letter + "\\") if re.fullmatch("[A-Z]:", letter) and letter != system else None
+    for base in (Path("/Volumes"),) if IS_MACOS else _linux_places():
+        if base in path.parents and path not in _linux_places():
+            return base / path.parts[len(base.parts)]
+    return None
+
+
+# On Linux everything a program serves ("fuse.…") may come from another computer, except these
+_FUSE_HERE = {"fuse.exfat", "fuse.ntfs", "fuse.ntfs-3g", "fuse.gocryptfs", "fuse.encfs", "fuse.cryfs", "fuse.veracrypt", "fuse.bindfs",
+              "fuse.mergerfs", "fuse.apfs", "fuse.dislocker"}
+_FAR = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "ncpfs", "afs", "ceph", "9p", "virtiofs", "davfs", "davfs2", "coda", "lustre", "gfs2", "ocfs2",
+        "glusterfs", "beegfs", "vboxsf"}
+DRIVE_REMOTE = 4
+
+
+class Drive(NamedTuple):
+    path: Path
+    name: str  # as the person sees it: "Archive", on Windows "Archive (E:)"
+    id: str | None  # of its file system, to know it again. None: this system does not say
+    network: bool  # its files lie on another computer (or nobody can say)
+
+
+def drives() -> list[Drive]:
+    """The connected drives besides the one of the system, with what Studio has to know before it shares a folder there.
+
+    Only the lists of the system are read here: a network drive that does not answer would hold up whoever touches it."""
+    found = []
+    try:
+        if IS_WINDOWS:
+            api, system = _winapi(), os.environ.get("SystemDrive", "C:").upper()
+            for letter in (f"{c}:" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"):
+                root = letter + "\\"
+                kind = api.drive_type(root) if letter != system else 0
+                if kind == DRIVE_REMOTE:
+                    found.append(Drive(Path(root), letter, None, True))
+                elif kind > 1 and os.path.isdir(root):  # 0, 1: no such drive. No folder: an empty reader for cards or discs
+                    label, uid = api.volume(root)
+                    found.append(Drive(Path(root), f"{label} ({letter})" if label else letter, uid, False))
+        elif IS_MACOS:
+            for place, options in _mac_mounts().items():
+                path = Path(place)
+                if path.parent == Path("/Volumes") and not path.name.startswith(".") and "nobrowse" not in options:
+                    here = "local" in options
+                    found.append(Drive(path, path.name, _mac_volume_id(path) if here else None, not here))
+        elif IS_LINUX:
+            ids, places = _linux_ids(), _linux_places()
+            for place, (kind, device) in _linux_mounts().items():
+                path = Path(place)
+                if (path in places or path.parent in places) and kind != "autofs":
+                    far = kind in _FAR or kind.startswith("fuse.") and kind not in _FUSE_HERE
+                    found.append(Drive(path, path.name, None if far else _linux_id(ids, device), far))
+    except Exception:  # noqa: BLE001 - without the list there are no drives to share
+        log.debug("Drives not readable", exc_info=True)
+    return found if IS_WINDOWS else sorted(found, key=lambda drive: drive.name.casefold())
+
+
+def _linux_id(ids: dict[int, str], device: str) -> str | None:
+    try:
+        return ids.get(os.stat(device).st_rdev) if device.startswith("/dev/") else None
+    except OSError:
+        return None
+
+
+def _linux_ids() -> dict[int, str]:
+    try:
+        return {link.stat().st_rdev: link.name for link in Path("/dev/disk/by-uuid").iterdir()}
+    except OSError:
+        return {}
+
+
+def _mac_volume_id(path: Path) -> str | None:
+    """The UUID of a volume (getattrlist, ATTR_VOL_UUID)."""
+    import ctypes
+    import uuid
+
+    class Wanted(ctypes.Structure):
+        _fields_ = [("count", ctypes.c_uint16), ("reserved", ctypes.c_uint16), ("common", ctypes.c_uint32), ("volume", ctypes.c_uint32),
+                    ("folder", ctypes.c_uint32), ("file", ctypes.c_uint32), ("fork", ctypes.c_uint32)]
+
+    wanted, answer = Wanted(count=5, volume=0x80000000 | 0x00040000), ctypes.create_string_buffer(64)
+    call = ctypes.CDLL(None, use_errno=True).getattrlist
+    call.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_ulong]
+    # without an id Studio goes by the place alone
+    if call(os.fsencode(path), ctypes.byref(wanted), answer, len(answer), 0) or int.from_bytes(answer.raw[:4], sys.byteorder) < 20:
+        return None
+    return str(uuid.UUID(bytes=answer.raw[4:20])).upper() if any(answer.raw[4:20]) else None
 
 
 # ---- Trash ---------------------------------------------------------------------------
@@ -1991,6 +2107,17 @@ class _WinApi:
             return 0
         return int(self.k32.GetDriveTypeW(drive + "\\"))
 
+    def volume(self, path: str) -> tuple[str | None, str | None]:
+        """(name, serial number) of the volume that holds `path`."""
+        ctypes, wt = self.ctypes, self.wintypes
+        call = self.k32.GetVolumeInformationW
+        call.restype = wt.BOOL
+        call.argtypes = [wt.LPCWSTR, wt.LPWSTR, wt.DWORD, ctypes.POINTER(wt.DWORD), ctypes.c_void_p, ctypes.c_void_p, wt.LPWSTR, wt.DWORD]
+        name, serial = ctypes.create_unicode_buffer(261), wt.DWORD()
+        if not call(ntpath.splitdrive(path)[0] + "\\", name, 261, ctypes.byref(serial), None, None, None, 0):
+            return None, None
+        return name.value or None, f"{serial.value:08X}" if serial.value else None
+
     def recycle_bin_disabled(self, path: str) -> bool:
         """True if the Recycle Bin is set to "delete immediately" (globally or for this volume)."""
         import winreg
@@ -2090,7 +2217,7 @@ __all__ = [
     "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW", "no_window_kwargs", "popen_group_kwargs", "PipeReader", "pid_alive",
     "process_identity", "process_is_own_account", "same_process", "terminate_tree", "terminate_tree_async", "kill_group", "has_console", "kill_with_parent",
     "AwakeHandle", "keep_awake_method", "keep_awake_for_pid", "keep_awake_hold",
-    "read_power", "read_memory", "disk_free", "mount_point", "unmounted", "external_drives", "parse_power_supply", "parse_meminfo", "parse_psi", "windows_power",
+    "read_power", "read_memory", "disk_free", "mount_point", "unmounted", "external_drives", "Drive", "drives", "drive_place", "parse_power_supply", "parse_meminfo", "parse_psi", "windows_power",
     "windows_memory",
     "trash_dir_for", "move_to_trash", "RECYCLE_MAX_BYTES", "keep_traits", "same_list", "without_group",
     "close_to_others", "replace_text",

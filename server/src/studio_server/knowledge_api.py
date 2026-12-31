@@ -2,7 +2,8 @@
 
 - `GET /api/wissen`: folders, state of the index, files with errors, shortcuts.
 - `GET /api/wissen/durchsuchen?pfad=`: subfolders for the picker (names only).
-- `POST /api/wissen/ordner` `{pfad}`: share a folder (only inside the home folder).
+- `POST /api/wissen/ordner` `{pfad}`: share a folder (inside the home folder or on another drive of this computer).
+- `POST /api/wissen/ordner/{id}/ort` `{pfad}`: where a shared folder is now that was moved or renamed.
 - `DELETE /api/wissen/ordner/{id}`: take the share back; its index disappears.
 - `POST /api/wissen/neu-indizieren`: scan the folders again and read what is new, now (not only when idle).
 - `POST /api/wissen/suche` `{frage}`: test search (shows what Qwen would get).
@@ -119,6 +120,14 @@ def register(app: FastAPI, studio: "Studio") -> None:
     @app.post("/api/wissen/ordner", status_code=201)
     async def wissen_add_folder(body: FolderIn):
         item = await asyncio.to_thread(wissen.add_folder, body.pfad)
+        studio.publish_status()
+        return item
+
+    @app.post("/api/wissen/ordner/{folder_id}/ort")
+    async def wissen_move_folder(folder_id: str, body: FolderIn):
+        item = await asyncio.to_thread(wissen.move_folder, folder_id, body.pfad)
+        if item is None:
+            raise HTTPException(404, msg("wissen_api.folder_gone"))
         studio.publish_status()
         return item
 

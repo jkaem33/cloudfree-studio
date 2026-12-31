@@ -29,7 +29,7 @@ export interface AgentChange {
 }
 export interface AgentSkipped {
   path: string
-  why: 'hidden' | 'secret' | 'binary' | 'too_big' | 'cloud' | 'link' | 'studio' | 'skipped_dir' | 'denied' | 'name' | 'scan' | 'locked' | 'no_words' | 'broken'
+  why: 'hidden' | 'secret' | 'binary' | 'too_big' | 'cloud' | 'link' | 'studio' | 'foreign' | 'skipped_dir' | 'denied' | 'name' | 'scan' | 'locked' | 'no_words' | 'broken'
 }
 /** How many files of a folder the agent can change, only read, or not read. `more`: not every file was looked at. */
 export interface AgentFiles { change: number; read: number; none: number; more: boolean }

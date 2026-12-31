@@ -45,6 +45,7 @@
 		</dict>
 	</array>
 	<key>NSMicrophoneUsageDescription</key><string>Cloudfree Studio uses the microphone only for dictation. The recording stays on this Mac.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Cloudfree Studio reads only the folders you choose on this drive. Everything stays on this Mac.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>CloudfreeRepoPath</key><string>@REPO@</string>

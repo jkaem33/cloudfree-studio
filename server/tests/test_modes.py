@@ -950,7 +950,7 @@ TABLE = [
     ("Speech, singing and music tools", ["/api/workspace/audio/speech"], "yes no no"),
     ("Workflows, schedules, text recognition for images and scanned PDFs", ["/api/workspace/step", "/api/workspace/schedules", "/api/workspace/vision/x"], "no no no"),
     ("Knowledge folders and the agent for a folder (they lie outside the volume)",
-     ["/api/wissen/ordner", "/api/wissen/neu-indizieren", "/api/agent", "/api/agent/runs", "/api/agent/states/a/restore"], "no no no"),
+     ["/api/wissen/ordner", "/api/wissen/ordner/a/ort", "/api/wissen/neu-indizieren", "/api/agent", "/api/agent/runs", "/api/agent/states/a/restore"], "no no no"),
     ("Run a page the model wrote, with its scripts", ["/api/preview/page"], "no no no"),
     ("Save workspace content", ["/api/workspace/state"], "yes yes yes"),
     ("Bring in chats from other AI apps", ["/api/chat-import", "/api/chat-import/a"], "yes yes no"),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ArrowUp, BookOpenText, Check, ChevronDown, ChevronRight, Copy, FileText, Folder, FolderPlus, MessageSquare, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { ArrowUp, BookOpenText, Check, ChevronDown, ChevronRight, Copy, FileText, Folder, FolderPlus, HardDrive, MessageSquare, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { DescribeStatus, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, KnowledgeStatus, Settings, SettingsPatch, StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
@@ -299,6 +299,9 @@ export function KnowledgeSection({
   const [removeError, setRemoveError] = useState<string | null>(null)
   const [errorsOpen, setErrorsOpen] = useState(false)
   const addRef = useRef<HTMLButtonElement>(null)
+  /** A folder that is not in its place, while the person chooses the new one. */
+  const [moving, setMoving] = useState<KnowledgeFolder | null>(null)
+  const placeRef = useRef<HTMLButtonElement | null>(null)
   const describeId = useId()
   const indexId = useId()
   const errorsId = useId()
@@ -333,6 +336,19 @@ export function KnowledgeSection({
     if (soon.current !== null) window.clearTimeout(soon.current)
     soon.current = null
   }, [])
+
+  // a drive is plugged in or pulled out without a word: look again when the person comes back, and while one is missing
+  const missing = !!data?.ordner.some((f) => f.fehlt)
+  useEffect(() => {
+    if (connection === 'offline') return
+    const again = () => document.visibilityState === 'visible' && void load()
+    window.addEventListener('focus', again)
+    const timer = missing ? window.setInterval(again, 5000) : undefined
+    return () => {
+      window.removeEventListener('focus', again)
+      window.clearInterval(timer)
+    }
+  }, [load, missing, connection])
 
   const folders = data?.ordner ?? []
   const errors = data?.fehler ?? []
@@ -407,7 +423,17 @@ export function KnowledgeSection({
                     {f.anzeige ?? homeShort(f.pfad)}
                   </span>
                   {f.fehlt ? (
-                    <span className="kn-folder__meta is-warn">{t('chat.knowledge.away')}</span>
+                    <>
+                      <span className="kn-folder__meta is-warn">{f.warum}</span>
+                      <button type="button" className="btn btn--secondary btn--sm kn-folder__place" disabled={connection === 'offline'}
+                        aria-label={t('chat.knowledge.newPlaceLabel', { name: f.name })}
+                        onClick={(e) => {
+                          placeRef.current = e.currentTarget
+                          setMoving(f)
+                        }}>
+                        {t('chat.knowledge.newPlace')}
+                      </button>
+                    </>
                   ) : (
                     <span className="kn-folder__meta">
                       {folderProgress(f)}
@@ -517,6 +543,27 @@ export function KnowledgeSection({
           requestAnimationFrame(() => addRef.current?.focus())
         }}
         shortcuts={data?.schnellwahl ?? []}
+      />
+      <FolderPicker
+        open={!!moving}
+        onClose={() => {
+          setMoving(null)
+          requestAnimationFrame(() => (placeRef.current?.isConnected ? placeRef.current : addRef.current)?.focus())
+        }}
+        shortcuts={data?.schnellwahl ?? []}
+        choose={{
+          title: t('chat.knowledge.newPlaceTitle', { name: moving?.name ?? '' }),
+          hint: t('chat.knowledge.newPlaceHint'),
+          action: (name) => (name ? t('chat.knowledge.newPlaceNamed', { name }) : t('chat.knowledge.newPlaceThis')),
+          onChosen: async ({ pfad }) => {
+            if (!moving) return
+            const now = await api.moveKnowledgeFolder(moving.id, pfad)
+            setMoving(null)
+            void load()
+            toast(t('chat.knowledge.newPlaceDone', { name: now.name }))
+            requestAnimationFrame(() => addRef.current?.focus())
+          },
+        }}
       />
       <ConfirmDialog
         open={!!removing}
@@ -679,7 +726,7 @@ function ProbeRow({ folders }: { folders: KnowledgeFolder[] }) {
   )
 }
 
-/** Pick a folder inside your home folder: the server lists subfolders (names only). */
+/** Pick a folder in your home folder or on another drive: the server lists subfolders (names only). */
 export function FolderPicker({
   open,
   onClose,
@@ -692,7 +739,7 @@ export function FolderPicker({
   onAdded?: (f: KnowledgeFolder) => void
   shortcuts: { name: string; pfad: string }[]
   /** For another use than the knowledge: the folder is only chosen here, not shared. */
-  choose?: { title: string; hint: string; action: (name: string) => string; onChosen: (folder: FolderListing) => void }
+  choose?: { title: string; hint: string; action: (name: string) => string; onChosen: (folder: FolderListing) => void | Promise<void> }
 }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
@@ -733,13 +780,18 @@ export function FolderPicker({
     if (!open && d.open) d.close()
   }, [open, go])
 
+  const drives = listing?.laufwerke?.filter((d) => !d.netz) ?? []
+  const far = listing?.laufwerke?.filter((d) => d.netz).map((d) => d.name) ?? []
+  const atHome = listing?.anzeige === '~'
+  const blocked = listing?.waehlbar === false && listing.grund
+
   const add = async () => {
     if (!listing || adding) return
-    if (choose) return choose.onChosen(listing)
     setAdding(true)
     setError(null)
     try {
-      onAdded?.(await api.addKnowledgeFolder(listing.pfad))
+      if (choose) await choose.onChosen(listing)
+      else onAdded?.(await api.addKnowledgeFolder(listing.pfad))
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -773,8 +825,14 @@ export function FolderPicker({
             <X width={18} height={18} aria-hidden />
           </IconButton>
         </header>
-        {shortcuts.length > 0 && (
+        {choose && <p className="fp-hint">{choose.hint}</p>}
+        {shortcuts.length + drives.length > 0 && (
           <div className="fp-shortcuts" role="group" aria-label={t('chat.knowledge.shortcuts')}>
+            {drives.length > 0 && (
+              <button type="button" className={cx('chip', atHome && 'is-on')} aria-pressed={atHome} onClick={() => void go(null, true)}>
+                {t('chat.knowledge.home')}
+              </button>
+            )}
             {shortcuts.map((s) => (
               <button
                 key={s.pfad}
@@ -783,6 +841,17 @@ export function FolderPicker({
                 aria-pressed={listing?.pfad === s.pfad}
                 onClick={() => void go(s.pfad, true)}>
                 {s.name}
+              </button>
+            ))}
+            {drives.map((d) => (
+              <button
+                key={d.pfad}
+                type="button"
+                className={cx('chip', listing?.pfad === d.pfad && 'is-on')}
+                aria-pressed={listing?.pfad === d.pfad}
+                aria-label={t('chat.knowledge.drive', { name: d.name })}
+                onClick={() => void go(d.pfad, true)}>
+                <HardDrive width={14} height={14} strokeWidth={1.75} aria-hidden /> {d.name}
               </button>
             ))}
           </div>
@@ -815,13 +884,8 @@ export function FolderPicker({
           {listing && listing.mehr > 0 && <li className="fp-empty">{t('chat.knowledge.more', { count: listing.mehr })}</li>}
         </ul>
         {error && <ErrorNote>{error}</ErrorNote>}
-        <p className="ci-dialog__note">
-          {listing && !listing.waehlbar
-            ? listing.eltern == null
-              ? t('chat.knowledge.homeNotAllowed')
-              : t('chat.knowledge.notAllowed')
-            : (choose?.hint ?? t('chat.knowledge.readsHint'))}
-        </p>
+        {(blocked || !choose) && <p className="ci-dialog__note">{blocked || t('chat.knowledge.readsHint')}</p>}
+        {far.length > 0 && <p className="ci-dialog__note">{t('chat.knowledge.networkDrives', { count: far.length, names: far.join(', ') })}</p>}
         <div className="confirm__actions">
           <button type="button" className="btn btn--secondary" onClick={onClose}>
             {t('common.action.cancel')}

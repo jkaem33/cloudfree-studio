@@ -18,7 +18,7 @@ from . import enterprise, i18n
 from .documents import DocumentError
 from .knowledge import WissenError
 from .models import ModelError
-from .schedule_files import SETTLE_SECONDS, Inbox, Read, SaveTo, Watch, changed, newest, read_anew
+from .schedule_files import SETTLE_SECONDS, Inbox, Read, SaveTo, Watch, changed, folder_of, newest, no_folder, read_anew
 from .schedule_files import save as save_file
 from .schedule_times import missed, moment, upcoming
 from .storage import PART_DEPTH, fitting, load_or_set_aside, too_deep, write_json
@@ -385,14 +385,22 @@ class Schedules:
                    "files_waiting": len(self.inbox.pending.get(uid, ())) if row["enabled"] else 0} if watch else {}))
         return rows
 
-    def check_folders(self, uid, spec):
-        """May this schedule use its folders? What is in a watched one now is not new."""
+    def check_folders(self, uid, spec, before=None):
+        """May this schedule use its folders? What is in a watched one now is not new. `before`: the entry as it was. A folder
+        that stays needs its own drive: another one in its place was not chosen."""
+        same = {before[key]["folder"] for key in ("watch", "read", "save") if before.get(key)} if before else set()
         try:
             for target in (spec.watch, spec.read, spec.save):
                 if target:
                     if enterprise.managed():
                         raise WissenError(403, i18n.msg("schedule.no_files"))
-                    self.studio.wissen.folders.check(target.folder)
+                    folders = self.studio.wissen.folders
+                    if target.folder in same:
+                        if folder_of(folders, target.folder):
+                            continue
+                        if folders.unplugged(target.folder) is not None:
+                            raise no_folder(folders, target.folder, "save" if target is spec.save else "watch")
+                    folders.remember(folders.check(target.folder))
             if spec.watch:
                 self.inbox.look(uid, spec.watch.model_dump())
         except WissenError as exc:
@@ -404,7 +412,15 @@ class Schedules:
         try:
             if enterprise.managed():
                 raise WissenError(403, i18n.msg("schedule.no_files"))
-            present = self.inbox.material(str(folders.check(raw)))
+            try:
+                folder = folders.check(raw)
+            except WissenError:  # the drive of a folder chosen earlier can have another letter now, or not be connected
+                folder = folder_of(folders, raw)
+                if folder is None and folders.unplugged(raw) is not None:
+                    raise no_folder(folders, raw) from None
+                if folder is None:
+                    raise
+            present = self.inbox.material(str(folder), folder)
         except WissenError as exc:
             raise HTTPException(exc.status, exc.detail) from exc
         names = newest(present)
@@ -434,9 +450,9 @@ class Schedules:
 
     async def edit(self, uid, spec):
         """Other details for the same entry: its results stay, a run with the old ones ends."""
-        self.find(uid)
+        _, before = self.find(uid)
         if spec.watch or spec.read or spec.save:
-            await asyncio.to_thread(self.check_folders, uid, spec)
+            await asyncio.to_thread(self.check_folders, uid, spec, before)
         rows, row = self.find(uid)
         now, new = time.time(), spec.model_dump()
         due = upcoming(new, now)

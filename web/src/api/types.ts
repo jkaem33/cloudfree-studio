@@ -263,8 +263,10 @@ export interface KnowledgeFolder {
   gelesen?: number
   /** Files still to read (null: Studio has not looked into the folder yet). */
   offen?: number | null
-  /** The folder is not there right now (e.g. an external disk). */
+  /** The folder is not there right now (its drive is not connected, or it was moved). */
   fehlt: boolean
+  /** With `fehlt`: why, as a sentence. */
+  warum?: string | null
   /** Files over a limit, not searched. */
   uebersprungen?: number
   /** Files in formats that are not read. */
@@ -298,6 +300,10 @@ export interface FolderListing {
   mehr: number
   /** This folder itself may be shared. */
   waehlbar: boolean
+  /** Why it may not, as a sentence. */
+  grund?: string | null
+  /** Connected drives besides the one of the system. `netz`: on another computer, not to be shared. */
+  laufwerke?: { name: string; pfad: string; netz: boolean }[]
 }
 
 /** What the page can ask the app for (enterprise.ACTIONS). */

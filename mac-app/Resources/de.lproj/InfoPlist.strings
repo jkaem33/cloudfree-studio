@@ -1,3 +1,4 @@
 /* Texts macOS shows for the app. macOS picks them by its own language, not by the Studio setting. */
 "NSHumanReadableCopyright" = "Cloudfree Studio · läuft nur auf diesem Mac";
 "NSMicrophoneUsageDescription" = "Cloudfree Studio nutzt das Mikrofon nur fürs Diktat. Die Aufnahme bleibt auf diesem Mac.";
+"NSRemovableVolumesUsageDescription" = "Cloudfree Studio liest nur die Ordner, die du auf dieser Platte auswählst. Alles bleibt auf diesem Mac.";

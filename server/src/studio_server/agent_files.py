@@ -28,7 +28,8 @@ from typing import Any, BinaryIO, Callable, Iterator, Mapping
 from . import i18n, platform_support, text_encoding
 from .config import SERVER_DIR
 from .documents import CHAT_TEXT_EXTENSIONS, MAX_UPLOAD_BYTES, OFFICE_EXTENSIONS, TEXT_EXTENSIONS
-from .knowledge import SKIP_DIRS, Folders, WissenError, _fold, _hidden, _win_hidden, _within
+from .folder_drives import is_backup
+from .knowledge import SKIP_DIRS, Folders, _fold, _hidden, _win_hidden, _within
 from .storage import replace
 from .text_edits import LineDiff
 
@@ -74,6 +75,10 @@ i18n.register({
     "agent.file.folder_gone": {
         "en": "The folder “{path}” is not there any more, or it may not be used any more.",
         "de": "Den Ordner „{path}“ gibt es nicht mehr, oder er darf nicht mehr benutzt werden."},
+    "agent.file.drive_gone": {
+        "en": "The drive “{path}” with this folder is not connected.", "de": "Die Platte „{path}“ mit diesem Ordner ist nicht angeschlossen."},
+    "agent.file.foreign": {
+        "en": "{path} belongs to a system or to somebody else.", "de": "{path} gehört zu einem System oder zu jemand anderem."},
     "agent.file.missing": {"en": "There is no {path}.", "de": "{path} gibt es nicht."},
     "agent.file.exists": {"en": "{path} already exists.", "de": "{path} gibt es schon."},
     "agent.file.hidden": {
@@ -225,21 +230,21 @@ class Folder:
     """`root` was checked by `folders.check` (the rules of the shared folders)."""
 
     def __init__(self, root: Path, folders: Folders) -> None:
-        self.root = root
+        self.root = folders.current(root)
         self.folders = folders
         self.excluded = [*map(_resolved, folders.excluded), *own_program()]
 
     def still_there(self) -> None:
         """The folder is still the one that was chosen: not replaced by a link, still one that may be used."""
-        try:
-            now = self.folders.check(str(self.root))
-        except (WissenError, ValueError):
-            now = None
-        if now != self.root or self._own(self.root):
-            raise Refused("agent.file.folder_gone", path=self.root.name)
+        if self.folders.allowed({"pfad": str(self.root)}) != self.root or self._own(self.root):
+            raise self._gone()
+
+    def _gone(self) -> Refused:
+        drive = self.folders.unplugged(str(self.root))
+        return Refused("agent.file.drive_gone", path=drive) if drive else Refused("agent.file.folder_gone", path=self.root.name)
 
     def _own(self, path: Path) -> bool:
-        return any(_within(path, other) for other in self.excluded)
+        return is_backup(path) or any(_within(path, other) for other in self.excluded)
 
     # ---- Paths ------------------------------------------------------------------------------
     def clean(self, raw: Any) -> list[str]:
@@ -279,6 +284,8 @@ class Folder:
                 raise Refused("agent.file.link", path=rel)
             if self._own(at):
                 raise Refused("agent.file.studio", path=rel)
+            if self.folders.is_foreign(at):
+                raise Refused("agent.file.foreign", path=rel)
         if not there and not new:
             raise Refused("agent.file.missing", path="/".join(done))
         return "/".join(done), at
@@ -379,7 +386,7 @@ class Folder:
                 at = below
             return at
         except OSError:
-            raise Refused("agent.file.folder_gone", path=self.root.name) from None
+            raise self._gone() from None
 
     @contextlib.contextmanager
     def open(self, rel: str) -> Iterator[BinaryIO]:
@@ -514,6 +521,8 @@ class Folder:
                     why = "agent.file.skipped_dir"
                 elif self._own(path):
                     why = "agent.file.studio"
+                elif is_dir and self.folders.is_foreign(path):
+                    why = "agent.file.foreign"
                 elif not is_dir and secret_name(own_name):
                     why = "agent.file.secret"
                 elif printable(name) != name:

@@ -8428,6 +8428,10 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.kn-folder__place {
+  align-self: flex-start;
+  margin-top: 6px;
+}
 .kn-folder__meta {
   font-size: var(--fs-xs);
   color: var(--ink-3);
@@ -8486,6 +8490,11 @@ textarea {
 }
 .fp-dialog .ci-dialog__title { white-space: normal; }
 .fp-dialog .confirm__actions { margin-right: var(--s-2); }
+.fp-hint {
+  margin-right: var(--s-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
 .fp-shortcuts {
   display: flex;
   flex-wrap: wrap;

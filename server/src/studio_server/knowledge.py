@@ -60,9 +60,11 @@ from .documents import (
     from_scan,
 )
 from . import enterprise, i18n, platform_support
+from .folder_drives import AGAIN_SECONDS, Drives, is_backup, is_foreign, note
 from .helper import HelperError, HelperService
 from .i18n import msg
 from .idle import POLL_SECONDS, IdleGate, Waker, watch
+from .platform_support import Drive
 from .storage import now_iso, read_json, write_json
 
 log = logging.getLogger("studio.knowledge")
@@ -91,8 +93,37 @@ i18n.register({
         "de": "Dein ganzer Benutzerordner ist zu viel. Wähle einen Ordner darin, z. B. Dokumente.",
     },
     "wissen.outside_home": {
-        "en": "Only folders in your home folder can be shared.",
-        "de": "Nur Ordner in deinem Benutzerordner lassen sich freigeben.",
+        "en": "Only folders in your home folder or on another drive can be shared.",
+        "de": "Nur Ordner in deinem Benutzerordner oder auf einer weiteren Platte lassen sich freigeben.",
+    },
+    "wissen.whole_drive": {
+        "en": "A whole drive is too much. Open a folder on it. Put loose files into a folder first.",
+        "de": "Eine ganze Platte ist zu viel. Öffne einen Ordner darauf. Leg lose Dateien vorher in einen Ordner.",
+    },
+    "wissen.network": {
+        "en": "“{name}” is a network drive. Studio only shares folders on drives that are connected to this computer itself.",
+        "de": "„{name}“ ist ein Netzlaufwerk. Freigeben lassen sich nur Ordner auf Platten, die direkt an diesem Computer hängen.",
+    },
+    "wissen.foreign": {
+        "en": "This folder belongs to a system or to somebody else. Copy what you need into a folder of your own.",
+        "de": "Dieser Ordner gehört zu einem System oder zu jemand anderem. Kopiere, was du brauchst, in einen eigenen Ordner.",
+    },
+    # A shared folder that is not there right now
+    "wissen.away.drive": {
+        "en": "The drive “{name}” is not connected. Connect it, and Studio goes on. What it has already read can still be found.",
+        "de": "Die Platte „{name}“ ist nicht angeschlossen. Schließ sie an, dann macht Studio weiter. Was es schon gelesen hat, "
+              "findest du trotzdem.",
+    },
+    "wissen.away.other": {
+        "en": "Another drive is connected in place of “{name}”. Studio does not read it. Connect “{name}”, or choose the new place of this folder.",
+        "de": "Statt „{name}“ ist gerade eine andere Platte angeschlossen. Studio liest sie nicht. Schließ „{name}“ an, oder wähle den "
+              "neuen Ort dieses Ordners.",
+    },
+    "wissen.away.folder": {
+        "en": "This folder is no longer in its place. If you moved or renamed it, choose its new place. What Studio has already read can "
+              "still be found.",
+        "de": "Dieser Ordner liegt nicht mehr an seinem Platz. Wenn du ihn verschoben oder umbenannt hast, wähle seinen neuen Ort. "
+              "Was Studio schon gelesen hat, findest du trotzdem.",
     },
     "wissen.hidden": {
         "en": "Cloudfree Studio does not share hidden folders.",
@@ -120,7 +151,10 @@ i18n.register({
         "en": "This folder contains “{name}”, which you have already shared. Remove that one first.",
         "de": "In diesem Ordner liegt „{name}“, den du schon freigegeben hast. Entferne ihn zuerst.",
     },
-    "wissen.browse_outside_home": {"en": "Only folders in your home folder.", "de": "Nur Ordner in deinem Benutzerordner."},
+    "wissen.browse_outside_home": {
+        "en": "Only folders in your home folder or on another drive.",
+        "de": "Nur Ordner in deinem Benutzerordner oder auf einer weiteren Platte.",
+    },
     "wissen.browse_hidden": {
         "en": "Cloudfree Studio does not show hidden folders.",
         "de": "Versteckte Ordner zeigt Cloudfree Studio nicht.",
@@ -267,6 +301,7 @@ MAX_FILES_PER_FOLDER = 5000
 # files beyond that are still counted (so the page can say how many are missing), up to here
 COUNT_MAX = 200_000
 MAX_FOLDERS = 20
+DISKS_KEPT = 50  # drives of folders that schedules and the agent use
 # A small file can unpack to a thousand sections. Every section costs 2 KB of memory at a search, so a million costs 2 GB;
 # a folder of 5000 long papers stays below its half
 MAX_CHUNKS = 1_000_000
@@ -287,6 +322,7 @@ TOP_K = 6
 MIN_SCORE = 0.45
 PASSAGE_MAX_CHARS = 1600
 RESCAN_SECONDS = 600.0
+AWAY_SECONDS = 60.0  # is the drive of a missing folder connected again?
 BROWSE_MAX = 400
 ID_RE = re.compile(r"^o-[0-9a-f]{8}$")
 KEY_RE = re.compile(r"^[0-9a-f]{24}$")
@@ -595,43 +631,119 @@ def left_out(path: Path) -> bool:
 
 
 class Folders:
-    """Shared folders (`ordner.json`, 0600). Only below `root` (your home folder)."""
+    """Shared folders (`ordner.json`, 0600). Only below `root` (your home folder) or on another drive of this computer.
+
+    The folders on drives stand in a list of their own: 4.0.1 would take them out of the first one. It also writes the file
+    without that list, so a copy of it lies in `drives.json`, for the time after that. `disks`: the drive a chosen folder lies
+    on, by the path of the folder, also for the folders of schedules and of the agent."""
 
     def __init__(self, path: Path, root: Path, excluded: list[Path]) -> None:
         self.path = path
         self.root = root.expanduser()
         self.excluded = [p.expanduser() for p in excluded]
+        self.drives = Drives()
+        self._writing = threading.Lock()
         data = read_json(path, {})
-        rows = data.get("ordner") if isinstance(data, dict) else None
-        rows = rows if isinstance(rows, list) else []
+        data = data if isinstance(data, dict) else {}
+        more = data if "drives" in data else read_json(self._copy(), {})
+        more = more if isinstance(more, dict) else {}
+        rows = [row for part in (data.get("ordner"), more.get("drives")) if isinstance(part, list) for row in part]
+        disks = more.get("disks")
+        self.disks: dict[str, dict[str, Any]] = {
+            key: disk for key, disk in (disks if isinstance(disks, dict) else {}).items() if isinstance(disk, dict)
+            and isinstance(disk.get("path"), str) and isinstance(disk.get("name"), str) and isinstance(disk.get("id"), str | None)}
         # Enterprise shares no folders; a list on the volume was not made with Studio
         self.items: list[dict[str, Any]] = [] if enterprise.managed() else [i for i in rows if self._shared(i)]
+        self.items.sort(key=lambda item: str(item.get("hinzugefuegt") or ""))
         if len(self.items) < len(rows):
             log.warning("%d shared folders in the list are not allowed and stay out", len(rows) - len(self.items))
+
+    def _copy(self) -> Path:
+        return self.path.with_name("drives.json")
 
     def _shared(self, row: Any) -> bool:
         """May this row of the file stay? The same rule as for a new folder: the list can come from a backup."""
         if not (isinstance(row, dict) and isinstance(row.get("id"), str) and ID_RE.match(row["id"])
                 and isinstance(row.get("pfad"), str) and isinstance(row.get("name", ""), str)):
             return False
+        if self.away(row) is not None:
+            return True
         try:
-            self.check(row["pfad"])
+            self.check(str(self._now(row["pfad"])))
         except WissenError:
-            return not os.path.isdir(row["pfad"])
+            return False
         return True
 
     def allowed(self, item: dict[str, Any]) -> Path | None:
         """The folder of an entry as it is now, or None: not there, or not (any more) the one that was shared. A link in
         its place could lead to any other folder of the person."""
+        now = self._now(item["pfad"])
         try:
-            path = self.check(item["pfad"])
+            path = self.check(str(now)) if now else None
         except WissenError:
             return None
-        return path if _fold(path) == _fold(item["pfad"]) else None
+        return path if path and _fold(path) == _fold(now) else None
+
+    # ---- Drives ------------------------------------------------------------------------------
+    def _on_drive(self, path: Path) -> bool:
+        """Does this folder belong on another drive, connected or not?"""
+        return not _within(path, self._root()) and (_fold(path) in self.disks or platform_support.drive_place(path) is not None)
+
+    def _now(self, raw: str) -> Path | None:
+        """Where a chosen folder is now: its drive can have another letter today. None: another drive is in its place."""
+        path = Path(raw)
+        return self.drives.place_of(path, self.disks.get(_fold(path))) if self._on_drive(path) else path
+
+    def current(self, path: Path) -> Path:
+        """The same folder under the letter or name its drive has today."""
+        return self._now(str(path)) or path
+
+    def unplugged(self, raw: str) -> str | None:
+        """The name of the drive a chosen folder lies on, if this drive is not connected. None: it is, or there is none."""
+        path = Path(raw)
+        if not self._on_drive(path):
+            return None
+        now = self._now(raw)
+        return None if now is not None and self.drives.of(now) is not None else self._drive_name(path)[1]
+
+    def away(self, item: dict[str, Any]) -> str | None:
+        """Why the folder of an entry is not there right now, as a sentence. None: it is there, whether allowed or not."""
+        name = self.unplugged(item["pfad"])
+        if name is not None:
+            return msg("wissen.away.other" if self.drives.of(Path(item["pfad"])) else "wissen.away.drive", name=name)
+        now = self._now(item["pfad"])
+        return None if now and os.path.isdir(now) else msg("wissen.away.folder")
+
+    def moved(self, item: dict[str, Any]) -> Path | None:
+        """The new path of a shared folder whose drive has another letter or name now."""
+        now = self._now(item["pfad"])
+        return now if now and _fold(now) != _fold(item["pfad"]) and os.path.isdir(now) else None
+
+    def remember(self, path: Path) -> None:
+        """The person chose this folder: from now on Studio knows its drive again, also for a schedule or the agent."""
+        if self._note(path):
+            self._save()
+
+    def _note(self, path: Path) -> bool:
+        drive = None if _within(path, self._root()) else self.drives.of(path)
+        key = _fold(path)
+        known = self.disks.get(key)
+        if drive is None or known == note(drive) or known and known["id"] and not drive.id:  # this time it does not say one
+            return False
+        self.disks = {**{k: v for k, v in self.disks.items() if k != key}, key: note(drive)}
+        return True
 
     def _save(self) -> None:
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        write_json(self.path, {"ordner": self.items}, mode=0o600)
+        with self._writing:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shared = {_fold(item["pfad"]) for item in self.items}
+            old = [key for key in self.disks if key not in shared][:-DISKS_KEPT]
+            disks = self.disks = {key: disk for key, disk in self.disks.items() if key not in old}
+            far = [item for item in self.items if self._on_drive(Path(item["pfad"]))]
+            more = {"drives": far, "disks": disks} if far or disks else {}
+            if more or self._copy().exists():
+                write_json(self._copy(), more, mode=0o600)
+            write_json(self.path, {"ordner": [item for item in self.items if item not in far], **more}, mode=0o600)
 
     def _root(self) -> Path:
         try:
@@ -644,7 +756,8 @@ class Folders:
         root = self._root()
         path = Path(path)
         if not _within(path, root):
-            return str(path)
+            place, name = self._drive_name(path)
+            return "/".join([name, *_rel_parts(path, place)]) if place else str(path)
         parts = list(_rel_parts(path, root))
         local = LOCAL_NAMES_WINDOWS if platform_support.IS_WINDOWS else LOCAL_NAMES
         if tuple(x.casefold() for x in parts[:3]) == tuple(x.casefold() for x in ICLOUD.parts):
@@ -656,11 +769,23 @@ class Folders:
                     break
         return "~/" + "/".join(parts) if parts else "~"
 
+    def _drive_name(self, path: Path) -> tuple[Path | None, str]:
+        """The place and the name of the drive that holds a folder, also while it is not connected."""
+        drive = self.drives.of(path)
+        known = next(filter(None, (self.disks.get(_fold(folder)) for folder in (path, *path.parents))), None)
+        if drive and (not known or not known["id"] or drive.id in (known["id"], None)):
+            return drive.path, drive.name
+        if known:  # its drive is not connected, or another one is in its place
+            return Path(known["path"]), known["name"]
+        place = platform_support.drive_place(path)
+        return place, "" if place is None else place.name or str(place)[:2]
+
     def label(self, path: Path) -> str:
         """Name of a folder as Finder shows it."""
         path = Path(path)
         if not _within(path, self._root()):
-            return path.name or str(path)  # another drive: "D:\\" has no name
+            place, name = self._drive_name(path)
+            return name if place and _fold(place) == _fold(path) else path.name or str(path)
         shown = self.display(path)
         return shown.rsplit("/", 1)[-1] if shown != "~" else msg("wissen.home_folder")
 
@@ -673,13 +798,17 @@ class Folders:
                 pass
             if _within(path, ex):
                 return True
-        return False
+        return is_backup(path)
 
     def opens(self, path: Path) -> bool:
         """Does Studio look into this folder inside a shared one? The index and the list behind @ ask here."""
         name = path.name
         return not (_hidden(name) or name in SKIP_DIRS or name.endswith((".app", ".photoslibrary", ".bundle"))
-                    or self.is_excluded(path) or _win_hidden(path))
+                    or self.is_excluded(path) or _win_hidden(path) or self.is_foreign(path))
+
+    def is_foreign(self, path: Path) -> bool:
+        """On another drive: a folder of a system, or the home folder of somebody else."""
+        return not _within(path, self._root()) and is_foreign(path)
 
     def _is_library(self, path: Path) -> bool:
         """Below ~/Library, but not in iCloud Drive (Studio may go there)."""
@@ -703,8 +832,27 @@ class Folders:
                     return True
         return False
 
+    def _check_drive(self, path: Path) -> Drive:
+        """Outside the home folder: only on another drive of this computer, and there nothing hidden and nothing that
+        belongs to a system or to somebody else. The drive itself may only be looked at."""
+        drive = self.drives.of(path)
+        if drive is None:
+            raise _err(422, "wissen.outside_home")
+        if drive.network:
+            raise _err(422, "wissen.network", name=drive.name)
+        if self._is_hidden_below(path, drive.path):
+            raise _err(422, "wissen.hidden")
+        folder = drive.path
+        for n, part in enumerate(_rel_parts(path, drive.path)):
+            folder = folder / part
+            if is_foreign(folder, top=n == 0):
+                raise _err(422, "wissen.foreign")
+            if is_backup(folder):
+                raise _err(422, "wissen.own_data")
+        return drive
+
     def check(self, raw: str) -> Path:
-        """Check a path: folder below the home folder, not hidden, not Studio's data."""
+        """Check a path: a folder below the home folder or on another drive, not hidden, not Studio's data."""
         text = (raw or "").strip()
         if not text:
             raise _err(422, "wissen.choose_folder")
@@ -723,7 +871,14 @@ class Folders:
         if _fold(p) == _fold(root):
             raise _err(422, "wissen.whole_home")
         if not _within(p, root):
-            raise _err(422, "wissen.outside_home")
+            drive = self._check_drive(p)
+            if _fold(p) == _fold(drive.path):
+                raise _err(422, "wissen.whole_drive")
+            if _within(root, p):
+                raise _err(422, "wissen.whole_home")
+            if self.is_excluded(p):
+                raise _err(422, "wissen.own_data")
+            return p
         if self._is_hidden_below(p, root):
             raise _err(422, "wissen.hidden")
         if self._is_library(p):
@@ -738,7 +893,22 @@ class Folders:
         p = self.check(raw)
         if len(self.items) >= MAX_FOLDERS:
             raise _err(409, "wissen.too_many_folders", max=MAX_FOLDERS)
+        self._apart(p)
+        # the same folder gets the same id again: saved collections and schedules keep it
+        folder_id = "o-" + hashlib.sha256(_fold(p).encode("utf-8")).hexdigest()[:8]
+        if self.get(folder_id) is not None:
+            folder_id = "o-" + secrets.token_hex(4)
+        item = {"id": folder_id, "pfad": str(p), "name": self.label(p), "hinzugefuegt": now_iso()}
+        self.items.append(item)
+        self._note(p)
+        self._save()
+        return item
+
+    def _apart(self, p: Path, but: dict[str, Any] | None = None) -> None:
+        """No shared folder (`but`: except this one) is `p`, lies in it or around it."""
         for item in self.items:
+            if item is but:
+                continue
             other = Path(item["pfad"])
             if _fold(p) == _fold(other):
                 raise _err(409, "wissen.already_shared")
@@ -746,14 +916,17 @@ class Folders:
                 raise _err(409, "wissen.inside_shared", name=other.name)
             if _within(other, p):
                 raise _err(409, "wissen.contains_shared", name=other.name)
-        # the same folder gets the same id again: saved collections and schedules keep it
-        folder_id = "o-" + hashlib.sha256(_fold(p).encode("utf-8")).hexdigest()[:8]
-        if self.get(folder_id) is not None:
-            folder_id = "o-" + secrets.token_hex(4)
-        item = {"id": folder_id, "pfad": str(p), "name": self.label(p), "hinzugefuegt": now_iso()}
-        self.items.append(item)
+
+    def move(self, item: dict[str, Any], raw: str) -> None:
+        """A shared folder has a new place. It keeps its id, so collections, schedules and old answers still know it."""
+        p = self.check(raw)
+        self._apart(p, item)
+        old = item["pfad"]
+        self._note(p)
+        if _fold(old) != _fold(p):
+            self.disks.pop(_fold(old), None)
+        item.update(pfad=str(p), name=self.label(p))
         self._save()
-        return item
 
     def remove(self, folder_id: str) -> dict[str, Any] | None:
         for i, item in enumerate(self.items):
@@ -779,9 +952,14 @@ class Folders:
         else:
             p = root
         at_root = _fold(p) == _fold(root)
-        if not at_root and not _within(p, root):
-            raise _err(422, "wissen.browse_outside_home")
-        if not at_root:
+        drive = None
+        if not _within(p, root):
+            if self.drives.of(p) is None:
+                raise _err(422, "wissen.browse_outside_home")
+            drive = self._check_drive(p)
+            if self.is_excluded(p):
+                raise _err(422, "wissen.browse_own_data")
+        elif not at_root:
             # as when sharing: nothing hidden (~/.ssh), nothing under Library except iCloud Drive,
             # not Studio's own data
             if self._is_hidden_below(p, root):
@@ -807,7 +985,7 @@ class Folders:
                         (at_root and e.name.casefold() == APPDATA.casefold()) or _win_hidden(child)
                     ):
                         continue
-                    if self.is_excluded(child):
+                    if self.is_excluded(child) or drive and is_foreign(child, top=_fold(p) == _fold(drive.path)):
                         continue
                     entries.append({"name": self.label(child), "pfad": str(child)})
         except PermissionError:
@@ -815,26 +993,30 @@ class Folders:
         except OSError:
             raise _err(422, "wissen.unreadable_folder") from None
         entries.sort(key=lambda x: x["name"].casefold())
-        if at_root:
+        if at_root or drive and _fold(p) == _fold(drive.path):
             parent = None
         elif _fold(p) == _fold(root / ICLOUD):
             # above iCloud Drive there is only Library: back to the home folder
             parent = str(root)
         else:
             parent = str(p.parent)
-        allowed = True
+        why = None
         try:
             self.check(str(p))
-        except WissenError:
-            allowed = False
+        except WissenError as exc:
+            why = exc.detail
         return {
             "pfad": str(p),
             "name": self.label(p),
-            "anzeige": self.display(p),
+            "anzeige": "/".join([drive.name, *_rel_parts(p, drive.path)]) if drive else self.display(p),
             "eltern": parent,
             "ordner": entries[:BROWSE_MAX],
             "mehr": max(0, len(entries) - BROWSE_MAX),
-            "waehlbar": allowed,
+            "waehlbar": why is None,
+            # why this folder itself cannot be shared
+            "grund": why,
+            "laufwerke": [{"name": d.name, "pfad": str(d.path), "netz": d.network} for d in self.drives.all(AGAIN_SECONDS)
+                          if not _within(d.path, root)],
         }
 
     def shortcuts(self) -> list[dict[str, str]]:
@@ -1219,6 +1401,24 @@ class WissenIndex:
                 self._matrix = None
         return n
 
+    def rename(self, key: str, new_key: str, changes: dict[str, Any]) -> None:
+        """The same file under another path: its passages and vectors stay."""
+        meta = read_json(self.dir / f"{key}.json")
+        if not isinstance(meta, dict) or not KEY_RE.match(new_key):
+            return
+        meta.update(changes)
+        with self._lock:
+            if new_key != key:  # half of it after a power cut is no entry: the file is read again then
+                (self.dir / f"{new_key}.npy").unlink(missing_ok=True)
+                if (self.dir / f"{key}.npy").exists():
+                    os.replace(self.dir / f"{key}.npy", self.dir / f"{new_key}.npy")
+            write_json(self.dir / f"{new_key}.json", meta, mode=0o600)
+            if new_key != key:
+                (self.dir / f"{key}.json").unlink(missing_ok=True)
+            self.entries.pop(key, None)
+            self.entries[new_key] = self._head(meta)
+            self._matrix = None
+
     def clean_partial(self) -> int:
         """Remove half-written vector files of an interrupted run (`.<key>.<hex>.npy`)."""
         removed = 0
@@ -1426,6 +1626,9 @@ class Wissen:
         # last scan per folder: files over the limit, files in other formats, no access
         self.scanned: dict[str, dict[str, Any]] = {}
         self._next_scan = 0.0
+        # folders that were not there at the last scan (a drive that is not connected)
+        self._away: set[str] = set()
+        self._moving = threading.Lock()
         # model of the last scan: another backend (model installed, removed) means a new scan
         self._scanned_model: str | None = None
         self.waker = Waker()
@@ -1493,7 +1696,13 @@ class Wissen:
             "backend": getattr(self.embed_backend, "backend_id", None),
         }
 
+    def back(self) -> bool:
+        """Is a folder there again that was missing at the last scan?"""
+        return any(item["id"] in self._away and self.folders.away(item) is None for item in list(self.folders.items))
+
     def folders_view(self) -> list[dict[str, Any]]:
+        if self.follow() or self.back():
+            self.wake(rescan=True)
         # count in one pass over the index (do not filter everything per folder)
         counts: dict[str, list[int]] = {}
         looked = self.todo is not None and not self._rescan
@@ -1514,6 +1723,7 @@ class Wissen:
             files, chunks, errors, full = counts.get(item["id"], (0, 0, 0, 0))
             scanned = {"uebersprungen": 0, "andere": 0, "other_office": 0, "gesperrt": False, **self.scanned.get(item["id"], {})}
             scanned["uebersprungen"] += full
+            away = self.folders.away(item)
             out.append({
                 **item,
                 "anzeige": self.folders.display(Path(item["pfad"])),
@@ -1523,7 +1733,8 @@ class Wissen:
                 # how far reading is; "offen" is None while Studio has not looked into the folder
                 "gelesen": done[item["id"]],
                 "offen": waiting[item["id"]] if looked else None,
-                "fehlt": not os.path.isdir(item["pfad"]),
+                "fehlt": away is not None,
+                "warum": away,
                 **scanned,
             })
         return out
@@ -1558,6 +1769,49 @@ class Wissen:
         self.wake(rescan=True)
         return True
 
+    def move_folder(self, folder_id: str, raw: str) -> dict[str, Any] | None:
+        """The person says where a shared folder is now."""
+        item = self._move(folder_id, raw)
+        if item is not None:
+            self.wake(rescan=True, asked=True)
+        return item
+
+    def _move(self, folder_id: str, raw: str) -> dict[str, Any] | None:
+        """A shared folder has a new place. What Studio has read of it stays, also under the new paths."""
+        with self._moving:
+            item = self.folders.get(folder_id)
+            if item is None:
+                return None
+            old = Path(item["pfad"])
+            self.folders.move(item, raw)
+            base = Path(item["pfad"])
+            for key, head in self.index.snapshot().items():
+                path = Path(str(head.get("pfad")))
+                if head.get("ordner") != folder_id or not _within(path, old):
+                    continue
+                now = base.joinpath(*_rel_parts(path, old))
+                try:
+                    st = now.lstat()
+                except OSError:
+                    continue  # not there any more: the next scan takes it out
+                # a copy on another kind of drive can lose parts of a second
+                if st.st_size == head.get("size") and abs(st.st_mtime_ns - int(head.get("mtime_ns") or 0)) < 2_000_000_000:
+                    self.index.rename(key, file_key(now), {
+                        "pfad": str(now), "name": now.name, "rel": _shown_path(item["name"], now, base), "mtime_ns": st.st_mtime_ns})
+        return item
+
+    def follow(self) -> bool:
+        """The drive of a shared folder has another letter or name now: the folder is the same one."""
+        found = False
+        for item in list(self.folders.items):
+            now = self.folders.moved(item)
+            if now:
+                try:
+                    found = self._move(item["id"], str(now)) is not None or found
+                except WissenError as exc:
+                    log.warning("Shared folder %s is on a drive with a new name and stays out: %s", item["id"], exc.detail)
+        return found
+
     # ---- Scanning the folders (in a thread) -----------------------------------------------------
     def _again(self, old: dict[str, Any], retry: bool) -> bool:
         """Read an unchanged file that failed before? One without permission on every scan, a scanned PDF as soon as
@@ -1573,15 +1827,22 @@ class Wissen:
 
     def scan(self, retry: bool = False) -> tuple[list[dict[str, Any]], list[str]]:
         """(files to index, keys to remove). Files embedded by another model are indexed again."""
+        self.follow()
         model = self.embed_model_name
         entries = self.index.snapshot()
         seen: set[str] = set()
+        away: set[str] = set()
+
+        def keep(item: dict[str, Any]) -> None:
+            """The folder is not there right now, for example on a drive: what the index has of it stays."""
+            away.add(item["id"])
+            seen.update(k for k, e in entries.items() if e.get("ordner") == item["id"])
+
         todo: list[dict[str, Any]] = []
         configured = {i["id"] for i in self.folders.items}
         for item in list(self.folders.items):
-            if not os.path.isdir(item["pfad"]):
-                # folder not there right now (external disk, for example): keep the index
-                seen.update(k for k, e in entries.items() if e.get("ordner") == item["id"])
+            if self.folders.away(item) is not None:
+                keep(item)
                 continue
             base = self.folders.allowed(item)
             if base is None:
@@ -1653,6 +1914,10 @@ class Wissen:
                         log.exception("Could not look at a file: %s", printable(path))
                 if count + other > COUNT_MAX:
                     break
+            if self.folders.away(item) is not None:  # the drive was unplugged while Studio looked
+                keep(item)
+                todo = [t for t in todo if t["ordner"] != item["id"]]
+                continue
             if count > MAX_FILES_PER_FOLDER:
                 log.warning("Folder %s: more than %d files, the rest is skipped", base.name, MAX_FILES_PER_FOLDER)
             if blocked:
@@ -1664,6 +1929,7 @@ class Wissen:
             self.scanned[item["id"]] = {
                 "uebersprungen": max(0, count - MAX_FILES_PER_FOLDER), "andere": other, "other_office": other_office, "gesperrt": bool(blocked),
             }
+        self._away = away
         gone = [k for k, e in entries.items() if k not in seen or e.get("ordner") not in configured]
         # small files first: a usable index quickly
         todo.sort(key=lambda t: t["size"])
@@ -1731,7 +1997,11 @@ class Wissen:
                 self._set("aus")
                 return None
             self._set("fertig")
-            return max(1.0, self._next_scan - time.monotonic())
+            if self._away and await asyncio.to_thread(self.back):
+                self._rescan = True
+                return 0.0
+            pause = max(1.0, self._next_scan - time.monotonic())
+            return min(pause, AWAY_SECONDS) if self._away else pause
         if self.slot.locked():
             # the other idle work (image descriptions) is computing right now: afterwards
             self._queued = True
@@ -1763,9 +2033,10 @@ class Wissen:
                 log.exception("Could not index file: %s", item["rel"])
                 item.pop("_progress", None)
                 base = {k: item[k] for k in ("pfad", "name", "rel", "ordner", "kind", "mtime_ns", "size")}
-                await asyncio.to_thread(
-                    self.index.put, item["key"], {**base, "chunks": [], "fehler": msg("wissen.file.index_error"), "indexed_at": now_iso()}, None
-                )
+                if not await asyncio.to_thread(self._unplugged, item):
+                    await asyncio.to_thread(
+                        self.index.put, item["key"], {**base, "chunks": [], "fehler": msg("wissen.file.index_error"), "indexed_at": now_iso()}, None
+                    )
                 done = True
             finally:
                 # idle duty cycle: a short pause after a minute of GPU work (fanless Air)
@@ -1794,6 +2065,14 @@ class Wissen:
             blocked = await asyncio.to_thread(self.memory_gate)
         return blocked
 
+    def _unplugged(self, item: dict[str, Any]) -> bool:
+        """The folder of a file is not there any more since the scan, for example its drive."""
+        folder = self.folders.get(item["ordner"])
+        if folder is None or self.folders.away(folder) is None:
+            return False
+        self._away = self._away | {folder["id"]}
+        return True
+
     async def index_file(self, item: dict[str, Any]) -> bool:
         """Read, split, embed and store one file. False = stopped (again later)."""
         base = {k: item[k] for k in ("pfad", "name", "rel", "ordner", "kind", "mtime_ns", "size")}
@@ -1801,6 +2080,8 @@ class Wissen:
             base["dataless"] = True
 
         async def failed(reason: str, **more: Any) -> bool:
+            if await asyncio.to_thread(self._unplugged, item):
+                return True  # nothing is wrong with the file: what the index has of it stays
             entry = {**base, **more, "chunks": [], "fehler": reason, "indexed_at": now_iso()}
             await asyncio.to_thread(self.index.put, item["key"], entry, None)
             return True

@@ -384,7 +384,7 @@ def test_folder_rules(tmp_path, knowledge_home):
     f = Folders(tmp_path / "ordner.json", knowledge_home, [studio_home / "daten"])
     with pytest.raises(WissenError, match="ganzer Benutzerordner"):
         f.add(str(knowledge_home))
-    with pytest.raises(WissenError, match="Benutzerordner lassen"):
+    with pytest.raises(WissenError, match="weiteren Platte lassen"):
         f.add(str(tmp_path))
     with pytest.raises(WissenError, match="Versteckte"):
         f.add(str(knowledge_home / "Dokumente" / ".versteckt"))
