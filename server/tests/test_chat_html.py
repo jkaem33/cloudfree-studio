@@ -102,12 +102,14 @@ def test_document_is_complete_and_self_contained():
     assert html.startswith("<!doctype html>\n<html lang=\"en\">")
     assert f'<meta http-equiv="Content-Security-Policy" content="{CSP}">' in html
     assert '<meta name="color-scheme" content="light dark">' in html and "prefers-color-scheme:dark" in html
-    assert "@media print" in html and '<meta name="referrer" content="no-referrer">' in html
+    paper = html[html.index("@media print"):html.index("</style>")]
+    assert "tr,figure" in paper and "article{break-inside" not in paper  # a long answer goes on on the next page
+    assert '<meta name="referrer" content="no-referrer">' in html
     assert_self_contained(html)
     # header: title (escaped), model, persona, dates, version
     assert "<title>Plan &lt;for&gt; “Q1”</title>" in html and "<h1>Plan &lt;for&gt; “Q1”</h1>" in html
     assert "Model: Qwen3.6 35B-A3B" in html and "Persona: Coder" in html
-    assert "Exported <time" in html and "2026-12-18 12:00" in html and "Created <time" in html
+    assert "Exported <time" in html and "Dec 18, 2026, 12:00 PM" in html and "Created <time" in html
     assert "Cloudfree Studio 2.1.0" in html
     # content: summary, markdown, math, code, links, notes
     assert "Continues “Old chat”. Summary:" in html and "<strong>X</strong>" in html
@@ -157,7 +159,7 @@ def test_german_labels_and_image_budget():
     html = chat_html(CHAT, lang="de", version="2.1.0", chat_image=chat_image, gallery_image=gallery,
                      image_budget=100)
     assert '<html lang="de">' in html and ">Du<" in html and "Modell: Qwen" in html
-    assert "(Antwort gekürzt)" in html and "(Abgebrochen)" in html and "Exportiert am" in html
+    assert "(Antwort gekürzt)" in html and "(Abgebrochen)" in html and re.search(r"Exportiert am <time[^>]*>\d\d\.\d\d\.\d{4}, \d\d:\d\d</time>", html)
     assert "Bild „photo.jpg“ nicht eingebettet" in html
     assert "<img" not in html
 
@@ -174,6 +176,8 @@ def test_file_names_are_cleaned():
     ascii_name, utf8 = file_names('Plan: "Q1" / Ärger?', datetime(2026, 12, 18))
     assert ascii_name == "chat-2026-12-18.html" and utf8 == "Plan Q1 Ärger 2026-12-18.html"
     assert file_names("   ", datetime(2026, 1, 2))[1] == "Chat 2026-01-02.html"
+    assert file_names("Als Sicherheit zahlt der Mieter…", datetime(2026, 1, 2))[1] == "Als Sicherheit zahlt der Mieter 2026-01-02.html"
+    assert file_names("Wort " * 30, datetime(2026, 1, 2))[1] == "Wort " * 16 + "2026-01-02.html"
 
 
 def test_export_route(client, settings, fake_llm):

@@ -3,14 +3,13 @@
 Covers what chat answers use (GitHub-flavoured Markdown as the web interface renders it
 with remark-gfm): paragraphs, hard breaks, ATX headings (shifted to h3-h6 like the chat
 view), emphasis, strong, strikethrough, inline code, fenced code blocks, block quotes,
-nested lists (also task lists), GFM tables, thematic breaks, links and autolinks.
+nested lists (also task lists), GFM tables, thematic breaks, links and autolinks, footnotes
+(a raised number in the text, the notes as a list at its end).
 Images in Markdown become their alt text (an export never loads anything). Raw HTML is
 escaped, never passed through.
 
-Math (`$…$`, `$$…$$`, `\\(…\\)`, `\\[…\\]`) becomes MathML for a common subset of TeX
-(letters, numbers, operators, super- and subscripts, `\\frac`, `\\sqrt`, Greek letters,
-relations, `\\sum`, `\\int`, `\\text`); anything outside the subset stays readable as the
-TeX source in `<code class="math">`.
+Math (`$…$`, `$$…$$`, `\\(…\\)`, `\\[…\\]`) becomes MathML (`tex_math.py`); anything outside
+its subset of TeX stays readable as the source in `<code class="math">`.
 
 `render(text)` never raises: on an internal error the text comes back escaped in a
 paragraph. Links keep only http, https and mailto targets and always get
@@ -19,12 +18,13 @@ paragraph. Links keep only http, https and mailto targets and always get
 
 from __future__ import annotations
 
-import html
 import logging
 import re
 from dataclasses import dataclass, field
 
-from . import charts, choices
+from . import charts, choices, i18n
+from .i18n import msg
+from .tex_math import esc, math_html
 
 log = logging.getLogger("studio.markdown_html")
 
@@ -34,10 +34,9 @@ MAX_DEPTH = 12
 MAX_CELLS = 200_000
 SAFE_SCHEMES = ("http://", "https://", "mailto:")
 
-
-def esc(text: str) -> str:
-    return html.escape(text, quote=True)
-
+i18n.register({
+    "markdown.footnotes": {"en": "Footnotes", "de": "Fußnoten"},
+})
 
 # The renderer marks finished pieces and hard breaks with control characters: none may come from the text
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
@@ -49,6 +48,7 @@ class Room:
 
     def __init__(self) -> None:
         self.cells = MAX_CELLS
+        self.noted = 0  # texts with footnotes: each has its own numbers, so their links need the number of the text too
 
     def take(self, cells: int) -> bool:
         if cells > self.cells:
@@ -64,7 +64,7 @@ def render(text: str, *, answer: bool = True, room: Room | None = None) -> str:
     text = choices.plain(_CONTROL.sub("", text or ""), answer)
     try:
         lines = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ").split("\n")
-        return _Blocks(lines, 0, room or Room()).render()
+        return _with_notes(lines, room or Room())
     except Exception:  # noqa: BLE001 - an export must never fail on odd Markdown
         log.exception("Markdown could not be rendered; exported as plain text")
         return "<p>" + esc(text).replace("\n", "<br>\n") + "</p>"
@@ -95,6 +95,84 @@ def link(url: str, label_html: str) -> str:
     if safe is None:
         return label_html
     return f'<a href="{esc(safe)}" rel="noopener noreferrer">{label_html}</a>'
+
+
+# ---- footnotes ---------------------------------------------------------------------------
+_NOTE = re.compile(r"^ {0,3}\[\^([^\]\s]{1,80})\]: ?(.*)$")
+_NOTE_MARK = re.compile(r"\[\^([^\]\s]{1,80})\]")
+
+
+class _Notes:
+    """The footnotes of one text, numbered in the order in which the text names them."""
+
+    def __init__(self, texts: dict[str, list[str]], n: int) -> None:
+        self.texts, self.n = texts, n
+        self.order: list[str] = []
+        self.at: dict[str, int] = {}
+
+    def mark(self, name: str) -> str | None:
+        key = name.lower()
+        if key not in self.texts:
+            return None
+        first = key not in self.at
+        if first:
+            self.order.append(key)
+        at = self.at.setdefault(key, len(self.order))
+        back = f' id="fnref{self.n}-{at}"' if first else ""
+        return f'<sup><a href="#fn{self.n}-{at}"{back}>{at}</a></sup>'
+
+
+def _with_notes(lines: list[str], room: Room) -> str:
+    rest, texts = _take_notes(lines)
+    if not texts:
+        return _Blocks(lines, 0, room).render()
+    room.noted += 1
+    notes = _Notes(texts, room.noted)
+    out = [_Blocks(rest, 0, room, notes).render()]
+    items: list[str] = []
+    left = iter(texts)
+    while len(items) < len(texts):
+        if len(items) == len(notes.order):  # nobody names it: it comes last, so that nothing is lost
+            notes.mark(next(key for key in left if key not in notes.at))
+        n = len(items) + 1  # a note may name another one
+        items.append(f'<li id="fn{notes.n}-{n}">{_Blocks(texts[notes.order[n - 1]], 1, room, notes).render()}</li>')
+    out.append(f'<section class="footnotes"><h6>{esc(msg("markdown.footnotes"))}</h6>\n<ol>\n' + "\n".join(items) + "\n</ol></section>")
+    return "\n".join(out)
+
+
+def _take_notes(lines: list[str]) -> tuple[list[str], dict[str, list[str]]]:
+    """The lines without "[^1]: …", and those texts by their name."""
+    rest: list[str] = []
+    texts: dict[str, list[str]] = {}
+    note: list[str] | None = None
+    fence = ""
+    for i, line in enumerate(lines):
+        if fence:
+            end = line.strip()
+            if end.startswith(fence) and set(end) == {fence[0]}:
+                fence = ""
+        elif found := _NOTE.match(line):
+            note = [found[2]]
+            if found[1].lower() not in texts:
+                texts[found[1].lower()] = note
+            continue
+        elif opened := FENCE.match(line):
+            fence, note = opened[2], None
+        if note is not None:
+            if line.startswith("    "):
+                note.append(line[4:])
+                continue
+            if _blank(line):
+                following = next((later for later in lines[i + 1:i + 20] if not _blank(later)), "")
+                if following.startswith("    "):
+                    note.append("")
+                    continue
+            elif not _blank(note[-1]) and not _starts_block(line):
+                note.append(line)  # goes on without being indented
+                continue
+            note = None
+        rest.append(line)
+    return rest, texts
 
 
 # ---- blocks ------------------------------------------------------------------------------
@@ -192,6 +270,7 @@ class _Blocks:
     lines: list[str]
     depth: int
     room: Room
+    notes: _Notes | None = None
     out: list[str] = field(default_factory=list)
     # closing mark of a formula -> the line up to which none stands on its own
     no_math: dict[str, int] = field(default_factory=dict)
@@ -222,7 +301,7 @@ class _Blocks:
             m = _ATX.match(line)
             if m:
                 level = _shift_heading(len(m.group(1)))
-                self.out.append(f"<h{level}>{_inline(_heading_text(m))}</h{level}>")
+                self.out.append(f"<h{level}>{_inline(_heading_text(m), notes=self.notes)}</h{level}>")
                 i += 1
                 continue
             if _HR.match(line):
@@ -313,7 +392,7 @@ class _Blocks:
             else:
                 break
             j += 1
-        self.out.append("<blockquote>\n" + _Blocks(inner, self.depth + 1, self.room).render() + "\n</blockquote>")
+        self.out.append("<blockquote>\n" + _Blocks(inner, self.depth + 1, self.room, self.notes).render() + "\n</blockquote>")
         return j
 
     def _list(self, i: int, first: tuple[str, int, int, str, str | None]) -> int:
@@ -375,7 +454,7 @@ class _Blocks:
                     checked = " checked" if t.group(1) in "xX" else ""
                     check = f'<input type="checkbox" disabled{checked}> '
                     body = [body[0][t.end():], *body[1:]]
-            inner = _Blocks(body, self.depth + 1, self.room).render()
+            inner = _Blocks(body, self.depth + 1, self.room, self.notes).render()
             if not loose and inner.startswith("<p>"):
                 # tight list: first paragraph without <p>
                 end = inner.find("</p>")
@@ -401,7 +480,7 @@ class _Blocks:
 
         def cell(tag: str, text: str, k: int) -> str:
             style = f' style="text-align:{aligns[k]}"' if aligns[k] else ""
-            return f"<{tag}{style}>{_inline(text)}</{tag}>"
+            return f"<{tag}{style}>{_inline(text, notes=self.notes)}</{tag}>"
 
         rows = ["<thead><tr>" + "".join(cell("th", h, k) for k, h in enumerate(header)) + "</tr></thead>"]
         body: list[str] = []
@@ -430,7 +509,7 @@ class _Blocks:
         if not buf:  # a line that looked like a block but was not one
             buf.append(self.lines[i])
             j = i + 1
-        self.out.append("<p>" + _paragraph_inline(buf) + "</p>")
+        self.out.append("<p>" + _paragraph_inline(buf, self.notes) + "</p>")
         return j
 
 
@@ -439,7 +518,7 @@ def _lang_name(lang: str) -> str:
     return m.group(0)[:40] if m else ""
 
 
-def _paragraph_inline(lines: list[str]) -> str:
+def _paragraph_inline(lines: list[str], notes: _Notes | None = None) -> str:
     """Join paragraph lines; two trailing spaces or a backslash make a hard break."""
     parts: list[str] = []
     for k, line in enumerate(lines):
@@ -454,7 +533,7 @@ def _paragraph_inline(lines: list[str]) -> str:
                 text = text[:-1]
             text = text.rstrip()
         parts.append(text + ("\x00BR\x00" if hard else ("\n" if not last else "")))
-    html_text = _inline("".join(parts))
+    html_text = _inline("".join(parts), notes=notes)
     return html_text.replace("\x00BR\x00", "<br>\n")
 
 
@@ -466,13 +545,14 @@ _TRAIL_PUNCT = ".,:;!?'\""
 _TICKS = re.compile("`+")
 
 
-def _inline(text: str, links: bool = True) -> str:
-    return _Inline(text, links).run()
+def _inline(text: str, links: bool = True, notes: _Notes | None = None) -> str:
+    return _Inline(text, links, notes).run()
 
 
 class _Inline:
-    def __init__(self, text: str, links: bool = True) -> None:
+    def __init__(self, text: str, links: bool = True, notes: _Notes | None = None) -> None:
         self.s = text
+        self.notes = notes
         self.links = links  # not inside the label of a link
         self.out: list[str] = []
         # finished HTML pieces, protected from the emphasis pass by placeholders
@@ -584,6 +664,11 @@ class _Inline:
                     self.out.append(self._token(f'<span class="img-alt">[{esc(alt)}]</span>' if alt else ""))
                     i = end
                     continue
+            if c == "[" and self.notes and (m := _NOTE_MARK.match(s, i)) and (mark := self.notes.mark(m[1])):
+                flush()
+                self.out.append(self._token(mark))
+                i = m.end()
+                continue
             if c == "[" and self.links:
                 parsed = self._link(i)
                 if parsed is not None:
@@ -707,263 +792,3 @@ def _emphasis(text: str) -> str:
         if out == before:
             break
     return out
-
-
-# ---- math: TeX subset -> MathML ----------------------------------------------------------
-class Unsupported(Exception):
-    """TeX outside the subset: the caller falls back to the source."""
-
-
-GREEK = {
-    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ϵ", "varepsilon": "ε", "zeta": "ζ",
-    "eta": "η", "theta": "θ", "vartheta": "ϑ", "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν",
-    "xi": "ξ", "pi": "π", "varpi": "ϖ", "rho": "ρ", "varrho": "ϱ", "sigma": "σ", "varsigma": "ς", "tau": "τ",
-    "upsilon": "υ", "phi": "ϕ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
-    "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ",
-    "Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
-}
-OPERATORS = {
-    "cdot": "⋅", "times": "×", "div": "÷", "pm": "±", "mp": "∓", "ast": "∗", "star": "⋆", "circ": "∘",
-    "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "neq": "≠", "ne": "≠", "approx": "≈", "sim": "∼",
-    "simeq": "≃", "equiv": "≡", "propto": "∝", "ll": "≪", "gg": "≫",
-    "to": "→", "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒", "Leftarrow": "⇐",
-    "leftrightarrow": "↔", "Leftrightarrow": "⇔", "implies": "⟹", "iff": "⟺", "mapsto": "↦",
-    "in": "∈", "notin": "∉", "ni": "∋", "subset": "⊂", "subseteq": "⊆", "supset": "⊃", "supseteq": "⊇",
-    "cup": "∪", "cap": "∩", "setminus": "∖", "emptyset": "∅", "forall": "∀", "exists": "∃", "neg": "¬",
-    "land": "∧", "lor": "∨", "wedge": "∧", "vee": "∨", "partial": "∂", "nabla": "∇", "infty": "∞",
-    "ldots": "…", "cdots": "⋯", "dots": "…", "vdots": "⋮", "prime": "′", "degree": "°", "angle": "∠",
-    "perp": "⊥", "parallel": "∥", "mid": "∣", "langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋",
-    "lceil": "⌈", "rceil": "⌉", "{": "{", "}": "}", "|": "‖", "%": "%", "#": "#", "&": "&", "_": "_", "$": "$",
-}
-LARGE_OPS = {"sum": "∑", "prod": "∏", "int": "∫", "iint": "∬", "iiint": "∭", "oint": "∮", "bigcup": "⋃",
-             "bigcap": "⋂", "coprod": "∐"}
-FUNCTIONS = {"sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
-             "log", "ln", "lg", "exp", "lim", "max", "min", "sup", "inf", "det", "gcd", "deg", "dim", "ker",
-             "arg", "Pr", "mod"}
-LIMIT_FUNCTIONS = {"lim", "max", "min", "sup", "inf"}
-SPACES = {",": "0.1667em", ":": "0.2222em", ";": "0.2778em", "quad": "1em", "qquad": "2em", " ": "0.25em",
-          "!": "0em"}
-ACCENTS = {"hat": "^", "bar": "¯", "vec": "→", "dot": "˙", "ddot": "¨", "tilde": "~", "overline": "¯"}
-FONTS = {"mathrm": "normal", "mathbf": "bold", "mathit": "italic", "mathbb": "double-struck",
-         "mathcal": "script", "boldsymbol": "bold", "operatorname": "normal"}
-IGNORED = {"left", "right", "big", "Big", "bigg", "Bigg", "displaystyle", "limits", "nolimits", "textstyle"}
-MATH_MAX = 2000
-
-
-def math_html(tex: str, display: bool) -> str:
-    """MathML for a TeX subset, else the TeX source as <code class="math">."""
-    tex = tex.strip()
-    if not tex:
-        return ""
-    try:
-        if len(tex) > MATH_MAX:
-            raise Unsupported("too long")
-        body = _TexParser(tex).parse()
-    except (Unsupported, IndexError, RecursionError):
-        cls = "math math-display" if display else "math"
-        code = f'<code class="{cls}">{esc(tex)}</code>'
-        return f'<div class="math-block">{code}</div>' if display else code
-    attr = ' display="block"' if display else ""
-    return (
-        f'<math xmlns="http://www.w3.org/1998/Math/MathML"{attr}><semantics><mrow>{body}</mrow>'
-        f'<annotation encoding="application/x-tex">{esc(tex)}</annotation></semantics></math>'
-    )
-
-
-class _TexParser:
-    def __init__(self, tex: str) -> None:
-        self.s = tex
-        self.i = 0
-        self.depth = 0
-
-    def parse(self) -> str:
-        out = self._row(end=None)
-        if self.i < len(self.s):
-            raise Unsupported("trailing")
-        return out
-
-    def _skip_ws(self) -> None:
-        while self.i < len(self.s) and self.s[self.i].isspace():
-            self.i += 1
-
-    def _row(self, end: str | None) -> str:
-        parts: list[str] = []
-        while True:
-            self._skip_ws()
-            if self.i >= len(self.s):
-                if end is not None:
-                    raise Unsupported("unclosed group")
-                break
-            if end is not None and self.s[self.i] == end:
-                self.i += 1
-                break
-            if self.s[self.i] == "}":
-                raise Unsupported("stray brace")
-            atom = self._atom()
-            if atom is None:
-                continue
-            atom = self._scripts(atom)
-            parts.append(atom)
-        return "".join(parts)
-
-    def _scripts(self, base: str) -> str:
-        sub = sup = None
-        while True:
-            self._skip_ws()
-            if self.i >= len(self.s):
-                break
-            c = self.s[self.i]
-            if c == "^" and sup is None:
-                self.i += 1
-                sup = self._argument()
-            elif c == "_" and sub is None:
-                self.i += 1
-                sub = self._argument()
-            elif c == "'" and sup is None:
-                primes = 0
-                while self.i < len(self.s) and self.s[self.i] == "'":
-                    primes += 1
-                    self.i += 1
-                sup = "<mo>" + "′" * primes + "</mo>"
-            else:
-                break
-        if sub is not None and sup is not None:
-            return f"<msubsup>{base}{sub}{sup}</msubsup>"
-        if sub is not None:
-            return f"<msub>{base}{sub}</msub>"
-        if sup is not None:
-            return f"<msup>{base}{sup}</msup>"
-        return base
-
-    def _argument(self) -> str:
-        """One argument: {group} or a single atom, wrapped in mrow."""
-        self._skip_ws()
-        if self.i >= len(self.s):
-            raise Unsupported("missing argument")
-        if self.s[self.i] == "{":
-            self.i += 1
-            return f"<mrow>{self._group_body()}</mrow>"
-        atom = self._atom()
-        if atom is None:
-            raise Unsupported("empty argument")
-        return f"<mrow>{atom}</mrow>"
-
-    def _group_body(self) -> str:
-        self.depth += 1
-        if self.depth > 40:
-            raise Unsupported("too deep")
-        try:
-            return self._row(end="}")
-        finally:
-            self.depth -= 1
-
-    def _raw_group(self) -> str:
-        """{text} as raw text (for \\text)."""
-        self._skip_ws()
-        if self.i >= len(self.s) or self.s[self.i] != "{":
-            raise Unsupported("expected {")
-        depth = 0
-        start = self.i + 1
-        while self.i < len(self.s):
-            c = self.s[self.i]
-            if c == "{":
-                depth += 1
-            elif c == "}":
-                depth -= 1
-                if depth == 0:
-                    text = self.s[start:self.i]
-                    self.i += 1
-                    return text
-            self.i += 1
-        raise Unsupported("unclosed text")
-
-    def _atom(self) -> str | None:
-        s = self.s
-        c = s[self.i]
-        if c == "{":
-            self.i += 1
-            return f"<mrow>{self._group_body()}</mrow>"
-        if c == "\\":
-            return self._command()
-        if c.isdigit() or (c == "." and self.i + 1 < len(s) and s[self.i + 1].isdigit()):
-            j = self.i
-            while j < len(s) and (s[j].isdigit() or (s[j] == "." and j + 1 < len(s) and s[j + 1].isdigit())):
-                j += 1
-            num = s[self.i:j]
-            self.i = j
-            return f"<mn>{esc(num)}</mn>"
-        if c.isalpha():
-            self.i += 1
-            return f"<mi>{esc(c)}</mi>"
-        if c in "+-=<>()[]|,;:!/.*?":
-            self.i += 1
-            ch = {"-": "−", "*": "∗"}.get(c, c)
-            if c in "()[]|":
-                return f'<mo stretchy="false">{esc(ch)}</mo>'
-            return f"<mo>{esc(ch)}</mo>"
-        if c in "&~":
-            if c == "&":
-                raise Unsupported("alignment")
-            self.i += 1
-            return '<mspace width="0.25em"></mspace>'
-        if ord(c) > 127:
-            self.i += 1
-            return f"<mi>{esc(c)}</mi>"
-        raise Unsupported(f"char {c!r}")
-
-    def _command(self) -> str | None:
-        s = self.s
-        self.i += 1
-        if self.i >= len(s):
-            raise Unsupported("lone backslash")
-        if not s[self.i].isalpha():
-            name = s[self.i]
-            self.i += 1
-        else:
-            j = self.i
-            while j < len(s) and s[j].isalpha():
-                j += 1
-            name = s[self.i:j]
-            self.i = j
-        if name == "\\":
-            raise Unsupported("line break")
-        if name in SPACES:
-            return f'<mspace width="{SPACES[name]}"></mspace>'
-        if name in IGNORED:
-            return None
-        if name in GREEK:
-            return f"<mi>{GREEK[name]}</mi>"
-        if name in OPERATORS:
-            return f"<mo>{esc(OPERATORS[name])}</mo>"
-        if name in LARGE_OPS:
-            return f'<mo largeop="true">{LARGE_OPS[name]}</mo>'
-        if name in FUNCTIONS:
-            return f"<mi>{name}</mi>"
-        if name in ("frac", "dfrac", "tfrac"):
-            num = self._argument()
-            den = self._argument()
-            return f"<mfrac>{num}{den}</mfrac>"
-        if name == "binom":
-            top = self._argument()
-            bottom = self._argument()
-            return (f'<mrow><mo>(</mo><mfrac linethickness="0">{top}{bottom}</mfrac><mo>)</mo></mrow>')
-        if name == "sqrt":
-            self._skip_ws()
-            if self.i < len(s) and s[self.i] == "[":
-                end = s.find("]", self.i)
-                if end == -1:
-                    raise Unsupported("unclosed root index")
-                index = _TexParser(s[self.i + 1:end]).parse()
-                self.i = end + 1
-                return f"<mroot>{self._argument()}<mrow>{index}</mrow></mroot>"
-            return f"<msqrt>{self._argument()}</msqrt>"
-        if name in ("text", "textrm", "textit", "textbf", "mbox"):
-            return f"<mtext>{esc(self._raw_group())}</mtext>"
-        if name in FONTS:
-            variant = FONTS[name]
-            if name == "operatorname":
-                return f"<mi>{esc(self._raw_group())}</mi>"
-            return f'<mstyle mathvariant="{variant}">{self._argument()}</mstyle>'
-        if name in ACCENTS:
-            return f'<mover accent="true">{self._argument()}<mo>{ACCENTS[name]}</mo></mover>'
-        raise Unsupported(f"command {name}")

@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from studio_server.markdown_html import math_html, render, render_inline, safe_url
+from studio_server.markdown_html import Room, math_html, render, render_inline, safe_url
 
 
 def test_paragraphs_breaks_and_emphasis():
@@ -101,6 +101,16 @@ def test_attribute_injection_through_links_is_escaped():
     ("\\left( x \\right)", '<mo stretchy="false">(</mo>'),
     ("\\sin x", "<mi>sin</mi>"),
     ("3.14", "<mn>3.14</mn>"),
+    ("\\frac{1064{,}60}{24}", "<mn>1064,60</mn>"),
+    ("\\left( \\frac12 \\right)", '<mo stretchy="true">(</mo><mfrac><mrow><mn>1</mn></mrow><mrow><mn>2</mn></mrow></mfrac><mo stretchy="true">)</mo>'),
+    ("\\begin{pmatrix}1 & 0 \\\\ 0 & 1\\end{pmatrix}", "<mtd style=\"text-align:center\"><mn>0</mn></mtd></mtr><mtr>"),
+    ("\\begin{cases}1 & x>0 \\\\ 0 & \\text{sonst}\\end{cases}", '<mo stretchy="true">{</mo><mtable displaystyle="true">'),
+    ("\\begin{align*}a &= b \\\\[4pt] &= c\\end{align*}", '<mtd style="text-align:right"><mi>a</mi></mtd>'),
+    ("a = b \\\\ c = d", '<mtable displaystyle="true"><mtr>'),
+    ("\\underbrace{a+b}_{\\text{n mal}}", "<mtext>n mal</mtext>"),
+    ("a \\not= b", "<mo>=\u0338</mo>"),
+    ("f'^2", "<msup><mi>f</mi><mrow><mo>′</mo><mrow><mn>2</mn></mrow></mrow></msup>"),
+    ("\\text{50\\,\\% von}", "<mtext>50 % von</mtext>"),
 ])
 def test_math_subset_becomes_mathml(tex, needle):
     out = math_html(tex, display=False)
@@ -109,7 +119,8 @@ def test_math_subset_becomes_mathml(tex, needle):
 
 
 @pytest.mark.parametrize("tex", [
-    "\\begin{matrix}a\\end{matrix}", "a & b", "\\unknowncommand{x}", "{unclosed", "x}", "\\frac{a}", "a \\\\ b",
+    "\\begin{tikzpicture}a\\end{tikzpicture}", "\\begin{matrix}a", "\\left( a", "a & b", "\\unknowncommand{x}", "{unclosed", "x}", "\\frac{a}",
+    "\\begin{matrix}" + "&" * 500 + "\\end{matrix}", "\\sqrt" * 390 + "x",
 ])
 def test_math_outside_the_subset_falls_back_to_source(tex):
     out = math_html(tex, display=False)
@@ -225,3 +236,33 @@ def test_a_table_that_would_fill_the_memory_stays_text():
 def test_a_question_as_json_is_read_only_in_an_answer():
     question = '{"question": "Tea?", "options": ["Yes", "No"]}'
     assert "<li>Yes</li>" in render(question) and "<li>" not in render(question, answer=False)
+
+
+def test_footnotes_are_numbers_with_a_list_at_the_end():
+    out = render("""Miete[^1] und Kaution[^k], noch einmal[^1], `[^1]`, [^fehlt].
+
+[^k]: Zweite[^1]
+geht weiter
+
+    - Punkt
+[^nie]: Nie genannt
+[^1]: *BGB* § 551
+
+```
+[^1]: Code
+```
+Ende""")
+    assert out.startswith('<p>Miete<sup><a href="#fn1-1" id="fnref1-1">1</a></sup> und Kaution<sup><a href="#fn1-2" id="fnref1-2">2</a></sup>, '
+                          'noch einmal<sup><a href="#fn1-1">1</a></sup>, <code>[^1]</code>, [^fehlt].</p>')
+    assert "<pre><code>[^1]: Code</code></pre>\n<p>Ende</p>\n<section" in out
+    assert out.index("<em>BGB</em> § 551") < out.index("Zweite<sup>") < out.index("geht weiter") < out.index("Punkt") < out.index("Nie genannt")
+    assert render("[^1]: x") .count("<li") == 1 and "<section" not in render("[^1] ohne Text")
+    # two texts of one file do not share their links
+    room = Room()
+    assert 'href="#fn2-1"' in render("a[^1]\n\n[^1]: b", room=room) + render("a[^1]\n\n[^1]: b", room=room)
+
+
+def test_countless_footnotes_take_no_time():
+    started = time.monotonic()
+    out = render("\n".join(f"[^{n}]: x" for n in range(20_000)) + "\n\n" + " ".join(f"[^{n}]" for n in range(20_000)))
+    assert out.count("<li") == 20_000 and time.monotonic() - started < 10

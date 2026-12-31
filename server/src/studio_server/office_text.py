@@ -208,6 +208,11 @@ def _heading_styles(archive: Archive, part: str) -> dict[str, int]:
     return levels
 
 
+# parts of a formula in one line: "(a + b)/(2)", "x^(2)"
+_FORMULA_START = {"num": "(", "den": "(", "sup": "^(", "sub": "_(", "rad": "√("}
+_FORMULA_END = {"num": ")/", "den": ")", "sup": ")", "sub": ")", "rad": ")"}
+
+
 def docx_text(data: bytes) -> str:
     archive = Archive(data)
     main = archive.main_part()
@@ -247,6 +252,10 @@ def docx_text(data: bytes) -> str:
             paragraphs[-1]["text"].append("\n")
         elif tag == "noBreakHyphen":
             paragraphs[-1]["text"].append("-")
+        elif tag in _FORMULA_START:
+            paragraphs[-1]["text"].append(_FORMULA_START[tag])
+        elif tag == "chr" and attrs.get("val", "") in "∑∏∫∬∭∮⋃⋂":
+            paragraphs[-1]["text"].append(attrs.get("val", ""))
 
     def end(tag: str) -> None:
         nonlocal tables, skipped, in_text
@@ -256,6 +265,12 @@ def docx_text(data: bytes) -> str:
             return
         elif tag == "t":
             in_text = False
+        elif tag in _FORMULA_END and paragraphs:
+            text = paragraphs[-1]["text"]
+            if text and text[-1] == _FORMULA_START[tag]:
+                text.pop()  # a sum without limits
+            else:
+                text.append(_FORMULA_END[tag])
         elif tag == "p" and paragraphs:
             paragraph = paragraphs.pop()
             text = "".join(paragraph["text"]).strip()

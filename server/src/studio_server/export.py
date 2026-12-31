@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import zipfile
 from datetime import datetime
 from typing import Any, Iterator
@@ -103,6 +104,49 @@ def document_label(doc: dict[str, Any], lang: str | None = None) -> str:
     return name
 
 
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def date_text(day: datetime, lang: str | None = None) -> str:
+    """"31.12.2026", in English "Dec 31, 2026": as the web interface writes it into its exports."""
+    if (i18n.normalize(lang) or i18n.current_lang()) == "de":
+        return day.strftime("%d.%m.%Y")
+    return f"{_MONTHS[day.month - 1]} {day.day}, {day.year}"
+
+
+def time_text(value: Any, lang: str | None = None) -> str:
+    """A stored or a local time for people: "31.12.2026, 14:24" or "Dec 31, 2026, 2:24 PM"; "" when it is none."""
+    if isinstance(value, str) and value:
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return ""
+    if not isinstance(value, datetime):
+        return ""
+    local = value.astimezone() if value.tzinfo else value
+    if (i18n.normalize(lang) or i18n.current_lang()) == "de":
+        clock = local.strftime("%H:%M")
+    else:
+        clock = f"{local.hour % 12 or 12}:{local.minute:02} {'PM' if local.hour >= 12 else 'AM'}"
+    return f"{date_text(local, lang)}, {clock}"
+
+
+SENTENCE_MAX = 200
+_SENTENCE_END = re.compile(r"(?<=\w\w\w)[.?!:](?=\s+[^\Wa-zäöüß]|$)|(?=\n)|$")
+
+
+def full_title(chat: dict[str, Any]) -> str:
+    """The title of a chat, not cut off when Studio made it from the first question (`chats.auto_title`)."""
+    title = str(chat.get("title") or "")
+    asked = next((str(m.get("content") or "") for m in chat.get("messages") or [] if m.get("role") == "user"), "")
+    asked = "\n".join(" ".join(line.split()) for line in asked.splitlines() if line.strip())
+    start = title.removesuffix("…")
+    if start == title or not start or not asked.replace("\n", " ").startswith(start):
+        return title
+    end = _SENTENCE_END.search(asked, len(start))
+    return " ".join(asked[:end.end()].split()).rstrip(".:") if end and end.end() <= SENTENCE_MAX else title
+
+
 def answer_model(m: dict[str, Any]) -> str | None:
     """Name of the model that wrote this answer; older chats did not store it (None)."""
     stats = m.get("stats")
@@ -125,7 +169,7 @@ def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
         if role not in ("user", "assistant"):
             continue
         who = msg("export.you", lang) if role == "user" else answer_model(m) or msg("export.answer", lang)
-        stamp = m.get("created_at") or ""
+        stamp = time_text(m.get("created_at"), lang)
         lines.append(f"## {who}{' · ' + stamp if stamp else ''}")
         lines.append("")
         docs = [d for d in m.get("documents") or [] if isinstance(d, dict)]

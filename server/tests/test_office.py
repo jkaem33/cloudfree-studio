@@ -337,6 +337,20 @@ CHAT = {
 }
 
 
+M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+
+
+def word_xml(content, **more):
+    """(the document, all text of its paragraphs) of one answer as a Word file."""
+    from xml.etree import ElementTree
+
+    from studio_server import office_export
+
+    with zipfile.ZipFile(io.BytesIO(office_export.answer(content, "Chat", "docx", **more)[1])) as z:
+        root = ElementTree.fromstring(z.read("word/document.xml"))
+    return root, ["".join(p.itertext()) for p in root.iter(f"{{{W[9:-1]}}}p")]
+
+
 def exported(fmt):
     from studio_server import office_export
     from studio_server.chat_html import chat_html
@@ -362,9 +376,11 @@ def test_word_export_has_real_structure():
     bold = ["".join(r.itertext()) for r in root.iter(f"{{{ns['w']}}}r") if r.find("w:rPr/w:b", ns) is not None]
     assert "wichtig" in bold
     for part in ("Büro/Umzug", "Du", "Qwen", "Alter Chat", "Angehängt: Vertrag.docx", "foto.jpg", "mietvertrag.md",
-                 "(Abgebrochen)", "Seite (https://example.org/x)", "\\frac{a}{b}"):
+                 "(Abgebrochen)", "Seite (https://example.org/x)"):
         assert part in text, part
-    assert not any(raw in text for raw in ("**", "assistant", "|---", "```", "nicht mehr vorhanden"))
+    assert not any(raw in text for raw in ("**", "assistant", "|---", "```", "nicht mehr vorhanden", "\\frac"))
+    fraction = root.find(f".//{{{M}}}f")
+    assert [t.text for t in fraction.iter(f"{{{M}}}t")] == ["a", "b"] and fraction.find(f"{{{M}}}den") is not None
     # and what Studio writes, it reads
     again = extract("chat.docx", data)["pages"][0]["text"]
     assert "| Miete | 840 | 007 |" in again and "- Unterpunkt" in again
@@ -407,7 +423,7 @@ def test_one_answer_in_word_is_only_its_content():
 
     name, data = office_export.answer(ANSWER, "Büro", "docx")
     text = extract("a.docx", data)["pages"][0]["text"]
-    assert name == "Angebot" and text.startswith("# Angebot\n\nDas ist wichtig und code") and text.endswith("Formel \\frac{a}{b} fertig.")
+    assert name == "Angebot" and text.startswith("# Angebot\n\nDas ist wichtig und code") and text.endswith("Formel (a)/(b) fertig.")
     assert text.count("Angebot") == 1 and "Büro" not in text
     name, data = office_export.answer("Nur **Text**.\n\n```\n# kein Titel\n```", "Büro & Umzug", "docx")
     assert name == "Büro & Umzug" and extract("a.docx", data)["pages"][0]["text"] == "# Büro & Umzug\n\nNur Text.\n\n# kein Titel"
@@ -455,11 +471,138 @@ def test_the_letters_are_there_without_microsoft_office(fmt, part, font):
         assert set(re.findall(font, z.read(part))) - {b"Courier New"} == {b"Arial"}
 
 
-def test_only_plain_digits_become_a_number_in_excel():
-    from studio_server.office_export import _cell
+@pytest.mark.parametrize("text, value, shown", [
+    ("12", "12", "12"), ("1,5", "1.5", "1.5"), ("840 €", "840", "840 €"), ("1.064,60 €", "1064.60", "1,064.60 €"), ("€60", "60", "€60"),
+    ("$1,200", "1200", "$1,200"), ("1.234 €", "1234", "1,234 €"), ("74 %", "0.74", "74 %"), ("12.5%", "0.125", "12.5%"),
+    ("−45,50 €", "-45.50", "-45.50 €"), ("CHF 1’200.50", "1200.50", "CHF 1,200.50"), ("+5 %", "0.05", "+5 %"),
+])
+def test_amounts_are_numbers_that_excel_adds_up(text, value, shown):
+    from studio_server.office_amounts import number
+    from studio_server.office_view import format_number
 
-    assert "<v>12</v>" in _cell("12") and "<v>1.5</v>" in _cell("1,5")
-    assert all("inlineStr" in _cell(text) for text in ("1\u0662", "1.\u0665"))
+    found = number(text)
+    assert str(found.value) == value and format_number(float(found.value), found.code, "en")[0] == shown
+
+
+@pytest.mark.parametrize("text", [
+    "1.234", "1,234", "007", "0171 2345678", "030 123 456", "31.12.2026", "12.2026", "192.168.100.200", "ca. 400 €", "400–500 €", "12 km",
+    "1.799 € / l", "1,799 €", "1\u0662", "1.\u0665", "=1+1", "", "€", "12345678901234567", "1.23.4", "2 x 3",
+])
+def test_what_can_be_read_in_two_ways_or_is_no_amount_stays_text(text):
+    from studio_server.office_amounts import number
+
+    assert number(text) is None
+
+
+def test_a_column_says_how_its_numbers_are_meant():
+    from studio_server.office_amounts import column, number
+
+    def read(lang, *cells):
+        near = column(cells, lang)
+        return [str(found.value) if (found := number(cell, near)) else None for cell in cells[1:]]
+
+    assert read("de", "Betrag", "1.234", "12,50") == ["1234", "12.50"] and read("en", "Amount", "1,234", "12.50") == ["1234", "12.50"]
+    assert read("de", "Betrag in €", "1.234", "900") == ["1234", "900"] and read("en", "Price ($)", "1,234") == ["1234"]
+    assert read("de", "Einwohner", "1.234") == [None] and read("de", "€", "1.234", "12.5") == ["1.234", "12.5"]
+    assert read("de", "Euro je Liter", "1,799") == [None]
+
+
+def test_bold_amounts_are_numbers_and_a_heading_stays_text():
+    _, rows, xml = answer_rows("| Posten | 2026 |\n|---|---|\n| Miete | 890,00 € |\n| **Summe** | **1.064,60 €** |")
+    assert rows == [["Posten", "2026"], ["Miete", "890.00"], ["Summe", "1064.60"]]
+    cells = re.findall(r'<c s="(\d+)"(?: t="(\w+)")?>', xml)
+    assert [kind for _, kind in cells] == ["inlineStr", "inlineStr", "inlineStr", "", "inlineStr", ""]
+    assert cells[3][0] != cells[5][0] and cells[4][0] == cells[0][0]  # the sum is bold and an amount
+
+
+def test_formulas_and_footnotes_are_never_code():
+    from studio_server import office_export
+
+    content = ("Je Monat $\\frac{1064{,}60}{24} \\approx 44{,}36$ Euro.[^1]\n\n$$\\bar{x} = \\sum_{i=1}^{n} \\sqrt{x_i^2}$$\n\n"
+               "Dazu $\\foo{a}{b}$.\n\n[^1]: Ohne Strom.")
+    root, lines = word_xml(content)
+    assert root.find(f".//{{{M}}}oMathPara//{{{M}}}nary//{{{M}}}rad") is not None and root.find(f".//{{{M}}}acc") is not None
+    raised = [r for r in root.iter(f"{{{W[9:-1]}}}r") if r.find(f".//{{{W[9:-1]}}}vertAlign") is not None]
+    assert ["".join(r.itertext()) for r in raised] == ["1"] and lines[-1].startswith("Ohne Strom.")
+    _, rows, _ = answer_rows(content)
+    text = "\n".join(row[0] for row in rows)
+    assert "Je Monat 1064,60 / 24 ≈ 44,36 Euro.¹" in text and "1. Ohne Strom." in text
+    assert not any(raw in shown for raw in ("\\", "[^", "{") for shown in ("\n".join(lines), text))
+    assert "44,36" in extract("a.docx", office_export.answer(content, "T", "docx")[1])["pages"][0]["text"]
+
+
+def test_columns_are_as_wide_as_their_longest_word():
+    def look(columns, words=("Selbstbeteiligung", "Jahresbeitrag")):
+        head = [words[i % len(words)] for i in range(columns)]
+        root, _ = word_xml("Vorher " + "und so weiter " * 200 + "\n\n" + "\n".join("| " + " | ".join(row) + " |" for row in (head, ["---"] * columns, ["1"] * columns)))
+        w = f"{{{W[9:-1]}}}"
+        widths = [int(c.get(f"{w}w")) for c in root.iter(f"{w}gridCol")]
+        size = int(next((s.get(f"{w}val") for s in root.find(f".//{w}tbl").iter(f"{w}sz")), 22))
+        return widths, size, [s.get(f"{w}orient") for s in root.iter(f"{w}pgSz")]
+
+    widths, size, pages = look(3)
+    assert size == 22 and pages == [None] and widths[0] > widths[1]
+    widths, size, pages = look(5)
+    assert 14 <= size < 22 and pages == [None] and sum(widths) <= 11906 - 2 * 1134
+    widths, size, pages = look(8)  # on a page of its own that lies on its side
+    assert pages == [None, "landscape"] and sum(widths) <= 16838 - 2 * 1134
+    assert min(widths) > 13 * 0.5 * size * 10  # "Jahresbeitrag" in one piece
+    widths, size, pages = look(3, ("x" * 400,))
+    assert sum(widths) <= 16838 - 2 * 1134
+
+
+def picture_file(size=(300, 200), kind="PNG"):
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", size, (20, 120, 80)).save(out, kind)
+    return out.getvalue()
+
+
+def test_pictures_stand_in_the_word_file():
+    from studio_server import office_export
+    from studio_server.chat_html import chat_html
+
+    page = chat_html(CHAT, lang="de", chat_image=lambda _id: (picture_file(kind="WEBP"), "image/webp"))
+    with zipfile.ZipFile(io.BytesIO(office_export.export(page, "docx"))) as z:
+        shown = [name for name in z.namelist() if name.startswith("word/media/")]
+        assert shown == ["word/media/image1.jpeg"] and z.read(shown[0]).startswith(b"\xff\xd8")  # no WebP: old versions of Word do not draw it
+        document, links, types = (z.read(name).decode() for name in ("word/document.xml", "word/_rels/document.xml.rels", "[Content_Types].xml"))
+    assert 'r:embed="picture1"' in document and 'descr="foto.jpg"' in document
+    assert 'Id="picture1"' in links and 'Target="media/image1.jpeg"' in links and 'Extension="jpeg"' in types
+    # one that cannot be read leaves its name and breaks nothing
+    page = chat_html(CHAT, lang="de", chat_image=lambda _id: (b"no picture", "image/png"))
+    assert "foto.jpg" in extract("a.docx", office_export.export(page, "docx"))["pages"][0]["text"]
+    large = office_export.picture(picture_file((4000, 1000)), original=True)
+    assert (large.kind, large.width, large.height) == ("jpeg", 1600, 400)
+
+
+def test_an_answer_takes_its_sources_and_pictures_along(client):
+    from studio_server.pptx_text import slides
+
+    studio = client.app.state.studio
+    question = "Als Sicherheit zahlt der Mieter eine Kaution, höchstens drei Monatsmieten. Stimmt das?"
+    chat = studio.chats.create()["id"]
+    image = studio.images.save(picture_file(), {"prompt": "Ein Haus", "preset": "entwurf"}, "B-0001")["id"]
+    studio.chats.append(chat, {"role": "user", "content": question, "wissen": [
+        {"n": n, "name": name, "rel": f"Verträge/{name}", "seite": 3} for n, name in enumerate(("miete.pdf", "nie genannt.pdf", "bgb.pdf"), 1)]})
+    studio.chats.append(chat, {"role": "assistant", "content": "Ja [W1], sagt das Gesetz [W1, W3].",
+                               "auftraege": [{"image_id": image, "prompt": "Ein Haus"}, {"prompt": "nie fertig"}]})
+    data = client.get(f"/api/chats/{chat}").json()
+    assert data["title"].endswith("…")
+    base = f"/api/chats/{chat}/messages/{data['messages'][-1]['id']}/office"
+    texts = {}
+    for fmt in ("docx", "xlsx"):
+        r = client.get(f"{base}/{fmt}", params={"lang": "de"})
+        texts[fmt] = extract(f"a.{fmt}", r.content)["pages"][0]["text"]
+        assert "drei Monatsmieten\n" in texts[fmt].replace(" |", "\n") and "drei%20Monatsmieten%20" in r.headers["content-disposition"]
+        assert "Quellen" in texts[fmt] and "[W1] Verträge/miete.pdf, S. 3" in texts[fmt] and "[W3] Verträge/bgb.pdf" in texts[fmt]
+        assert "nie genannt" not in texts[fmt]
+        assert (b"word/media/image1.jpeg" in r.content) is (fmt == "docx")
+    made = slides(client.get(f"{base}/pptx", params={"lang": "de"}).content)["slides"]
+    assert made[1]["pictures"] == 1 and made[-1]["title"] == "Quellen" and len(made[-1]["blocks"]) == 2
+    whole = client.get(f"/api/chats/{chat}/office/pptx/slides").json()["slides"]
+    assert sum(s["pictures"] for s in whole) == 1 and "nie fertig" in whole[-1]["notes"]
 
 
 def test_office_download_is_named_like_the_other_exports(client):

@@ -19,7 +19,7 @@ from studio_server.documents import DocumentError, extract, render_for_prompt
 from studio_server.export import document_label
 from studio_server.knowledge import read_file
 from test_document_originals import new_chat, send, upload
-from test_office import ENTITY, pack, rels
+from test_office import ENTITY, pack, picture_file, rels
 
 NS = ('xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
       'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
@@ -277,6 +277,41 @@ def test_a_chat_as_a_presentation():
     assert slides[1]["title"].endswith("…") and slides[1]["blocks"][0]["text"] == "Grob 1.900 €."
     assert question.strip() in slides[1]["notes"] and "a.pdf (3 Seiten)" in slides[1]["notes"] and "abgebrochen" in slides[1]["notes"]
     assert [s["title"] for s in slides[2:]] == ["Anreise", "Danke", "Noch offen"] and "Kolosseum" in slides[3]["notes"]
+
+
+def test_pictures_of_a_chat_stand_on_its_slides():
+    sizes = {"wide": (3000, 500), "tall": (400, 2000), "small": (60, 40)}
+
+    def load(key):
+        return (picture_file(sizes[key]), "image/png") if key in sizes else None
+
+    chat = {"messages": [
+        {"role": "user", "content": "Was siehst du?", "images": [{"id": key, "name": f"{key}.jpg"} for key in (*sizes, "tall", "gone")]},
+        {"role": "assistant", "content": "Drei Bilder.\n\n" + "Dazu ist viel zu sagen. " * 30 + "\n\n## Mehr\n\nText", "auftraege": [{"image_id": "small", "prompt": "Ein Punkt"}]},
+    ]}
+    with i18n.use_lang("de"):
+        data = pptx_export.chat(chat, "Bilder", datetime(2026, 5, 4), load, load)
+    files = package(data)
+    assert len([name for name in files if name.startswith("ppt/media/")]) == 5
+    slides = pptx_text.slides(data)["slides"]
+    assert sum(s["pictures"] for s in slides) == 5 and slides[1]["title"] == "Was siehst du?" and slides[1]["pictures"] == 3
+    assert "gone.jpg" in slides[1]["notes"] and "tall.jpg" not in slides[1]["notes"]
+    for body in (body.decode() for name, body in files.items() if name.startswith("ppt/slides/slide")):
+        for shape in re.findall(r"<p:pic>.*?</p:pic>", body):
+            x, y, wide, high = map(int, re.search(r'<a:off x="(\d+)" y="(\d+)"/><a:ext cx="(\d+)" cy="(\d+)"/>', shape).groups())
+            assert x + wide <= pptx_export.WIDTH and pptx_export.TOP * 12700 <= y + 1 and y + high <= pptx_export.HEIGHT and wide > 100 and high > 100
+        assert 'descr="wide.jpg"' in body or "wide.jpg" not in body
+
+
+def test_footnotes_and_sources_on_slides():
+    with i18n.use_lang("de"):
+        data = pptx_export.answer("## Kosten\n\nMiete[^1] und $\\frac{1}{2}$\n\n## Mehr\n\nText\n\n[^1]: Ohne Strom.", "T", ["[W1] a.pdf, S. 3"])[1]
+    package(data)
+    slides = pptx_text.slides(data)["slides"]
+    text = "\n".join(pptx_text.slide_text(s) for s in slides)
+    assert "1 / 2" in text and "Ohne Strom." in text and "[^" not in text and "\\frac" not in text
+    assert slides[-1]["title"] == "Quellen" and slides[-1]["blocks"][0]["text"] == "[W1] a.pdf, S. 3"
+    assert any(b'baseline="30000"' in body for body in package(data).values())
 
 
 # ---- Routes ------------------------------------------------------------------------------------

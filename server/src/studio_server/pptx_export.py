@@ -1,34 +1,38 @@
 """An answer or a chat as a PowerPoint file (.pptx).
 
 `outline` turns the parsed Markdown (`office_export.Blocks`) into slides: every heading is a slide,
-its text, lists, tables and charts are the content, "Speaker notes: …" goes into the notes. `Layout`
+its text, lists, tables, charts and pictures are the content, "Speaker notes: …" goes into the notes. `Layout`
 places the content: text is measured, what does not fit goes on on the next slide with the same title
 ("Costs (2)"), a table repeats its header row. Charts are real PowerPoint charts with their numbers in
 an embedded workbook. `_package` writes the file, with real layouts and placeholders, so the
 presentation can be given another design. Nothing is left out without a word: what has no place on a
-slide (a long question, sources, names of attachments) stands in the notes.
+slide (a long question, the sources of a chat, names of attachments) stands in the notes; the sources one answer names
+are its last slide.
 """
 
 from __future__ import annotations
 
 import io
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 from xml.sax.saxutils import quoteattr
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import choices, charts, i18n
-from .export import document_label, source_label
+from .chat_html import IMAGE_BUDGET, ImageLoader, load_image
+from .export import date_text, document_label, source_label
 from .i18n import msg
 from .markdown_html import FENCE, Room, render
-from .office_export import BASE, FONT, REL, XML, Blocks, Run, clean, plain
+from .office_export import BASE, FONT, REL, XML, Blocks, Picture, Run, clean, em as _em, picture, plain
 from .pptx_text import MAX_SLIDES
 
 i18n.register({
     "pptx.untitled": {"en": "Presentation", "de": "Präsentation"},
     "pptx.table": {"en": "Table", "de": "Tabelle"},
     "pptx.chart": {"en": "Chart", "de": "Diagramm"},
+    "pptx.picture": {"en": "Image", "de": "Bild"},
     "pptx.question": {"en": "Question: {text}", "de": "Frage: {text}"},
     "pptx.attached": {"en": "Attached: {names}", "de": "Angehängt: {names}"},
     "pptx.images": {"en": "Images: {names}", "de": "Bilder: {names}"},
@@ -55,7 +59,8 @@ SIZES = {"text": (24, 20, 18), "quote": (20, 20, 18), "code": (16, 16, 16), "sub
 # few words in large letters; the more text, the smaller; below the last size it goes on on the next slide
 SCALES, FULL = (1.0, 0.92, 0.84, 0.76, 0.7), 0.84
 INDENT = 22.5  # per list level
-CHART_MIN = 200.0
+CHART_MIN = 200.0  # a chart or a picture is at least as high as this
+ABREAST = 3  # pictures next to each other
 TITLE_CHARS, TITLE_MOST = 120, 280
 INTRO_CHARS = 400
 TABLE_COLUMNS = 9
@@ -205,17 +210,6 @@ def outline(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 # ---- Measuring ---------------------------------------------------------------------------------
-def _em(char: str) -> float:
-    """Width in Arial, with a little to spare for bold words."""
-    if char in "iljt.,;:'’|!()[]{} fI-":
-        return 0.29
-    if char in "mwMW@%—":
-        return 0.85
-    if char.isupper() or char in "&€":
-        return 0.7
-    return 1.0 if ord(char) > 0x2E7F else 0.54
-
-
 def lines_of(text: str, size: float, width: float, em: float = 0) -> int:
     """How many lines the text takes; `em`: width of each character of a font where all are the same."""
     count = 0
@@ -279,8 +273,10 @@ class Layout:
             self.slides.pop()
         self.slides.append({"kind": kind, "title": title, "sub": [], "boxes": boxes, "notes": notes})
 
-    def text(self, markdown: str, first: str | None = None, notes: list[str] | None = None) -> None:
-        """Adds a text. `first`: title for what stands before the first heading (the question of a chat)."""
+    def text(self, markdown: str, first: str | None = None, notes: list[str] | None = None,
+             above: Sequence[dict[str, Any]] = (), below: Sequence[dict[str, Any]] = ()) -> None:
+        """Adds a text. `first`: title for what stands before the first heading (the question of a chat).
+        `above`, `below`: the pictures of the question and those of the answer."""
         if self.full:
             return
         parts = outline(blocks(markdown, self.room))
@@ -289,6 +285,7 @@ class Layout:
             parts[0]["notes"] = [*(notes or []), *parts[0]["notes"]]
             for part in parts[1:]:
                 part["level"] += 1
+        parts[0]["body"] = [*above, *parts[0]["body"], *below]
         self._parts(parts if first is not None or parts[0]["body"] or parts[0]["notes"] else parts[1:], first is not None)
 
     def _parts(self, parts: list[dict[str, Any]], chat: bool = False) -> None:
@@ -332,8 +329,14 @@ class Layout:
     def _flow(self, body: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         groups: list[tuple[str, Any]] = []
         for block in body:
-            if block["kind"] in ("table", "chart"):
-                groups += [(block["kind"], block)] if block["kind"] == "chart" else [("table", t) for t in _tables(block)]
+            if block["kind"] == "chart":
+                groups.append(("chart", block))
+            elif block["kind"] == "table":
+                groups += [("table", t) for t in _tables(block)]
+            elif block["kind"] == "picture":
+                if not groups or groups[-1][0] != "pictures" or len(groups[-1][1]["pictures"]) == ABREAST:
+                    groups.append(("pictures", {"pictures": []}))
+                groups[-1][1]["pictures"].append(block)
             else:
                 if not groups or groups[-1][0] != "text":
                     groups.append(("text", []))
@@ -359,19 +362,22 @@ class Layout:
                 break
             if kind == "text":
                 following = groups[i + 1] if i + 1 < len(groups) else None
-                need = 0.0 if following is None else CHART_MIN if following[0] == "chart" else _table_height(following[1], 4)
+                need = 0.0 if following is None else CHART_MIN if following[0] != "table" else _table_height(following[1], 4)
                 for page in _pack(item, HIGH, first=HIGH - y if y < HIGH else 0):
                     high = _sum(page) + 8
                     if page[-1] is item[-1] and need and len(page) <= 3 and high + GAP + need <= HIGH < y + high + GAP + need:
                         y = HIGH  # the lines that introduce a table or chart stand on its slide
                     add({"kind": "text", "paragraphs": page, "h": min(high, HIGH), "scale": FULL})
-            elif kind == "chart":
+            elif kind != "table":
                 left = HIGH - y
                 after = groups[i + 1][1] if i + 1 < len(groups) and groups[i + 1][0] == "text" else []
                 below = _sum(after) + 8 + GAP if after else 0.0
                 if left < CHART_MIN:
                     left = HIGH
-                add({"kind": "chart", "spec": item["spec"], "h": left - below if left - below >= CHART_MIN else left})
+                high = left - below if left - below >= CHART_MIN else left
+                if kind == "pictures":
+                    high = min(high, max(tall for _, _, tall in _abreast(item["pictures"], high)))
+                add({**item, "kind": kind, "h": high})
             else:
                 rows = item["rows"]
                 while rows is not None and len(pages) <= most:
@@ -380,6 +386,18 @@ class Layout:
                     now, rows = _table_rows({**item, "rows": rows}, HIGH - y if y < HIGH else HIGH)
                     add({"kind": "table", **item, "rows": now, "h": _table_height({**item, "rows": now})})
         return pages
+
+
+def _abreast(pictures: list[dict[str, Any]], high: float) -> list[tuple[float, float, float]]:
+    """(x, width, height) of pictures that stand side by side, none larger than it is on a screen."""
+    room = (WIDE - 14.4 - GAP * (len(pictures) - 1)) / len(pictures)
+    x, out = 7.2, []  # where the text of a slide starts
+    for block in pictures:
+        shown = block["picture"]
+        scale = min(0.75, room / shown.width, high / shown.height)
+        out.append((x, shown.width * scale, shown.height * scale))
+        x += out[-1][1] + GAP
+    return out
 
 
 def shortened(text: str, most: int) -> str:
@@ -494,7 +512,7 @@ def _runs(runs: list[Run], extra: str = "", inside: str = "") -> str:
     out = []
     for text, formats in runs:
         props = extra + (' b="1"' if "b" in formats else "") + (' i="1"' if "i" in formats else "") \
-            + (' strike="sngStrike"' if "s" in formats else "")
+            + (' strike="sngStrike"' if "s" in formats else "") + (' baseline="30000"' if "sup" in formats else "")
         font = f'<a:latin typeface="{CODE_FONT}"/><a:cs typeface="{CODE_FONT}"/>' if "code" in formats else ""
         rpr = f"<a:rPr{props} dirty=\"0\">{inside}{font}</a:rPr>"
         out.append(f"<a:br>{rpr}</a:br>".join(
@@ -591,6 +609,16 @@ def _chart_frame(n: int, box: dict[str, Any], rid: str) -> str:
             '</a:graphicData></a:graphic></p:graphicFrame>')
 
 
+def _pictures_xml(n: int, box: dict[str, Any], rids: list[str]) -> str:
+    out = ""
+    for i, (block, (x, wide, high)) in enumerate(zip(box["pictures"], _abreast(box["pictures"], box["h"]), strict=True)):
+        at = n * 100 + i
+        out += (f'<p:pic><p:nvPicPr><p:cNvPr id="{at}" name={quoteattr(f"{msg("pptx.picture")} {at}")} descr={quoteattr(clean_attr(block["name"]))}/>'
+                f'<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rids[i]}"/>'
+                f'<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>{_place(LEFT + x, TOP + box["y"], wide, high)}</p:spPr></p:pic>')
+    return out
+
+
 def clean_attr(text: str) -> str:
     return re.sub(r"[^\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", " ", text)
 
@@ -606,7 +634,7 @@ def _title(slide: dict[str, Any], kind: str = "title") -> str:
                         + (_runs([(text, frozenset())], size)) + "</a:p>")
 
 
-def _slide_xml(slide: dict[str, Any], rids: dict[int, str]) -> str:
+def _slide_xml(slide: dict[str, Any], rids: dict[int, list[str]]) -> str:
     shapes = [_title(slide, "ctrTitle" if slide["kind"] == "title" else "title")]
     if slide["kind"] == "title":
         text = "".join(f"<a:p>{_runs(runs)}</a:p>" for runs in slide["sub"])
@@ -618,7 +646,9 @@ def _slide_xml(slide: dict[str, Any], rids: dict[int, str]) -> str:
         if box["kind"] == "table":
             shapes.append(_table_xml(n, box))
         elif box["kind"] == "chart":
-            shapes.append(_chart_frame(n, box, rids[i]))
+            shapes.append(_chart_frame(n, box, rids[i][0]))
+        elif box["kind"] == "pictures":
+            shapes.append(_pictures_xml(n, box, rids[i]))
         else:
             fit = f'<a:normAutofit fontScale="{round(box["scale"] * 100_000)}" lnSpcReduction="0"/>' if box["scale"] < 1 else "<a:normAutofit/>"
             full = len(slide["boxes"]) == 1
@@ -914,7 +944,8 @@ def _package(slides: list[dict[str, Any]]) -> bytes:
     if noted:
         part("ppt/notesMasters/notesMaster1.xml", show + "notesMaster", _notes_master(), [("theme", "../theme/theme2.xml")])
         part("ppt/theme/theme2.xml", office + "theme", _theme("Cloudfree Studio Notes"))
-    count = 0
+    count = shown = 0
+    defaults: dict[str, str] = {}
     for i, slide in enumerate(slides, 1):
         layout = kinds.get(slide["kind"]) or (2 if any(box["kind"] == "text" for box in slide["boxes"]) else 3)
         relations = [("slideLayout", f"../slideLayouts/slideLayout{layout}.xml")]
@@ -922,15 +953,23 @@ def _package(slides: list[dict[str, Any]]) -> bytes:
             relations.append(("notesSlide", f"../notesSlides/notesSlide{i}.xml"))
             part(f"ppt/notesSlides/notesSlide{i}.xml", show + "notesSlide", _notes_xml(slide["notes"]),
                  [("notesMaster", "../notesMasters/notesMaster1.xml"), ("slide", f"../slides/slide{i}.xml")])
-        rids: dict[int, str] = {}
+        rids: dict[int, list[str]] = {}
         for n, box in enumerate(slide["boxes"]):
             if box["kind"] == "chart":
                 count += 1
                 relations.append(("chart", f"../charts/chart{count}.xml"))
-                rids[n] = f"rId{len(relations)}"
+                rids[n] = [f"rId{len(relations)}"]
+                defaults["xlsx"] = office + "spreadsheetml.sheet"
                 part(f"ppt/charts/chart{count}.xml", office + "drawingml.chart", _chart_xml(box["spec"]),
                      [("package", f"../embeddings/Microsoft_Excel_Sheet{count}.xlsx")])
                 files[f"ppt/embeddings/Microsoft_Excel_Sheet{count}.xlsx"] = _workbook(box["spec"])
+            for block in box.get("pictures", ()):
+                shown += 1
+                kind = block["picture"].kind
+                relations.append(("image", f"../media/image{shown}.{kind}"))
+                rids.setdefault(n, []).append(f"rId{len(relations)}")
+                defaults[kind] = f"image/{kind}"
+                files[f"ppt/media/image{shown}.{kind}"] = block["picture"].data
         part(f"ppt/slides/slide{i}.xml", show + "slide", _slide_xml(slide, rids), relations)
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     dates = "".join(f'<dcterms:{key} xsi:type="dcterms:W3CDTF">{now}</dcterms:{key}>' for key in ("created", "modified"))
@@ -939,9 +978,8 @@ def _package(slides: list[dict[str, Any]]) -> bytes:
         'xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
         f'<dc:title>{clean(slides[0]["title"])}</dc:title>{dates}</cp:coreProperties>')
     types["docProps/core.xml"] = "application/vnd.openxmlformats-package.core-properties+xml"
-    sheets = f'<Default Extension="xlsx" ContentType="{office}spreadsheetml.sheet"/>' if count else ""
     return _zip({
-        "[Content_Types].xml": _types(types, sheets),
+        "[Content_Types].xml": _types(types, "".join(f'<Default Extension="{end}" ContentType="{kind}"/>' for end, kind in defaults.items())),
         "_rels/.rels": _rels([("officeDocument", "ppt/presentation.xml"),
                               (BASE + "package/2006/relationships/metadata/core-properties", "docProps/core.xml")]),
         **files,
@@ -949,8 +987,13 @@ def _package(slides: list[dict[str, Any]]) -> bytes:
 
 
 # ---- An answer, a chat -------------------------------------------------------------------------
-def answer(content: str, title: str) -> tuple[str, bytes]:
-    """One answer (Markdown) as (name, file). A heading of its own level at the start is the title of the presentation."""
+def _picture_block(shown: Picture, name: str) -> dict[str, Any]:
+    return {"kind": "picture", "picture": shown, "name": name}
+
+
+def answer(content: str, title: str, sources: Sequence[str] = (), pictures: Sequence[tuple[Picture, str]] = ()) -> tuple[str, bytes]:
+    """One answer (Markdown) as (name, file). A heading of its own level at the start is the title of the presentation.
+    `sources`: lines of the last slide; `pictures`: those ordered with the answer, and what they show."""
     parts = outline(blocks(content))
     levels = [p["level"] for p in parts[1:]]
     intro = parts[0]
@@ -971,6 +1014,13 @@ def answer(content: str, title: str) -> tuple[str, bytes]:
         parts = parts[1:]
     elif not intro["body"]:
         notes, parts = intro["notes"] + notes, parts[1:]
+    new = {"level": 1, "title": None, "body": [], "notes": [], "own": True}
+    if pictures:
+        parts = parts or [new]
+        parts[-1]["body"] = [*parts[-1]["body"], *(_picture_block(*shown) for shown in pictures)]
+    if sources:
+        lines = [{"kind": "item", "runs": [(line, frozenset())], "depth": 0, "list": 0, "first": True, "n": 1} for line in sources]
+        parts = [*parts, {**new, "title": [(msg("office.sources"), frozenset())], "body": lines}]
     title = " ".join(title.split()) or msg("pptx.untitled")
     layout = Layout(shortened(title, TITLE_MOST), subtitle)
     layout.slides[0]["notes"] = notes
@@ -978,41 +1028,58 @@ def answer(content: str, title: str) -> tuple[str, bytes]:
     return title, _package(layout.slides)
 
 
-def chat(chat: dict[str, Any], title: str, now: datetime) -> bytes:
-    """A chat: every question is a slide with its answer; the headings of the answer are slides below it."""
+def chat(chat: dict[str, Any], title: str, now: datetime, chat_image: ImageLoader | None = None,
+         gallery_image: ImageLoader | None = None) -> bytes:
+    """A chat: every question is a slide with its answer; the headings of the answer are slides below it. The loaders
+    are those of `chat_html`."""
+    left = IMAGE_BUDGET
+
+    def shown(load: ImageLoader | None, key: Any, name: str) -> list[dict[str, Any]]:
+        nonlocal left
+        loaded = load_image(load, str(key or ""))
+        made = picture(loaded[0]) if loaded else None
+        if made is None or len(made.data) > left:
+            return []
+        left -= len(made.data)
+        return [_picture_block(made, name)]
+
     title = " ".join(title.split()) or msg("pptx.untitled")
-    layout = Layout(shortened(title, TITLE_MOST), now.strftime("%Y-%m-%d" if i18n.current_lang() == "en" else "%d.%m.%Y"))
+    layout = Layout(shortened(title, TITLE_MOST), date_text(now))
     if isinstance(chat.get("summary"), str) and chat["summary"].strip():
         layout.text(chat["summary"], msg("pptx.summary"))
-    asked: tuple[str, list[str]] | None = None
+    asked: tuple[str, list[str], list[dict[str, Any]]] | None = None
     for m in chat.get("messages") or []:
         text = str(m.get("content") or "").strip()
         notes = []
         names = [document_label(d) for d in m.get("documents") or [] if isinstance(d, dict)]
         if names:
             notes.append(msg("pptx.attached", names=", ".join(names)))
-        images = [str(i.get("name") or "") for i in m.get("images") or [] if isinstance(i, dict) and i.get("name")]
-        if images:
-            notes.append(msg("pptx.images", names=", ".join(images)))
+        # the names of the pictures that stand on no slide
+        pictures, names = [], []
+        for name, load, key in [*((str(i.get("name") or ""), chat_image, i.get("id")) for i in m.get("images") or [] if isinstance(i, dict)),
+                                *((str(a.get("prompt") or a.get("sheet") or ""), gallery_image, a.get("image_id"))
+                                  for a in m.get("auftraege") or [] if isinstance(a, dict))]:
+            found = shown(load, key, name)
+            pictures += found
+            names += [] if found else [name]
+        if any(names):
+            notes.append(msg("pptx.images", names="; ".join(filter(None, names))))
         if m.get("role") == "user":
             if asked:
                 layout.text("", *asked)
             line = next((line.strip() for line in text.split("\n") if line.strip()), title)
             short = shortened(line, TITLE_CHARS)
-            asked = (short, [msg("pptx.question", text=text), *notes] if short != text else notes)
+            asked = (short, [msg("pptx.question", text=text), *notes] if short != text else notes, pictures)
         elif m.get("role") == "assistant":
             sources = [source_label(p) for p in m.get("wissen") or [] if isinstance(p, dict)]
             if sources:
                 notes.append(msg("pptx.sources", sources="; ".join(sources)))
-            ordered = [str(a.get("prompt") or a.get("sheet") or "") for a in m.get("auftraege") or [] if isinstance(a, dict)]
-            if any(ordered):
-                notes.append(msg("pptx.images", names="; ".join(filter(None, ordered))))
             if m.get("interrupted") or m.get("stopped"):
                 notes.append(msg("pptx.stopped"))
             elif (m.get("stats") or {}).get("finish_reason") == "length":
                 notes.append(msg("pptx.truncated"))
-            name, more = asked or (title, [])
-            layout.text(text, name, more + notes)
+            name, more, above = asked or (title, [], [])
+            layout.text(text, name, more + notes, above, pictures)
             asked = None
     if asked:
         layout.text("", *asked)

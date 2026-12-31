@@ -19,12 +19,13 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 from datetime import datetime
 from typing import Any, Callable
 
 from . import i18n
 from .chat_sources import export_line
-from .export import answer_model, document_label, source_label
+from .export import answer_model, document_label, source_label, time_text
 from .i18n import msg
 from .markdown_html import Room, esc, render
 
@@ -95,34 +96,32 @@ h3,h4,h5,h6{line-height:1.3;margin:1rem 0 .4rem}
 h3{font-size:1.2rem}h4{font-size:1.08rem}h5,h6{font-size:1rem}
 figure{margin:.5rem 0}
 figure img{display:block;max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line)}
+sup{font-size:.75em;line-height:0}
+.footnotes{border-top:1px solid var(--line);margin-top:1rem;font-size:.9rem;color:var(--quote)}.footnotes p{margin:0}
 figcaption{color:var(--muted);font-size:.85rem;margin-top:.25rem;overflow-wrap:anywhere}
 .math-block{overflow-x:auto;margin:.75rem 0}
 math[display=block]{overflow-x:auto;margin:.75rem 0}
 .img-alt{color:var(--muted)}
 footer{color:var(--muted);font-size:.85rem;border-top:1px solid var(--line);margin-top:2rem;padding-top:1rem}
 @media print{:root{--bg:#fff;--fg:#000;--muted:#444;--line:#bbb;--card:#f2f2f2;--you:#f5f5f5;--code:#f2f2f2;
---accent:#000;--quote:#333}main{max-width:none;padding:0}article{break-inside:avoid-page}
-pre{white-space:pre-wrap}a{color:inherit}}
+--accent:#000;--quote:#333}main{max-width:none;padding:0}
+tr,figure,.math-block{break-inside:avoid}h2,h3,h4,h5,h6{break-after:avoid}p,li{orphans:3;widows:3}
+.table{overflow:visible}table{font-size:9pt;hyphens:auto}table:has(tr>:nth-child(6)){font-size:7.5pt}
+table:has(tr>:nth-child(9)){font-size:6pt}pre{white-space:pre-wrap}a{color:inherit}}
 """.strip()
 
 
-def _fmt_time(value: Any) -> tuple[str, str] | None:
-    """(ISO for datetime=, local "YYYY-MM-DD HH:MM") from a stored ISO time."""
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    local = dt.astimezone() if dt.tzinfo else dt
-    return value, local.strftime("%Y-%m-%d %H:%M")
+def _time(value: Any, lang: str) -> str:
+    """A stored time as <time>, "" when it is none."""
+    text = time_text(value, lang)
+    return f'<time datetime="{esc(str(value))}">{esc(text)}</time>' if text else ""
 
 
 def _data_uri(data: bytes, mime: str) -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 
-ChatImageLoader = Callable[[str], "tuple[bytes, str] | None"]
+ImageLoader = Callable[[str], "tuple[bytes, str] | None"]
 
 
 class _Budget:
@@ -136,23 +135,26 @@ class _Budget:
         return True
 
 
-def chat_html(
+def chat_html(chat: dict[str, Any], *, lang: str | None = None, **more: Any) -> str:
+    """The whole HTML document for one chat, everything in it in `lang` (`_page` has the other arguments)."""
+    with i18n.use_lang(i18n.normalize(lang) or i18n.current_lang()) as language:
+        return _page(chat, lang=language, **more)
+
+
+def _page(
     chat: dict[str, Any],
     *,
-    lang: str | None = None,
+    lang: str,
     version: str = "",
     persona: str | None = None,
-    chat_image: ChatImageLoader | None = None,
-    gallery_image: ChatImageLoader | None = None,
+    chat_image: ImageLoader | None = None,
+    gallery_image: ImageLoader | None = None,
     now: datetime | None = None,
     image_budget: int = IMAGE_BUDGET,
 ) -> str:
-    """The whole HTML document for one chat.
-
-    `chat_image(id)` / `gallery_image(image_id)` return `(bytes, mime)` or None; they run
+    """`chat_image(id)` / `gallery_image(image_id)` return `(bytes, mime)` or None; they run
     in the caller's thread (the route calls this in a worker thread).
     """
-    lang = i18n.normalize(lang) or i18n.current_lang()
     budget, room = _Budget(image_budget), Room()
     title = str(chat.get("title") or "Chat")
     now = now or datetime.now()
@@ -164,11 +166,10 @@ def chat_html(
         meta.append(msg("chathtml.model", lang, model=esc(", ".join(names))))
     if persona:
         meta.append(msg("chathtml.persona", lang, persona=esc(persona)))
-    created = _fmt_time(chat.get("created_at"))
-    if created is not None:
-        meta.append(msg("chathtml.created", lang, date=f'<time datetime="{esc(created[0])}">{esc(created[1])}</time>'))
+    if created := _time(chat.get("created_at"), lang):
+        meta.append(msg("chathtml.created", lang, date=created))
     meta.append(msg("chathtml.exported", lang, date=f'<time datetime="{esc(now.isoformat(timespec="seconds"))}">'
-                                                    f'{esc(now.strftime("%Y-%m-%d %H:%M"))}</time>'))
+                                                    f'{esc(time_text(now, lang))}</time>'))
     parts.append(f"<header><h1>{esc(title)}</h1>" + "".join(f'<p class="meta">{m}</p>' for m in meta) + "</header>")
 
     summary = chat.get("summary")
@@ -204,15 +205,15 @@ def chat_html(
 def _message(
     m: dict[str, Any],
     lang: str,
-    chat_image: ChatImageLoader | None,
-    gallery_image: ChatImageLoader | None,
+    chat_image: ImageLoader | None,
+    gallery_image: ImageLoader | None,
     budget: _Budget,
     room: Room,
 ) -> str:
     you = m.get("role") == "user"
     who = msg("chathtml.you", lang) if you else answer_model(m) or msg("export.answer", lang)
-    stamp = _fmt_time(m.get("created_at"))
-    time_html = f' <time datetime="{esc(stamp[0])}">{esc(stamp[1])}</time>' if stamp else ""
+    stamp = _time(m.get("created_at"), lang)
+    time_html = f" {stamp}" if stamp else ""
     out = [f'<article class="{"you" if you else "model"}">', f"<h2><span>{esc(who)}</span>{time_html}</h2>"]
 
     docs = [d for d in m.get("documents") or [] if isinstance(d, dict)]
@@ -228,7 +229,7 @@ def _message(
 
     for img in [i for i in m.get("images") or [] if isinstance(i, dict)]:
         name = str(img.get("name") or msg("chathtml.image", lang))
-        loaded = _load(chat_image, str(img.get("id") or ""))
+        loaded = load_image(chat_image, str(img.get("id") or ""))
         out.append(_figure(loaded, name, lang, budget))
 
     content = str(m.get("content") or "")
@@ -238,7 +239,7 @@ def _message(
     for a in [a for a in m.get("auftraege") or [] if isinstance(a, dict)] if not you else []:
         prompt = str(a.get("prompt") or "")
         name = str(a.get("sheet") or msg("chathtml.image", lang))
-        loaded = _load(gallery_image, str(a.get("image_id") or "")) if a.get("image_id") else None
+        loaded = load_image(gallery_image, str(a.get("image_id") or "")) if a.get("image_id") else None
         caption = msg("chathtml.image_ordered", lang, prompt=prompt) if prompt else name
         out.append(_figure(loaded, name, lang, budget, caption=caption, missing_note=False))
 
@@ -250,7 +251,7 @@ def _message(
     return "\n".join(out)
 
 
-def _load(loader: ChatImageLoader | None, key: str) -> tuple[bytes, str] | None:
+def load_image(loader: ImageLoader | None, key: str) -> tuple[bytes, str] | None:
     if loader is None or not key:
         return None
     try:
@@ -286,9 +287,9 @@ def _figure(
 
 def file_names(title: str, day: datetime, suffix: str = "html") -> tuple[str, str]:
     """(ASCII fallback, UTF-8 name) for Content-Disposition, cleaned like the web's markdownFileName."""
-    import re
-
-    base = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title or "")
-    base = re.sub(r"\s+", " ", base).strip()[:80] or "Chat"
+    base = " ".join(re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title or "").split())
+    if len(base) > 80:  # not in the middle of a word
+        base = base[:80].rpartition(" ")[0] or base[:80]
+    base = base.rstrip(" .…,;–-") or "Chat"
     stamp = day.strftime("%Y-%m-%d")
     return f"chat-{stamp}.{suffix}", f"{base} {stamp}.{suffix}"

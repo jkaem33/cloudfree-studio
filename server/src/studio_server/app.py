@@ -86,8 +86,8 @@ from .engine import (
     read_releases,
 )
 from .events import EventBus, sse
-from .export import export_name, iter_export
-from .chat_html import chat_html, file_names as html_file_names
+from .export import export_name, full_title, iter_export
+from .chat_html import chat_html, file_names as html_file_names, load_image
 from .chat_meter import chat_meter
 from . import local_api as local_api_module
 from .update_check import UPDATE_REMOTES, UpdateError, UpdateLockMiddleware, UpdateManager, current_version
@@ -2415,6 +2415,21 @@ def create_app(
             "Cache-Control": "no-store",
         }
 
+    def chat_image(image_id: str) -> tuple[bytes, str] | None:
+        path = studio.chat_images.path(image_id)
+        return (path.read_bytes(), "image/jpeg") if path is not None else None
+
+    def gallery_image(image_id: str) -> tuple[bytes, str] | None:
+        image = studio.images.get(image_id)
+        if image is None or not image.get("file"):
+            return None
+        path = studio.images.thumb_path(image["file"])
+        if path is None:
+            return None
+        mime = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg"}.get(path.suffix.lower())
+        return (path.read_bytes(), mime) if mime else None
+
     def office_response(chat_id: str, message_id: str | None, fmt: str, lang: str | None) -> Response:
         """The chat as a Word, Excel or PowerPoint file with the content of the HTML export, or only what one answer says."""
         from . import office_export, pptx_export
@@ -2423,23 +2438,39 @@ def create_app(
         if chat is None:
             raise HTTPException(404, msg("app.chat_not_found"))
         now = datetime.now()
-        if message_id is not None:
-            answer = next((m for m in chat["messages"] if m.get("id") == message_id), None)
-            if answer is None or answer["role"] != "assistant" or answer.get("partial"):
-                raise HTTPException(404, msg("app.answer_missing"))
-            with i18n.use_lang(lang or i18n.current_lang()):  # numbers of a chart
-                content, title = answer.get("content") or "", str(chat.get("title") or "")
-                title, data = pptx_export.answer(content, title) if fmt == "pptx" else office_export.answer(content, title, fmt)
-        elif fmt == "pptx":
-            title = str(chat.get("title") or "")
-            with i18n.use_lang(lang or i18n.current_lang()):
-                data = pptx_export.chat(chat, title, now)
-        else:
-            title = str(chat.get("title") or "")
-            data = office_export.export(chat_html(
-                chat, lang=lang or i18n.current_lang(), version=studio.version, persona=chat_persona(chat),
-                chat_image=office_export.name_only, gallery_image=office_export.name_only, now=now,
-            ), fmt)
+        title = str(chat.get("title") or "")
+
+        def ordered_image(image_id: str) -> tuple[bytes, str] | None:
+            """An image of the gallery, larger than its preview: it is printed."""
+            image = studio.images.get(image_id)
+            path = studio.images.media_path(image["file"]) if image and image.get("file") else None
+            made = office_export.picture(path.read_bytes(), original=True) if path else None
+            return (made.data, f"image/{made.kind}") if made else gallery_image(image_id)
+
+        with i18n.use_lang(lang or i18n.current_lang()):
+            if message_id is not None:
+                at = next((i for i, m in enumerate(chat["messages"]) if m.get("id") == message_id), None)
+                answer = chat["messages"][at] if at is not None else {}
+                if answer.get("role") != "assistant" or answer.get("partial"):
+                    raise HTTPException(404, msg("app.answer_missing"))
+                content, title = answer.get("content") or "", full_title(chat)
+                question = next((m for m in reversed(chat["messages"][:at]) if m.get("role") == "user"), {})
+                sources = office_export.cited(content, question.get("wissen") or [])
+                pictures = []
+                for order in answer.get("auftraege") or [] if fmt != "xlsx" else []:
+                    loaded = load_image(ordered_image, str(order.get("image_id") or ""))
+                    if loaded and (shown := office_export.picture(loaded[0])):
+                        pictures.append((shown, str(order.get("prompt") or "")))
+                title, data = (pptx_export.answer(content, title, sources, pictures) if fmt == "pptx"
+                               else office_export.answer(content, title, fmt, sources, pictures))
+            elif fmt == "pptx":
+                data = pptx_export.chat(chat, title, now, chat_image, ordered_image)
+            else:
+                names = office_export.name_only
+                data = office_export.export(chat_html(
+                    chat, version=studio.version, persona=chat_persona(chat), chat_image=names if fmt == "xlsx" else chat_image,
+                    gallery_image=names if fmt == "xlsx" else ordered_image, now=now,
+                ), fmt)
         return Response(data, media_type=DOC_TYPES[fmt], headers=download_headers(html_file_names(title, now, fmt)))
 
     async def sheets_view(data: bytes) -> dict[str, Any]:
@@ -2481,22 +2512,6 @@ def create_app(
         if chat is None:
             raise HTTPException(404, msg("app.chat_not_found"))
         language = lang or i18n.current_lang()
-
-        def chat_image(image_id: str) -> tuple[bytes, str] | None:
-            path = studio.chat_images.path(image_id)
-            return (path.read_bytes(), "image/jpeg") if path is not None else None
-
-        def gallery_image(image_id: str) -> tuple[bytes, str] | None:
-            image = studio.images.get(image_id)
-            if image is None or not image.get("file"):
-                return None
-            path = studio.images.thumb_path(image["file"])
-            if path is None:
-                return None
-            mime = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg",
-                    ".jpeg": "image/jpeg"}.get(path.suffix.lower())
-            return (path.read_bytes(), mime) if mime else None
-
         now = datetime.now()
         text = await asyncio.to_thread(
             chat_html, chat, lang=language, version=studio.version, persona=chat_persona(chat),
