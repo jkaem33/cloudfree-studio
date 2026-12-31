@@ -602,7 +602,7 @@ async def test_chat_waits_for_running_image_job(settings, fake_llm, fake_engine)
     await asyncio.sleep(0.01)
     assert infos and infos[0]["holder"] == "bild"
     # short and without the engine name (the pill and the footer already name it)
-    assert infos[0]["reason"] == "Bildauftrag B-0001 rechnet"
+    assert infos[0]["reason"] == "Bildauftrag B-0001 entsteht gerade"
     assert infos[0]["seconds"] == 45
     fake_engine.release()
     await task

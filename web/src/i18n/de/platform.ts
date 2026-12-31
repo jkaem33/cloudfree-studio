@@ -106,7 +106,7 @@ export const platform: Shape<typeof en> = {
     notHere: 'Auf diesem Computer in dieser Version nicht verfügbar: {features}.',
   },
   engine: {
-    intro: 'stable-diffusion.cpp rechnet auf diesem Computer, ein Programmlauf pro Bild. Schritte und Einstellungen kommen vom Bildmodell.',
+    intro: 'Das Programm, das auf diesem Computer die Bilder macht, heißt stable-diffusion.cpp. Schritte und Einstellungen kommen vom Bildmodell.',
     build: 'Build',
     model: 'Bildmodell',
     modelNone: 'Noch keines installiert',
@@ -132,8 +132,8 @@ export const platform: Shape<typeof en> = {
   models: {
     removeBodyWindows: 'Dateien bis 1 GB (insgesamt {size}) kommen in den Windows-Papierkorb. Größere Dateien kommen in einen Ordner „.trash“ daneben: Studio löscht nie etwas. Lösche diesen Ordner im Explorer, um den Platz freizugeben.',
     useForImages: 'Für Bilder nutzen',
-    switchedImage: '{name} rechnet jetzt die Bilder.',
-    activeImage: '{name} rechnet die Bilder.',
+    switchedImage: '{name} macht jetzt die Bilder.',
+    activeImage: '{name} macht die Bilder.',
     activeImageNone: 'Es ist noch kein Bildmodell installiert. Lade unten eines.',
     engineGroup: {
       llamacpp: 'llama.cpp: Chat und Wissenssuche',

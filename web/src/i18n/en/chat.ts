@@ -23,7 +23,7 @@ export const chat = {
     stillAnswering: 'The answer is still being written.',
     critiqueWaiting: 'Another chat is being answered right now. The image critique is ready; send it once that answer is done.',
     noVision: 'The chat model cannot look at images here: its image part is missing.',
-    dropOffline: 'Server not reachable. Attach the document once it is running again.',
+    dropOffline: 'Studio is not answering. Attach the document once it is running again.',
     personaFailed: 'Could not set the persona: {error}',
     noteSaved: 'Note saved. It counts from the next answer on.',
     notes: 'Notes',
@@ -65,7 +65,7 @@ export const chat = {
   composer: {
     label: 'Message',
     placeholder: 'Message …',
-    placeholderOffline: 'Server not reachable',
+    placeholderOffline: 'Studio is not answering',
     placeholderFull: 'Chat is full – summarize it first',
     placeholderDoc: 'What would you like to know about the document?',
     placeholderDocs: 'What would you like to know about the documents?',
@@ -630,8 +630,8 @@ export const chat = {
   },
   /** The model pill in the header and its memory popover. */
   pill: {
-    offline: 'Server not reachable',
-    offlineShort: 'Offline',
+    offline: 'Studio is not answering',
+    offlineShort: 'No answer',
     connecting: 'Connecting …',
     connectingShort: 'Connecting',
     imageChatWaits: 'Chat waits for the image model',

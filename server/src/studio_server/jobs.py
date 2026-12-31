@@ -102,18 +102,18 @@ i18n.register({
     },
     "jobs.hold.user_paused": {
         "en": "Paused: you stopped the queue. The running job finishes.",
-        "de": "Pausiert: Du hast die Warteschlange angehalten. Der laufende Auftrag rechnet zu Ende.",
+        "de": "Pausiert: Du hast die Warteschlange angehalten. Der laufende Auftrag wird noch fertig.",
     },
     "jobs.hold.later_after_others": {
-        "en": "Render later: starts when the other jobs are finished.",
-        "de": "Später rechnen: startet, wenn die anderen Aufträge fertig sind.",
+        "en": "Create later: starts when the other jobs are finished.",
+        "de": "Später erstellen: startet, wenn die anderen Aufträge fertig sind.",
     },
     "jobs.hold.schedule": {
         "en": "A schedule that has waited long enough goes first, then it continues.",
         "de": "Ein Zeitplan, der lange genug gewartet hat, ist zuerst dran, danach geht es weiter.",
     },
     "jobs.hold.memory_deadline": {"en": "{reason} Starts at {time} at the latest.", "de": "{reason} Startet spätestens {time}."},
-    "jobs.holder": {"en": "Image job {sheet} rendering", "de": "Bildauftrag {sheet} rechnet"},
+    "jobs.holder": {"en": "Image job {sheet} is being made", "de": "Bildauftrag {sheet} entsteht gerade"},
     # Errors (HTTP details and job errors)
     "jobs.not_found": {"en": "Job not found.", "de": "Auftrag nicht gefunden."},
     "jobs.tuning": {
@@ -122,8 +122,8 @@ i18n.register({
     },
     "jobs.unknown_quality": {"en": "Unknown quality. Allowed: entwurf.", "de": "Unbekannte Qualität. Erlaubt: entwurf."},
     "jobs.unknown_later": {
-        "en": "Unknown value for “Render later”. Allowed: netzteil (on power), nacht (at night).",
-        "de": "Unbekannter Wert für „Später rechnen“. Erlaubt: netzteil, nacht.",
+        "en": "Unknown value for “Create later”. Allowed: netzteil (on power), nacht (at night).",
+        "de": "Unbekannter Wert für „Später erstellen“. Erlaubt: netzteil (am Strom), nacht (nachts).",
     },
     "jobs.unknown_kind": {"en": "Unknown kind. Allowed: {allowed}.", "de": "Unbekannte Art. Erlaubt: {allowed}."},
     "jobs.source_needed": {"en": "The source image is missing.", "de": "Dafür fehlt das Ausgangsbild."},

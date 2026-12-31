@@ -59,15 +59,15 @@ it('names what already has the keys and takes them only after a click', () => {
   show()
   click(button(row('New chat'), /^Change the keys/))
   press('k', { ctrlKey: true, code: 'KeyK' })
-  expect(row('New chat').textContent).toContain('Ctrl K already does this: Command palette')
+  expect(row('New chat').textContent).toContain('Ctrl K already does this: Search and commands')
   expect(shortcut('app.newChat')).toBe('mod+shift+o')
   click(button(row('New chat'), /^Take it anyway$/))
   expect(shortcut('app.newChat')).toBe('mod+k')
   expect(shortcut('app.palette')).toBe('')
-  expect(row('Command palette').textContent).toContain('no keys')
+  expect(row('Search and commands').textContent).toContain('no keys')
   // back to the original keys: they are taken as well, so it asks again
-  click(button(row('Command palette'), /^Back to/))
-  expect(row('Command palette').textContent).toContain('already does this: New chat')
+  click(button(row('Search and commands'), /^Back to/))
+  expect(row('Search and commands').textContent).toContain('already does this: New chat')
 })
 
 it('says why keys cannot be used and goes on recording', () => {

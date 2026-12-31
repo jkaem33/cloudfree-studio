@@ -55,17 +55,17 @@ i18n.register({
         "de": "Zu wenig Speicherplatz: {free} frei, mindestens {needed} nötig. Räum Platz frei, dann geht es weiter.",
     },
     "betrieb.later_after_others": {
-        "en": "Render later: starts when the other jobs are finished.",
-        "de": "Später rechnen: startet, wenn die anderen Aufträge fertig sind.",
+        "en": "Create later: starts when the other jobs are finished.",
+        "de": "Später erstellen: startet, wenn die anderen Aufträge fertig sind.",
     },
-    "betrieb.later_power": {"en": "Render later: starts on power.", "de": "Später rechnen: startet am Netzteil."},
+    "betrieb.later_power": {"en": "Create later: starts on power.", "de": "Später erstellen: startet am Netzteil."},
     "betrieb.later_power_night": {
-        "en": "Render later: starts on power and at night.",
-        "de": "Später rechnen: startet am Netzteil und nachts.",
+        "en": "Create later: starts on power and at night.",
+        "de": "Später erstellen: startet am Netzteil und nachts.",
     },
     "betrieb.later_night": {
-        "en": "Render later: starts tonight from {hour}:00.",
-        "de": "Später rechnen: startet heute Nacht ab {hour} Uhr.",
+        "en": "Create later: starts tonight from {hour}:00.",
+        "de": "Später erstellen: startet heute Nacht ab {hour} Uhr.",
     },
     "betrieb.cooldown": {
         "en": "Cool-down pause until {time}, then the image starts.",

@@ -110,7 +110,7 @@ export const platform = {
     notHere: 'Not available on this computer in this version: {features}.',
   },
   engine: {
-    intro: 'stable-diffusion.cpp renders on this computer, one program run per image. Steps and settings come from the image model.',
+    intro: 'The program that makes the images on this computer is called stable-diffusion.cpp. Steps and settings come from the image model.',
     build: 'Build',
     model: 'Image model',
     modelNone: 'None installed yet',
@@ -136,8 +136,8 @@ export const platform = {
   models: {
     removeBodyWindows: 'Files up to 1 GB ({size} in all) go to the Windows Recycle Bin. Bigger files go to a “.trash” folder next to them: Studio never deletes anything, so delete that folder in File Explorer to free the space.',
     useForImages: 'Use for images',
-    switchedImage: '{name} now renders the images.',
-    activeImage: '{name} renders the images.',
+    switchedImage: '{name} now makes the images.',
+    activeImage: '{name} makes the images.',
     activeImageNone: 'No image model is installed yet. Download one below.',
     engineGroup: {
       llamacpp: 'llama.cpp: chat and knowledge search',

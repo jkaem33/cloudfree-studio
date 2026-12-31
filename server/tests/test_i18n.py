@@ -274,7 +274,7 @@ def test_messages_and_catalog_use_plain_words():
 NOT_SHOWN = re.compile(r"^(prompt|tool|enginecheck|localapi|anthropic)\.|\.prompt\.|^context\.no_images$|^wissen_api\.critique\.better_prompt$")
 OLD_NAMES = {
     "de": re.compile(r"hochskal|\bseed\b|blattnummer|tastaturkürzel|timeline|workspace|\bprompts?\b|bild-prompt|negativ-prompt|\brender|\bshots?\b|\bfinals?\b", re.I),
-    "en": re.compile(r"upscal|\bseeds?\b|sheet number|starting number|\bprompts?\b|\bfinals?\b|\bshots?\b", re.I),
+    "en": re.compile(r"upscal|\bseeds?\b|sheet number|starting number|\bprompts?\b|\bfinals?\b|\bshots?\b|\brender", re.I),
 }
 
 

@@ -48,7 +48,7 @@ export const common: Shape<typeof en> = {
     busy: 'Das geht gerade nicht, weil Cloudfree Studio noch etwas anderes erledigt. Warte kurz und versuch es noch einmal.',
     generic: 'Das hat nicht geklappt ({status}). Versuch es noch einmal.',
     connectionLost: 'Verbindung unterbrochen.',
-    emptyResponse: 'Leere Antwort vom Server.',
+    emptyResponse: 'Studio hat nichts zurückgegeben. Versuch es noch einmal.',
   },
   unit: {
     seconds: '{n} s',

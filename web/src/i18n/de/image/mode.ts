@@ -40,7 +40,7 @@ export const mode: Shape<typeof en> = {
   feed: {
     loading: 'Bilder werden geladen',
     loadFailed: 'Bilder nicht geladen. {error}',
-    serverUnreachable: 'Cloudfree-Studio-Server nicht erreichbar.',
+    serverUnreachable: 'Studio antwortet nicht.',
     loadingMore: 'Weitere Bilder werden geladen',
     moreFailed: 'Weitere Bilder nicht geladen. {error}',
     loadMore: 'Mehr laden',
@@ -99,7 +99,7 @@ export const mode: Shape<typeof en> = {
     restoreIdea: 'Zurück zu meinem Text',
     notAnImage: 'Das ist kein Bild. Zieh ein PNG, JPEG, WebP oder HEIC aufs Eingabefeld.',
     promptLabel: 'Beschreib dein Bild',
-    placeholderOffline: 'Server nicht erreichbar',
+    placeholderOffline: 'Studio antwortet nicht',
     placeholderCompact: 'Was willst du sehen?',
     placeholder: 'Beschreib, was du sehen willst, z. B. ein rotes Fahrrad vor einer blauen Wand',
     promptKeys: 'Pfeil nach oben holt frühere Beschreibungen zurück.',

@@ -72,8 +72,8 @@ i18n.register({
     # Results for Qwen (in the history as tool messages)
     "tool.no_sheet": {"en": "without sheet", "de": "ohne Blatt"},
     "tool.result.proposed": {
-        "en": "Image proposed; Cloudfree Studio only renders it when the user orders it.",
-        "de": "Bild vorgeschlagen; Cloudfree Studio rechnet es erst, wenn der Nutzer es bestellt.",
+        "en": "Image proposed; Cloudfree Studio only makes it when the user orders it.",
+        "de": "Bild vorgeschlagen; Cloudfree Studio erstellt es erst, wenn der Nutzer es bestellt.",
     },
     "tool.result.discarded": {
         "en": "The user did not order the proposed image.",
@@ -86,8 +86,8 @@ i18n.register({
     },
     "tool.result.cancelled": {"en": "Image {sheet} was cancelled by the user.", "de": "Bild {sheet} wurde vom Nutzer abgebrochen."},
     "tool.result.running": {
-        "en": "Image {sheet} has been ordered and is being rendered right now.",
-        "de": "Bild {sheet} ist in Auftrag gegeben und wird gerade gerechnet.",
+        "en": "Image {sheet} has been ordered and is being made right now.",
+        "de": "Bild {sheet} ist in Auftrag gegeben und entsteht gerade.",
     },
     "tool.note": {"en": "[Image ordered: “{prompt}” – {result}]", "de": "[Bild bestellt: „{prompt}“ – {result}]"},
 })

@@ -12,11 +12,11 @@ from .i18n import msg, register
 
 register({
     "closing.image": {"en": "An image is being made. At the next start it begins again from the beginning.",
-                      "de": "Ein Bild wird gerade gerechnet. Beim nächsten Start beginnt es von vorn."},
+                      "de": "Ein Bild entsteht gerade. Beim nächsten Start beginnt es von vorn."},
     "closing.image_one": {"en": "An image is being made and 1 more is waiting. Studio goes on with them at the next start; the image it has begun starts from the beginning.",
-                          "de": "Ein Bild wird gerade gerechnet, 1 weiteres wartet. Beim nächsten Start macht Studio damit weiter; das angefangene Bild beginnt von vorn."},
+                          "de": "Ein Bild entsteht gerade, 1 weiteres wartet. Beim nächsten Start macht Studio damit weiter; das angefangene Bild beginnt von vorn."},
     "closing.image_more": {"en": "An image is being made and {n} more are waiting. Studio goes on with them at the next start; the image it has begun starts from the beginning.",
-                           "de": "Ein Bild wird gerade gerechnet, {n} weitere warten. Beim nächsten Start macht Studio damit weiter; das angefangene Bild beginnt von vorn."},
+                           "de": "Ein Bild entsteht gerade, {n} weitere warten. Beim nächsten Start macht Studio damit weiter; das angefangene Bild beginnt von vorn."},
     "closing.waiting_one": {"en": "1 image is still waiting. It is kept for the next start.",
                             "de": "1 Bild wartet noch. Es bleibt für den nächsten Start aufgehoben."},
     "closing.waiting_more": {"en": "{n} images are still waiting. They are kept for the next start.",

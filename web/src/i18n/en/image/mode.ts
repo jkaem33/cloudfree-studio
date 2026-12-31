@@ -38,7 +38,7 @@ export const mode = {
   feed: {
     loading: 'Loading images',
     loadFailed: 'Images not loaded. {error}',
-    serverUnreachable: 'Cannot reach the Cloudfree Studio server.',
+    serverUnreachable: 'Studio is not answering.',
     loadingMore: 'Loading more images',
     moreFailed: 'More images not loaded. {error}',
     loadMore: 'Load more',
@@ -97,7 +97,7 @@ export const mode = {
     restoreIdea: 'Back to my own words',
     notAnImage: 'That is not an image. Drag a PNG, JPEG, WebP or HEIC onto the input field.',
     promptLabel: 'Describe your image',
-    placeholderOffline: 'Server not reachable',
+    placeholderOffline: 'Studio is not answering',
     placeholderCompact: 'What do you want to see?',
     placeholder: 'Describe what you want to see, e.g. a red bicycle in front of a blue wall',
     promptKeys: 'The up arrow brings back earlier descriptions.',

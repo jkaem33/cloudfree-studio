@@ -202,10 +202,10 @@ i18n.register({
     "assistant.storyboard_running": {"en": "This storyboard is already being planned.", "de": "Dieses Storyboard wird schon geplant."},
     "assistant.storyboard_stopped": {"en": "You stopped the planning.", "de": "Du hast das Planen gestoppt."},
     "assistant.storyboard_aborted": {"en": "The planning was interrupted.", "de": "Das Planen ist abgebrochen."},
-    "assistant.server_ending": {"en": "The server is shutting down.", "de": "Server wird beendet."},
+    "assistant.server_ending": {"en": "Studio is closing.", "de": "Studio wird beendet."},
     "assistant.server_ended_during": {
-        "en": "The server was shut down during the answer.",
-        "de": "Der Server wurde während der Antwort beendet.",
+        "en": "Studio was closed during the answer.",
+        "de": "Studio wurde während der Antwort beendet.",
     },
     "assistant.prompt_helper_failed": {
         "en": "The description could not be improved: {error}",

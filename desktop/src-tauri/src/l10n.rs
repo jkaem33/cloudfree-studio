@@ -123,7 +123,7 @@ pub fn status_loading() -> String {
     t("Loading status …", "Status wird geladen …")
 }
 pub fn status_unreachable() -> String {
-    t("Server not reachable", "Server nicht erreichbar")
+    t("Studio is not answering", "Studio antwortet nicht")
 }
 pub fn status_starting() -> String {
     t("Starting …", "Startet …")
@@ -181,8 +181,8 @@ pub fn stopping() -> String {
 }
 pub fn stopping_detail() -> String {
     t(
-        "The server is shutting down and freeing memory.",
-        "Der Server fährt herunter und gibt den Arbeitsspeicher frei.",
+        "Studio is closing and freeing the memory.",
+        "Studio wird beendet und gibt den Arbeitsspeicher frei.",
     )
 }
 pub fn try_again() -> String {

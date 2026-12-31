@@ -30,11 +30,11 @@ def test_pictures_go_on_with_the_next_start_and_count_once(client, fake_engine):
     fake_engine.configure(hold_at=2)
     picture(client)
     wait_for(lambda: fake_engine.holding)
-    assert closing(client) == ["Ein Bild wird gerade gerechnet. Beim nächsten Start beginnt es von vorn."]
+    assert closing(client) == ["Ein Bild entsteht gerade. Beim nächsten Start beginnt es von vorn."]
     picture(client, spaeter="nacht")
-    assert closing(client)[0].startswith("Ein Bild wird gerade gerechnet, 1 weiteres wartet. ")
+    assert closing(client)[0].startswith("Ein Bild entsteht gerade, 1 weiteres wartet. ")
     picture(client)
-    assert closing(client) == ["Ein Bild wird gerade gerechnet, 2 weitere warten. Beim nächsten Start macht Studio damit weiter; "
+    assert closing(client) == ["Ein Bild entsteht gerade, 2 weitere warten. Beim nächsten Start macht Studio damit weiter; "
                                "das angefangene Bild beginnt von vorn."]
     assert closing(client, "en")[0].startswith("An image is being made and 2 more are waiting.")
 

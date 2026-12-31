@@ -131,7 +131,7 @@ def test_later_gate_rules(tmp_path):
     power = Power(**BATTERY)
     b = quiet_betrieb(tmp_path, power_reader=power, now=lambda: now["t"], clock=lambda: clock["t"], cooldown_seconds=180)
     b.refresh()
-    assert b.later_gate("netzteil", others_waiting=True)[1].startswith("Später rechnen: startet, wenn")
+    assert b.later_gate("netzteil", others_waiting=True)[1].startswith("Später erstellen: startet, wenn")
     assert "am Netzteil" in b.later_gate("netzteil", others_waiting=False)[1]
     power.state["source"] = "netzteil"
     b.refresh()

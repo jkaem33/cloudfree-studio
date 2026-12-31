@@ -109,7 +109,7 @@ i18n.register({
     "engine.cancelled": {"en": "Cancelled.", "de": "Abgebrochen."},
     "engine.timeout": {
         "en": "The image engine did not finish within {minutes} minutes.",
-        "de": "Die Bild-Engine hat nach {minutes} Minuten nicht fertig gerechnet.",
+        "de": "Die Bild-Engine war nach {minutes} Minuten nicht fertig.",
     },
     "engine.crashed": {"en": "The image engine crashed ({signal}).", "de": "Die Bild-Engine ist abgestürzt ({signal})."},
     "engine.model_not_found": {

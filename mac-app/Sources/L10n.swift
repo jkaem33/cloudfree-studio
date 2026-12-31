@@ -326,7 +326,7 @@ enum Text {
 
     // MARK: Menu bar item
     static var statusLoading: String { t("Loading status …", "Status wird geladen …") }
-    static var statusUnreachable: String { t("Server not reachable", "Server nicht erreichbar") }
+    static var statusUnreachable: String { t("Studio is not answering", "Studio antwortet nicht") }
     static var openStudio: String { t("Open Cloudfree Studio", "Cloudfree Studio öffnen") }
     static var unloadChatModel: String { t("Unload Chat Model", "Chatmodell entladen") }
 
@@ -377,7 +377,7 @@ enum Text {
     }
     static var stopping: String { t("Cloudfree Studio is quitting …", "Cloudfree Studio wird beendet …") }
     static var stoppingDetail: String {
-        t("The server is shutting down and freeing memory.", "Der Server fährt herunter und gibt den Arbeitsspeicher frei.")
+        t("Studio is closing and freeing the memory.", "Studio wird beendet und gibt den Arbeitsspeicher frei.")
     }
     static var unreachable: String { t("Cloudfree Studio is not reachable", "Cloudfree Studio ist nicht erreichbar") }
     static var tryAgain: String { t("Try Again", "Erneut versuchen") }
@@ -436,7 +436,7 @@ enum Text {
     static var recoveryTitle: String { t("Cloudfree Studio did not start", "Cloudfree Studio ist nicht gestartet") }
     static var endedTitle: String { t("Cloudfree Studio has stopped", "Cloudfree Studio wurde beendet") }
     static var whatFailed: String { t("What failed", "Was schiefging") }
-    static var logTailLabel: String { t("Last lines of the server log", "Letzte Zeilen des Server-Protokolls") }
+    static var logTailLabel: String { t("Last lines of the log", "Letzte Zeilen des Protokolls") }
     static var logEmpty: String { t("The log is empty.", "Das Protokoll ist leer.") }
     static var openLogFolder: String { t("Open Log Folder", "Protokollordner öffnen") }
     static var logFolderTitle: String { t("Studio cannot open folders in this mode", "In diesem Modus kann Studio keine Ordner öffnen") }

@@ -232,7 +232,7 @@ i18n.register({
     "app.field.height": {"en": "Height", "de": "Höhe"},
     "app.field.seed": {"en": "Start number", "de": "Startzahl"},
     "app.field.parent_id": {"en": "Source job", "de": "Ausgangsauftrag"},
-    "app.field.spaeter": {"en": "Render later", "de": "Später rechnen"},
+    "app.field.spaeter": {"en": "Create later", "de": "Später erstellen"},
     "app.field.strength": {"en": "Strength", "de": "Stärke"},
     "app.field.staerke": {"en": "Strength", "de": "Stärke"},
     "app.field.art": {"en": "Kind", "de": "Art"},

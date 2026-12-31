@@ -6,7 +6,7 @@ export const video: Shape<typeof en> = {
   title: 'Videos',
   new: 'Neues Video',
   working: { one: '{count} Video in Arbeit', other: '{count} Videos in Arbeit' },
-  keys: { focus: 'Video (Fokus auf das Beschreibungsfeld)' },
+  keys: { focus: 'Video, bereit zum Beschreiben' },
   way: { label: 'Was entstehen soll', clip: 'Kurzer Clip', film: 'Film aus Bildern' },
   shelf: { all: 'Alle Videos', favorites: 'Favoriten', trash: 'Papierkorb' },
   nav: {

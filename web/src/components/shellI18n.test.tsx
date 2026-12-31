@@ -39,7 +39,7 @@ describe('keyboard shortcuts dialog', () => {
     act(() => root.render(<ShortcutsDialog onClose={() => {}} />))
     expect(host.querySelector('h2')?.textContent).toBe('Keyboard shortcuts')
     expect(text()).toContain('Everywhere')
-    expect(text()).toContain('Command palette: chats, images, B-0012, actions')
+    expect(text()).toContain('Search and commands: chats, images, B-0012, every function')
     expect(text()).toContain('Right-click')
     expect(host.querySelector('[aria-label="Close (Esc)"]')).not.toBeNull()
 

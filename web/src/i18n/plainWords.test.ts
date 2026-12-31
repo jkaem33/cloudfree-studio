@@ -17,8 +17,8 @@ function texts(node: unknown, path = ''): [string, string][] {
 
 // One thing has one name (DESIGN.md, plain words). The older or technical name stays only as a search word.
 const OLD_NAMES: Record<string, RegExp> = {
-  de: /hochskal|größer machen|\bseed\b|blattnummer|tastaturkürzel|\btimeline\b|\bworkspace\b|\bprompts?\b|-prompt|videoprompt|\bviewer\b|\brender(n|s)?\b|\bbefunde?\b|\bticks?\b|volllast/i,
-  en: /upscal|make larger|\bseeds?\b|sheet number|starting number|\bprompts?\b|\bviewer\b|\bticks\b|full load/i,
+  de: /hochskal|größer machen|\bseed\b|blattnummer|tastaturkürzel|\btimeline\b|\bworkspace\b|\bprompts?\b|-prompt|videoprompt|\bviewer\b|\brender(n|s)?\b|\bbefunde?\b|\bticks?\b|volllast|befehlspalette|\bfokus (ins?|auf)\b/i,
+  en: /upscal|make larger|\bseeds?\b|sheet number|starting number|\bprompts?\b|\bviewer\b|\bticks\b|full load|command palette|focus on the|\brender(s|ed|ing)?\b/i,
 }
 
 // Words of the Mac. They may stand only in texts that the page shows on a Mac alone, or that name every system.

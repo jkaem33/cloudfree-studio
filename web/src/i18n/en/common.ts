@@ -50,7 +50,7 @@ export const common = {
     busy: 'That is not possible right now because Cloudfree Studio is busy with something else. Wait a moment and try again.',
     generic: 'That did not work ({status}). Try again.',
     connectionLost: 'Connection lost.',
-    emptyResponse: 'Empty response from the server.',
+    emptyResponse: 'Studio gave nothing back. Try again.',
   },
   unit: {
     seconds: '{n} s',

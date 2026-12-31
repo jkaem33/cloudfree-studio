@@ -21,7 +21,7 @@ export const chat: Shape<typeof en> = {
     stillAnswering: 'Die Antwort entsteht noch.',
     critiqueWaiting: 'Gerade entsteht eine Antwort in einem anderen Chat. Die Bildkritik liegt bereit; schick sie, sobald die Antwort da ist.',
     noVision: 'Das Chatmodell kann hier keine Bilder ansehen: Sein Bild-Teil fehlt.',
-    dropOffline: 'Server nicht erreichbar. Häng das Dokument an, sobald er wieder läuft.',
+    dropOffline: 'Studio antwortet nicht. Häng das Dokument an, sobald es wieder läuft.',
     personaFailed: 'Die Rolle ließ sich nicht wechseln: {error}',
     noteSaved: 'Notiz gespeichert. Sie gilt ab der nächsten Antwort.',
     notes: 'Notizen',
@@ -61,7 +61,7 @@ export const chat: Shape<typeof en> = {
   composer: {
     label: 'Nachricht',
     placeholder: 'Nachricht …',
-    placeholderOffline: 'Server nicht erreichbar',
+    placeholderOffline: 'Studio antwortet nicht',
     placeholderFull: 'Chat ist voll – erst zusammenfassen',
     placeholderDoc: 'Was möchtest du über das Dokument wissen?',
     placeholderDocs: 'Was möchtest du über die Dokumente wissen?',
@@ -601,8 +601,8 @@ export const chat: Shape<typeof en> = {
     unformatted: 'Dieser Text lässt sich nicht mit Formatierung zeigen. Hier steht er so, wie er geschrieben wurde.',
   },
   pill: {
-    offline: 'Server nicht erreichbar',
-    offlineShort: 'Offline',
+    offline: 'Studio antwortet nicht',
+    offlineShort: 'Keine Antwort',
     connecting: 'Verbinde …',
     connectingShort: 'Verbinde',
     imageChatWaits: 'Chat wartet auf das Bildmodell',
