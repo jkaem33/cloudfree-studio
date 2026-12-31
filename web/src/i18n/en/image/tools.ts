@@ -19,7 +19,8 @@ export const tools = {
     label: 'Mark an area: paint over it with the mouse button held down',
   },
   edit: {
-    markFirst: 'First mark the area that should change, or turn off “Only in one area”.',
+    markFirst: 'First paint over the area in the picture that should change.',
+    markOrWhole: 'First paint over the area in the picture that should change, or turn off “Only in one area”.',
     retouchQueued: '{sheet} is on its way: the area is being changed',
     changeQueued: '{sheet} is on its way: your changed picture',
     form: 'Change image',

@@ -21,7 +21,8 @@ export const tools: Shape<typeof en> = {
     label: 'Stelle markieren: mit gedrückter Maustaste übermalen',
   },
   edit: {
-    markFirst: 'Markier zuerst die Stelle, die sich ändern soll, oder schalte „Nur an einer Stelle“ aus.',
+    markFirst: 'Übermal zuerst im Bild die Stelle, die sich ändern soll.',
+    markOrWhole: 'Übermal zuerst im Bild die Stelle, die sich ändern soll, oder schalte „Nur an einer Stelle“ aus.',
     retouchQueued: '{sheet} ist unterwegs: die Stelle wird geändert',
     changeQueued: '{sheet} ist unterwegs: dein geändertes Bild',
     form: 'Bild ändern',

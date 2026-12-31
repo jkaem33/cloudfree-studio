@@ -355,11 +355,11 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     })
   }, [])
 
-  /** Public setter: a prompt edit from anywhere ends the "restore idea" offer. */
+  /** Public setter. The own text from before the helper stays on offer until the field is emptied or the picture is ordered. */
   const setDraft = useCallback(
     (patch: Partial<Draft>) => {
       writeDraft(patch)
-      if (patch.prompt !== undefined) setHelper((h) => (h.previous ? { ...h, previous: null } : h))
+      if (patch.prompt !== undefined && !patch.prompt.trim()) setHelper((h) => (h.previous ? { ...h, previous: null } : h))
     },
     [writeDraft],
   )
@@ -1163,13 +1163,15 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       const toDraft = target === 'draft'
       // the idea to come back to (image composer only)
       const before = draftRef.current.prompt.trim() === text ? draftRef.current.prompt : text
+      // a run that ends without a new prompt leaves the earlier offer as it was
+      const earlier = toDraft && cur.target === 'draft' ? cur.previous : null
       setHelper({
         target,
         running: true,
         phase: 'waiting',
         note: null,
         error: null,
-        previous: null,
+        previous: earlier,
         idea: toDraft ? null : text,
         result: toDraft ? null : '',
       })
@@ -1247,7 +1249,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         if (toDraft) {
           if (!finished && acc) writeDraft({ prompt: acc.trim() })
           const changed = (finished || !!acc) && before.trim() !== ''
-          setHelper({ target, running: false, phase: 'idle', note: null, error: null, previous: changed ? before : null })
+          setHelper({ target, running: false, phase: 'idle', note: null, error: null, previous: changed ? before : earlier })
         } else {
           setHelper((h) => ({
             ...h,
@@ -1271,7 +1273,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
           phase: 'idle',
           note: null,
           error: aborted ? null : errorText(err),
-          previous: null,
+          previous: earlier,
           idea: toDraft || aborted ? null : text,
           result: null,
         })

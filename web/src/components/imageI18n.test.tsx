@@ -34,7 +34,7 @@ function view() {
     <>
       <ProjektTag projekt={projekt} />
       <DownloadMenu img={img} />
-      <MaskCanvas width={8} height={8} brush={10} onChange={() => {}} />
+      <MaskCanvas width={8} height={8} brush={10} strokes={[]} onStroke={() => {}} />
     </>
   )
 }

@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Brush, ChevronDown, Download, Eraser, Maximize, Undo2, WandSparkles, X } from 'lucide-react'
 import { downloadUrl } from '../api/client'
 import type { StudioImage } from '../api/types'
@@ -8,8 +8,8 @@ import { MenuButton } from './ChatExtras'
 import { ErrorNote, IconButton, Spinner, modKey, useToast } from './ui'
 import { useT } from '../i18n'
 import { englishFieldProps } from '../lib/promptTools'
-import { useUnsaved } from '../lib/unsaved'
-import { editMode, upscaleProblem } from '../lib/platform'
+import { drawStroke, maskBlob, maskSize, type Change, type Stroke, type Where } from '../lib/changeDraft'
+import { upscaleProblem } from '../lib/platform'
 
 /* ---------- download (with or without metadata) and upscale ---------- */
 
@@ -106,186 +106,141 @@ export function UpscaleMenu({ img }: { img: StudioImage }) {
 
 /* ---------- "Change …": instruction, optionally only inside a painted mask ---------- */
 
-export interface MaskHandle {
-  toBlob: () => Promise<Blob | null>
-  clear: () => void
-  /** Take back the last stroke (also ⌘Z / Ctrl+Z while painting). */
-  undo: () => void
-}
-
-/** Snapshots for "Take back the last stroke": one per stroke, at most this many (about 4 MB each). */
-const UNDO_LIMIT = 15
-
 /**
- * Painting layer over the picture. Internal resolution is the image's own size, so the mask
- * matches pixel for pixel; strokes show as soft orange (--accent-2). Pointer events stay here (no swipe).
+ * Painting layer over the picture. Strokes show as soft orange (--accent-2) and are kept with the
+ * picture (changeDraft.ts). Pointer events stay here (no swipe).
  */
-export const MaskCanvas = forwardRef<MaskHandle, { width: number; height: number; brush: number; onChange: (painted: boolean) => void }>(
-  function MaskCanvas({ width, height, brush, onChange }, ref) {
-    const t = useT()
-    const canvas = useRef<HTMLCanvasElement>(null)
-    const last = useRef<{ x: number; y: number } | null>(null)
-    const painted = useRef(false)
-    const history = useRef<ImageData[]>([])
-    const undo = () => {
-      const c = canvas.current
-      const ctx = c?.getContext('2d')
-      const prev = history.current.pop()
-      if (!c || !ctx || !prev) return
-      ctx.putImageData(prev, 0, 0)
-      if (history.current.length === 0) {
-        painted.current = false
-        onChange(false)
-      }
-    }
-    const undoRef = useRef(undo)
-    undoRef.current = undo
-    useImperativeHandle(ref, () => ({
-      toBlob: () =>
-        new Promise((resolve) => {
-          const c = canvas.current
-          if (!c || !painted.current) return resolve(null)
-          c.toBlob((b) => resolve(b), 'image/png')
-        }),
-      clear: () => {
-        const c = canvas.current
-        c?.getContext('2d')?.clearRect(0, 0, c.width, c.height)
-        history.current = []
-        painted.current = false
-        onChange(false)
-      },
-      undo: () => undoRef.current(),
-    }))
-    // ⌘Z / Ctrl+Z takes back a stroke while painting (text fields keep their own undo)
-    useEffect(() => {
-      const onKey = (e: KeyboardEvent) => {
-        if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return
-        if ((e.target as HTMLElement | null)?.closest?.('textarea, input')) return
-        if (history.current.length === 0) return
-        e.preventDefault()
-        undoRef.current()
-      }
-      document.addEventListener('keydown', onKey)
-      return () => document.removeEventListener('keydown', onKey)
-    }, [])
-    const point = (e: React.PointerEvent) => {
-      const c = canvas.current!
-      const r = c.getBoundingClientRect()
-      return { x: ((e.clientX - r.left) / r.width) * c.width, y: ((e.clientY - r.top) / r.height) * c.height, scale: c.width / r.width }
-    }
-    const stroke = (from: { x: number; y: number }, to: { x: number; y: number }, scale: number) => {
-      const c = canvas.current
-      const ctx = c?.getContext('2d')
-      if (!c || !ctx) return
-      // the stroke colour only shows on screen (orange from the CSS); the server reads the alpha channel
-      const ink = getComputedStyle(c).color
-      ctx.strokeStyle = ink
-      ctx.fillStyle = ink
-      ctx.lineCap = 'round'
-      ctx.lineJoin = 'round'
-      ctx.lineWidth = brush * scale
-      ctx.beginPath()
-      ctx.moveTo(from.x, from.y)
-      ctx.lineTo(to.x, to.y)
-      ctx.stroke()
-      if (!painted.current) {
-        painted.current = true
-        onChange(true)
-      }
-    }
-    return (
-      <canvas
-        ref={canvas}
-        width={width}
-        height={height}
-        className="mask-canvas"
-        style={{ '--brush': `${brush}px` } as CSSProperties}
-        aria-label={t('image.tools.mask.label')}
-        role="img"
-        onPointerDown={(e) => {
-          if (e.button !== 0) return
-          e.stopPropagation()
-          e.currentTarget.setPointerCapture(e.pointerId)
-          const c = canvas.current
-          const ctx = c?.getContext('2d')
-          if (c && ctx) {
-            history.current.push(ctx.getImageData(0, 0, c.width, c.height))
-            if (history.current.length > UNDO_LIMIT) history.current.shift()
-          }
-          const p = point(e)
-          last.current = p
-          stroke(p, { x: p.x + 0.01, y: p.y }, p.scale)
-        }}
-        onPointerMove={(e) => {
-          e.stopPropagation()
-          if (!last.current) return
-          const p = point(e)
-          stroke(last.current, p, p.scale)
-          last.current = p
-        }}
-        onPointerUp={(e) => {
-          e.stopPropagation()
-          last.current = null
-        }}
-        onPointerCancel={() => {
-          last.current = null
-        }}
-      />
-    )
-  },
-)
+export function MaskCanvas({ width, height, brush, strokes, onStroke, onUndo }: {
+  width: number
+  height: number
+  brush: number
+  strokes: Stroke[]
+  onStroke: (stroke: Stroke) => void
+  onUndo?: () => void
+}) {
+  const t = useT()
+  const canvas = useRef<HTMLCanvasElement>(null)
+  /** The stroke under the pointer. */
+  const line = useRef<Stroke | null>(null)
+  const size = maskSize(width, height)
+  const paint = useCallback((stroke: Stroke, from = 0) => {
+    const c = canvas.current
+    const ctx = c?.getContext('2d')
+    if (!c || !ctx) return
+    // the colour only shows on screen (orange from the CSS)
+    ctx.strokeStyle = getComputedStyle(c).color
+    drawStroke(ctx, stroke, size.scale, from)
+  }, [size.scale])
+  useLayoutEffect(() => {
+    const c = canvas.current
+    c?.getContext('2d')?.clearRect(0, 0, c.width, c.height)
+    for (const stroke of strokes) paint(stroke)
+  }, [strokes, paint, size.width, size.height])
+  // ⌘Z / Ctrl+Z takes back a stroke while painting (text fields keep their own undo)
+  const undo = useEffectEvent((e: KeyboardEvent) => {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return
+    if ((e.target as HTMLElement | null)?.closest?.('textarea, input')) return
+    if (!onUndo) return
+    e.preventDefault()
+    if (!line.current) onUndo()
+  })
+  useEffect(() => {
+    document.addEventListener('keydown', undo)
+    return () => document.removeEventListener('keydown', undo)
+  }, [])
+  const point = (e: React.PointerEvent) => {
+    const r = canvas.current!.getBoundingClientRect()
+    return { x: Math.round(((e.clientX - r.left) / r.width) * width), y: Math.round(((e.clientY - r.top) / r.height) * height), scale: width / r.width }
+  }
+  const finish = () => {
+    const done = line.current
+    line.current = null
+    if (done) onStroke(done)
+  }
+  return (
+    <canvas
+      ref={canvas}
+      width={size.width}
+      height={size.height}
+      className="mask-canvas"
+      style={{ '--brush': `${brush}px` } as CSSProperties}
+      aria-label={t('image.tools.mask.label')}
+      role="img"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.stopPropagation()
+        if (!e.isPrimary) return
+        e.currentTarget.setPointerCapture(e.pointerId)
+        const p = point(e)
+        line.current = { width: Math.round(brush * p.scale), points: [p.x, p.y] }
+        paint(line.current)
+      }}
+      onPointerMove={(e) => {
+        e.stopPropagation()
+        const { points } = line.current ?? {}
+        if (!points || !e.isPrimary) return
+        const p = point(e)
+        const [x, y] = points.slice(-2)
+        // finer than a pixel of the screen only makes the stroke long
+        if (Math.hypot(p.x - x, p.y - y) < Math.max(1, p.scale)) return
+        points.push(p.x, p.y)
+        paint(line.current!, points.length - 4)
+      }}
+      onPointerUp={(e) => {
+        e.stopPropagation()
+        if (e.isPrimary) finish()
+      }}
+      onPointerCancel={(e) => e.isPrimary && finish()}
+    />
+  )
+}
 
 export function EditPanel({
   img,
-  masking,
-  onMasking,
-  painted,
+  change,
+  where,
+  maskOnly,
   brush,
   onBrush,
-  mask,
   onClose,
 }: {
   img: StudioImage
-  masking: boolean
-  onMasking: (on: boolean) => void
-  painted: boolean
+  change: Change
+  where: Where
+  /** The model can only change a marked area. */
+  maskOnly: boolean
   brush: number
   onBrush: (n: number) => void
-  mask: React.RefObject<MaskHandle | null>
   onClose: () => void
 }) {
   const t = useT()
   const { editImage, status } = useStudio()
   const toast = useToast()
-  const [text, setText] = useState('')
-  useUnsaved(!!text.trim())
+  const { text, setText, strokes, setWhere, undo } = change
+  const masking = where === 'marked'
+  const outpaint = where === 'outpaint'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fieldId = useId()
   const brushId = useId()
   const area = useRef<HTMLTextAreaElement>(null)
   const maskNoteId = useId()
-  const [outpaint, setOutpaint] = useState(false)
-  // a model that can only change a marked area (Z-Image Turbo on Windows/Linux): painting is on
-  const maskOnly = editMode(status?.features) === 'mask'
   useLayoutEffect(() => {
     area.current?.focus()
   }, [])
-  useEffect(() => {
-    if (maskOnly && !masking && !outpaint) onMasking(true)
-  }, [maskOnly, masking, onMasking, outpaint])
   const est = approx(expectedKind('entwurf-bild', img.width, img.height, status))
   const submit = async () => {
     if (!text.trim()) return
-    if (!outpaint && masking && !painted) {
-      setError(t('image.tools.edit.markFirst'))
+    if (masking && !strokes.length) {
+      setError(t(maskOnly ? 'image.tools.edit.markFirst' : 'image.tools.edit.markOrWhole'))
       return
     }
     setBusy(true)
     setError(null)
     try {
-      const blob = outpaint ? 'outpaint' : masking ? await mask.current?.toBlob() : null
-      const job = await editImage(img, text.trim(), blob ?? null)
+      const blob = outpaint ? 'outpaint' : masking ? await maskBlob(strokes, img.width, img.height) : null
+      const job = await editImage(img, text.trim(), blob)
+      change.done()
       toast(t(masking ? 'image.tools.edit.retouchQueued' : 'image.tools.edit.changeQueued', { sheet: job.sheet }))
       onClose()
     } catch (err) {
@@ -338,10 +293,7 @@ export function EditPanel({
         onChange={(e) => setText(e.target.value)}
       />
       <label className="edit-panel__check">
-        <input type="checkbox" checked={outpaint} onChange={event => {
-          setOutpaint(event.target.checked)
-          if (event.target.checked) onMasking(false)
-        }} />
+        <input type="checkbox" checked={outpaint} onChange={(e) => setWhere(e.target.checked ? 'outpaint' : strokes.length ? 'marked' : 'whole')} />
         {t('image.tools.edit.outpaint')}
       </label>
       {outpaint ? null : maskOnly ? (
@@ -350,7 +302,7 @@ export function EditPanel({
         </p>
       ) : (
         <label className="edit-panel__check">
-          <input type="checkbox" checked={masking} onChange={(e) => onMasking(e.target.checked)} />
+          <input type="checkbox" checked={masking} onChange={(e) => setWhere(e.target.checked ? 'marked' : 'whole')} />
           {t('image.tools.edit.onlyArea')}
         </label>
       )}
@@ -374,14 +326,14 @@ export function EditPanel({
           <button
             type="button"
             className="btn btn--ghost btn--xs"
-            disabled={!painted}
-            onClick={() => mask.current?.undo()}
+            disabled={!undo}
+            onClick={undo}
             title={t('image.tools.edit.undoTitle', { keys: `${modKey()}Z` })}
           >
             <Undo2 width={13} height={13} aria-hidden />
             {t('image.tools.edit.undo')}
           </button>
-          <button type="button" className="btn btn--ghost btn--xs" disabled={!painted} onClick={() => mask.current?.clear()}>
+          <button type="button" className="btn btn--ghost btn--xs" disabled={!strokes.length} onClick={change.clear}>
             <Eraser width={13} height={13} aria-hidden />
             {t('image.tools.edit.clear')}
           </button>

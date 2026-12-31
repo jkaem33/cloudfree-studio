@@ -63,6 +63,7 @@ export const viewer: Shape<typeof en> = {
   rating: 'Bewertung',
   usePrompt: 'Neues Bild mit dieser Beschreibung',
   change: 'Bild ändern',
+  changeStarted: 'angefangen',
   discuss: 'Im Chat besprechen',
   critique: 'Bessere Beschreibung vorschlagen',
   variantsTitle: 'Vier neue Bilder mit derselben Beschreibung',

@@ -61,6 +61,7 @@ export const viewer = {
   rating: 'Rating',
   usePrompt: 'New picture with this description',
   change: 'Change this picture',
+  changeStarted: 'started',
   discuss: 'Talk about it in the chat',
   critique: 'Suggest a better description',
   variantsTitle: 'Four new pictures with the same description',

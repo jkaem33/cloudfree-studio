@@ -79,6 +79,37 @@ afterEach(() => {
 describe('ordering an image', () => {
   const mode = <ImageMode active filter="alle" stream={null} onOpenImage={no} showMenuButton={false} onOpenDrawer={no} onNewImage={no} onUsePrompt={no} />
 
+  it('keeps the own words within reach after the helper wrote its version', async () => {
+    const plain = fetch
+    let failing = false
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => url !== '/api/prompt-helper' ? plain(url, init)
+      : new Response(failing ? 'event: error\ndata: {"detail":"no memory"}\n\n' : 'event: done\ndata: {"prompt":"A red bridge at dawn"}\n\n', { headers: { 'Content-Type': 'text/event-stream' } }))
+    localStorage.setItem('studio.draft.v2', JSON.stringify({ prompt: 'meine rote Brücke', seed: '' }))
+    await show(mode)
+    const field = () => host.querySelector<HTMLTextAreaElement>('#image-prompt')!
+    const type = (text: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), text)
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const improve = async () => { await act(async () => button('Improve').click()); await settle() }
+    await improve()
+    expect(field().value).toBe('A red bridge at dawn')
+    await type('A red bridge at dusk')
+    // A run that fails takes neither the text nor the way back
+    failing = true
+    await improve()
+    expect(field().value).toBe('A red bridge at dusk')
+    await act(async () => button('Back to my own words').click())
+    expect(field().value).toBe('meine rote Brücke')
+    expect(button('Back to my own words')).toBeUndefined()
+    // Both versions stay in the history of the arrow key
+    expect(JSON.parse(localStorage.getItem('studio.promptHistory.v1')!)).toEqual(['A red bridge at dusk', 'meine rote Brücke'])
+    failing = false
+    await improve()
+    await type('')
+    expect(button('Back to my own words')).toBeUndefined()
+  })
+
   it.each(['en', 'de'] as const)('offers no quality choice and sends the one preset, whatever was stored (%s)', async (lang) => {
     setLang(lang, { persist: false })
     localStorage.setItem('studio.draft.v2', JSON.stringify({ prompt: 'a bridge', preset: 'final', seed: '' }))

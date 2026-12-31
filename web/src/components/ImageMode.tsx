@@ -1119,6 +1119,11 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     () => mergeHistory(stored, gallery.images.filter((i) => !i.art || i.art === 'text' || i.art === 'vorlage').map((i) => i.prompt)),
     [stored, gallery.images],
   )
+  const remember = (text: string) => setStored((list) => {
+    const next = pushHistory(list, text)
+    saveHistory(next)
+    return next
+  })
   const [browse, setBrowse] = useState<{ index: number; saved: string } | null>(null)
   const slow = useSlow(submitting)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -1136,6 +1141,10 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
   const barRef = useRef<HTMLDivElement>(null)
   useFoldingBar(barRef)
   const draftHelper = helper.target === 'draft'
+  // the own text the helper has replaced: also after a reload the arrow key brings it back
+  useEffect(() => {
+    if (helper.previous) remember(helper.previous)
+  }, [helper.previous])
   const helperRunning = draftHelper && helper.running
   // one helper run at a time: the chat's run must not be cut off from here
   const chatHelperBusy = helper.target === 'chat' && helper.running
@@ -1284,11 +1293,7 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
     try {
       await studio.submitDraft(native ? {name:native.name,sha256:native.sha256,license:native.license,consent:true} : undefined)
       setBrowse(null)
-      setStored((list) => {
-        const next = pushHistory(list, sent)
-        saveHistory(next)
-        return next
-      })
+      remember(sent)
     } catch (err) {
       // "Render on battery?" closed without a choice: nothing to report
       if (!(err instanceof RenderDeclined)) setSubmitError(errorText(err))
@@ -1523,7 +1528,10 @@ function ImageComposer({ active, compact, firstRun }: { active: boolean; compact
       )}
       {draftHelper && !helper.running && helper.previous && (
         <p className="composer-info">
-          <button type="button" className="link-btn link-btn--muted" onClick={studio.restorePreviousPrompt}>
+          <button type="button" className="link-btn link-btn--muted" onClick={() => {
+            remember(draft.prompt)
+            studio.restorePreviousPrompt()
+          }}>
             <RotateCcw width={13} height={13} aria-hidden /> {t('image.mode.composer.restoreIdea')}
           </button>
         </p>

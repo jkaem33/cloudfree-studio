@@ -2,6 +2,7 @@ import { LayerEditor } from './LayerEditor'
 import { clearView } from '../lib/underlap'
 import { revealTile } from '../lib/revealTile'
 import { keepPage } from '../lib/history'
+import { useChange, type Where } from '../lib/changeDraft'
 import { pressed, type ShortcutId } from '../lib/shortcuts'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clapperboard, Copy, Ellipsis, Grid2x2, ImageOff, Info, Layers, MessageSquare, PencilLine, ScanSearch, Star, Trash2, WandSparkles, X, ZoomIn, ZoomOut } from 'lucide-react'
@@ -14,7 +15,7 @@ import { StarRating, variantLabel } from './ImageExtras'
 import { ImageDescription } from './Knowledge'
 import { takeChange } from './GalleryTools'
 import { MenuButton, type MenuEntry } from './ChatExtras'
-import { DownloadMenu, EditPanel, MaskCanvas, UpscaleMenu, type MaskHandle } from './ViewerTools'
+import { DownloadMenu, EditPanel, MaskCanvas, UpscaleMenu } from './ViewerTools'
 import { IconButton, PHONE_QUERY, Spinner, copyText, cx, undoHint, useAnnounce, useMediaQuery, useToast, useToastHost } from './ui'
 import { useT } from '../i18n'
 import { editMode } from '../lib/platform'
@@ -101,10 +102,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   const announce = useAnnounce()
   /** "Change …" panel, painting a mask. */
   const [editOpen, setEditOpen] = useState(false)
-  const [masking, setMasking] = useState(false)
-  const [painted, setPainted] = useState(false)
   const [brush, setBrush] = useState(40)
-  const maskRef = useRef<MaskHandle>(null)
   const stage = useRef<HTMLDivElement>(null)
   /** Zoom (Z, double click, pinch, ⌘ scroll): null = fitted. Swiping pauses while zoomed. */
   const [zoom, setZoomState] = useState<Zoom | null>(null)
@@ -122,8 +120,6 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   /** Close "Change …" and give focus back to its button (the form unmounts while it holds focus). */
   const closeEdit = useCallback(() => {
     setEditOpen(false)
-    setMasking(false)
-    setPainted(false)
     requestAnimationFrame(() => editButton.current?.focus())
   }, [])
   const [loaded, setLoaded] = useState(false)
@@ -137,6 +133,13 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   const enterFrom = useRef<number>(0)
   const outAnim = useRef<Animation | null>(null)
   const img = list[index]
+  const change = useChange(img?.id ?? '')
+  // a model that can only change a marked area (Z-Image Turbo on Windows/Linux): painting is on
+  const maskOnly = editMode(status?.features) === 'mask'
+  const where: Where = maskOnly && change.where === 'whole' ? 'marked' : change.where
+  const masking = editOpen && where === 'marked'
+  const undoStroke = useRef(change.undo)
+  useEffect(() => { undoStroke.current = change.undo })
   /** The image on screen: closing returns focus to its tile in the feed. */
   const shownIdRef = useRef(img?.id)
   useEffect(() => {
@@ -214,8 +217,6 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
     setPromptOpen(false)
     // "Change this picture" in the gallery opens the panel right away
     setEditOpen(!!img && takeChange(img.id))
-    setMasking(false)
-    setPainted(false)
     zoomRef.current = null
     setZoomState(null)
     setZoomNote('')
@@ -308,10 +309,10 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       // "Change …" open (typing, painting a mask): no viewer shortcuts. ⌫ there means
       // "undo my stroke", never "trash the picture" (and never the browser's "back");
       // arrows must not leave the edit.
-      if (editOpen || masking) {
+      if (editOpen) {
         if (e.key === 'Backspace' || e.key === 'Delete') {
           e.preventDefault()
-          if (masking) maskRef.current?.undo()
+          if (masking) undoStroke.current?.()
         }
         return
       }
@@ -670,7 +671,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
       { key: 'kritik', label: t('image.viewer.critique'), icon: <ScanSearch {...ICON} />, disabled: discussing != null, onSelect: () => void discuss(true) },
     ] : []),
   ]
-  const canZoom = !failed && !editOpen && !masking
+  const canZoom = !failed && !editOpen
   canZoomRef.current = canZoom
   keyActions.current = {
     fav: () => void fav(),
@@ -806,8 +807,8 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                 />
               )}
               </div>
-              {!failed && editOpen && masking && (
-                <MaskCanvas ref={maskRef} width={img.width} height={img.height} brush={brush} onChange={setPainted} />
+              {!failed && masking && (
+                <MaskCanvas width={img.width} height={img.height} brush={brush} strokes={change.strokes} onStroke={change.add} onUndo={change.undo} />
               )}
               {failed ? (
                 <div className="viewer__missing" role="status">
@@ -892,15 +893,11 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
             {editOpen && editMode(status?.features) !== 'none' ? (
               <EditPanel
                 img={img}
-                masking={masking}
-                onMasking={(on) => {
-                  setMasking(on)
-                  if (!on) setPainted(false)
-                }}
-                painted={painted}
+                change={change}
+                where={where}
+                maskOnly={maskOnly}
                 brush={brush}
                 onBrush={setBrush}
-                mask={maskRef}
                 onClose={closeEdit}
               />
             ) : (
@@ -909,6 +906,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                   <button ref={editButton} type="button" className="btn btn--primary btn--block" onClick={() => setEditOpen(true)}>
                     <WandSparkles {...ICON} />
                     {t('image.viewer.change')}
+                    {change.started && ' · ' + t('image.viewer.changeStarted')}
                   </button>
                 )}
                 {canEdit && editOpen && (
