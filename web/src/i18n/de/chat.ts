@@ -158,17 +158,11 @@ export const chat: Shape<typeof en> = {
   resend: {
     title: 'Frage hier neu beantworten?',
     confirm: 'Neu beantworten',
-    body: {
-      one: 'Die Frage wird an ihrer Stelle neu beantwortet. Die Nachricht danach wird ersetzt.',
-      other: 'Die Frage wird an ihrer Stelle neu beantwortet. Die {count} Nachrichten danach werden ersetzt.',
-    },
+    body: 'Die Frage wird an ihrer Stelle neu beantwortet, und der Chat geht dort neu weiter. Was jetzt danach steht, bleibt erhalten: Die Pfeile unter der Frage führen dorthin zurück.',
   },
   edit: {
     label: 'Nachricht bearbeiten',
-    replaces: {
-      one: 'Ersetzt die Antwort danach.',
-      other: 'Ersetzt die {count} Nachrichten danach.',
-    },
+    replaces: 'Der Chat geht ab hier neu weiter. Der bisherige Verlauf bleibt erhalten.',
     answersAgain: 'Eine neue Antwort entsteht.',
   },
   user: {
@@ -229,9 +223,9 @@ export const chat: Shape<typeof en> = {
     orderingImage: 'Bestellt ein Bild …',
     interrupted: 'Abgebrochen',
     notFinished: 'Die Antwort ist nicht fertig geworden.',
-    regenerate: 'Neu erzeugen',
-    regenerateTitle: 'Ersetzt diese Antwort durch eine neue',
-    regenerateFootTitle: 'Neu erzeugen: ersetzt diese Antwort',
+    regenerate: 'Neu antworten',
+    regenerateTitle: 'Schreibt eine neue Antwort. Diese bleibt erhalten.',
+    regenerateFootTitle: 'Neu antworten: Diese Antwort bleibt erhalten',
     cutLabel: 'Antwort gekürzt',
     hitLimit: 'Die Antwort hat die Längengrenze erreicht.',
     hitLimitAgain: 'Die Antwort hat die Längengrenze erneut erreicht.',

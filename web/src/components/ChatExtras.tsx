@@ -27,12 +27,12 @@ export interface MenuEntry {
   items?: MenuEntry[]
 }
 
-/** What the list around `el` shows of it. */
-function scrollArea(el: Element): DOMRect {
+/** What `el` scrolls in. */
+export function scrollArea(el: Element): Element {
   for (let box = el.parentElement; box; box = box.parentElement) {
-    if (/auto|scroll/.test(getComputedStyle(box).overflowY)) return box.getBoundingClientRect()
+    if (/auto|scroll/.test(getComputedStyle(box).overflowY)) return box
   }
-  return el.ownerDocument.documentElement.getBoundingClientRect()
+  return el.ownerDocument.documentElement
 }
 
 export const NOTHING = () => {}
@@ -202,7 +202,7 @@ export function MenuButton({
       return
     }
     if (float) {
-      const rightwards = tr.right - el.offsetWidth < scrollArea(t).left + pad
+      const rightwards = tr.right - el.offsetWidth < scrollArea(t).getBoundingClientRect().left + pad
       el.style.left = rightwards ? `${tr.left}px` : ''
       el.style.right = rightwards ? '' : `${Math.max(pad, view.innerWidth - tr.right)}px`
       el.style.transformOrigin = `${side === 'up' ? 'bottom' : 'top'} ${rightwards ? 'left' : 'right'}`

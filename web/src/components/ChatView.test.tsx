@@ -294,15 +294,45 @@ describe('edit and regenerate', () => {
     expect(host.querySelector('.msg--user')?.textContent).toContain('First')
   })
 
-  it('previous answers are formatted and can be used again', async () => {
-    chat = CHAT([Q('q1', 'First', { answer_versions: ['**Old** answer'] }), A('a1', 'New answer')])
-    on('POST', /versions\/0\/use$/, () => json(CHAT([Q('q1', 'First', { answer_versions: ['New answer'] }), A('a9', '**Old** answer')])))
+  it('leads to the previous answers in the place of the answer, where they can be used again', async () => {
+    chat = CHAT([Q('q1', 'First', { answer_versions: ['**Old** answer', 'Older'] }), A('a1', 'New answer')])
+    on('POST', /versions\/0\/use$/, () => json(CHAT([Q('q1', 'First', { answer_versions: ['Older', 'New answer'] }), A('a9', '**Old** answer')])))
     await open()
-    expect(host.querySelector('.answer-history strong')?.textContent).toBe('Old')
+    expect(host.querySelector('.msg--ai')?.textContent).toContain('New answer')
+    expect(host.querySelector('.msg--ai .pager')?.textContent).toBe('3 of 3')
+    await click('Next version') // there is none: nothing happens
+    await click('Previous version')
+    await click('Previous version')
+    expect(document.activeElement).toBe(button('Previous version'))
+    expect(host.querySelector('.msg--ai .pager')?.textContent).toBe('1 of 3')
+    expect(host.querySelectorAll('.msg--ai')).toHaveLength(1)
+    expect(host.querySelector('.msg--ai strong')?.textContent).toBe('Old')
+    expect(button('Regenerate')).toBeUndefined() // it would not be this one that gets a new version
     await click('Use this answer')
     expect(sent(/messages\/q1\/versions\/0\/use$/)).toHaveLength(1)
     expect(host.querySelector('.msg--ai strong')?.textContent).toBe('Old')
-    expect(document.body.textContent).toContain('The other one is now under')
+    expect(host.querySelector('.msg--ai .pager')?.textContent).toBe('3 of 3')
+    expect(document.body.textContent).toContain('The arrows below it lead to the other one')
+  })
+
+  it('keeps what followed a question that was changed, one step back', async () => {
+    chat = CHAT([Q('q1', 'First'), A('a1', 'One'), Q('q2', 'Second'), A('a2', 'Two')])
+    on('POST', /edit$/, () => {
+      chat = CHAT([Q('q1', 'First, but else', { course: { at: 1, count: 2 } }), A('a9', 'New')])
+      return sse(['token', { text: 'New' }], ['done', { message: A('a9', 'New') }])
+    })
+    on('POST', /course\/0$/, () => json(CHAT([Q('q1', 'First', { course: { at: 0, count: 2 } }), A('a1', 'One'), Q('q2', 'Second'), A('a2', 'Two')])))
+    await open()
+    act(() => host.querySelector<HTMLButtonElement>('[data-act=edit]')!.click())
+    expect(host.querySelector('.msg-edit')?.textContent).toContain('is kept')
+    type(host.querySelector<HTMLTextAreaElement>('#msg-edit-input')!, 'First, but else')
+    act(() => host.querySelector('.msg-edit')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await settle()
+    expect(host.querySelector('.msg--user .pager')?.textContent).toBe('2 of 2')
+    await click('Previous version')
+    expect(sent(/messages\/q1\/course\/0$/)).toHaveLength(1)
+    expect([...host.querySelectorAll('.msg__bubble')].map((b) => b.textContent)).toEqual(['First', 'Second'])
+    expect(host.querySelector('.msg--user .pager')?.textContent).toBe('1 of 2')
   })
 
   it.each([['First', 1], ['Another question', 0]])('sent again as “%s”: earlier answers only stay with their question', async (question, kept) => {
@@ -314,16 +344,17 @@ describe('edit and regenerate', () => {
     act(() => host.querySelector('.msg-edit')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
     await settle()
     expect(sent(/edit$/)).toHaveLength(1)
-    expect(host.querySelectorAll('.answer-history')).toHaveLength(kept)
+    expect(current.active!.messages[0].answer_versions ?? []).toHaveLength(kept)
   })
 
-  it('claims no other answer under “Previous answers” when there was none', async () => {
+  it('claims no other answer when there was none', async () => {
     chat = CHAT([Q('q1', 'First', { answer_versions: ['Old'] }), A('a1', '', { stopped: true })])
     on('POST', /versions\/0\/use$/, () => json(CHAT([Q('q1', 'First', { answer_versions: [] }), A('a9', 'Old')])))
     await open()
+    await click('Previous version')
     await click('Use this answer')
     expect(document.body.textContent).toContain('This answer is back in the chat.')
-    expect(document.body.textContent).not.toContain('The other one is now under')
+    expect(document.body.textContent).not.toContain('The arrows below it')
   })
 })
 

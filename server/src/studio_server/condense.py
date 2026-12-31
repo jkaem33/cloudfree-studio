@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
+from .chats import hidden_ids
 from .documents import message_text, text_tokens
 from .i18n import msg, register as texts
 from .llm import CONTEXT_LIMIT, max_tokens_for
@@ -199,10 +200,12 @@ def record(chat: dict[str, Any], lo: int, hi: int, text: str, auto: bool) -> dic
 
 
 def with_range(chat: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
-    """The ranges of the chat with this one in place of those it takes in."""
+    """The ranges of the chat with this one in place of those it takes in. Those of a course that is not shown stay."""
     at = {m.get("id"): i for i, m in enumerate(chat["messages"])}
     lo, hi = at[new["first"]], at[new["last"]]
-    return [*(r for a, b, r in active(chat) if b < lo or a > hi), new]
+    hidden = hidden_ids(chat) - {str(key) for key in at}
+    elsewhere = [r for r in chat.get("condensed") or [] if isinstance(r, dict) and hidden & {r.get("first"), r.get("last")}]
+    return [*elsewhere, *(r for a, b, r in active(chat) if b < lo or a > hi), new]
 
 
 # ---- Runs --------------------------------------------------------------------------

@@ -116,6 +116,9 @@ export const api = {
   /** "Use this answer": swaps previous answer `index` with the current one; answers the chat. */
   chooseAnswer: (id: string, message: string, index: number) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}/versions/${index}/use`, { method: 'POST' }),
+  /** Version `index` of a question with everything that followed it; answers the chat. */
+  switchCourse: (id: string, message: string, index: number) =>
+    json<Chat>(`/api/chats/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}/course/${index}`, { method: 'POST' }),
   /** "Discard" for an edit that broke off. */
   discardEdit: (id: string) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ interrupted_edit: null }) }),

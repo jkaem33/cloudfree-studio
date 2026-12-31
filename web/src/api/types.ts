@@ -630,6 +630,8 @@ export interface SystemPrompt {
 
 export interface ChatMessage {
   answer_versions?: string[]
+  /** Own message that was changed: how many versions of it there are, each with what followed it, and which is shown (from 0). */
+  course?: { at: number; count: number }
   id?: string
   role: 'user' | 'assistant'
   content: string

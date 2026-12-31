@@ -296,6 +296,53 @@
 .msg__copy.is-marked {
   color: var(--accent-ink);
 }
+/* always there, unlike the buttons beside it: it is the way back to what was written before */
+.pager {
+  display: inline-flex;
+  align-items: center;
+}
+.pager,
+.pager__what {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+.pager__at {
+  min-width: 5.5ch;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+.pager__btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+}
+.pager__btn[aria-disabled='true'] {
+  color: var(--ink-4);
+  cursor: default;
+}
+.msg-user-actions .pager {
+  margin-left: var(--s-1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pager__btn:not([aria-disabled='true']):hover {
+    background: var(--bg-hover);
+    color: var(--ink);
+  }
+}
+@media (pointer: coarse), (max-width: 743px) {
+  .pager__btn {
+    width: 40px;
+    height: 40px;
+  }
+}
+/* its foot says which answer this is and what can be done: it does not float in the gap below */
+.msg--ai.msg--earlier .msg__foot {
+  position: static;
+  margin-top: var(--s-2);
+}
 .answer-extra {
   margin-top: var(--s-3);
 }

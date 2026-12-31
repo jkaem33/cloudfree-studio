@@ -167,17 +167,11 @@ export const chat = {
   resend: {
     title: 'Answer the question here again?',
     confirm: 'Answer again',
-    body: {
-      one: 'The question is answered again where it stands. The message after it is replaced.',
-      other: 'The question is answered again where it stands. The {count} messages after it are replaced.',
-    },
+    body: 'The question is answered again where it stands, and the chat goes on anew from there. What follows it now is kept: the arrows below the question lead back to it.',
   },
   edit: {
     label: 'Edit message',
-    replaces: {
-      one: 'Replaces the answer after it.',
-      other: 'Replaces the {count} messages after it.',
-    },
+    replaces: 'The chat goes on anew from here. What followed until now is kept.',
     answersAgain: 'A new answer is on its way.',
   },
   /** Under an own message. */
@@ -244,8 +238,8 @@ export const chat = {
     interrupted: 'Interrupted',
     notFinished: 'The answer did not finish.',
     regenerate: 'Regenerate',
-    regenerateTitle: 'Replaces this answer with a new one',
-    regenerateFootTitle: 'Regenerate: replaces this answer',
+    regenerateTitle: 'Writes a new answer. This one is kept.',
+    regenerateFootTitle: 'Regenerate: this answer is kept',
     cutLabel: 'Answer cut short',
     hitLimit: 'The answer reached the length limit.',
     hitLimitAgain: 'The answer reached the length limit again.',

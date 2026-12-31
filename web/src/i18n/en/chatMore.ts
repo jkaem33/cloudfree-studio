@@ -3,11 +3,21 @@ export const chatMore = {
   versions: {
     count: { one: '{count} previous answer', other: '{count} previous answers' },
     nth: 'Previous answer {n}',
+    label: 'Answers to this question',
+    earlier: 'Previous answer',
     use: 'Use this answer',
+    useTitle: 'The chat goes on with this answer. The other one is kept.',
     usedOnly: 'This answer is back in the chat.',
-    used: 'This answer is back in the chat. The other one is now under “Previous answers”.',
+    used: 'This answer is back in the chat. The arrows below it lead to the other one.',
     copy: 'Copy this answer',
     failed: 'The answer could not be brought back: {error}',
+  },
+  pager: {
+    of: '{n} of {count}',
+    back: 'Previous version',
+    forward: 'Next version',
+    question: 'Versions of this question, each with what followed it',
+    failed: 'The other version could not be shown: {error}',
   },
   interruptedEdit: {
     title: 'The answer to your changed question broke off. The earlier messages are back in the chat.',

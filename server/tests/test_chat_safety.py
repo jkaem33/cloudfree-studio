@@ -11,8 +11,8 @@ import threading
 import pytest
 
 from studio_server import enterprise
-from studio_server.chats import ChatStore
-from studio_server.storage import write_json
+from studio_server.chats import ChatStore, chat_file_ids, course_view
+from studio_server.storage import read_json, write_json
 
 from conftest import read_sse, wait_for
 from test_big_ideas import CALL, send, split
@@ -126,15 +126,89 @@ def test_partial_answer_of_a_failed_regenerate_becomes_a_version(tmp_path):
     assert data["messages"][0]["answer_versions"] == ["Ne"] and "replaced" not in data
 
 
-def test_new_answer_replaces_the_tail_for_good(client, fake_llm, settings):
+def test_a_changed_question_keeps_everything_that_followed_the_old_one(client, fake_llm, settings):
     chat = talk(client, fake_llm, ("Eins", "Antwort eins"), ("Zwei", "Antwort zwei"))
-    first = messages(client, chat)[0]["id"]
+    before = messages(client, chat)
+    first = before[0]["id"]
+    assert "course" not in before[0]
     fake_llm.script = ["Neu"]
     post(client, f"/api/chats/{chat}/messages/{first}/edit", {"content": "Eins, aber anders"})
     assert contents(client, chat) == ["Eins, aber anders", "Neu"]
-    # what is gone answered another question
-    assert "answer_versions" not in messages(client, chat)[0]
-    assert "replaced" not in (settings.daten_dir / "chats" / f"{chat}.json").read_text()
+    now = messages(client, chat)[0]
+    assert now["course"] == {"at": 1, "count": 2} and "answer_versions" not in now  # they answered another question
+    stored = (settings.daten_dir / "chats" / f"{chat}.json").read_text()
+    assert "replaced" not in stored and "Antwort zwei" in stored
+    view = client.get(f"/api/chats/{chat}").json()
+    assert "courses" not in view and view["title"] == "Eins, aber anders"
+
+    # it goes on there, and a third version is written
+    fake_llm.script = ["Neu zwei"]
+    send(client, chat, "Weiter")
+    fake_llm.script = ["Drittens"]
+    post(client, f"/api/chats/{chat}/messages/{first}/edit", {"content": "Eins, zum dritten"})
+    course = f"/api/chats/{chat}/messages/{first}/course"
+    old = client.post(f"{course}/0").json()
+    assert [{k: v for k, v in m.items() if k != "course"} for m in old["messages"]] == before and old["title"] == "Eins"
+    assert old["messages"][0]["course"] == {"at": 0, "count": 3}
+    assert [m["content"] for m in client.post(f"{course}/1").json()["messages"]] == ["Eins, aber anders", "Neu", "Weiter", "Neu zwei"]
+    assert [m["content"] for m in client.post(f"{course}/2").json()["messages"]] == ["Eins, zum dritten", "Drittens"]
+    assert client.post(f"{course}/3").status_code == 404
+    assert client.post(f"/api/chats/{chat}/messages/{before[2]['id']}/course/0").status_code == 404
+
+    # from an earlier course the chat goes on like from any other
+    client.post(f"{course}/0")
+    fake_llm.script = ["Antwort drei"]
+    send(client, chat, "Drei")
+    assert "Antwort zwei" in fake_llm.prompts[-1] and "anders" not in fake_llm.prompts[-1]
+    client.post(f"{course}/2")
+    assert len(client.post(f"{course}/0").json()["messages"]) == 6
+
+
+def test_courses_hold_their_files_and_survive_a_damaged_field(tmp_path):
+    store = ChatStore(tmp_path / "chats", tmp_path / "trash")
+    store.dir.mkdir()
+    chat = store.create()["id"]
+    first = store.append(chat, {"role": "user", "content": "Eins", "images": [{"id": "cb-0123456789abcdef", "name": "a.png"}]})
+    store.append(chat, {"role": "assistant", "content": "Antwort"})
+    question = store.append(chat, {"role": "user", "content": "Zwei"})
+    inner = store.append(chat, {"role": "assistant", "content": "Antwort zwei"})
+
+    def edit(message, text, **more):
+        store.replace_user_message(chat, message["id"], text, more)
+        store.append(chat, {"role": "assistant", "content": f"Zu: {text}"})
+        store.keep_new(chat, store.get(chat)["replaced"]["token"])
+
+    # a change below, then one above it: the inner versions go with their course and come back with it
+    edit(question, "Zwei anders")
+    edit(first, "Eins anders", images=[])
+    data = store.get(chat)
+    assert chat_file_ids(data) == {"cb-0123456789abcdef"} and len(data["messages"]) == 2
+    # Studio 4.0.1 looks for the files of a chat here only, and removes the others
+    stored = read_json(store.dir / f"{chat}.json")
+    assert "replaced" not in data and chat_file_ids({"replaced": stored["replaced"]}) == {"cb-0123456789abcdef"}
+    data = store.switch_course(chat, first["id"], 0)
+    assert course_view(data, question["id"]) == {"at": 1, "count": 2}
+    data = store.switch_course(chat, question["id"], 0)
+    assert [m["id"] for m in data["messages"]][-1] == inner["id"]
+
+    # asked again with more below it: that is a course too, only answers are versions
+    edit(first, "Eins")
+    assert course_view(store.get(chat), first["id"]) == {"at": 2, "count": 3}
+    edit(first, "Eins")
+    data = store.get(chat)
+    assert course_view(data, first["id"])["count"] == 3 and data["messages"][0]["answer_versions"] == ["Zu: Eins"]
+
+    # a branch begins with what it shows
+    assert "courses" not in store.branch(chat, first["id"])
+
+    course = next(c for c in data["courses"] if c["question"] == first["id"])
+    course.update(at="x")
+    course["others"][0]["messages"].append({"content": "no role"})
+    data["courses"].append("nothing")
+    write_json(store.dir / f"{chat}.json", data)
+    data = store.get(chat)
+    assert course_view(data, first["id"]) == {"at": 0, "count": 3}
+    assert store.switch_course(chat, first["id"], 1) is not None
 
 
 def test_only_answers_to_the_same_question_are_its_previous_answers(client, fake_llm):

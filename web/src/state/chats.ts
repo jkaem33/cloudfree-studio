@@ -204,11 +204,14 @@ function upToDate(saved: ChatMessage[] | undefined, shown: ChatMessage[] | undef
  *  the newest messages without an id get the newest unknown ones, role by role. */
 function withIds(shown: UiMessage[], saved: ChatMessage[]): UiMessage[] {
   const known = new Set(shown.map((m) => m.id))
+  const courses = new Map(saved.map((m) => [m.id, m.course]))
   const unknown = saved.filter((m) => m.id && !known.has(m.id))
   return shown
     .toReversed()
     .map((m) => {
-      if (m.id || unknown.at(-1)?.role !== m.role) return m
+      // a changed question has one version more now
+      if (m.id) return courses.get(m.id) ? { ...m, course: courses.get(m.id) } : m
+      if (unknown.at(-1)?.role !== m.role) return m
       // which parts of an earlier chat fit is known only there
       const { id, chat_sources } = unknown.pop()!
       return chat_sources ? { ...m, id, chat_sources } : { ...m, id }
@@ -768,8 +771,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           const edited: UiMessage = {
             ...c.messages[at],
             content,
-            // another question: the answers to the old one are no versions of the new one (like the server)
-            answer_versions: content === c.messages[at].content ? withVersions(c.messages, at) : undefined,
+            // only answers to the same question are versions; all else goes with its course (like the server)
+            answer_versions: content === c.messages[at].content && c.messages.slice(at + 1).every((m) => m.role === 'assistant') ? withVersions(c.messages, at) : undefined,
             edited_at: content !== c.messages[at].content ? new Date().toISOString() : c.messages[at].edited_at,
           }
           return { ...c, messages: [...c.messages.slice(0, at), edited, assistant], meta: { ...c.meta, interrupted_edit: null } }
@@ -1087,12 +1090,12 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     }
   }, [activeId])
 
-  /** "Use this answer": a previous answer of an own message takes the place of the current one. */
-  const chooseVersion = useCallback(
-    async (messageId: string, index: number) => {
+  /** What the chat shows changes on the server, without a new answer. */
+  const exchange = useCallback(
+    async (request: (chatId: string) => Promise<Chat>) => {
       if (!activeId) return
       try {
-        const chat = await api.chooseAnswer(activeId, messageId, index)
+        const chat = await request(activeId)
         patchConv(activeId, (c) => ({ ...c, messages: fromServer(chat.messages, c.messages), meta: metaOf(chat) }))
       } catch (err) {
         void syncRef.current(activeId) // refused: show what the server really has
@@ -1101,6 +1104,10 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     },
     [activeId, patchConv],
   )
+  /** "Use this answer": a previous answer of an own message takes the place of the current one. */
+  const chooseVersion = useCallback((messageId: string, index: number) => exchange((id) => api.chooseAnswer(id, messageId, index)), [exchange])
+  /** Another version of a question, with everything that followed it. */
+  const switchCourse = useCallback((messageId: string, index: number) => exchange((id) => api.switchCourse(id, messageId, index)), [exchange])
 
   /** Only what the server knows about the chat besides its messages: its fill, and what is condensed. */
   const refreshMeta = useCallback(async (id: string) => {
@@ -1387,6 +1394,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     send,
     stop,
     chooseVersion,
+    switchCourse,
     discardEdit,
     refreshMeta,
     /** An answer is being written in this chat by another window, or was left behind by this one. */

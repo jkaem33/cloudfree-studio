@@ -15,6 +15,12 @@ server puts them back (`put_back`). If that cannot be written either (full disk)
 waiting there until the next request for this chat (`Assistant.restore`). What an unfinished
 "Edit" had (new question, start of the answer) stays in the chat as `interrupted_edit`.
 
+Once the new answer is saved, nothing is lost either: the answers of a question that was only asked
+again are its `answer_versions`; after a changed question, or one with more below it than answers,
+the chat goes on in a new course and the old one stays whole in `courses` (`_keep_course`):
+`[{question: message id, at, others: [{messages}]}]`. `messages` of the chat is the course that is
+shown, `at` its place among all of them. `switch_course` shows another one.
+
 A **temporary** chat (`temporary: true`) is never written to disk: it lives in `ChatStore.temp`
 until it is deleted, kept (`keep`) or the server ends. `list()`, search, export and backup see
 only files, so they never contain one.
@@ -58,6 +64,7 @@ TITLE_MAX_AUTO = 48
 TITLE_MAX = 120
 PREVIEW_MAX = 120
 VERSIONS_MAX = 10  # previous answers kept per question
+_HELD = "courses"  # `replaced` with this token only names files, see `_for_older_studio`
 ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
 # file in the trash: the chat id, "-2" and so on if the same chat was deleted before
 TRASH_KEY_RE = re.compile(r"^[a-f0-9]{16,32}(-[0-9]{1,4})?$")
@@ -158,9 +165,35 @@ def passes_on_skill_text(chat: dict[str, Any]) -> bool:
     return has_skill_text(chat) or bool(chat.get("unconfirmed"))
 
 
+def _parts(chat: dict[str, Any]) -> list[Any]:
+    """Everything with `messages` in a chat: itself, what a running answer replaces, and the courses that are not shown."""
+    courses = chat.get("courses")
+    others = [c.get("others") for c in (courses if isinstance(courses, list) else []) if isinstance(c, dict)]
+    return [chat, chat.get("replaced"), *(part for parts in others if isinstance(parts, list) for part in parts)]
+
+
 def _all_messages(chat: dict[str, Any]) -> list[dict[str, Any]]:
-    lists = [part.get("messages") for part in (chat, chat.get("replaced")) if isinstance(part, dict)]
+    lists = [part.get("messages") for part in _parts(chat) if isinstance(part, dict)]
     return [m for messages in lists if isinstance(messages, list) for m in messages if isinstance(m, dict)]
+
+
+def hidden_ids(chat: dict[str, Any]) -> set[str]:
+    """Ids of the messages in courses that are not shown."""
+    return {str(m.get("id")) for m in _all_messages({"courses": chat.get("courses")})}
+
+
+def _course(chat: dict[str, Any], message_id: str | None) -> dict[str, Any] | None:
+    return next((c for c in chat.get("courses") or [] if c.get("question") == message_id and c.get("others")), None)
+
+
+def course_view(chat: dict[str, Any], message_id: str | None) -> dict[str, int] | None:
+    """For the page: how many versions there are of this question with what follows it, and which one is shown (from 0)."""
+    course = _course(chat, message_id)
+    return course and {"at": _place(course), "count": len(course["others"]) + 1}
+
+
+def _place(course: dict[str, Any]) -> int:
+    return max(0, min(int(course.get("at") or 0), len(course["others"])))
 
 
 def _any_message_with(chat: dict[str, Any], fields: tuple[str, ...]) -> bool:
@@ -168,17 +201,24 @@ def _any_message_with(chat: dict[str, Any], fields: tuple[str, ...]) -> bool:
 
 
 def chat_file_ids(chat: Any) -> set[str]:
-    """Ids of the images ("cb-…") and documents a chat shows. Messages of a running "Edit" or "Regenerate" wait in
-    `replaced` and may come back, so theirs count too."""
+    """Ids of the images ("cb-…") and documents a chat shows. Messages that wait in `replaced` or `courses` may come back,
+    so theirs count too."""
     used: set[str] = set()
-    for part in (chat, chat.get("replaced")) if isinstance(chat, dict) else ():
-        messages = part.get("messages") if isinstance(part, dict) else None
-        for message in messages if isinstance(messages, list) else []:
-            if isinstance(message, dict):
-                used.update(message_image_ids(message))
-                docs = message.get("documents")
-                used.update(str(d.get("id")) for d in (docs if isinstance(docs, list) else []) if isinstance(d, dict))
+    for message in _all_messages(chat) if isinstance(chat, dict) else []:
+        used.update(message_image_ids(message))
+        docs = message.get("documents")
+        used.update(str(d.get("id")) for d in (docs if isinstance(docs, list) else []) if isinstance(d, dict))
     return used
+
+
+def _for_older_studio(chat: dict[str, Any]) -> dict[str, Any]:
+    """The chat as it is written. Studio 4.0.1 does not know `courses` and would remove the files that only they show;
+    it also looks for files in `replaced`, and leaves alone what belongs to no question there."""
+    if chat.get("replaced") or not (files := chat_file_ids({"courses": chat.get("courses")}) - chat_file_ids(chat | {"courses": None})):
+        return chat
+    message = {"id": _HELD, "role": "user", "content": "", "images": [{"id": i} for i in sorted(files) if i.startswith("cb-")],
+               "documents": [{"id": i} for i in sorted(files) if not i.startswith("cb-")]}
+    return {**chat, "replaced": {"token": _HELD, "messages": [message]}}
 
 
 def file_ids_in(raw: bytes) -> set[str]:
@@ -254,6 +294,7 @@ _CHAT = {
     "messages": [_MESSAGE], "summary_of": {"id": str, "title": str}, "continued_in": {"id": str, "title": str},
     "connections": [str], "unconfirmed": [str], "refused_notes": [str], "imported": {"from": str, "at": str, "updated_at": str},
     "interrupted_edit": _EDIT, "replaced": {"token": str, "messages": [_MESSAGE], "interrupted_edit": _EDIT},
+    "courses": [{"question": str, "at": _NUMBER, "others": [{"messages": [_MESSAGE]}]}],
     "condensed": [{**dict.fromkeys(("id", "first", "last", "text", "created_at"), str), "saved": _NUMBER}],
     "recap": {"message_id": str, "text": str, "at": str}, "follow_ups": dict,
 }
@@ -268,9 +309,11 @@ def readable_chat(raw: bytes, chat_id: str | None = None) -> dict[str, Any] | No
     if not _valid_chat(data, chat_id):
         return None
     chat = fitting(data, _CHAT)
-    replaced = chat.get("replaced")
-    if replaced:  # these may come back as messages
-        replaced["messages"] = [m for m in replaced.get("messages") or [] if isinstance(m.get("role"), str)]
+    if (chat.get("replaced") or {}).get("token") == _HELD:
+        del chat["replaced"]
+    for part in _parts(chat)[1:]:
+        if part:  # these may come back as messages
+            part["messages"] = [m for m in part.get("messages") or [] if isinstance(m.get("role"), str)]
     for message in _all_messages(chat):
         for doc in message.get("documents") or []:
             doc["pages"] = [filled(page, {"n": number, "text": ""}) for number, page in enumerate(doc.get("pages") or [], 1)]
@@ -420,7 +463,7 @@ class ChatStore:
         path = self._path(chat["id"])
         assert path is not None
         try:
-            write_json(path, chat)
+            write_json(path, _for_older_studio(chat))
         except OSError as exc:
             # An answer cannot be asked for again just like that; for anything else the person hears at once that it did not work
             if not platform_support.disk_full(exc) or not self.answering(chat["id"]):
@@ -522,9 +565,9 @@ class ChatStore:
     def replace_user_message(
         self, chat_id: str, message_id: str, content: str, extra: dict[str, Any] | None = None
     ) -> dict[str, Any] | None:
-        """Change an own message and remove everything after it (no branching).
+        """Change an own message and remove everything after it.
 
-        The removed messages wait in `replaced`, see `put_back`. None if the message does not
+        The removed messages wait in `replaced`, see `put_back` and `keep_new`. None if the message does not
         exist or is not an own message.
         """
         chat = self.get(chat_id)
@@ -756,11 +799,52 @@ class ChatStore:
         chat["messages"] = msgs[: idx + 1]
 
     def keep_new(self, chat_id: str, token: str) -> None:
-        """The new answer is saved: the replaced messages are no longer needed."""
+        """The new answer is saved: the replaced messages become an earlier course of the chat."""
         chat = self.get(chat_id)
         if chat is not None and (chat.get("replaced") or {}).get("token") == token:
-            del chat["replaced"]
+            self._keep_course(chat, chat.pop("replaced").get("messages") or [])
             self._write(chat)
+
+    @staticmethod
+    def _keep_course(chat: dict[str, Any], old: list[dict[str, Any]]) -> None:
+        """The old question with everything that followed it stays, unless only its answers followed and the question
+        is the same: those are its `answer_versions`."""
+        if len(old) < 2:
+            return
+        now = next((m for m in chat["messages"] if m.get("id") == old[0].get("id")), None)
+        if now is None or (now.get("content") == old[0].get("content") and all(m.get("role") == "assistant" for m in old[1:])):
+            return
+        now.pop("answer_versions", None)  # they went with their course
+        course = _course(chat, now["id"])
+        if course is None:
+            course = {"question": now["id"], "at": 0, "others": []}
+            chat["courses"] = [*(c for c in chat.get("courses") or [] if c.get("question") != now["id"]), course]
+        course["others"].insert(_place(course), {"messages": old})
+        course["at"] = len(course["others"])
+
+    def switch_course(self, chat_id: str, message_id: str, index: int) -> dict[str, Any] | None:
+        """Show another version of a question with everything that followed it; the one shown until now stays among
+        them. No new `updated_at`: nothing was written. None if question or version do not exist."""
+        chat = self.get(chat_id)
+        if chat is None:
+            return None
+        msgs, course = chat["messages"], _course(chat, message_id)
+        idx = next((i for i, m in enumerate(msgs) if m.get("id") == message_id), None)
+        if idx is None or course is None or not 0 <= index <= len(course["others"]):
+            return None
+        at = _place(course)
+        if index == at:
+            return chat
+        every = [*course["others"][:at], {"messages": msgs[idx:]}, *course["others"][at:]]
+        shown = every.pop(index)["messages"]
+        if not shown or shown[0].get("id") != message_id:
+            return None
+        course.update(at=index, others=every)
+        chat["messages"] = [*msgs[:idx], *shown]
+        if chat.get("auto_title", True) and not any(m.get("role") == "user" for m in msgs[:idx]):
+            chat["title"] = auto_title(shown[0].get("content") or "")
+        self._write(chat)
+        return chat
 
     def put_back(self, chat_id: str, token: str | None = None) -> bool:
         """No new answer came: put the replaced messages back. False if there are none.
@@ -871,7 +955,7 @@ class ChatStore:
         chat = self._trash_read(target)
         if chat is not None:
             try:
-                write_json(target, {**chat, "deleted_at": now_iso()})
+                write_json(target, _for_older_studio({**chat, "deleted_at": now_iso()}))
             except OSError:  # full disk: it is in the trash, only without the date
                 log.exception("Chat %s: could not note when it was deleted", path.name)
         return True

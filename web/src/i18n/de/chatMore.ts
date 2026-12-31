@@ -5,11 +5,21 @@ export const chatMore: Shape<typeof en> = {
   versions: {
     count: { one: '{count} frühere Antwort', other: '{count} frühere Antworten' },
     nth: 'Frühere Antwort {n}',
+    label: 'Antworten auf diese Frage',
+    earlier: 'Frühere Antwort',
     use: 'Diese Antwort verwenden',
+    useTitle: 'Der Chat geht mit dieser Antwort weiter. Die andere bleibt erhalten.',
     usedOnly: 'Diese Antwort steht wieder im Chat.',
-    used: 'Diese Antwort steht wieder im Chat. Die andere findest du jetzt unter „Frühere Antworten“.',
+    used: 'Diese Antwort steht wieder im Chat. Mit den Pfeilen darunter findest du die andere.',
     copy: 'Diese Antwort kopieren',
     failed: 'Die Antwort ließ sich nicht zurückholen: {error}',
+  },
+  pager: {
+    of: '{n} von {count}',
+    back: 'Vorige Fassung',
+    forward: 'Nächste Fassung',
+    question: 'Fassungen dieser Frage, jede mit ihrem Verlauf',
+    failed: 'Die andere Fassung ließ sich nicht zeigen: {error}',
   },
   interruptedEdit: {
     title: 'Die Antwort auf deine geänderte Frage ist abgebrochen. Die früheren Nachrichten sind wieder im Chat.',

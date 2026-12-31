@@ -45,7 +45,7 @@ from .dictation import (
     whisper_folder,
 )
 from .chat_context import PROFILES, ChatContext, ContextError
-from .chats import ChatStore, chat_file_ids, has_foreign_text, last_message_id, passes_on_skill_text, shown_files
+from .chats import ChatStore, chat_file_ids, course_view, has_foreign_text, last_message_id, passes_on_skill_text, shown_files
 from .chat_search import QUERY_MAX, ChatSearch, asks_back
 from .documents import (
     EXTRACT_TIMEOUT,
@@ -2358,10 +2358,11 @@ def create_app(
             # The UI shows the continuously saved partial answer itself (live or "answering …")
             messages = [m for m in messages if not m.get("partial")]
         return {
-            # `replaced` only waits on disk for the new answer (ChatStore.put_back)
-            **{k: v for k, v in chat.items() if k != "replaced"},
+            # `replaced` only waits on disk for the new answer (ChatStore.put_back), `courses` until one is asked for
+            **{k: v for k, v in chat.items() if k not in ("replaced", "courses")},
             # Documents without their text (that comes via /api/chats/{id}/dokumente/{doc})
-            "messages": [public_message(m, studio.documents.has_original) for m in messages],
+            "messages": [{**public_message(m, studio.documents.has_original), **({"course": course} if (course := course_view(chat, m.get("id"))) else {})}
+                         for m in messages],
             "pinned": bool(chat.get("pinned")),
             "generating": generating,
             "unsaved": chat["id"] in studio.chats.unsaved,
@@ -2498,6 +2499,16 @@ def create_app(
             chat = studio.chats.use_version(chat_id, message_id, index)
         except ValueError as exc:
             raise HTTPException(409, msg("app.version_cards")) from exc
+        if chat is None:
+            raise HTTPException(404, msg("app.message_missing"))
+        studio.publish_chat(chat_id)
+        return chat_view(chat)
+
+    @app.post("/api/chats/{chat_id}/messages/{message_id}/course/{index}")
+    async def switch_course(chat_id: str, message_id: str, index: int):
+        """An earlier version of a question, with everything that followed it then (and back)."""
+        studio.assistant.check_can_start(chat_id, as_shown=True)
+        chat = studio.chats.switch_course(chat_id, message_id, index)
         if chat is None:
             raise HTTPException(404, msg("app.message_missing"))
         studio.publish_chat(chat_id)

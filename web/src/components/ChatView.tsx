@@ -5,7 +5,7 @@ import { usePreload } from '../lib/preload'
 import { useUnsaved } from '../lib/unsaved'
 import type { OpenedFiles } from '../lib/openedFiles'
 import { AnswerEditor } from './AnswerEditor'
-import { AnswerVersions, InterruptedEdit } from './AnswerVersions'
+import { AnswerVersions, EarlierAnswer, InterruptedEdit, Pager, useEarlierAnswer } from './AnswerVersions'
 import { Collections, useFolderChoice } from './Collections'
 import { Prompts, savedPrompts } from './Prompts'
 import { AutoRead, Speech, useReader } from './Speech'
@@ -184,8 +184,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   /** "Remember this": the draft note under a turn (from "merk dir …"/"remember …" or the Remember action). */
   const [noteFor, setNoteFor] = useState<{ key: string; text: string } | null>(null)
   const [dismissedNotes, setDismissedNotes] = useState<Set<string>>(() => new Set())
-  /** "Send again" in the middle of a chat replaces what follows: ask first. */
-  const [confirmResend, setConfirmResend] = useState<{ id: string; content: string; after: number } | null>(null)
+  /** "Send again" in the middle of a chat puts what follows aside: ask first. */
+  const [confirmResend, setConfirmResend] = useState<{ id: string; content: string } | null>(null)
   // each chat has its own unsent message, and so has the new one
   /** Name of the unsent message shown here. Its attachments and what went wrong with it belong to it too. */
   const here = !activeId && chats.temporary ? TEMPORARY_DRAFT : chatDraft(activeId)
@@ -820,7 +820,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const resend = (m: UiMessage, index: number) => {
     const after = messages.length - 1 - index
     if (after === 0) void run('', { kind: 'regenerate' })
-    else if (m.id) setConfirmResend({ id: m.id, content: m.content, after })
+    else if (m.id) setConfirmResend({ id: m.id, content: m.content })
   }
 
   // "Regenerate": the last answer makes way for a new one
@@ -1028,7 +1028,15 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     discardEdit: chats.discardEdit,
     remember: (m) => setNoteFor({ key: m.key, text: noteDraftFrom(m.content) }),
     resend: (m) => resend(m, messages.findIndex((x) => x.key === m.key)),
-    chooseVersion: async (m, index) => { if (m.id) await chats.chooseVersion(m.id, index) },
+    chooseVersion: async (m, index) => {
+      if (!m.id) return
+      await chats.chooseVersion(m.id, index)
+      // the button that did it is gone
+      requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(m.id!)}"] + .msg-turn .pager [data-step="-1"]`)?.focus({ preventScroll: true }))
+    },
+    switchCourse: (m, index) => {
+      if (m.id) chats.switchCourse(m.id, index).catch((err: unknown) => toast(t('chatMore.pager.failed', { error: errorText(err) }), 'error'))
+    },
     openChat: (id) => void openSourceChat(id),
   })
   const answered = !!activeId && messages.some((m) => m.role === 'assistant' && !m.pending)
@@ -1368,6 +1376,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     canResend={canResend}
                     canBranch={!branching}
                     docsFrom={answerDocs.get(m.key)}
+                    question={messages[i - 1]?.role === 'user' ? messages[i - 1] : undefined}
                     sources={answerSources.get(m.key)}
                     onOpenPage={openPage}
                     onOpenSource={setShownPassage}
@@ -1408,9 +1417,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                 m={m}
                 condensed={flow.isCondensed(m)}
                 edit={isEditing ? editing : null}
-                replaces={isEditing ? messages.length - 1 - i : 0}
+                replaces={!!next}
                 interrupted={interrupted && interrupted.message_id === m.id ? interrupted : null}
-                swaps={next?.role === 'assistant' && !!next.content}
                 answering={answering}
                 writes={!answering && !next?.content && !messages[i + 2]}
                 // no answer follows this question and none is on its way: the turn was lost
@@ -1679,7 +1687,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
           if (c) void run(c.content, { kind: 'edit', messageId: c.id })
         }}
       >
-        {t('chat.resend.body', { count: confirmResend?.after ?? 0 })}
+        {t('chat.resend.body')}
       </ConfirmDialog>
       <DocumentPanel
         view={panel}
@@ -1746,11 +1754,12 @@ type TurnActions = {
   remember: (m: UiMessage) => void
   resend: (m: UiMessage) => void
   chooseVersion: (m: UiMessage, index: number) => Promise<void>
+  switchCourse: (m: UiMessage, index: number) => void
   openChat: (id: string) => void
 }
 
 /** An answer in its place. Memoised, like the question: a long chat is not drawn again at every key typed below it. */
-const AnswerTurn = memo(function AnswerTurn({ m, chatId, gone, modelName, stream, offline, newest, place, condensed, minHeight, goesOn, canResend, canBranch, docsFrom, sources, onOpenPage, onOpenSource, around, more, again, canAnswer, answered, act, cards }: {
+const AnswerTurn = memo(function AnswerTurn({ m, chatId, gone, modelName, stream, offline, newest, place, condensed, minHeight, goesOn, canResend, canBranch, docsFrom, question, sources, onOpenPage, onOpenSource, around, more, again, canAnswer, answered, act, cards }: {
   m: UiMessage
   chatId: string | null
   /** The chat was deleted elsewhere. */
@@ -1768,6 +1777,8 @@ const AnswerTurn = memo(function AnswerTurn({ m, chatId, gone, modelName, stream
   canBranch: boolean
   /** The question whose documents "(p. 3)" in the answer means. */
   docsFrom?: UiMessage
+  /** The question right above, with its earlier answers. */
+  question?: UiMessage
   sources?: KnowledgePassage[]
   onOpenPage: (doc: ChatDocument, page: number | null, choices?: ChatDocument[]) => void
   onOpenSource: (p: KnowledgePassage) => void
@@ -1785,10 +1796,22 @@ const AnswerTurn = memo(function AnswerTurn({ m, chatId, gone, modelName, stream
   const last = place === 'last'
   const ready = !!chatId && !!m.id && !m.pending && !!m.content && !gone
   const pageDocs = useMemo(() => docsFrom?.documents?.filter((d) => d.kind === 'pdf' || d.kind === 'pptx'), [docsFrom])
+  const earlier = useEarlierAnswer(m, m.pending ? undefined : question?.answer_versions, newest, false)
   const choice = useMemo<ChoiceTarget>(() => (canAnswer ? { onAnswer: act.answerChoice, onOther: act.focusInput } : { answered }), [canAnswer, answered, act])
   return (
-    <div className={cx('msg-turn', condensed && 'is-condensed')} data-msg-id={m.id}>
-      <AssistantMessage
+    <div ref={earlier.turn} className={cx('msg-turn', condensed && 'is-condensed')} data-msg-id={m.id}>
+      {earlier.shown != null && question ? (
+        <EarlierAnswer
+          text={question.answer_versions?.[earlier.shown] ?? ''}
+          pager={earlier.pager}
+          last={newest}
+          minHeight={minHeight}
+          onUse={() => act.chooseVersion(question, earlier.shown!)}
+          swaps={!!m.content}
+          disabled={!canResend}
+        />
+      ) : <AssistantMessage
+        pager={earlier.pager}
         m={m}
         chatId={chatId}
         modelName={modelName}
@@ -1814,22 +1837,20 @@ const AnswerTurn = memo(function AnswerTurn({ m, chatId, gone, modelName, stream
         choice={choice}
       >
         {cards}
-      </AssistantMessage>
+      </AssistantMessage>}
     </div>
   )
 })
 
 /** A question with everything that went along with it. */
-const QuestionTurn = memo(function QuestionTurn({ m, condensed, edit, replaces, interrupted, swaps, answering, writes, lost, canResend, coarse, onOpenPage, onOpenSource, onOpenImage, act, card }: {
+const QuestionTurn = memo(function QuestionTurn({ m, condensed, edit, replaces, interrupted, answering, writes, lost, canResend, coarse, onOpenPage, onOpenSource, onOpenImage, act, card }: {
   m: UiMessage
   condensed: boolean
   /** It is being changed. */
   edit: Edit | null
-  /** How many messages below it a changed question replaces. */
-  replaces: number
+  /** Messages stand below it that make way for the new answer. */
+  replaces: boolean
   interrupted: NonNullable<ChatsApi['active']>['meta']['interrupted_edit']
-  /** An answer stands below it that an earlier version can take the place of. */
-  swaps: boolean
   answering: boolean
   /** The answer to its research can still be written. */
   writes: boolean
@@ -1846,14 +1867,6 @@ const QuestionTurn = memo(function QuestionTurn({ m, condensed, edit, replaces, 
   return (
     <div className={cx('msg-turn', condensed && 'is-condensed')} data-msg-id={m.id}>
       <h2 className="sr-only">{t('chat.view.you')}</h2>
-      {!!m.answer_versions?.length && !edit && (
-        <AnswerVersions
-          versions={m.answer_versions}
-          swaps={swaps}
-          disabled={!canResend}
-          onUse={m.id ? (index) => act.chooseVersion(m, index) : undefined}
-        />
-      )}
       {interrupted && !edit && (
         <InterruptedEdit edit={interrupted} disabled={!canResend} onUse={() => act.edit(m, interrupted.content)} onDiscard={act.discardEdit} />
       )}
@@ -1868,7 +1881,9 @@ const QuestionTurn = memo(function QuestionTurn({ m, condensed, edit, replaces, 
         ) : (
           <>
             <OwnText text={m.content} />
-            <UserActions m={m} canEdit={canResend && !!m.id} onEdit={() => act.edit(m, m.content)} onRemember={() => act.remember(m)} />
+            <UserActions m={m} canEdit={canResend && !!m.id} onEdit={() => act.edit(m, m.content)} onRemember={() => act.remember(m)}>
+              {m.course && <Pager label={t('chatMore.pager.question')} {...m.course} disabled={!canResend} onGo={(to) => act.switchCourse(m, to)} />}
+            </UserActions>
           </>
         )}
       </div>
@@ -1878,6 +1893,9 @@ const QuestionTurn = memo(function QuestionTurn({ m, condensed, edit, replaces, 
       )}
       {lost && !edit && !(m.research && lost === 'last') && (
         <LostReply disabled={!canResend} hint={lost === 'last' ? t('chat.view.lostHintLast') : t('chat.view.lostHintMiddle')} onResend={() => act.resend(m)} />
+      )}
+      {lost && !edit && !!m.answer_versions?.length && (
+        <AnswerVersions versions={m.answer_versions} disabled={!canResend} onUse={(index) => act.chooseVersion(m, index)} />
       )}
     </div>
   )
@@ -1893,7 +1911,7 @@ function EditBox({
   coarse,
 }: {
   text: string
-  replaces: number
+  replaces: boolean
   onChange: (t: string) => void
   onCancel: () => void
   onSubmit: () => void
@@ -1944,7 +1962,7 @@ function EditBox({
       />
       <div className="msg-edit__bar">
         <span className="msg-edit__hint">
-          {replaces > 0 ? t('chat.edit.replaces', { count: replaces }) : t('chat.edit.answersAgain')}
+          {replaces ? t('chat.edit.replaces') : t('chat.edit.answersAgain')}
         </span>
         <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>
           {t('common.action.cancel')}
@@ -1958,7 +1976,7 @@ function EditBox({
 }
 
 /** Under an own message (on hover or focus): edit, remember as a note, copy. */
-function UserActions({ m, canEdit, onEdit, onRemember }: { m: UiMessage; canEdit: boolean; onEdit: () => void; onRemember: () => void }) {
+function UserActions({ m, canEdit, onEdit, onRemember, children }: { m: UiMessage; canEdit: boolean; onEdit: () => void; onRemember: () => void; children?: React.ReactNode }) {
   const t = useT()
   const [copied, setCopied] = useState(false)
   const mayCopy = useCopyAllowed()
@@ -1997,6 +2015,7 @@ function UserActions({ m, canEdit, onEdit, onRemember }: { m: UiMessage; canEdit
         </button>
       )}
       {m.edited_at && <span className="msg-user-actions__edited">{t('chat.user.edited')}</span>}
+      {children}
     </div>
   )
 }
@@ -2299,6 +2318,7 @@ function AssistantMessage({
   around,
   again,
   choice,
+  pager,
   children,
 }: {
   m: UiMessage
@@ -2332,6 +2352,8 @@ function AssistantMessage({
   again: MenuEntry[]
   /** What a question with buttons in this answer can do. */
   choice: ChoiceTarget
+  /** Leads to the earlier answers. */
+  pager?: React.ReactNode
   /** The card for a note. Inside, because the room kept free below the newest question would hide it. */
   children?: React.ReactNode
 }) {
@@ -2520,6 +2542,7 @@ function AssistantMessage({
         )}
         {done && (
           <div className={cx('msg__foot', wasLive.current && 'is-fresh')}>
+            {pager}
             {numbers && <span className="msg__stats msg__numbers" title={t('chat.answer.statsTitle')}>{numbers}</span>}
             {state && <span className="msg__stats">{state}</span>}
             {m.stopped && !cut && !broken && onContinue && <ContinueButton onContinue={onContinue} disabled={!canRegenerate} />}
@@ -2567,6 +2590,7 @@ function AssistantMessage({
             {around?.buttons}
           </div>
         )}
+        {!done && !live && !m.pending && pager && <div className="msg__foot">{pager}</div>}
         {done && around?.below}
         {children}
       </div>
