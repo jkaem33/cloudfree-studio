@@ -465,6 +465,8 @@ def _stored_language(monkeypatch):
 
     # Without the next questions: they are one more run of the model after every answer (test_chat_hints.py)
     monkeypatch.setattr(preferences, "DEFAULTS", {**preferences.DEFAULTS, "language": TEST_LANG, "chat_follow_ups": False})
+    # A new home takes the language of the computer: the tests must not depend on the one they run on (test_i18n.py)
+    monkeypatch.setattr(preferences, "first_language", lambda settings: None)
     i18n.set_fallback(lambda: TEST_LANG)
     yield
     i18n.set_fallback(None)

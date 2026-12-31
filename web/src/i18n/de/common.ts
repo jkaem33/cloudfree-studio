@@ -88,6 +88,9 @@ export const common: Shape<typeof en> = {
     hint: 'Menüs, Knöpfe und Meldungen. Deine Chats und Texte bleiben, wie du sie geschrieben hast.',
     en: 'English',
     de: 'Deutsch',
+    first: 'Studio ist auf Deutsch, weil dein Computer oder Browser auf Deutsch eingestellt ist.',
+    /** in the other language, for whoever does not read this one */
+    switchTo: 'Switch to English',
     changed: 'Sprache auf Deutsch gestellt',
   },
 }

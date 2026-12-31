@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import os
+import plistlib
 import signal
 import socket
 import stat
@@ -1226,3 +1227,36 @@ def test_a_new_data_folder_on_a_real_windows(tmp_path):
 def test_the_access_list_of_a_real_folder():
     assert ps.open_to_all_accounts(Path(os.environ["SystemRoot"])) is True
     assert ps.open_to_all_accounts(Path.home()) is not None
+
+
+@pytest.mark.parametrize("env, expected", [
+    ({"LANG": "de_DE.UTF-8"}, "de_DE.UTF-8"),
+    ({"LANG": "en_US.UTF-8", "LC_ALL": "de_AT.UTF-8"}, "de_AT.UTF-8"),
+    ({"LANG": "en_US.UTF-8", "LANGUAGE": "de:en"}, "de"),
+    ({"LANG": "C.UTF-8", "LANGUAGE": "de"}, None),
+    ({}, None),
+])
+def test_the_language_of_a_linux_computer(monkeypatch, env, expected):
+    for name in ("LANG", "LANGUAGE", "LC_ALL", "LC_MESSAGES"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    with ps.simulate_os("linux"):
+        assert ps.system_language() == expected
+
+
+def test_the_language_of_a_mac_and_of_windows(monkeypatch, tmp_path):
+    monkeypatch.setattr(ps.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.delenv("LC_MESSAGES", raising=False)
+    monkeypatch.delenv("LANGUAGE", raising=False)
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    preferences = tmp_path / "Library" / "Preferences"
+    preferences.mkdir(parents=True)
+    with ps.simulate_os("macos"):
+        assert ps.system_language() == "en_US.UTF-8"  # not readable: what the terminal says
+        (preferences / ".GlobalPreferences.plist").write_bytes(plistlib.dumps({"AppleLanguages": ["de-DE", "en-DE"]}))
+        assert ps.system_language() == "de-DE"
+    monkeypatch.setattr(ps, "_winapi", lambda: SimpleNamespace(ui_language=lambda: 0x0C07))
+    with ps.simulate_os("windows"):
+        assert ps.system_language() == "de_AT"

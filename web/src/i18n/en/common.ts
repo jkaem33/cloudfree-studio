@@ -92,6 +92,9 @@ export const common = {
     hint: 'Menus, buttons and messages. Your chats and texts stay as you wrote them.',
     en: 'English',
     de: 'Deutsch',
+    first: 'Studio is in English. It also speaks German.',
+    /** in the other language, for whoever does not read this one */
+    switchTo: 'Auf Deutsch umstellen',
     changed: 'Language set to English',
   },
 }

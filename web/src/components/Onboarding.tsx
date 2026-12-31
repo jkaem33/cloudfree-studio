@@ -33,6 +33,7 @@ import {
   type Pace,
   type SetProgress,
 } from '../lib/models'
+import { useLanguageNotice } from './FirstLanguage'
 import { BrandMark, ErrorNote, Segmented, Spinner, cx, useAnnounce, useToast, useToastHost } from './ui'
 import { LicenseLink } from './Models'
 import { getLang, setLang, t as translate, tDynamic, useLang, useT, type Lang } from '../i18n'
@@ -125,6 +126,7 @@ export function Onboarding({ onFinish, suppressed = false }: { onFinish: () => v
   const [rec, setRec] = useState<Recommendations | null>(null)
   const [setAside, setSetAside] = useState(setAsideNow)
   const [open, setOpen] = useState(false)
+  const { keep: keepLanguage } = useLanguageNotice()
 
   useNextChat(open)
 
@@ -173,6 +175,7 @@ export function Onboarding({ onFinish, suppressed = false }: { onFinish: () => v
     <OnboardingDialog
       initial={rec}
       onLater={() => {
+        keepLanguage()
         try {
           sessionStorage.setItem(LATER_KEY, '1')
         } catch {
@@ -182,6 +185,7 @@ export function Onboarding({ onFinish, suppressed = false }: { onFinish: () => v
         setOpen(false)
       }}
       onDone={() => {
+        keepLanguage()
         setOpen(false)
         setSetAside(true)
         void modelsApi.finishOnboarding(true).catch(() => undefined)
@@ -228,6 +232,7 @@ function useTimeLeft(models: Model[], ids: string[] | null, progress: SetProgres
 function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendations; onLater: () => void; onDone: () => void }) {
   const tr = useT()
   const lang = useLang()
+  const language = useLanguageNotice()
   const { patchSettings, connection, status } = useStudio()
   const announce = useAnnounce()
   // Windows/Linux: name once what this version does not have here (images on an ARM processor)
@@ -455,6 +460,7 @@ function OnboardingDialog({ initial, onLater, onDone }: { initial: Recommendatio
           <p className="ob__lead" id={leadId}>
             {phase === 'choose' ? tr('models.onboarding.lead') : phase === 'progress' && !chatReady ? (firstLeft ? tr('models.onboarding.leadProgressEta', { eta: firstLeft }) : tr('models.onboarding.leadProgress')) : tr('models.onboarding.leadReady')}
           </p>
+          {language.text && <p className="ob__note">{language.text}</p>}
         </div>
 
         {phase === 'choose' && (

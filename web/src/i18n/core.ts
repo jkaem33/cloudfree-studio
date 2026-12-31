@@ -33,7 +33,18 @@ function readStored(): Lang | null {
   }
 }
 
-let current: Lang = readStored() ?? DEFAULT_LANG
+/**
+ * Before anybody chose: the language of this Studio, which the server writes into the page. A new Studio took the one
+ * of the computer (`data-lang-auto`); then a German browser counts too.
+ */
+export function firstLang(server?: Lang): Lang {
+  if (typeof document === 'undefined') return DEFAULT_LANG
+  const { lang, dataset } = document.documentElement
+  const known = server ?? (isLang(lang) ? lang : DEFAULT_LANG)
+  return (server || 'langAuto' in dataset) && /^de\b/i.test(navigator.language) ? 'de' : known
+}
+
+let current: Lang = readStored() ?? firstLang()
 const listeners = new Set<() => void>()
 
 function applyDocumentLang(lang: Lang) {
@@ -58,7 +69,7 @@ export function getLocale(lang: Lang = current): string {
   return LOCALES[lang]
 }
 
-/** Did the person pick a language in this browser (as opposed to the default)? */
+/** Did the person pick a language in this browser? */
 export function hasStoredLang(): boolean {
   return readStored() != null
 }

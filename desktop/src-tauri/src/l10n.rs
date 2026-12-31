@@ -1,4 +1,4 @@
-//! Every text the desktop shell shows, in English (default) and German.
+//! Every text the desktop shell shows, in English and German.
 //!
 //! The wording follows `mac-app/Sources/L10n.swift` wherever the same text exists there.
 //! Where the language comes from, strongest first:

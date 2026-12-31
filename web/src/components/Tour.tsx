@@ -8,6 +8,7 @@ import { openModelsPage } from '../state/models'
 import { useStudio } from '../state/studio'
 import { useT } from '../i18n'
 import { modalOpen } from './Controls'
+import { useLanguageNotice } from './FirstLanguage'
 import { useShortcutText } from './ShortcutKeys'
 import { COARSE_QUERY, IconButton, useAnnounce, useMediaQuery } from './ui'
 import './tour.css'
@@ -69,6 +70,8 @@ export function Tour({ onEnd }: { onEnd: () => void }) {
       covered: document.querySelector('dialog[open]') !== null,
     }
     setView((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
+    // started from the settings: the questions of the chat behind them are none that were asked now
+    if (step?.page === 'chat' && !start.current && !world.chat) return
     start.current ??= world
     if (step && !praise && step.done(world, start.current, last.current ?? world)) setPraise(true)
     last.current = world
@@ -197,6 +200,7 @@ export function TourOffer() {
   const t = useT()
   const announce = useAnnounce()
   const { status, connection } = useStudio()
+  const language = useLanguageNotice()
   const [open, setOpen] = useState(false)
   const ready = connection !== 'offline' && !!status?.models && !status.models.needs_setup
   useEffect(() => {
@@ -225,10 +229,12 @@ export function TourOffer() {
       window.clearTimeout(timer)
     }
   }, [ready, open, announce, t])
+  const { keep } = language
   const close = useCallback(() => {
     rememberTour()
+    keep()
     setOpen(false)
-  }, [])
+  }, [keep])
   // whoever starts to write has found the most important place: the offer gets out of the way
   useEffect(() => {
     if (!open) return
@@ -242,6 +248,7 @@ export function TourOffer() {
   return createPortal(
     <section className="tour-card tour-card--offer" aria-label={t('appMore.tour.name')}>
       <p>{t('appMore.tour.offer')}</p>
+      {language.text && <><p>{language.text}</p><p>{language.button}</p></>}
       <footer>
         <button type="button" className="btn btn--ghost btn--sm" onClick={close}>{t('appMore.tour.no')}</button>
         <button type="button" className="btn btn--primary btn--sm" onClick={() => { close(); openMore('tour') }}>{t('appMore.tour.start')}</button>

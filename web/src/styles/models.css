@@ -618,6 +618,9 @@
   color: var(--ink-3);
   text-wrap: pretty;
 }
+.ob__lead + .ob__note {
+  margin-top: var(--s-2);
+}
 .ob__note--wait {
   color: var(--wait-ink);
 }

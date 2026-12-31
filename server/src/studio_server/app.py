@@ -65,7 +65,7 @@ from .documents import (
     text_tokens,
 )
 from . import app_messages  # noqa: F401 - registers the app.* messages
-from . import i18n
+from . import i18n, preferences
 from .config import MODEL_NAME, TOP_DIRS, Settings, load_settings, remember_models_drive
 from .i18n import msg
 from .diagnostics import Metrics, engine_builds, graphics, versions
@@ -442,6 +442,7 @@ class WarteschlangeIn(BaseModel):
 class EinstellungenIn(BaseModel):
     """Only the sent fields change; null means "default" for idle and "never" for the trash."""
     language: Literal["en", "de"] | None = None
+    language_auto: StrictBool | None = None
     leerlauf_minuten: StrictInt | None = None
     standardformat: str | None = Field(default=None, max_length=40)
     papierkorb_tage: StrictInt | None = None
@@ -493,6 +494,7 @@ class Studio:
         idle_after: float | None = None,
         updates: UpdateManager | None = None,
     ) -> None:
+        first_language = preferences.first_language(settings)
         settings.ensure_dirs()
         self.settings = settings
         # Version of the running server (for /api/status, the update check and exports)
@@ -530,6 +532,8 @@ class Studio:
             self.llm.resources = self.betrieb
         # Settings from the UI (data/settings.json, legacy daten/einstellungen.json)
         self.einstellungen = Einstellungen(settings.settings_file, tuple(SIZES))
+        if first_language:
+            self.einstellungen.update({"language": first_language, "language_auto": True})
         # Messages outside a request (background work, status) follow the stored language
         i18n.set_fallback(lambda: self.einstellungen.language)
         # The Draw Things engine (image_engines.py is the seam for other engines)
@@ -3464,7 +3468,7 @@ def create_app(
         static = settings.static_dir.resolve()
         index = static / "index.html"
         built = _built_file(static, full_path)
-        if built is not None:
+        if built is not None and built != index:
             cache = (
                 "public, max-age=31536000, immutable"
                 if full_path.startswith("assets/")
@@ -3472,7 +3476,11 @@ def create_app(
             )
             return FileResponse(built, headers={"Cache-Control": cache})
         if index.is_file():
-            return FileResponse(index, headers={"Cache-Control": "no-cache"})
+            # The page starts in the language of this Studio, before it has asked for the settings
+            page = await asyncio.to_thread(index.read_text, "utf-8")
+            stored = studio.einstellungen
+            lang = f'<html lang="{stored.language}"' + (" data-lang-auto" if stored.get("language_auto") else "")
+            return HTMLResponse(page.replace('<html lang="en"', lang, 1), headers={"Cache-Control": "no-cache"})
         lang = i18n.current_lang()
         return HTMLResponse(
             f"<!doctype html><html lang='{lang}'><meta charset='utf-8'><title>Cloudfree Studio</title>"

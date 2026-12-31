@@ -9,6 +9,8 @@ import { t, type MessageKey } from '../i18n'
 export type TourId = 'ask' | 'attach' | 'image' | 'note' | 'workspace' | 'help'
 
 export interface TourWorld {
+  /** The chat is on screen with all its messages. */
+  chat: boolean
   /** Messages of the person in the chat on screen. */
   asked: number
   /** Files attached to the message that is being written. */
@@ -71,6 +73,7 @@ const count = (selector: string) => [...document.querySelectorAll(selector)].fil
 
 export function look(jobs: number): TourWorld {
   return {
+    chat: count('#composer-input') > 0 && !document.querySelector('.conv-skeleton'),
     asked: count('.msg--user'),
     files: count('.composer__docs .doc-chip, .composer__images img'),
     jobs,

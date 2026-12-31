@@ -5,9 +5,11 @@ mode 0600. A missing value means the default. The image engine parameters (model
 steps, sampler, shift) stay fixed and are deliberately not adjustable here (SPEC
 "Image engine"). The JSON keys on disk stay German for compatibility.
 
-- `language`: UI language, "en" (default) or "de". Also decides the language of
+- `language`: UI language, "en" or "de". A new Studio takes the one of the computer (`first_language`);
+  an installation without a stored value stays English. Also decides the language of
   server messages outside a request and of language-dependent defaults (base
   instruction, personas, AI chat titles, image descriptions).
+- `language_auto`: nobody has confirmed `language` yet. The page says so then and may still go by the browser.
 - `leerlauf_minuten`: unload Qwen after this many idle minutes (0 = never).
   None = default from STUDIO_LLM_IDLE_MINUTES (15).
 - `standardformat`: format for a new image (key from engine.SIZES).
@@ -34,7 +36,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import i18n
+from . import i18n, platform_support
 from .i18n import msg
 from .storage import read_json, write_json
 
@@ -46,6 +48,7 @@ LANGUAGE_CHOICES = i18n.SUPPORTED
 
 DEFAULTS: dict[str, Any] = {
     "language": i18n.DEFAULT_LANGUAGE,
+    "language_auto": False,
     "leerlauf_minuten": None,
     "standardformat": "quer",
     "papierkorb_tage": None,
@@ -67,7 +70,7 @@ DEFAULTS: dict[str, Any] = {
     "usage_overview": True,
 }
 # Switches (true/false) instead of a choice
-BOOL_KEYS = ("bilder_beschreiben", "wissen_indizieren", "bilder_im_chat", "suggest_notes", "auto_condense", "chat_follow_ups", "chat_recap", "chat_check", "usage_overview")
+BOOL_KEYS = ("language_auto", "bilder_beschreiben", "wissen_indizieren", "bilder_im_chat", "suggest_notes", "auto_condense", "chat_follow_ups", "chat_recap", "chat_check", "usage_overview")
 
 i18n.register({
     "settings.unknown_format": {"en": "Unknown format.", "de": "Unbekanntes Format."},
@@ -79,6 +82,10 @@ i18n.register({
     "settings.needs_int": {"en": "“{key}” must be a whole number.", "de": "„{key}“ muss eine ganze Zahl sein."},
     "settings.allowed": {"en": "“{key}”: allowed are {choices}.", "de": "„{key}“: erlaubt sind {choices}."},
     "settings.unknown_manner": {"en": "Unknown manner of answering.", "de": "Unbekannte Antwortart."},
+    "settings.first_language": {
+        "en": "Studio opens in English, the language of this computer. To change it: Settings › Language.",
+        "de": "Studio startet auf Deutsch, der Sprache dieses Computers. Ändern kannst du das unter Einstellungen › Sprache.",
+    },
     "settings.unknown_key": {"en": "Unknown setting “{key}”.", "de": "Unbekannte Einstellung „{key}“."},
 })
 
@@ -92,6 +99,14 @@ def read_language(path: Path) -> str:
     raw = read_json(path, {})
     lang = i18n.normalize(raw.get("language")) if isinstance(raw, dict) else None
     return lang or i18n.DEFAULT_LANGUAGE
+
+
+def first_language(settings: Any) -> str | None:
+    """The language of the computer for a Studio that never started before, else None: then what is stored counts,
+    or English as before. `setup.sh` puts models into a new Studio, but no chats folder."""
+    if settings.settings_file.exists() or settings.chats_dir.exists():
+        return None
+    return i18n.normalize(platform_support.system_language()) or i18n.DEFAULT_LANGUAGE
 
 
 class Einstellungen:
@@ -152,6 +167,8 @@ class Einstellungen:
 
     def update(self, changes: dict[str, Any]) -> dict[str, Any]:
         """Check and store changed values. Returns {key: new value} of the changes."""
+        if "language" in changes:
+            changes = {"language_auto": False, **changes}
         changed = {k: v for k, v in self.check(changes).items() if self.values.get(k) != v}
         if changed:
             write_json(self.path, {**self.values, **changed}, mode=0o600)

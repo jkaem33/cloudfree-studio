@@ -113,9 +113,10 @@ Locales are `en-US` and `de-DE` (`LOCALES` in `core.ts`).
 
 ## Language choice and the server
 
-- Stored per browser in localStorage under `studio.lang`. On first start (nothing stored) the
-  language is English, except when the server reports a Studio-wide `settings.language`: then
-  a fresh browser follows it (`adoptServerLang`).
+- Stored per browser in localStorage under `studio.lang`. Without it the page starts in the language of
+  this Studio (`settings.language`), which the server writes into `<html lang>` (`firstLang`).
+- A new Studio (`settings.language_auto`) took the language of the computer. A German browser makes it
+  German too, the page tells the server and says so (`components/FirstLanguage.tsx`).
 - Switching (`setLang`) updates `<html lang>`, re-renders, and the settings page also saves
   `{ language }` through `PATCH /api/einstellungen` (the Mac app reads it there).
 - Every API request carries the header `X-Cloudfree-Lang: en|de` (`src/api/client.ts`), so
@@ -123,7 +124,7 @@ Locales are `en-US` and `de-DE` (`LOCALES` in `core.ts`).
 
 ## Rules
 
-- **English is the default** and the source of every key. Write the English text first.
+- **English is the source** of every key. Write the English text first.
 - **Screen-reader text is UI text too.** Translate `aria-label`, `title`, `alt`, live-region
   announcements and `sr-only` text like visible text.
 - Text a person wrote (chats, prompts, names, notes) is never translated.

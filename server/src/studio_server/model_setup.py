@@ -33,6 +33,7 @@ from . import engine_files, hardware, platform_support
 from .catalog import Entry
 from .config import ConfigError, engine_link_name, load_settings, remember_models_drive, top_dir
 from . import model_download
+from .i18n import msg
 from .model_download import (
     Control,
     Dirs,
@@ -47,6 +48,7 @@ from .model_download import (
     now_iso,
     verify_entry,
 )
+from .preferences import first_language
 
 ASK_FROM = 10**9   # bytes
 TTY = sys.stdout.isatty()
@@ -175,6 +177,10 @@ def main(argv: list[str] | None = None) -> int:
     home = settings.home
     layout = settings.layout
     dirs = Dirs(settings.models_dir, settings.engine_root, settings.engine_models_dir)
+
+    first = None if args.list or args.plan or args.verify else first_language(settings)
+    if first == "de":  # these messages are English, the app is not
+        print(f"\n  {msg('settings.first_language', first)}")
 
     if args.list:
         rec = set(catalog_mod.recommend(cat, hw, "recommended").ids)

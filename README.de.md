@@ -51,7 +51,7 @@ Was auf deinem Computer läuft, hängt von Arbeitsspeicher und Grafikkarte ab. D
 
 **Gut zu wissen**
 
-- Die Oberfläche gibt es auf Englisch und Deutsch, hell und dunkel. Die Sprache stellst du ganz oben in den Einstellungen um.
+- Die Oberfläche gibt es auf Deutsch und Englisch, hell und dunkel. Auf einem deutschen Computer startet ein neues Studio auf Deutsch, sonst auf Englisch. Die Sprache stellst du ganz oben in den Einstellungen um.
 - Es ist immer nur ein großes Modell geladen. Nach 15 Minuten ohne Nutzung entlädt Studio das Chatmodell.
 - Andere Programme auf dem Computer können das Chatmodell über eine [lokale API](docs/LOCAL-API.md) nutzen (standardmäßig aus).
 - Manche Modelle darfst du nicht gewerblich nutzen. Die App zeigt das vor dem Download, und [docs/LICENSES.md](docs/LICENSES.md) nennt alle Lizenzen.

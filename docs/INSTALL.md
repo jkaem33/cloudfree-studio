@@ -284,7 +284,7 @@ Then open `http://localhost:8790`. `Ctrl+C` stops Studio.
 
 ### First start
 
-The interface is in English. You can switch to German at the top of Settings, under "Language / Sprache".
+A new Studio starts in German if your computer or your browser is set to German, else in English. It says so on the welcome screen or in the first notice, where one click changes it; later you change it at the top of Settings, under "Language / Sprache". An existing installation keeps its language.
 
 Without a chat model, a **welcome screen** opens. It shows your hardware and up to three sets: *Recommended*, *Without extras* (hidden where it is the same as *Start small*) and *Start small*, each with its models, download size and fit. Without a suitable graphics card, or on a Mac with little memory, no set contains an image model; the screen says so. Where a license needs your consent, you tick a box first. **Download** starts and shows the progress and the time left. The chat model comes first: **Start chatting** opens the chat as soon as it is ready, and the rest goes on in the background. **Choose models individually** opens the Models page, and **Later** closes the screen.
 

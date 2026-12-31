@@ -6,7 +6,9 @@ import { setLang } from '../i18n'
 import { place, tourSeen } from '../lib/tour'
 import { Tour, TourOffer } from './Tour'
 
-const { studio, chats } = vi.hoisted(() => ({ studio: { status: null as unknown, jobs: [] as unknown[], connection: 'online' }, chats: vi.fn() }))
+const { studio, chats } = vi.hoisted(() => ({
+  studio: { status: null as unknown, jobs: [] as unknown[], connection: 'online', settings: null as unknown, patchSettings: vi.fn() }, chats: vi.fn(),
+}))
 vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => studio }))
 vi.mock('../api/client', async original => {
   const real = await original<{ api: object }>()
@@ -40,6 +42,8 @@ beforeEach(() => {
   chats.mockReset().mockResolvedValue([])
   studio.status = can()
   studio.jobs = []
+  studio.settings = null
+  studio.patchSettings.mockReset().mockResolvedValue({})
   vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: false, addEventListener() {}, removeEventListener() {} }))
   vi.stubGlobal('CSS', { escape: (text: string) => text })
   const left = (el: Element) => Number(el.closest('[data-left]')?.getAttribute('data-left') ?? 100)
@@ -157,6 +161,34 @@ it('is offered once, only in an empty Studio with a chat model', async () => {
   chats.mockResolvedValue([{ id: 'a' }])
   expect(await offer()).toBe('')
   expect(tourSeen()).toBe(true)
+})
+
+it('says which language a new Studio took, with the way back in one click', async () => {
+  studio.settings = { language: 'de', language_auto: true }
+  setLang('de', { persist: false })
+  await act(async () => root.render(<TourOffer key="lang" />))
+  await wait(1500)
+  expect(text()).toContain('Studio ist auf Deutsch')
+  await click('Switch to English')
+  expect(studio.patchSettings).toHaveBeenCalledWith({ language: 'en' })
+  expect(text()).toContain('New here?')
+  // whoever goes on without changing it has seen it
+  await click('No, thanks')
+  expect(studio.patchSettings).toHaveBeenLastCalledWith({ language: 'en' })
+})
+
+it('does not count the questions of a chat that only comes back on screen', async () => {
+  page.querySelector('#composer-input')!.setAttribute('style', 'visibility: hidden') // the settings lie over it
+  await start()
+  await wait(600)
+  page.querySelector('.log')!.innerHTML = '<div class="msg--user">Earlier</div>'
+  page.querySelector('#composer-input')!.removeAttribute('style')
+  await wait(600)
+  expect(text()).toContain('Step 1 of 6')
+  expect(text()).not.toContain('Done')
+  page.querySelector('.log')!.innerHTML += '<div class="msg--user">Now</div>'
+  await wait(300)
+  expect(text()).toContain('Done')
 })
 
 it('puts the card beside the control and always into the window', () => {

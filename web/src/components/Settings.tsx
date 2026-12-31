@@ -30,7 +30,7 @@ import { showSettingsPlace } from '../state/more'
 import { openModelsPage } from '../state/models'
 import '../styles/settings.css'
 import { ConfirmDialog, ErrorNote, IconButton, SETTINGS_EVENT, SETTINGS_FIND_EVENT, Segmented, Spinner, cx, afterwards, useAnnounce, useToast } from './ui'
-import { adoptServerLang, dateFormat, getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
+import { dateFormat, getLang, setLang, t as translate, useLang, useT, type Lang } from '../i18n'
 
 /**
  * Settings: what the owner may change (Qwen's idle time, the default format,
@@ -465,18 +465,12 @@ function Group({ id, title, note, folded, searching, hidden, children }: {
  * (best effort: the Mac app and fresh browsers follow it; older servers ignore the key).
  */
 function LanguageSection() {
-  const { settings, patchSettings, connection } = useStudio()
+  const { patchSettings, connection } = useStudio()
   const lang = useLang()
   const tr = useT()
   const announce = useAnnounce()
   const id = useId()
   const [saved, setSaved] = useState(false)
-  const serverLang = settings?.language
-
-  // a browser without its own choice follows the Studio-wide language
-  useEffect(() => {
-    adoptServerLang(serverLang)
-  }, [serverLang])
 
   const choose = (next: Lang) => {
     if (next === getLang()) return

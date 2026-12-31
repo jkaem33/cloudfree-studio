@@ -3,7 +3,7 @@
 //! On launch it starts the local Studio server (`start.ps1` / `start.sh` in the repo) or attaches to
 //! one that already runs, and shows http://localhost:<port> in its own window. Closing the window or
 //! Quit stops the server again, but only if the shell started it. The shell's own texts follow the
-//! Studio language (English by default, German optional). Built only in GitHub Actions.
+//! Studio language (English or German). Built only in GitHub Actions.
 //!
 //! A packaged app hands over to the mode supervisor first (`modes.rs`), which starts this program again: as the window
 //! of a security mode, as one of its dialogs (`dialog.rs`) or to bring the open window to the front.

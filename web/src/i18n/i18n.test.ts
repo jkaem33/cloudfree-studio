@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   CHAT_GROUPS,
@@ -15,6 +16,7 @@ import {
 } from '../lib/format'
 import {
   DEFAULT_LANG,
+  firstLang,
   formatDate,
   formatList,
   formatNumber,
@@ -53,6 +55,22 @@ describe('i18n core', () => {
     off()
     setLang('en', { persist: false })
     expect(fn).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts with the language of this Studio, and in a new one also with that of a German browser', () => {
+    const html = document.documentElement
+    const browser = vi.spyOn(navigator, 'language', 'get')
+    html.lang = 'de'
+    browser.mockReturnValue('fr-FR')
+    expect(firstLang()).toBe('de')
+    html.lang = 'en'
+    browser.mockReturnValue('de-DE')
+    expect(firstLang()).toBe('en') // an installation from before stays as it is
+    html.dataset.langAuto = ''
+    expect(firstLang()).toBe('de')
+    browser.mockReturnValue('en-GB')
+    expect(firstLang()).toBe('en')
+    delete html.dataset.langAuto
   })
 
   it('ignores unknown languages', () => {

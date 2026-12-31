@@ -49,7 +49,7 @@ What runs on your computer depends on its memory and graphics card. The [hardwar
 
 **Good to know**
 
-- The interface is in English or German, with a light and a dark appearance.
+- The interface is in English or German, with a light and a dark appearance. A new Studio starts in German on a German computer, else in English; you can change it at the top of the settings.
 - Only one large model is loaded at a time. After 15 minutes without use, Studio unloads the chat model.
 - Other programs on the computer can use the chat model through a [local API](docs/LOCAL-API.md) (off by default).
 - Some models may not be used commercially. The app shows this before the download, and [docs/LICENSES.md](docs/LICENSES.md) lists every license.

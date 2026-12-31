@@ -1,6 +1,6 @@
 import Foundation
 
-/// The two UI languages of Cloudfree Studio. English is the default.
+/// The two UI languages of Cloudfree Studio.
 enum AppLanguage: String, Sendable {
     case en, de
 

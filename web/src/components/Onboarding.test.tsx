@@ -184,7 +184,7 @@ it('stays with the recommended set on a computer without a graphics card and say
   expect(names()).toEqual(['Recommended', 'Start small'])
   expect(hints()).toEqual(['Chat, dictation and search in your files', 'Only a small chat, ready soonest'])
   expect(chosen()).toBe('recommended')
-  expect(host.textContent).toContain('answers come slowly')
+  expect(host.textContent).toContain('answers come more slowly')
   expect(host.textContent).toContain('Images would run on the processor here instead of a graphics card and take minutes each. You can add an image model later under Models.')
   for (const name of ['recommended', 'minimal']) {
     await pick(name)

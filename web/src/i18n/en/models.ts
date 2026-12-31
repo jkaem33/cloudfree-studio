@@ -919,7 +919,7 @@ export const models = {
       minimal: 'Only a small chat, ready soonest',
       noChat: 'Extras without a chat model',
     },
-    onlyProcessor: 'Chat works on this computer, but answers come slowly: it has no suitable graphics card.',
+    onlyProcessor: 'Chat runs here without a suitable graphics card too, only the answers come more slowly.',
     noImages: {
       processor: 'Images would run on the processor here instead of a graphics card and take minutes each. You can add an image model later under Models.',
       slow: 'Images would be slow here: they need a graphics card with enough memory. You can add an image model later under Models.',

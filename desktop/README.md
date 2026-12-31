@@ -101,8 +101,8 @@ What the modes promise is in [docs/MODES.md](../docs/MODES.md); this is the part
   size, page zoom. Nothing of the Studio data.
 
 ## Language
-The app's own texts (menus, tray, start/error/first-run page, quit and save dialogs) are English by
-default and German when Studio is set to German. They follow, strongest first: the Studio setting
+The app's own texts (menus, tray, start/error/first-run page, quit and save dialogs) are in English
+or German, like Studio. They follow, strongest first: the Studio setting
 `language` from `GET /api/status` (read at start and every 5 s), the last language seen, then the
 language of the operating system. All texts live in `src-tauri/src/l10n.rs`; the bundled page gets
 them from the app (`get_view`), it has no dictionary of its own.

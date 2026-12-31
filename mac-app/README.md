@@ -46,8 +46,8 @@ There are two builds of it:
   `daten/logs/` in existing installs (German folder layout) and `data/logs/` in new ones.
 
 ## Language
-The app's own texts (menus, menu bar item, start and error screen, quit and save alerts) are English by default
-and German when Studio is set to German. They follow, strongest first:
+The app's own texts (menus, menu bar item, start and error screen, quit and save alerts) are in English or
+German, like Studio. They follow, strongest first:
 1. the language the Studio page in the window shows: the page reports it on load (if a language was chosen in
    the app) and on every change (window event `studio:lang`), so switching in Studio's settings switches the menus
    at once;

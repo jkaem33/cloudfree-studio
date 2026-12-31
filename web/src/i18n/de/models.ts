@@ -918,7 +918,7 @@ export const models: Shape<typeof en> = {
       minimal: 'Nur ein kleiner Chat, am schnellsten bereit',
       noChat: 'Extras ohne Chatmodell',
     },
-    onlyProcessor: 'Der Chat läuft auf diesem Computer, antwortet aber langsam: Eine passende Grafikkarte fehlt.',
+    onlyProcessor: 'Der Chat läuft hier auch ohne passende Grafikkarte, nur antwortet er langsamer.',
     noImages: {
       processor: 'Bilder würden hier auf dem Prozessor statt auf einer Grafikkarte entstehen und jeweils Minuten dauern. Ein Bildmodell kannst du später unter „Modelle“ hinzufügen.',
       slow: 'Bilder würden hier lange dauern: Sie brauchen eine Grafikkarte mit genug Speicher. Ein Bildmodell kannst du später unter „Modelle“ hinzufügen.',

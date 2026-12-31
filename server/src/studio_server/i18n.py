@@ -1,6 +1,6 @@
 """Internationalization: message catalogs (English and German) and the active language.
 
-English is the default. German is optional. Every text a person can see (API error
+Which one a new Studio starts with: preferences.first_language. Every text a person can see (API error
 details, status reasons, prompts whose output lands in the UI) comes from a catalog
 here instead of a string literal in the code. Logs stay English and do not use the
 catalog.

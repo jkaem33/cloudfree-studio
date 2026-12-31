@@ -1075,6 +1075,8 @@ export interface Settings {
   answer_manner?: string | null
   /** Studio-wide UI language (also read by the Mac app). Absent on servers that do not know it yet. */
   language?: 'en' | 'de'
+  /** Nobody confirmed the language yet: Studio took the one of the computer. */
+  language_auto?: boolean
   auswahl: {
     leerlauf_minuten: number[]
     papierkorb_tage: number[]
@@ -1096,7 +1098,7 @@ export interface Settings {
 }
 
 export type SettingsPatch = Partial<
-  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren' | 'bilder_im_chat' | 'suggest_notes' | 'auto_condense' | 'language' | 'chat_follow_ups' | 'chat_recap' | 'chat_check' | 'answer_manner' | 'usage_overview'>
+  Pick<Settings, 'leerlauf_minuten' | 'standardformat' | 'papierkorb_tage' | 'nacht_ab' | 'abkuehlen_minuten' | 'bilder_beschreiben' | 'wissen_indizieren' | 'bilder_im_chat' | 'suggest_notes' | 'auto_condense' | 'language' | 'language_auto' | 'chat_follow_ups' | 'chat_recap' | 'chat_check' | 'answer_manner' | 'usage_overview'>
 >
 
 /* ---------- Projects: chats, images and a style bundled; the context goes to Qwen ---------- */

@@ -58,7 +58,7 @@ Constraints:
 
 - One user, no accounts, reachable only on the computer itself (no access from other devices since 16.12.2026).
 - Only one large model in memory at a time.
-- UI language: English by default, German selectable (since 17.12.2026; before that German only). Model prompts for images: English.
+- UI language: English and German; a new Studio takes the language of the computer or the browser. Model prompts for images: English.
 - Qwen Image 2.1 license is non-commercial (research/evaluation); private use only.
 
 Decided 2026-12-15: the Draw Things app is no longer needed; `gRPCServerCLI` is not used.
@@ -105,7 +105,7 @@ The mflux code and the engine switch are gone from Cloudfree Studio. The mflux v
 
 ## Decided 2026-12-17: two languages, model manager, other hardware
 
-- **Languages.** English is the default interface language; German stays fully available (Settings › Language). Everything the person sees follows it: the web interface, server messages, the Mac app, and the defaults that produce visible text (base instruction, personas, AI titles, image descriptions, storyboard and night-shift texts). What the person wrote is never translated. The repository, code comments and docs are English.
+- **Languages.** The interface speaks English and German (Settings › Language). A new Studio starts in German on a German computer or in a German browser, else in English. Everything the person sees follows it: the web interface, server messages, the Mac app, and the defaults that produce visible text (base instruction, personas, AI titles, image descriptions, storyboard and night-shift texts). What the person wrote is never translated. The repository, code comments and docs are English.
 - **Model manager.** A Models page and a first-run welcome screen replace the setup-only model list: catalog with size, license, hardware fit and checked state; download with progress, pause, resume, cancel and sha256 check; delete moves to the Trash; the active chat model can be switched. The network is used only after a click on Download, and only to the catalog's hosts. A license with conditions is shown and accepted before its download, never assumed.
 - **Hardware and backends.** Hardware detection (chip, memory, graphics card) decides recommendations and fit. Chat runs on MLX on Apple silicon or on llama.cpp with GGUF models; the image engine sits behind an interface with Draw Things as the only engine for now. On a Mac, dictation and the helper model run on MLX; on Windows and Linux they run on the processor with sherpa-onnx and llama.cpp. Embeddings run on llama.cpp everywhere.
 - **One-step install.** `setup.sh` installs the runtime and, by default, the recommended models for the detected hardware; `AGENTS.md` lets an AI agent do the whole install after one round of questions. The owner's Mac stays as it is: existing data keeps its German folder names, and nothing for other platforms (llama.cpp, GGUF models) is installed on it; that path is tested in CI.

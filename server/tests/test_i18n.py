@@ -1,4 +1,4 @@
-"""Bilingual server (English default, German optional) and the English data layout."""
+"""Bilingual server (English and German) and the English data layout."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from studio_server import config, preferences, i18n
+from studio_server import config, platform_support, preferences, i18n
 from studio_server.app import create_app
 from studio_server.describe import describe_messages
 from studio_server.chat_context import (
@@ -27,6 +27,8 @@ from studio_server.helper import title_messages
 from studio_server.operations import KeepAwake
 
 from conftest import quiet_betrieb
+
+FIRST_LANGUAGE = preferences.first_language  # conftest turns it off for every test
 
 
 @pytest.fixture
@@ -98,6 +100,11 @@ def test_formatting_helpers():
 
 # ---- API: header, stored setting, settings page ----------------------------------------
 @pytest.fixture
+def own_first_language(monkeypatch):
+    monkeypatch.setattr(preferences, "first_language", FIRST_LANGUAGE)
+
+
+@pytest.fixture
 def en_settings(tmp_path: Path):
     return load_settings(
         home=tmp_path / "home",
@@ -126,7 +133,7 @@ def en_client(english, en_settings, fake_llm, fake_engine):
         yield c
 
 
-def test_fresh_install_speaks_english_and_switches_to_german(en_client, en_settings):
+def test_english_and_german_switch(en_client, en_settings):
     page = en_client.get("/api/einstellungen").json()
     assert page["language"] == "en"
     assert page["auswahl"]["language"] == ["en", "de"]
@@ -146,6 +153,48 @@ def test_fresh_install_speaks_english_and_switches_to_german(en_client, en_setti
     assert en_client.get("/api/chats/nope").json()["detail"] == "Chat nicht gefunden."
     # /api/settings stays gone (old engine API, see test_engine_status.py)
     assert en_client.get("/api/settings").status_code == 404
+
+
+@pytest.mark.parametrize("computer, language", [("de_AT", "de"), ("en-GB", "en"), ("fr_FR.UTF-8", "en"), (None, "en")])
+def test_a_new_studio_takes_the_language_of_the_computer(
+    computer, language, own_first_language, monkeypatch, english, en_settings, fake_llm, fake_engine,
+):
+    monkeypatch.setattr(platform_support, "system_language", lambda: computer)
+    en_settings.static_dir.mkdir(parents=True)
+    (en_settings.static_dir / "index.html").write_text('<!doctype html><html lang="en"><title>Studio</title></html>')
+    (en_settings.data_dir).mkdir(parents=True)
+    en_settings.data_path("model_state").write_text("{}")  # setup came first: still a new Studio
+
+    def client():
+        return TestClient(create_app(
+            en_settings, llm_backend=fake_llm, betrieb=quiet_betrieb(en_settings.home), keep_awake=KeepAwake(enabled=False),
+            engine=fake_engine.make(en_settings.work_dir)), base_url="http://localhost:8790", client=("127.0.0.1", 50000))
+
+    with client() as c:
+        page = c.get("/api/einstellungen").json()
+        assert (page["language"], page["language_auto"]) == (language, True)
+        assert c.get("/api/status").json()["language"] == language
+        for path in ("/", "/chat", "/index.html"):
+            assert f'<html lang="{language}" data-lang-auto>' in c.get(path).text
+        # the page goes by the browser: still nobody's choice
+        assert c.patch("/api/einstellungen", json={"language": "de", "language_auto": True}).json()["language_auto"] is True
+        page = c.patch("/api/einstellungen", json={"language": "de"}).json()
+        assert (page["language"], page["language_auto"]) == ("de", False)
+        assert '<html lang="de">' in c.get("/").text
+    monkeypatch.setattr(platform_support, "system_language", lambda: "en_US")
+    with client() as c:  # the choice stays
+        assert c.get("/api/status").json()["language"] == "de"
+
+
+def test_an_installation_from_before_stays_english(own_first_language, monkeypatch, english, en_settings, fake_llm, fake_engine):
+    monkeypatch.setattr(platform_support, "system_language", lambda: "de_DE")
+    en_settings.chats_dir.mkdir(parents=True)
+    with TestClient(create_app(
+            en_settings, llm_backend=fake_llm, betrieb=quiet_betrieb(en_settings.home), keep_awake=KeepAwake(enabled=False),
+            engine=fake_engine.make(en_settings.work_dir)), base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
+        page = c.get("/api/einstellungen").json()
+        assert (page["language"], page["language_auto"]) == ("en", False)
+    assert not en_settings.settings_file.exists()
 
 
 def test_invalid_language_is_rejected(en_client):

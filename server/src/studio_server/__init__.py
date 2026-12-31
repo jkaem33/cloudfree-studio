@@ -269,13 +269,13 @@ def main() -> None:
     try:
         enterprise.initialize()
     except enterprise.DamagedLog as exc:
-        print(msg("startup.log_damaged", "de" if os.getenv("LANG", "").startswith("de") else "en", detail=exc), file=sys.stderr)
+        print(msg("startup.log_damaged", platform_support.system_language() or "en", detail=exc), file=sys.stderr)
         raise SystemExit(2) from None
     except OSError as exc:
         if exc.errno not in platform_support.DISK_FULL:
             raise
         # Offline and Enterprise do not run without their security log
-        print(msg("startup.disk_full", "de" if os.getenv("LANG", "").startswith("de") else "en",
+        print(msg("startup.disk_full", platform_support.system_language() or "en",
                   folder=os.getenv("STUDIO_HOME", "")), file=sys.stderr)
         raise SystemExit(1) from None
     import uvicorn
@@ -283,7 +283,7 @@ def main() -> None:
     from . import backup, peer
     from .app import create_app
     from .config import ConfigError, load_settings, remember_models_drive
-    from .preferences import read_language
+    from .preferences import first_language, read_language
     from .logs import reattach_uvicorn, setup_logging
     from .security import BindError, check_bind_host
 
@@ -297,8 +297,8 @@ def main() -> None:
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         raise SystemExit(2) from None
-    # Terminal output follows the stored UI language (English until the person picks German)
-    lang = read_language(settings.settings_file)
+    # Terminal output follows the stored UI language, at the very first start the one of the computer
+    lang = first_language(settings) or read_language(settings.settings_file)
     i18n.set_fallback(lambda: lang)
     try:
         host = check_bind_host(settings.host)

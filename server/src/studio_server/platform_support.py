@@ -25,10 +25,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import locale
 import logging
 import ntpath
 import os
 import platform
+import plistlib
 import queue
 import select
 import shutil
@@ -91,6 +93,22 @@ def simulate_os(name: str) -> Iterator[None]:
         yield
     finally:
         OS, IS_MACOS, IS_LINUX, IS_WINDOWS = saved
+
+
+def system_language() -> str | None:
+    """The language this computer is set to, like "de_DE" or "de-DE". None: it does not say."""
+    try:
+        if IS_WINDOWS:
+            return locale.windows_locale.get(_winapi().ui_language())
+        if IS_MACOS:  # a program that Finder starts has no LANG
+            with (Path.home() / "Library/Preferences/.GlobalPreferences.plist").open("rb") as file:
+                return str(plistlib.load(file)["AppleLanguages"][0])
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        log.debug("The language of the computer could not be read", exc_info=True)
+    value = next((v for v in map(os.environ.get, ("LC_ALL", "LC_MESSAGES", "LANG")) if v), "")
+    if not value or value.split(".")[0] in ("C", "POSIX"):
+        return None
+    return os.environ.get("LANGUAGE", "").split(":")[0] or value  # as gettext reads them
 
 
 def apple_silicon() -> bool:
@@ -1739,6 +1757,9 @@ class _WinApi:
 
     def console_window(self) -> int:
         return int(self.k32.GetConsoleWindow() or 0)
+
+    def ui_language(self) -> int:
+        return int(self.k32.GetUserDefaultUILanguage())
 
     def set_execution_state(self, flags: int) -> int:
         return int(self.k32.SetThreadExecutionState(flags))

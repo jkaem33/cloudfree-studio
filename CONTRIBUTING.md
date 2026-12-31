@@ -10,7 +10,7 @@ Everyone taking part agrees to the [code of conduct](CODE_OF_CONDUCT.md). Questi
 2. **The hardware is the limit.** Text and image models share memory; new features must respect the "workbench" rule (never two large models at once) and the memory of the computer they run on. The reference machine is a Mac with 32 GB.
 3. **Every system, the Mac unchanged.** Studio runs on macOS (Apple silicon), Windows and Linux. A change for one system must not change what another one does; the Mac path in particular stays exactly as it is unless the change is meant for the Mac.
 4. **Accessible.** WCAG 2.2 AA: contrast, keyboard, screen readers, zoom up to 200 %. Rules in [DESIGN.md](DESIGN.md), section "Accessibility".
-5. **Plain language, two languages.** The interface is English by default and German as an option. Every visible text exists in both, in plain words without unexplained jargon.
+5. **Plain language, two languages.** The interface is in English and German; a new Studio starts in the language of the computer or the browser. Every visible text exists in both, in plain words without unexplained jargon.
 6. **The data belongs to the person.** Nothing is deleted silently; deleting means the Trash with undo. Existing installs keep their folders.
 
 ## Development setup

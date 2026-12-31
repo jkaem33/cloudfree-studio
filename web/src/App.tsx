@@ -23,6 +23,7 @@ import { OPEN_IMAGE_EVENT, StoryboardPage, openImage as showImage, useStoryboard
 import { NachtschichtPage } from './components/NightShift'
 import { ModelsPage } from './components/Models'
 import { Onboarding } from './components/Onboarding'
+import { useFirstLanguage } from './components/FirstLanguage'
 import { PersistNotice } from './components/PersistNotice'
 import { MoreDialogs } from './components/MoreDialogs'
 import { BookmarksDialog } from './components/BookmarksDialog'
@@ -115,6 +116,7 @@ const SHELF_OF: Record<VideoShelf, GalleryFilter> = { all: 'alle', favorites: 'f
 
 function Shell() {
   const studio = useStudio()
+  useFirstLanguage()
   const tr = useT()
   const [initialRoute] = useState(() => {
     showShelf(VIDEO_SHELF[shelfIn('/video')])

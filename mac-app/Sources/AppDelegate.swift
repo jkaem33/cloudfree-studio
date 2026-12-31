@@ -6,7 +6,7 @@ import AppKit
 /// and shows http://localhost:8790 in its own window. On quit (⌘Q) it stops the server again, but only if
 /// it started it itself. Closing the window (⌘W) quits nothing.
 ///
-/// The app's own texts follow the Studio language (English by default, German optional), see `L10n`.
+/// The app's own texts follow the Studio language (English or German), see `L10n`.
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
