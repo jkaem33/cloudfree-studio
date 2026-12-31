@@ -2380,6 +2380,7 @@ textarea {
   min-height: 26px;
   color: var(--ink-3);
   font-size: var(--fs-base);
+  font-variant-numeric: tabular-nums;
 }
 .msg-status--wait {
   padding: 6px 12px;
@@ -2398,7 +2399,6 @@ textarea {
 }
 .msg-status__left {
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 /* a stored question the server never answered */
