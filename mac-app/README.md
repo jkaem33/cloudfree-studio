@@ -17,6 +17,10 @@ There are two builds of it:
 - **Dock icon:** a bar shows the progress of the running image. The page reports only the number (`DockProgress.swift`, `web/src/lib/dock.ts`).
 - **Light and dark:** title bar, start screen and recovery screen follow the theme chosen in Studio, or macOS if Studio is
   set to that. The page reports the choice (`ThemeBridge`), and the app remembers it (`CloudfreeTheme`) for its start screen.
+- **Files:** a document or picture opened with the app in the Finder or dropped on the Dock icon is attached to a new chat, and
+  nothing is sent (`application(_:open:)`, `web/src/lib/openedFiles.ts`). Enterprise refuses it. In the packaged app
+  this works only while Studio is open: there the program macOS starts first makes way for `scripts/studio_modes.py`,
+  and a file that came with the start does not reach the window.
 - **⌘W:** only hides the window; clicking the Dock icon brings it back.
 - **If the server does not start:** a recovery screen instead of a bare error. It says what failed, shows the
   last 40 lines of `app.log` (selectable, scrollable) and offers **Try Again** (Return), **Open Log Folder**

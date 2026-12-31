@@ -28,6 +28,7 @@ export const shell: Shape<typeof en> = {
   app: {
     skipToInput: 'Zum Eingabefeld',
     dropOnComposer: 'Fotos zieh bitte aufs Eingabefeld unten.',
+    fileOpened: { one: 'Die Datei hängt an einem neuen Chat.', other: 'Die {count} Dateien hängen an einem neuen Chat.' },
     promptCleared: 'Beschreibung geleert',
     promptReplaced: 'Beschreibung ersetzt',
     imageGone: 'Dieses Bild gibt es nicht mehr.',

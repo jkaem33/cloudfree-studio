@@ -297,6 +297,37 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         blockedHint.show(name, over: window ?? self.window)
     }
 
+    /// Files given to the app (`AppDelegate.application(_:open:)`): the page attaches them to a new chat and sends nothing.
+    /// A page can read no file by its path, so it gets the contents. What the chat takes and up to which size, it says itself.
+    func openFiles(_ urls: [URL]) {
+        var files: [[String: String]] = []
+        for url in urls {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            if size <= 40 * 1024 * 1024, let data = try? Data(contentsOf: url) {
+                files.append(["name": url.lastPathComponent, "data": data.base64EncodedString()])
+            } else {
+                let alert = NSAlert()
+                alert.messageText = Text.openFailed
+                alert.informativeText = Text.openFailedDetail(url.lastPathComponent)
+                alert.runModal()
+            }
+        }
+        guard !files.isEmpty else { return }
+        Task { @MainActor in
+            // The page is there once the server has answered: up to four minutes, like the start
+            for _ in 0..<480 {
+                if let web = webView, window?.contentView === web {
+                    let ready = try? await web.callAsyncJavaScript("return !!window.studioOpenFiles", contentWorld: .page)
+                    if ready as? Bool == true {
+                        _ = try? await web.callAsyncJavaScript("window.studioOpenFiles(files)", arguments: ["files": files], contentWorld: .page)
+                        return
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
     func notificationClicked(id: String) {
         let js = "window.__cloudfreeNotificationClick && window.__cloudfreeNotificationClick(\(jsString(id)))"
         webView?.evaluateJavaScript(js)

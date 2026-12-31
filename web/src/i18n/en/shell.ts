@@ -33,6 +33,7 @@ export const shell = {
   app: {
     skipToInput: 'Skip to input field',
     dropOnComposer: 'Drop photos on the input field below.',
+    fileOpened: { one: 'The file is attached to a new chat.', other: 'The {count} files are attached to a new chat.' },
     promptCleared: 'Description cleared',
     promptReplaced: 'Description replaced',
     imageGone: 'This image no longer exists.',

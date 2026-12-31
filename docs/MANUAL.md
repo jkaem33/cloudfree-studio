@@ -55,7 +55,7 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 
 ### Documents and images
 
-Attach files with **+** › **Attach a file** or drag them onto the chat. Type `/` at the start of a message for commands and your saved texts.
+Attach files with **+** › **Attach a file** or drag them onto the chat. On a Mac you can also drop a file on Studio's icon in the Dock, or choose **Open With** › **Cloudfree Studio** in the Finder: it is attached to a new chat, and nothing is sent. Studio has to be open for this; Enterprise takes no files this way. Type `/` at the start of a message for commands and your saved texts.
 
 Type `@` anywhere in a message to bring in a file from your [shared folders](#knowledge-from-your-folders) or an earlier chat. More letters search file names, paths and chat titles; arrow keys and Enter choose. A file is attached like any other document, also if Studio has not read the folder yet. An earlier chat goes along as a source for this one question (up to 3; of a long one, the parts that fit the question and the end). It stands above your question, and a click opens it. Temporary and deleted chats are not on the list.
 

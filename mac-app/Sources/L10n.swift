@@ -425,6 +425,13 @@ enum Text {
     // MARK: Downloads
     static var saveFailed: String { t("Saving did not work", "Speichern hat nicht geklappt") }
 
+    // MARK: Files given to the app
+    static var openFailed: String { t("The file could not be opened", "Die Datei ließ sich nicht öffnen") }
+    static func openFailedDetail(_ name: String) -> String {
+        t("“\(name)” cannot be read, or it is larger than 40 MB.",
+          "„\(name)“ lässt sich nicht lesen oder ist größer als 40 MB.")
+    }
+
     // MARK: Recovery screen (the server did not start)
     static var recoveryTitle: String { t("Cloudfree Studio did not start", "Cloudfree Studio ist nicht gestartet") }
     static var endedTitle: String { t("Cloudfree Studio has stopped", "Cloudfree Studio wurde beendet") }

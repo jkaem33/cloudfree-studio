@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var server = ServerController(config: config)
     private lazy var notifications = NotificationBridge()
     private var windowController: WebWindowController?
+    private var givenFiles: [URL] = []
     private var statusItem: StatusItemController?
     private var nextMode: String?
     private var lastActivity = Date()
@@ -230,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onStatus: { [weak self] status in self?.adoptServerLanguage(status.language) })
         installTermHandler()
         dumpTexts()
+        passFilesOn()
         startServer()
     }
 
@@ -325,6 +327,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { showMainWindow() }
         return true
+    }
+
+    /// "Open With" in the Finder, or a file dropped on the Dock icon. If that starts the app, the files come before the window.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        givenFiles += urls.filter { $0.isFileURL }
+        if windowController != nil { passFilesOn() }
+    }
+
+    private func passFilesOn() {
+        guard !givenFiles.isEmpty, !quitting else { return }
+        let files = givenFiles
+        givenFiles = []
+        showMainWindow()
+        if AppConfig.enterprise {
+            windowController?.showBlocked("drop", in: nil)
+        } else {
+            windowController?.openFiles(files)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

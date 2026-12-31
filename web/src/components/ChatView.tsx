@@ -148,7 +148,7 @@ interface Props {
    * From the gallery ("Discuss in chat", "Critique image"): images for a new chat. With
    * `text` the message goes out right away (the critique), otherwise the images wait in the composer.
    */
-  incoming?: { seq: number; images: ChatImage[]; text?: string | null } | null
+  incoming?: { seq: number; images: ChatImage[]; text?: string | null; files?: File[] } | null
 }
 
 /** The server takes at most this many characters per message (app.py, MessageIn). */
@@ -553,6 +553,14 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     }
     if (rest.length) docs.add(rest)
   }
+
+  // once the status says whether the chat model sees pictures
+  const attachedIncoming = useRef(0)
+  useEffect(() => {
+    if (!incoming?.files || incoming.seq === attachedIncoming.current || activeId || !status) return
+    attachedIncoming.current = incoming.seq
+    attachFiles(incoming.files)
+  })
 
   /** Says so before anything is sent; the text stays where it is. */
   const tooLong = (msg: string) => {

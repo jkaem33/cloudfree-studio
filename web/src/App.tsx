@@ -30,6 +30,7 @@ import { ChatImport } from './components/ChatImport'
 import { useChatNotice } from './state/chatNotice'
 import { useVideoNotice } from './state/videoNotice'
 import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
+import { useOpenedFiles } from './lib/openedFiles'
 import { useSavedFiles } from './lib/savedFiles'
 import { CHAT_WITH_EVENT } from './state/area'
 import { quoted } from './components/useChatFlow'
@@ -265,7 +266,7 @@ function Shell() {
   }, [])
 
   /** From the viewer: the image goes into a new chat (critique: with the question, sent at once). */
-  const [incoming, setIncoming] = useState<{ seq: number; images: ChatImage[]; text?: string | null } | null>(null)
+  const [incoming, setIncoming] = useState<{ seq: number; images: ChatImage[]; text?: string | null; files?: File[] } | null>(null)
   const discussImage = useCallback(
     async (img: StudioImage, kritik: boolean) => {
       try {
@@ -281,6 +282,13 @@ function Shell() {
     },
     [chats, navigate, toast],
   )
+
+  // files given to the Mac app wait in a new chat like dropped ones, and only the person sends them
+  useOpenedFiles((files) => {
+    newChat()
+    setIncoming({ seq: Date.now(), images: [], files })
+    if (document.querySelector('dialog[open]')) toast(t('shell.app.fileOpened', { count: files.length }))
+  })
 
   const newImage = useCallback(() => {
     const before = studio.draft
