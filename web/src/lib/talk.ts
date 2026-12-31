@@ -123,16 +123,18 @@ export function plainSpeech(text: string): string {
  */
 export function speechText(answer: string): string {
   let code = false
-  // The last line belongs to an entry of a list, and has no full stop. The empty line before the next entry is one for the
-  // voice, or all of them are one sentence. An entry can go on in the next line, further in.
-  let entry = false, open = false
+  // `open`: the last line is one of a list, a heading or a table, and has no full stop. An empty line behind it is one for
+  // the voice, or all of them are one sentence. Only where a sentence of an entry clearly goes on in the next line it is not.
+  let entry = false, open = false, before = ''
   const lines: string[] = []
   for (const line of plainChoices(answer).split('\n')) {
     const fence = /^\s*(?:`{3}|~{3})/.test(line), item = /^\s*(?:[-*+]\s|\d{1,3}[.)]\s)/.test(line), alone = /^\s*(?:#{1,6}\s|\|)/.test(line)
-    if (fence || item || alone || !/^\s+\S/.test(line)) {
+    if (!/^\s+\p{Ll}/u.test(line) || item || before.endsWith('  ') || before.endsWith('\\')) {
       if (open) lines.push('')
-      entry = open = false
+      open = false
     }
+    if (fence || alone || !/^\s+\S/.test(line)) entry = false
+    before = line
     if (fence) code = !code
     else if (code || !line.trim()) lines.push(line)
     else {

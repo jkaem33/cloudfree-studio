@@ -38,8 +38,17 @@ export function estimateTurns(data: Float32Array): Turn[] {
     levels.push(power / frame)
   }
   // Well above the room between the words, so that a quiet person counts as well. Never stricter than a normal voice allows.
-  // Digital silence (a muted line, a quiet beginning) says nothing about the room.
-  const heard = levels.filter((level) => level > 1e-9).sort((a, b) => a - b)
+  // A second and more of digital silence (a muted line, a late beginning) says nothing about the room; a short one between
+  // two words does: there is no noise.
+  const heard: number[] = []
+  let silent = 0
+  for (const level of levels) {
+    if (level < 1e-9) { silent++; continue }
+    if (silent < 50) for (; silent > 0; silent--) heard.push(0)
+    silent = 0
+    heard.push(level)
+  }
+  heard.sort((a, b) => a - b)
   const room = heard[Math.floor(heard.length / 10)] ?? 0
   const limit = Math.min(0.00008, Math.max(0.00001, 6 * room))
   for (let i = 0; i + frame <= data.length; i += frame) {

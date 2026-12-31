@@ -18,9 +18,9 @@ it('finds the pauses of a normal room also behind digital silence, and gives the
   expect(estimateTurns(samples).map(t => t.speaker)).toEqual([1, 2, 1, 2, 1])
 })
 
-it('hears a quiet person as well as a loud one', () => {
-  // 8 s loud, 10 s at a tenth of it, with a short pause after each word, in a room with a little noise
-  const samples = Float32Array.from({ length: 16000 * 20 }, (_, i) => ((i * 7919) % 1000 / 1000 - 0.5) * 0.002)
+it.each([['a room with a little noise', 0.002], ['a call without any', 0]])('hears a quiet person as well as a loud one in %s', (_, noise) => {
+  // 8 s loud, 10 s at a tenth of it, with a short pause after each word
+  const samples = Float32Array.from({ length: 16000 * 20 }, (_, i) => ((i * 7919) % 1000 / 1000 - 0.5) * noise)
   const word = (i: number) => (i % 16000 < 14000 ? 1 : 0)
   for (let i = 0; i < 16000 * 8; i++) samples[i] += word(i) * Math.sin(i * 2 * Math.PI * 120 / 16000) * 0.1
   for (let i = 16000 * 9; i < 16000 * 19; i++) samples[i] += word(i) * Math.sin(i * 2 * Math.PI * 225 / 16000) * 0.01

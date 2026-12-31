@@ -95,6 +95,7 @@ i18n.register({
                       "de": "Das Video ließ sich nicht machen. Versuch es noch einmal oder sieh unter Einstellungen bei „Studio prüfen“ nach."},
     "videos.interrupted": {"en": "Studio ended while this video was being made.", "de": "Studio wurde beendet, während dieses Video entstand."},
     "videos.shorter": {"en": "Only {done} of {total} parts are finished: {reason}", "de": "Nur {done} von {total} Teilen sind fertig: {reason}"},
+    "videos.taken": {"en": "This video is already being made in another order.", "de": "Dieses Video entsteht schon in einem anderen Auftrag."},
     "videos.goes_on": {"en": "{done} of {total} parts are finished. “Try again” goes on from there.",
                        "de": "{done} von {total} Teilen sind fertig. „Noch einmal versuchen“ macht dort weiter."},
     "videos.disk": {"en": "The video could not be saved. Check the free space.", "de": "Das Video ließ sich nicht speichern. Prüf den freien Speicherplatz."},
@@ -538,6 +539,10 @@ class Videos:
         except HTTPException:
             self._sweep(row)
             raise
+        # the same order from another window may have come first: its parts are gone, and they are made there
+        if self.rows.get(video_id) is not old or finish and not self._parts(old):
+            self._sweep(row)
+            raise HTTPException(409, msg("videos.taken"))
         view = self._add(row)
         if goes_on:  # moved, not copied: that needs no space. Without a part the clip begins there
             with contextlib.suppress(OSError):
@@ -546,6 +551,8 @@ class Videos:
         if old["state"] in (FAILED, STOPPED):
             self._sweep(old)
             self._forget(old)
+        elif finish:
+            self.tell(old)  # every window: nothing is missing here any more
         return view
 
     def _forget(self, row: dict[str, Any]) -> None:

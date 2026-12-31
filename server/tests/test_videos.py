@@ -256,6 +256,7 @@ def test_finished_parts_survive_a_failure(area, monkeypatch):
     whole = one(area, whole["id"], "done", "failed")
     assert whole["duration"] == round((3 * 49 - 2) / 24, 2) and not whole["note"] and not whole["unfinished"]
     assert [body.seed for body in area.asked] == [*seeds, seeds[0] + 2] and not list(studio.videos.root.glob("*.part"))
+    assert area.post(f"{videos.ENDPOINT}/{done['id']}/again?finish=true").status_code == 409  # not all of it once more
     assert {v["id"]: v["unfinished"] for v in listed(area)["videos"]} == {done["id"]: False, whole["id"]: False}  # both films stay
     area.asked.clear()
     monkeypatch.setattr(studio, "render_media", lambda *a: (_ for _ in ()).throw(creative.HTTPException(409, "Kaputt")))
@@ -302,6 +303,16 @@ def left_behind(area, **more):
         "times": [300, 200], **more}), encoding="utf-8")
     studio.load()
     return ident
+
+
+def test_two_clicks_make_a_clip_go_on_once(area):
+    ident, studio = left_behind(area), area.app.state.studio.videos
+
+    async def twice():
+        return await asyncio.gather(studio.again(ident), studio.again(ident), return_exceptions=True)
+    refused, taken = sorted(area.portal.call(twice), key=lambda answer: isinstance(answer, dict))
+    assert one(area, taken["id"], "done", "failed")["state"] == "done" and refused.status_code == 409
+    assert [body.seed for body in area.asked] == [102] and len(listed(area)["videos"]) == 1
 
 
 def test_what_goes_on_is_said_only_while_its_parts_are_there(area):

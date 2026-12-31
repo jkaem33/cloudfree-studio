@@ -27,6 +27,7 @@ export function useVideoActions() {
   const t = useT()
   const toast = useToast()
   return useMemo(() => {
+    const ordering = new Set<string>()
     const attempt = async (work: () => Promise<unknown>) => {
       try {
         await work()
@@ -46,7 +47,9 @@ export function useVideoActions() {
       restore,
       stop: (video: Video) => attempt(async () => putVideo(await videosApi.stop(video.id))),
       again: (video: Video, finish = false) => attempt(async () => {
-        const next = await videosApi.again(video.id, finish)
+        if (ordering.has(video.id)) return // a double click
+        ordering.add(video.id)
+        const next = await videosApi.again(video.id, finish).finally(() => ordering.delete(video.id))
         // the server takes a failed order off the list: the new one stands in its place
         if (video.state !== 'done') dropVideo(video.id)
         else if (finish) putVideo({ ...video, unfinished: false })

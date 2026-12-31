@@ -87,6 +87,8 @@ describe('what is read aloud', () => {
     expect(speechText('A long\nsentence.\n- Really?\n- Yes')).toBe('A long\nsentence.\nReally?\nYes')
     // and so does one of an entry
     expect(speechText('- one two\n  three four\n- five\n  six.\n- seven\nThe end')).toBe('one two\nthree four\n\nfive\nsix.\nseven\n\nThe end')
+    // but not a title and the text under it
+    expect(speechText('1. **Rent**\n   It is 840 euros\n2. Heat  \n   you pay the city.')).toBe('1. Rent\n\nIt is 840 euros\n\n2. Heat\n\nyou pay the city.')
     expect(speechText('Your mail:\n```text\nDear Ann, see list[1]\n```\nDone.')).toBe('Your mail:\nDear Ann, see list[1]\nDone.')
     expect(speechText(`Sure.\n${QUESTION}`)).toBe('Sure.\nTea or coffee?\n\nTea\n\nCoffee')
     expect(speechText('👍')).toBe('👍')

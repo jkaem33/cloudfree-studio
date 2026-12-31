@@ -280,6 +280,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
   // a start number taken from a clip opens the settings, also if they were closed before
   const [chosen, setMore] = useState<{ open: boolean; seed: Seed } | null>(null)
   const more = !!seed.taken && chosen?.seed !== seed || !!chosen?.open
+  const count = (value: string) => { setSeed({ value }); setMore({ open: true, seed }) }
   const [writing, setWriting] = useState<AbortController | null>(null)
   const [before, setBefore] = useState<string | null>(null)
 
@@ -441,8 +442,8 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
             <div className="image-more__row">
               <label className="image-more__name" htmlFor="video-seed">{tr('video.more.seed')}</label>
               <span className="chip-seed">
-                <input id="video-seed" className="chip-seed__input" inputMode="numeric" maxLength={10} value={seed.value} placeholder={tr('video.more.random')} onChange={(e) => setSeed({ value: e.target.value.replace(/\D/g, '') })} />
-                <IconButton label={tr('video.more.random')} size="sm" onClick={() => setSeed({ value: String(randomSeed()) })}>
+                <input id="video-seed" className="chip-seed__input" inputMode="numeric" maxLength={10} value={seed.value} placeholder={tr('video.more.random')} onChange={(e) => count(e.target.value.replace(/\D/g, ''))} />
+                <IconButton label={tr('video.more.random')} size="sm" onClick={() => count(String(randomSeed()))}>
                   <Dices width={14} height={14} strokeWidth={1.75} aria-hidden />
                 </IconButton>
               </span>
