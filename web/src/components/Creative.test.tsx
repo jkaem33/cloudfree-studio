@@ -104,6 +104,18 @@ it('starts no layers on a result while the next one is on its way', async () => 
   expect(button('add layer').disabled).toBe(true)
 })
 
+it('keeps a clip under the words it was made from', async () => {
+  media = 'video/mp4'
+  await choose('film')
+  await press('Create clip')
+  setDraft('work.prompt', 'something else')
+  const kept = vi.fn(async () => Response.json({ id: 'a', state: 'done', created_at: '2026-12-31T00:00:00Z' }))
+  vi.stubGlobal('fetch', kept)
+  await press('Keep in Videos')
+  expect(kept.mock.calls[0]).toContain('/api/videos/file?title=a+bridge')
+  expect(host.textContent).toContain('The film is in your videos now.')
+})
+
 it('counts a clip as saved only when the timeline has taken it', async () => {
   const offers: { onAdd?: () => void }[] = []
   const receive = (event: Event) => { offers.push((event as CustomEvent).detail) }

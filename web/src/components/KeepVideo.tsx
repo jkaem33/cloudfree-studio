@@ -7,7 +7,7 @@ import { putVideo } from '../state/videos'
 import { ErrorNote, Spinner } from './ui'
 
 /** A film made in the workspace goes to the other videos, where it stays. Without it a film is gone with the page. */
-export function KeepVideo({ film, onKept }: { film: Blob; onKept?: () => void }) {
+export function KeepVideo({ film, title, onKept }: { film: Blob; /** What it is called there. */ title: string; onKept?: () => void }) {
   const t = useT()
   const [state, setState] = useState<'open' | 'busy' | 'done'>('open')
   const [error, setError] = useState<string | null>(null)
@@ -15,7 +15,7 @@ export function KeepVideo({ film, onKept }: { film: Blob; onKept?: () => void })
     setState('busy')
     setError(null)
     try {
-      putVideo(await videosApi.keep(film, t('video.keep.title')))
+      putVideo(await videosApi.keep(film, title))
       setState('done')
       onKept?.()
     } catch (err) {

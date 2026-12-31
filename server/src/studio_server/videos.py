@@ -854,7 +854,7 @@ class Videos:
 
     async def keep(self, request: Request, title: str) -> dict[str, Any]:
         """A film the person cut or changed in the workspace."""
-        row = self._new("file", title.strip()[:120] or msg("videos.cut"), state=DONE, finished_at=now_iso())
+        row = self._new("file", first_words(title, 64) or msg("videos.cut"), state=DONE, finished_at=now_iso())
         raw = self.root / f"{row['id']}.upload"
         await self.receive(request, raw)
         try:

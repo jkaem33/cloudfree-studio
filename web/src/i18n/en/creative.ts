@@ -133,6 +133,7 @@ export const creative = {
     size: 'Input {from}, output {to}',
     smaller: 'The output has fewer pixels than your file. Choose a larger value under “Long edge” if there is one.',
     needFile: 'Choose a file first.',
+    nameOf: '{name} (reworked)',
     videoGone: 'The video could not be opened. Try again.',
     needSmaller: 'The file is too large. Up to 250 MB are possible.',
     needVideo: 'This model works with videos only. Choose a video.',

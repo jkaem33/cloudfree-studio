@@ -21,7 +21,7 @@ import { VIDEO_SIZE, VIDEO_SIZES, videoSizeLabel } from '../lib/videoSizes'
 
 type Perform = (fn: (signal: AbortSignal) => Promise<void>) => Promise<void>
 type Option = { profile?: string; text_only?: boolean; label?: string; edit?: boolean; steps?: number; name: string; kind: 'lora' | 'video' | 'image'; file: string; license: string; sha256: string }
-type Output = { saved: boolean; /** Its image editor holds layers that are not saved. */ layers?: boolean; blob: Blob; label: string; sheet: string | null; url: string; type: string; seconds: string | null }
+type Output = { saved: boolean; /** The description it was made from. */ words: string; /** Its image editor holds layers that are not saved. */ layers?: boolean; blob: Blob; label: string; sheet: string | null; url: string; type: string; seconds: string | null }
 const endpoint = '/api/workspace/render'
 const PICTURES = 'image/png,image/jpeg,image/webp'
 const MAX_SEED = 4294967295
@@ -293,7 +293,7 @@ export function RenderModels({ busy, perform, shown, progress = () => {} }: {
       const url = URL.createObjectURL(blob)
       urls.current.push(url)
       const row = { blob, label: (current.label || current.name) + ' · ' + t('creative.words.seed') + ' ' + nextSeed,
-        sheet: sheet ?? null, saved: !!sheet, url, type: blob.type, seconds: seconds == null ? null : String(seconds) }
+        words: source, sheet: sheet ?? null, saved: !!sheet, url, type: blob.type, seconds: seconds == null ? null : String(seconds) }
       if (!image && !references.length) timeRender(current, mode, Number(row.seconds))
       setOutputs(previous => [...previous, row])
     }
@@ -421,7 +421,7 @@ export function RenderModels({ busy, perform, shown, progress = () => {} }: {
         {output.type === 'video/mp4' ? <video controls src={output.url} aria-label={output.label} /> : <img alt={output.label} src={output.url} />}
         <div className="library-tools">
           <a className="btn btn--secondary btn--sm" href={output.url} onClick={() => keep(output.url)} download={output.type === 'video/mp4' ? 'Studio.mp4' : 'Studio-' + (index + 1) + '.png'}>{t('models.workspace.download')}</a>
-          {output.type === 'video/mp4' && <KeepVideo film={output.blob} onKept={() => keep(output.url)} />}
+          {output.type === 'video/mp4' && <KeepVideo film={output.blob} title={output.words.slice(0, 200)} onKept={() => keep(output.url)} />}
           {output.type === 'video/mp4' && <ToTimeline blob={output.blob} disabled={busy} onAdd={() => keep(output.url)} />}
           {output.type === 'video/mp4' && fromPicture && <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={e => {
             const v = e.currentTarget.parentElement!.previousElementSibling as HTMLVideoElement

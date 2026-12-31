@@ -248,6 +248,6 @@ export const video = {
     file: 'File',
     first: 'Began with a picture',
   },
-  keep: { button: 'Keep in Videos', done: 'The film is in your videos now.', title: 'My film' },
+  keep: { button: 'Keep in Videos', done: 'The film is in your videos now.' },
   palette: { open: 'Go to your videos', openWords: 'videos list all watch', filmSub: 'Works without a model', filmWords: 'slideshow film from pictures photos music' },
 }

@@ -29,7 +29,7 @@ type Props = {
   perform:(task:(signal:AbortSignal)=>Promise<void>)=>Promise<void>
 }
 type Kind = 'image'|'video'|'preview'|'faces'|'track'
-type Output = RenderResult & {url:string; kind:Kind; saved:boolean; /** Its image editor holds layers that are not saved. */ layers?:boolean}
+type Output = RenderResult & {url:string; /** The file it was made from. */ from:string; kind:Kind; saved:boolean; /** Its image editor holds layers that are not saved. */ layers?:boolean}
 type Kept = {jobs:number;bytes:number;oldest:number|null;folder:string}
 
 const LIMIT = 250_000_000
@@ -253,7 +253,7 @@ export function Guided({models,catalog,selected,busy,perform,progress:report=()=
     await perform(async signal=>{
       const value=await transform(signal,kind)
       if(!value)return inform(t('creative.guided.stopped'))
-      if(kind!=='track')setOutput({...value,url:URL.createObjectURL(value.blob),kind,saved:!!value.sheet})
+      if(kind!=='track')setOutput({...value,from:input!.name.replace(/\.[^.]+$/,''),url:URL.createObjectURL(value.blob),kind,saved:!!value.sheet})
       setTracking(value.tracking)
       inform(t('creative.guided.done'))
     })
@@ -409,7 +409,7 @@ export function Guided({models,catalog,selected,busy,perform,progress:report=()=
       {output.sheet && <p>{t('creative.gallery.saved',{sheet:output.sheet})}</p>}
       <div className="library-tools">
         <a className="btn btn--secondary btn--sm" href={output.url} onClick={()=>mark(output.url,{saved:true})} download={'Studio.'+output.blob.type.split('/')[1]}>{t('models.workspace.download')} · {output.blob.type.split('/')[1].toUpperCase()}</a>
-        {output.blob.type.startsWith('video/') && <KeepVideo key={output.url} film={output.blob} onKept={()=>mark(output.url,{saved:true})}/>}
+        {output.blob.type.startsWith('video/') && <KeepVideo key={output.url} film={output.blob} title={t('creative.guided.nameOf',{name:output.from})} onKept={()=>mark(output.url,{saved:true})}/>}
         {output.blob.type.startsWith('video/')?<ToTimeline blob={output.blob} disabled={busy} onAdd={()=>mark(output.url,{saved:true})}/>
           :<LayerEditor key={output.url} blob={output.blob} applyLimit={LIMIT} onApply={open} disabled={busy} onDirty={layers=>mark(output.url,{layers})}/>}
       </div>

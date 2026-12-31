@@ -136,6 +136,7 @@ export const creative: Shape<typeof en> = {
     size: 'Eingabe {from}, Ausgabe {to}',
     smaller: 'Die Ausgabe hat weniger Pixel als deine Datei. Wähle unter „Lange Seite“ einen größeren Wert, falls es einen gibt.',
     needFile: 'Wähle zuerst eine Datei.',
+    nameOf: '{name} (umgewandelt)',
     videoGone: 'Das Video ließ sich nicht öffnen. Versuch es noch einmal.',
     needSmaller: 'Die Datei ist zu groß. Möglich sind bis zu 250 MB.',
     needVideo: 'Dieses Modell arbeitet nur mit Videos. Wähle ein Video.',

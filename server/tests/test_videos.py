@@ -847,6 +847,8 @@ def test_a_cut_film_joins_the_list(client, tmp_path):
     assert client.post(videos.ENDPOINT + "/file", content=b"0" * 5000).status_code == 422
     assert [v["title"] for v in listed(client)["videos"]] == ["Schnitt"]
     assert client.post(f"{videos.ENDPOINT}/{kept.json()['id']}/again").status_code == 409
+    long = client.post(videos.ENDPOINT + "/file", params={"title": "Waves roll slowly onto a wide sandy beach in warm evening light, seen from above"}, content=path.read_bytes())
+    assert long.json()["title"] == "Waves roll slowly onto a wide sandy beach in warm evening …"
 
 
 def test_idea_becomes_a_description(client, fake_llm):
