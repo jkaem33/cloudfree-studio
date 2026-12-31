@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Awaitable, Callable, Literal
 from urllib.parse import quote
 
@@ -549,6 +549,7 @@ class Studio:
         self.engine.kill_orphan()
         # Remove leftovers of an interrupted run (server stopped, power failure)
         self.engine.clean_work_dir()
+        self.workspace = workspace_state.WorkspaceState(settings)
         self.images = ImageStore(settings.images_dir, settings.images_trash_dir, settings.previews_dir)
         self.chats = ChatStore(settings.chats_dir, settings.chats_trash_dir, settings.broken_dir)
         self.search = ChatSearch(self.chats)
@@ -749,8 +750,7 @@ class Studio:
         except OSError:
             log.exception("Images of temporary chats could not be deleted")
         self.prune_chat_images()
-        # Unfinished layers on pictures that are gone for good
-        self.prune_layers()
+        self.prune_unfinished()
         # Network self-test: samples while the workbench is busy
         self.netwatch = netwatch or NetWatch(
             holder_kind=lambda: self.workbench.holder.kind if self.workbench.holder else None,
@@ -860,10 +860,26 @@ class Studio:
             log.exception("Old chat images could not be cleaned up")
             return 0
 
-    def prune_layers(self) -> int:
-        known = {str(i.get("id")) for i in (*self.images.all(), *self.images.trash_list())}
-        # Not a single picture: more likely the folder is out of reach than empty
-        return layers.prune(self.settings, known.__contains__) if known else 0
+    def prune_unfinished(self, now: datetime | None = None) -> int:
+        """Unfinished work on deleted pictures (at start and hourly). Layers wait in the Trash with their picture;
+        the words and strokes of a change wait a day, for "Undo"."""
+        # Read before the pictures: work on one that is made right now must not count as left over
+        layered, changed = layers.names(self.settings), workspace_state.begun_changes(self.settings)
+        # The Trash twice: a picture can move in either direction meanwhile
+        trashed = self.images.trash_list()
+        known = {str(i.get("id")) for i in self.images.all()}
+        trashed += self.images.trash_list()
+        if not known and not trashed:
+            return 0  # not a single picture: more likely the folder is out of reach than empty
+        since = (now or datetime.now(timezone.utc)) - timedelta(days=1)
+        fresh = {str(i["image_id"]) for i in trashed if (at := parse_time(i.get("trashed_at"))) is None or at > since}
+        if gone := changed - known - fresh:
+            try:
+                self.workspace.forget_changes(gone)
+            except OSError:
+                log.exception("Unsent changes of deleted pictures could not be removed")
+        left = set(layered) - known - {str(i["image_id"]) for i in trashed}
+        return layers.prune(self.settings, lambda name: name not in left)
 
     def file_ids_in_use(self) -> set[str]:
         """Ids of all chat images and documents a chat shows (temporary chats and chats in the trash included).
@@ -920,6 +936,7 @@ class Studio:
             await asyncio.to_thread(self.prune_chat_images)
             await self.prune_vorlagen_async()
             await self.expire_trash_async()
+            await asyncio.to_thread(self.prune_unfinished)
 
     # ---- Settings ----------------------------------------------------------
     def apply_settings(self) -> None:
@@ -2072,7 +2089,7 @@ def create_app(
     studio.folder_agent = folder_agent.register(app, studio)
     html_run.register(app)
     # ---- Saved workspace content (workspace_state.py): /api/workspace/state -----------
-    studio.workspace = workspace_state.register(app, settings)
+    workspace_state.register(app, studio.workspace)
     # ---- Backup and restore (backup_api.py): /api/backup ... --------------------------
     backup_api.register(app, studio)
     from . import films, guided, videos

@@ -1,15 +1,25 @@
 """Saved workspace content on disk (workspace_state.py) and the tolerant schedules file."""
 
+import io
 import json
 import os
 import sys
+import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
+from PIL import Image
 
 from studio_server import workspace_state
 from studio_server.storage import read_json
 
 PATH = "/api/workspace/state"
+
+
+def png_bytes():
+    out = io.BytesIO()
+    Image.new("RGB", (4, 3)).save(out, "PNG")
+    return out.getvalue()
 
 
 def put(client, values, sync_id=None):
@@ -164,6 +174,31 @@ def test_the_files_of_a_waiting_message_are_kept(settings):
     }}), encoding="utf-8")
     assert workspace_state.drafted_ids(settings, "documents") == {"d1", "d2"}
     assert workspace_state.drafted_ids(settings, "images") == {"cb-1"}
+
+
+def test_the_words_and_strokes_of_a_change_go_a_day_after_their_picture(client, settings):
+    studio = client.app.state.studio
+    kept, trashed, gone = (studio.images.save(png_bytes(), {}, f"B-{i}")["id"] for i in (1, 2, 3))
+    names = {f"studio.text.change.{part}{image}" for image in (kept, trashed, gone) for part in ("", "area.")}
+    assert put(client, {**dict.fromkeys(names, "x"), "studio.text.change": "x", "studio.text.chat.a": "x"}).status_code == 200
+
+    def left():
+        return {key for key, value in client.get(PATH).json()["values"].items() if value is not None}
+
+    def of(*images):
+        return {key for key in names if key.endswith(images)} | {"studio.text.change", "studio.text.chat.a"}
+
+    studio.images.delete(trashed)
+    for path in settings.images_dir.glob(f"{gone}*"):
+        path.unlink()
+    now = time.time_ns() + 10**9  # the clock of Windows is too coarse to tell this from the lines above
+    os.utime(settings.images_dir, ns=(now, now))
+    studio.prune_unfinished()
+    assert left() == of(kept, trashed)  # "Undo" brings it back with everything
+    studio.prune_unfinished(datetime.now(timezone.utc) + timedelta(hours=25))
+    assert left() == of(kept)
+    # null, not missing: the browser would send its own copy again
+    assert client.get(PATH).json()["values"][f"studio.text.change.{gone}"] is None
 
 
 @pytest.mark.parametrize("raw", [b"[" * 100_000, b"\xff\xfe{}", b"{"])

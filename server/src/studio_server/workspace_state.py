@@ -43,6 +43,7 @@ log = logging.getLogger("studio.workspace")
 PATH = "/api/workspace/state"
 KEY_PATTERN = r"^studio\.[A-Za-z0-9._-]{1,80}$"
 KEY = re.compile(KEY_PATTERN)
+CHANGE = re.compile(r"^studio\.text\.change\.(?:area\.)?(.+)$")  # with the id of the picture (web/src/lib/changeDraft.ts)
 MAX_KEYS = 500  # every chat can hold an unsent text
 MAX_VALUE_BYTES = 1024 * 1024
 MAX_TOTAL_BYTES = 8 * 1024 * 1024
@@ -111,12 +112,21 @@ def _within_limits(values: dict[str, str | None]) -> dict[str, str | None]:
     return {key: value for key, value in values.items() if key not in dropped}
 
 
-def drafted_ids(settings: Settings, kind: str) -> set[str]:
-    """Files (`documents` or `images`) of messages that are not sent yet (attachments.ts) or wait in their chat (queue.ts)."""
+def _saved(settings: Settings) -> dict[str, Any]:
     data = read_json(settings.data_path("workspace"))
     values = data.get("values") if isinstance(data, dict) else None
+    return values if isinstance(values, dict) else {}
+
+
+def begun_changes(settings: Settings) -> set[str]:
+    """Ids of the pictures with a change that was begun and not sent: what was written and painted for it."""
+    return {match[1] for key, value in _saved(settings).items() if value is not None and (match := CHANGE.match(key))}
+
+
+def drafted_ids(settings: Settings, kind: str) -> set[str]:
+    """Files (`documents` or `images`) of messages that are not sent yet (attachments.ts) or wait in their chat (queue.ts)."""
     found: set[str] = set()
-    for key, value in (values if isinstance(values, dict) else {}).items():
+    for key, value in _saved(settings).items():
         if key.startswith((f"studio.text.files.{kind}.", f"studio.text.queue.{kind}.")) and isinstance(value, str):
             try:
                 files = json.loads(value)
@@ -178,10 +188,16 @@ class WorkspaceState:
                 raise Refused(413, "full", msg("workspace.full", limit=MAX_TOTAL_BYTES // 2**20))
             write_json(self.path, {**data, "values": values}, mode=0o600)
 
+    def forget_changes(self, pictures: set[str]) -> None:
+        """These pictures are gone for good. The mark of removal takes the texts out of the browser as well."""
+        with self.lock:
+            data = self._load()
+            values = {key: None if (match := CHANGE.match(key)) and match[1] in pictures else value for key, value in data["values"].items()}
+            if values != data["values"]:
+                write_json(self.path, {**data, "values": values}, mode=0o600)
 
-def register(app: FastAPI, settings: Settings) -> WorkspaceState:
-    state = WorkspaceState(settings)
 
+def register(app: FastAPI, state: WorkspaceState) -> None:
     @app.exception_handler(Refused)
     async def refused(_request, exc: Refused):
         return JSONResponse(exc.answer, status_code=exc.status)
@@ -195,5 +211,3 @@ def register(app: FastAPI, settings: Settings) -> WorkspaceState:
     def change(body: Changes):
         state.change(body.id, body.values, body.base)
         return {"id": body.id, "tags": {key: tag(value) for key, value in body.values.items()}}
-
-    return state

@@ -75,7 +75,7 @@ def test_layers_go_with_their_picture(client, settings, tmp_path):
         path.unlink()
     now = time.time_ns()+10**9  # the clock of Windows is too coarse to tell this from the lines above
     os.utime(settings.images_dir, ns=(now, now))
-    assert studio.prune_layers() == 1
+    assert studio.prune_unfinished() == 1
     assert client.get(PATH).json()["names"] == sorted([kept, trashed, "workspace"])
 
 
@@ -86,7 +86,7 @@ def test_pictures_without_a_project_go_after_a_day(client, settings):
         put(client, name, A)
     folder = settings.data_path("layers") / "old"
     os.utime(folder, (time.time() - 2 * 86400,) * 2)
-    assert studio.prune_layers() == 1
+    assert studio.prune_unfinished() == 1
     assert [p.name for p in settings.data_path("layers").iterdir()] == ["new"]
 
 
@@ -110,7 +110,7 @@ def test_a_new_picture_puts_the_one_before_aside(client, settings):
     assert second["id"] != first["id"] and client.post(f"{path}/{first['id']}").status_code == 404
     # The daily cleaning keeps it, also that of an older version, which removes only folders
     client.app.state.studio.images.save(png(), {}, "B-1")
-    client.app.state.studio.prune_layers()
+    client.app.state.studio.prune_unfinished()
     assert [entry["id"] for entry in client.get(path).json()["earlier"]] == [second["id"]]
     assert not any(entry.is_dir() for entry in root.iterdir() if entry.name != "workspace")
     assert client.delete(f"{path}/{second['id']}").json() == {"removed": True}
