@@ -467,6 +467,14 @@ def test_skills_as_files_in_the_strict_profile(monkeypatch, profile, refused):
         assert not enterprise.blocked(method, path), path
 
 
+@pytest.mark.parametrize("profile, refused", [("high", True), ("enterprise", False)])
+def test_many_images_at_once_in_the_strict_profile(monkeypatch, profile, refused):
+    monkeypatch.setenv("STUDIO_ENTERPRISE", "1")
+    monkeypatch.setenv("STUDIO_POLICY", json.dumps({"profile": profile}))
+    assert enterprise.blocked("GET", "/api/images/zip") is refused
+    assert not enterprise.blocked("GET", "/api/images") and not enterprise.blocked("POST", "/api/papierkorb/leeren")
+
+
 def test_no_limits_outside_enterprise(monkeypatch):
     monkeypatch.setenv("STUDIO_MODE", "offline")
     assert len(enterprise.state()["tools"]) == 8 and enterprise.state()["idle"] is None

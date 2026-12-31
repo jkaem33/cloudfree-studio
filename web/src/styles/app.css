@@ -7300,6 +7300,20 @@ textarea {
     padding-left: 5px;
   }
 }
+@container (max-width: 130px) {
+  .trash__foot {
+    left: 2px;
+    right: 2px;
+    padding: 0;
+  }
+  .trash__foot .btn {
+    flex: 1;
+    padding-inline: 2px;
+  }
+  .trash__foot .btn svg {
+    display: none;
+  }
+}
 
 /* ---------- figures ---------- */
 .fig-row {
@@ -10007,8 +10021,8 @@ textarea {
   gap: 4px;
   white-space: nowrap;
 }
-/* the selection bar got "Add to project …": keep it inside a narrow Mac window (1024 px) */
-@media (max-width: 1180px) {
+/* the selection bar has six buttons: they stay in one row beside an open sidebar */
+@media (max-width: 1360px) {
   .select-bar .btn--sm {
     padding-left: 8px;
     padding-right: 8px;

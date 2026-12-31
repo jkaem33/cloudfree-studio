@@ -570,8 +570,13 @@ class ImageStore:
         items = []
         for entry_id, meta in self._trash_entries():
             file = meta.get("trash_file") or meta["file"]
+            try:
+                size = (self.trash / file).stat().st_size
+            except OSError:  # removed by hand in this moment
+                size = 0
             items.append({
                 **{k: v for k, v in meta.items() if k not in VIEW_FIELDS},
+                "bytes": size,
                 "id": entry_id,
                 "image_id": meta.get("id") or entry_id,
                 "url": f"/media/papierkorb/{file}",

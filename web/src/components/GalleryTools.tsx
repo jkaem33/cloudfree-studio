@@ -395,17 +395,19 @@ export function SelectionBar({
   return (
     <div className="select-dock">
       <div className="select-bar" role="toolbar" aria-label={t('image.gallery.bar')}>
-        <span className="select-bar__count">{t('image.gallery.selectedCount', { count: ids.length })}</span>
-        {ids.length < allCount && (
-          <button
-            type="button"
-            className="link-btn select-bar__all"
-            onClick={onSelectAll}
-            title={named('image.gallery.selectAllTitle', 'image.selectAll')}
-          >
-            {t('image.gallery.selectAll')}
-          </button>
-        )}
+        <span className="select-bar__head">
+          <span className="select-bar__count">{t('image.gallery.selectedCount', { count: ids.length })}</span>
+          {ids.length < allCount && (
+            <button
+              type="button"
+              className="link-btn select-bar__all"
+              onClick={onSelectAll}
+              title={named('image.gallery.selectAllTitle', 'image.selectAll')}
+            >
+              {t('image.gallery.selectAll')}
+            </button>
+          )}
+        </span>
         <span className="select-bar__sep" aria-hidden />
         <button type="button" className="btn btn--secondary btn--sm" disabled={!!busy} onClick={() => videoFrom(ids, gallery.images)}>
           <Clapperboard {...ICON} />
@@ -424,10 +426,11 @@ export function SelectionBar({
           {busy === 'trash' ? <Spinner size={14} /> : <Trash2 {...ICON} />}
           {t('image.gallery.toTrash')}
         </button>
-        <span className="select-bar__sep" aria-hidden />
-        <IconButton label={t('image.gallery.clearSelectionEsc')} size="sm" onClick={onClear}>
-          <X width={16} height={16} aria-hidden />
-        </IconButton>
+        <span className="select-bar__clear">
+          <IconButton label={t('image.gallery.clearSelectionEsc')} size="sm" onClick={onClear}>
+            <X width={16} height={16} aria-hidden />
+          </IconButton>
+        </span>
       </div>
     </div>
   )

@@ -318,6 +318,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const [trash, setTrash] = useState<TrashState>({ items: [], loaded: false, loading: false, error: null })
   /** Images opened by id that the current view does not list (an edit's source, a picture of another view). */
   const [extraImages, setExtraImages] = useState<Record<string, StudioImage>>({})
+  const extraRef = useRef(extraImages)
+  extraRef.current = extraImages
+  /** Each picture as its last change left it, for the counts. */
+  const lastChange = useRef(new Map<string, StudioImage>())
   const [draft, setDraftState] = useState<Draft>(loadDraft)
   /** No saved draft yet (first start): the default format from the settings applies once it loads. */
   const freshDraft = useRef(typeof localStorage !== 'undefined' && !localStorage.getItem(DRAFT_KEY))
@@ -426,6 +430,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   /** Favourite or stars changed (here or on another tab): update the list and the counts. */
   const changeImage = useCallback((img: StudioImage) => {
     if (!img || !img.id) return
+    // a picture outside the list: what it was before says whether the counts move. Every change
+    // comes twice (the answer and the event), so the last one seen goes first.
+    const before = lastChange.current.get(img.id) ?? extraRef.current[img.id] ?? galleryRef.current.images.find((i) => i.id === img.id)
+    lastChange.current.set(img.id, img)
     setExtraImages((x) => (x[img.id] ? { ...x, [img.id]: { ...x[img.id], ...img } } : x))
     const v = viewRef.current
     setGallery((g) => {
@@ -441,15 +449,22 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         images = insertSorted(images, img)
         if (total != null) total += 1
       }
-      const wasFav = old ? !!old.favorit : !img.favorit
-      const rated = g.counts?.sterne ?? 0
-      const counts = g.counts && {
-        ...g.counts,
-        favoriten: g.counts.favoriten + (wasFav === !!img.favorit ? 0 : img.favorit ? 1 : -1),
-        sterne: old ? rated + Number(!!img.sterne) - Number(!!old.sterne) : Math.max(rated, Number(!!img.sterne)),
-      }
+      const was = old ?? before
+      const counts = g.counts && was
+        ? {
+            ...g.counts,
+            favoriten: Math.max(0, g.counts.favoriten + Number(!!img.favorit) - Number(!!was.favorit)),
+            sterne: Math.max(0, (g.counts.sterne ?? 0) + Number(!!img.sterne) - Number(!!was.sterne)),
+          }
+        : g.counts
       return { ...g, images, total, counts }
     })
+    // never seen on this page (changed in another window): only the server knows the new counts
+    if (!before)
+      void api
+        .images(null, 1, viewQuery(v))
+        .then(({ counts }) => counts && setGallery((g) => ({ ...g, counts })))
+        .catch(() => undefined)
   }, [])
 
   /** An image went to the trash: out of the list, counts follow. */
@@ -806,8 +821,6 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     return m
   }, [gallery.images, extraImages])
 
-  const extraRef = useRef(extraImages)
-  extraRef.current = extraImages
   const ensureImage = useCallback(
     (id: string) => {
       if (galleryRef.current.images.some((i) => i.id === id) || extraRef.current[id] || pendingImages.current.has(id)) return

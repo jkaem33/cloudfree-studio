@@ -265,6 +265,7 @@ def test_the_trash_is_emptied_into_the_trash_of_the_computer(client, settings, t
     for prompt in ("a fox", "a bridge", "a cake"):
         assert client.delete(f"/api/images/{draft(client, prompt=prompt)['image_id']}").status_code == 204
     rows = client.get("/api/papierkorb").json()["items"]
+    assert all(r["bytes"] > 0 for r in rows)  # the question names the space, also for pictures of older versions
     files = {r["id"]: (settings.images_trash_dir / r["url"].rsplit("/", 1)[1]).read_bytes() for r in rows}
     assert client.get(rows[0]["thumb_url"]).status_code == 200 and rows[0]["bytes"] == len(files[rows[0]["id"]])
     # one, or all that the page named: the picture and its note go together
