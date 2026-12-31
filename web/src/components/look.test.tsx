@@ -136,6 +136,13 @@ describe('style sheets', () => {
     expect(block(app, '@media print')).toContain('.toasts')
   })
 
+  it('prints a long answer over several pages, with its ticks and with every column of a table', () => {
+    const paper = block(app, '@media print')
+    expect(paper).not.toMatch(/\.msg,[^{]*{\s*break-inside/)
+    expect(paper).toMatch(/checkbox'\] {[^}]*print-color-adjust: exact/)
+    expect(paper).toMatch(/\.md-table\.is-wide {[^}]*overflow: visible/)
+  })
+
   it('shows what is chosen in Windows contrast themes, where fills disappear', () => {
     const forced = block(controls, '@media (forced-colors: active)')
     for (const chosen of ['[aria-pressed', '.nav-item.is-on', '.seg__opt', '.switch']) expect(forced, chosen).toContain(chosen)

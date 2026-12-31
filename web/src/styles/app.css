@@ -6213,12 +6213,47 @@ textarea {
     padding: 0;
     min-height: 0;
   }
-  .msg,
-  .md pre {
+  /* an answer goes on on the next page; only what cannot be read in two parts stays together */
+  .md :is(tr, figure, img, svg, .katex-display),
+  .msg-images {
     break-inside: avoid;
+  }
+  .md :is(h1, h2, h3, h4, h5, h6) {
+    break-after: avoid;
+  }
+  .md :is(p, li),
+  .msg__bubble {
+    orphans: 3;
+    widows: 3;
   }
   .msg__bubble {
     border: 1px solid var(--line);
+  }
+  /* printers leave out backgrounds, and the tick is one */
+  .md input[type='checkbox'] {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  /* paper does not scroll: the more columns, the smaller the letters */
+  .md-table,
+  .md-table.is-wide {
+    overflow: visible;
+    background: none;
+  }
+  .md table {
+    font-size: 9pt;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+  .md table:has(tr > :nth-child(6)) {
+    font-size: 7.5pt;
+  }
+  .md table:has(tr > :nth-child(9)) {
+    font-size: 6pt;
+  }
+  .md :is(th, td) {
+    min-width: 0;
+    padding: 4px 8px 4px 0;
   }
 }
 
