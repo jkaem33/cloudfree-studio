@@ -109,7 +109,8 @@ class _Full(Exception):
 
 
 class Blocks(HTMLParser):
-    """`self.blocks`: {"kind", "runs", …} in reading order; tables have "rows" (cells = runs) instead."""
+    """`self.blocks`: {"kind", "runs", …} in reading order; tables have "rows" (cells = runs) instead. The heading of the
+    footnotes has "foot", a picture with a line below it "caption"."""
 
     FORMATS = {"strong": "b", "b": "b", "th": "b", "em": "i", "i": "i", "del": "s", "s": "s", "code": "code", "sup": "sup"}
 
@@ -126,7 +127,7 @@ class Blocks(HTMLParser):
         self._quotes = 0
         self._math: list[office_math.Node] = []  # open elements of a formula
         self._tex: list[str] | None = None  # a formula nobody could read, as it was written
-        self._pre = self._note = self._time = False
+        self._pre = self._note = self._time = self._foot = False
         self._href = ""
         try:
             self.feed(page.partition("<main>")[2].partition("</main>")[0])
@@ -170,7 +171,9 @@ class Blocks(HTMLParser):
         elif tag in self.FORMATS:
             self._formats.append(tag)
         if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
-            self._start("heading", level=int(tag[1]))
+            self._start("heading", level=int(tag[1]), foot=self._foot)
+        elif tag == "section":
+            self._foot = attr.get("class") == "footnotes"
         elif tag == "p":
             self._note = (attr.get("class") or "") in ("note", "meta")
             if self._table is None:
@@ -212,6 +215,8 @@ class Blocks(HTMLParser):
         elif tag == "img":
             self._picture(attr.get("src") or "", attr.get("alt") or "")
         elif tag == "figcaption":
+            if self.blocks and self.blocks[-1]["kind"] == "picture":
+                self.blocks[-1]["caption"] = True
             self._start("note")
 
     def handle_endtag(self, tag: str) -> None:
@@ -253,6 +258,8 @@ class Blocks(HTMLParser):
             self._href = ""
         elif tag == "time":
             self._time = False
+        elif tag == "section":
+            self._foot = False
         elif tag == "figcaption":
             self._end()
 
@@ -462,11 +469,12 @@ def _word_table(rows: list[list[list[Run]]]) -> str:
 PICTURE_ROOM = (5_040_000, 4_320_000)
 
 
-def _word_picture(n: int, shown: Picture, alt: str) -> str:
+def _word_picture(n: int, shown: Picture, alt: str, caption: bool) -> str:
     scale = min(9525, PICTURE_ROOM[0] / shown.width, PICTURE_ROOM[1] / shown.height)
     wide, high = round(shown.width * scale), round(shown.height * scale)
     name = quoteattr(clean(alt).replace("\n", " ") or f"Picture {n}")
-    return (f'<w:p><w:pPr><w:keepNext/><w:spacing w:after="60"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+    return (f'<w:p><w:pPr>{"<w:keepNext/>" if caption else ""}<w:spacing w:after="{60 if caption else 120}"/></w:pPr>'
+            '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
             f'<wp:extent cx="{wide}" cy="{high}"/><wp:docPr id="{n}" name="Picture {n}" descr={name}/>'
             f'<a:graphic xmlns:a="{BASE}drawingml/2006/main"><a:graphicData uri="{BASE}drawingml/2006/picture"><pic:pic xmlns:pic="{BASE}drawingml/2006/picture">'
             f'<pic:nvPicPr><pic:cNvPr id="{n}" name="Picture {n}"/><pic:cNvPicPr/></pic:nvPicPr>'
@@ -481,7 +489,7 @@ def _word_block(block: dict[str, Any]) -> str:
         # Word needs a paragraph after a table, or two tables become one
         return _word_table(block["rows"]) + "<w:p><w:pPr></w:pPr></w:p>"
     if kind == "picture":
-        return _word_picture(block["n"], block["picture"], plain(block["runs"]))
+        return _word_picture(block["n"], block["picture"], plain(block["runs"]), bool(block.get("caption")))
     runs = block["runs"]
     if kind == "heading":
         style = HEADINGS[block["level"]]

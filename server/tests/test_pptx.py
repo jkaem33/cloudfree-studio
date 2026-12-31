@@ -314,6 +314,27 @@ def test_footnotes_and_sources_on_slides():
     assert any(b'baseline="30000"' in body for body in package(data).values())
 
 
+@pytest.mark.parametrize("before", ["", "# Kaution\n\n", "## Kaution\n\n- Punkt\n\n"])
+@pytest.mark.parametrize("sources", [[], ["[W1] a.pdf, S. 3"]])
+def test_a_short_answer_with_a_footnote_keeps_its_text_on_a_slide(before, sources):
+    with i18n.use_lang("de"):
+        data = pptx_export.answer(f"{before}Die Kaution darf höchstens drei Monatsmieten betragen.[^1]\n\n[^1]: § 551 BGB.", "Kaution", sources)[1]
+    slides = pptx_text.slides(data)["slides"]
+    assert [s["title"] for s in slides] == ["Kaution", "Kaution", *(["Quellen"] if sources else [])]
+    text = pptx_text.slide_text(slides[1])
+    assert "drei Monatsmieten" in text and text.index("Fußnoten") < text.index("§ 551 BGB.") and not any(s["notes"] for s in slides)
+
+
+def test_footnotes_change_nothing_on_the_other_slides():
+    note = "\n\n[^1]: Ohne Strom."
+    for text in ("Hier ist deine Präsentation:\n\n## A\n\nMiete[^1]\n\n## B\n\nText\n\n---\n\nSoll ich kürzen?",
+                 "**Erstens**\n\nMiete[^1]\n\n**Zweitens**\n\nText", "# T\n\nKurz.[^1]\n\n## A\n\nText\n\n## B\n\nText"):
+        with i18n.use_lang("de"):
+            bare, noted = (pptx_text.slides(pptx_export.answer(one, "T")[1])["slides"] for one in (text.replace("[^1]", ""), text + note))
+        assert [(s["title"], s["notes"]) for s in bare] == [(s["title"], s["notes"]) for s in noted]
+        assert "Ohne Strom." in pptx_text.slide_text(noted[-1])
+
+
 # ---- Routes ------------------------------------------------------------------------------------
 def test_the_routes_for_the_panel_and_the_download(client, fake_llm):
     doc, text = upload(client, "Bericht.pptx", TWO), upload(client)

@@ -570,6 +570,11 @@ def test_pictures_stand_in_the_word_file():
         document, links, types = (z.read(name).decode() for name in ("word/document.xml", "word/_rels/document.xml.rels", "[Content_Types].xml"))
     assert 'r:embed="picture1"' in document and 'descr="foto.jpg"' in document
     assert 'Id="picture1"' in links and 'Target="media/image1.jpeg"' in links and 'Extension="jpeg"' in types
+    # it stays above its caption; pictures without one do not hold on to each other, or the page before them is left empty
+    assert '<w:pPr><w:keepNext/><w:spacing w:after="60"/></w:pPr><w:r><w:drawing>' in document
+    shown = office_export.picture(picture_file())
+    with zipfile.ZipFile(io.BytesIO(office_export.answer("Hier.", "T", "docx", pictures=[(shown, "a"), (shown, "b")])[1])) as z:
+        assert z.read("word/document.xml").count(b"<w:drawing>") == 2 and b"keepNext" not in z.read("word/document.xml")
     # one that cannot be read leaves its name and breaks nothing
     page = chat_html(CHAT, lang="de", chat_image=lambda _id: (b"no picture", "image/png"))
     assert "foto.jpg" in extract("a.docx", office_export.export(page, "docx"))["pages"][0]["text"]

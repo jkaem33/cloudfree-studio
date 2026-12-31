@@ -160,7 +160,10 @@ def _bold_line(block: dict[str, Any]) -> bool:
 def outline(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The parts of a text: {"level", "title" (runs), "body", "notes", "own"}; the first may have no title.
 
-    `own`: the heading names a slide ("Slide 3: Costs"), so it is never put on the slide above."""
+    `own`: the heading names a slide ("Slide 3: Costs"), so it is never put on the slide above. The footnotes are the
+    last part, marked with "foot", and count for nothing that is decided from the headings."""
+    end = next((i for i, b in enumerate(content) if b.get("foot")), len(content))
+    content, foot = content[:end], content[end:]
     if sum(b["kind"] == "heading" for b in content) <= 1:
         # many models write **bold lines** where others write headings
         lines = [i for i, b in enumerate(content[:-1]) if _bold_line(b) and content[i + 1]["kind"] not in ("break", "heading")]
@@ -206,6 +209,9 @@ def outline(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if part["own"] and not plain(part["title"]):
             part["title"] = part["heading"]
         part["body"] = body
+    if foot:
+        parts.append({"level": 9, "title": foot[0]["runs"], "body": [b for b in foot[1:] if b["kind"] != "break"],
+                      "notes": [], "own": False, "foot": True})
     return parts
 
 
@@ -995,6 +1001,7 @@ def answer(content: str, title: str, sources: Sequence[str] = (), pictures: Sequ
     """One answer (Markdown) as (name, file). A heading of its own level at the start is the title of the presentation.
     `sources`: lines of the last slide; `pictures`: those ordered with the answer, and what they show."""
     parts = outline(blocks(content))
+    foot = [parts.pop()] if parts[-1].get("foot") else []
     levels = [p["level"] for p in parts[1:]]
     intro = parts[0]
     subtitle = ""
@@ -1018,6 +1025,10 @@ def answer(content: str, title: str, sources: Sequence[str] = (), pictures: Sequ
     if pictures:
         parts = parts or [new]
         parts[-1]["body"] = [*parts[-1]["body"], *(_picture_block(*shown) for shown in pictures)]
+    if foot and len(parts) == 1 and parts[0]["title"] is None:
+        # with a title of its own it takes the notes onto its slide
+        parts[0].update(level=1, title=[(shortened(" ".join(title.split()), TITLE_MOST), frozenset())])
+    parts += foot
     if sources:
         lines = [{"kind": "item", "runs": [(line, frozenset())], "depth": 0, "list": 0, "first": True, "n": 1} for line in sources]
         parts = [*parts, {**new, "title": [(msg("office.sources"), frozenset())], "body": lines}]
