@@ -3,7 +3,7 @@ import { CircleAlert, FileText, X } from 'lucide-react'
 import { ApiError, api } from '../api/client'
 import { modelsApi } from '../api/models'
 import { sourcesApi, type SourceFile } from '../api/sources'
-import type { ChatDocument, ScanOffer } from '../api/types'
+import type { ChatDocument, DocumentPart, ScanOffer } from '../api/types'
 import { RECOGNITION_EVENT, errorText } from '../state/studio'
 import { keptFiles, useKeepFiles } from '../lib/attachments'
 import { formatBytes, formatPercent, isBusy, jobErrorText } from '../lib/models'
@@ -26,15 +26,46 @@ export function docPages(d: ChatDocument): string | null {
 }
 
 const PAGE_TOKENS = 500
+/** As in documents.py. */
+const CHARS_PER_TOKEN = 3.2
 
 /** "about 4 pages of text": how much the chat model gets to read. */
 function docLength(d: ChatDocument): string {
-  return d.tokens < PAGE_TOKENS * 0.7 ? translate('chat.docs.short') : translate('chat.docs.length', { count: Math.round(d.tokens / PAGE_TOKENS) })
+  const tokens = d.by_question ? d.chars_total / CHARS_PER_TOKEN : d.tokens
+  return tokens < PAGE_TOKENS * 0.7 ? translate('chat.docs.short') : translate('chat.docs.length', { count: Math.round(tokens / PAGE_TOKENS) })
 }
 
 /** "12 pages", or for a file without pages how long its text is. */
 export function docMeta(d: ChatDocument): string {
   return docPages(d) ?? docLength(d)
+}
+
+const RANGES = 5
+
+/** "1–3, 45, 78" */
+export function pageRanges(pages: number[]): string {
+  const ranges: [number, number][] = []
+  for (const n of pages) {
+    const last = ranges.at(-1)
+    if (last && n === last[1] + 1) last[1] = n
+    else ranges.push([n, n])
+  }
+  return ranges.slice(0, RANGES).map(([from, to]) => (from === to ? from : `${from}–${to}`)).join(', ') + (ranges.length > RANGES ? ' …' : '')
+}
+
+/** Of a document that is too long for one question: what it gives a question, or gave the one it was sent with. */
+function docChoice(d: ChatDocument): string {
+  if (!d.read) return translate('chat.docs.byQuestion')
+  if (d.kind !== 'pdf' && d.kind !== 'pptx') return translate('chat.docs.readParts')
+  if ((d.page_count ?? 0) > 2 * d.read.length) return translate('chat.docs.readBeginnings')
+  return translate(d.kind === 'pptx' ? 'share.slides.read' : 'chat.docs.read', { pages: pageRanges(d.read) })
+}
+
+/** What nothing is found in, because it is behind the part Studio reads. */
+export function docUnsearched(d: ChatDocument): string | null {
+  if (d.searched === undefined) return null
+  if (!d.searched) return translate('chat.docs.searchedStart')
+  return translate(d.kind === 'pptx' ? 'share.slides.searched' : 'chat.docs.searchedPages', { shown: String(d.searched) })
 }
 
 /** Which pages of a cut PDF, or slides, the chat model got: 1..shown of total. null: not cut, or cut somewhere in the text. */
@@ -45,13 +76,15 @@ export function docCutPages(d: ChatDocument): { shown: string; total: string } |
 
 /** Amber, short: only part of the document goes to Qwen ("Only p. 1–19 of 40"). */
 export function docCut(d: ChatDocument): string | null {
+  if (d.by_question) return docUnsearched(d)
   if (!d.truncated) return null
   const part = docCutPages(d)
   return part ? translate(d.kind === 'pptx' ? 'share.slides.only' : 'chat.docs.onlyPages', part) : translate('chat.docs.onlyStart')
 }
 
-/** Chip and card line: the cut (amber), else the length. */
+/** Chip and card line: the cut (amber), else the length, and of a long document what goes along. */
 function docLine(d: ChatDocument): string {
+  if (d.by_question) return [docMeta(d), docChoice(d), docUnsearched(d)].filter(Boolean).join(' · ')
   const cut = docCut(d)
   if (!cut) return docMeta(d)
   return docCutPages(d) ? cut : `${cut} · ${docLength(d)}`
@@ -276,6 +309,7 @@ export function ComposerDocs({ drafts, onOpen, onReadScan, onRemove, onFocusLost
     <ul className="composer__docs" aria-label={t('chat.docs.attached')}>
       {drafts.map((d) => {
         const cut = d.doc ? docCut(d.doc) : null
+        const why = d.doc?.by_question ? t('chat.docs.byQuestionWhy') : cut && cutWhy
         const ready = d.state === 'ready' ? d.doc : undefined
         const Body = ready ? 'button' : 'div'
         const phase = scanPhase(d)
@@ -283,7 +317,7 @@ export function ComposerDocs({ drafts, onOpen, onReadScan, onRemove, onFocusLost
           <li
             key={d.key}
             className={cx('doc-chip', d.state === 'error' && 'is-error', cut && 'is-cut', d.scan && 'is-scan')}
-            title={cut ? cutWhy : undefined}
+            title={why || undefined}
           >
             <Body className="doc-chip__open" {...(ready && { type: 'button', title: t('chat.docs.open'), onClick: () => onOpen(ready) })}>
               <span className="doc-chip__icon" aria-hidden>
@@ -303,7 +337,7 @@ export function ComposerDocs({ drafts, onOpen, onReadScan, onRemove, onFocusLost
                   {d.state === 'uploading' ? readingLine(d) : d.state === 'error' ? d.error : docLine(d.doc!)}
                 </span>
                 {/* the reason is also in the title; that one only shows on hover */}
-                {cut && <span className="sr-only">. {cutWhy}</span>}
+                {why && <span className="sr-only">. {why}</span>}
                 {d.scan && <ScanButton draft={{ ...d, scan: d.scan }} onClick={() => onReadScan(d.key)} onGone={onFocusLost} />}
               </span>
             </Body>
@@ -323,28 +357,36 @@ export function ComposerDocs({ drafts, onOpen, onReadScan, onRemove, onFocusLost
   )
 }
 
-/** Documents of an own message: cards above the bubble; a click opens the panel. */
-export function MessageDocs({ docs, onOpen }: { docs: ChatDocument[]; onOpen: (doc: ChatDocument) => void }) {
+/**
+ * Documents of an own message: cards above the bubble; a click opens the panel. `parts`: what the question got of
+ * long documents from earlier in the chat; a click opens the first of those pages.
+ */
+export function MessageDocs({ docs = [], parts = [], onOpen }: {
+  docs?: ChatDocument[]
+  parts?: DocumentPart[]
+  onOpen: (doc: ChatDocument, page: number | null) => void
+}) {
   const t = useT()
+  const card = (key: string, name: string, line: string, cut: boolean, open: () => void) => (
+    <button key={key} type="button" className="msg-doc" onClick={open} title={t('chat.docs.open')}>
+      <span className="msg-doc__icon" aria-hidden>
+        <FileText width={16} height={16} strokeWidth={1.75} />
+      </span>
+      <span className="msg-doc__text">
+        <span className="msg-doc__name">{name}</span>
+        <span className={cx('msg-doc__meta', cut && 'is-cut')}>{line}</span>
+      </span>
+    </button>
+  )
   return (
     <div className="msg-docs">
-      {docs.map((d) => (
-        <button
-          key={d.id}
-          type="button"
-          className="msg-doc"
-          onClick={() => onOpen(d)}
-          title={t('chat.docs.open')}
-        >
-          <span className="msg-doc__icon" aria-hidden>
-            <FileText width={16} height={16} strokeWidth={1.75} />
-          </span>
-          <span className="msg-doc__text">
-            <span className="msg-doc__name">{d.name}</span>
-            <span className={cx('msg-doc__meta', d.truncated && 'is-cut')}>{docLine(d)}</span>
-          </span>
-        </button>
-      ))}
+      {docs.map((d) => card(d.id, d.name, docLine(d), !!docCut(d), () => onOpen(d, null)))}
+      {parts.map((p) => {
+        const paged = (p.kind === 'pdf' || p.kind === 'pptx') && !!p.read?.length
+        const line = paged ? t(p.kind === 'pptx' ? 'share.slides.readMore' : 'chat.docs.readMore', { pages: pageRanges(p.read!) }) : t('chat.docs.readMoreParts')
+        const doc: ChatDocument = { size: 0, chars: 0, chars_total: 0, tokens: 0, truncated: true, by_question: true, page_count: null, ...p }
+        return card(`part-${p.id}`, p.name, line, false, () => onOpen(doc, paged ? p.read![0] : null))
+      })}
     </div>
   )
 }

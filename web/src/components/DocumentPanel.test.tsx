@@ -206,6 +206,22 @@ describe('what it shows', () => {
     expect(button('Schließen')).toBeDefined()
   })
 
+  it('says of a long document what the model has read of it so far, and before sending what is searched', async () => {
+    const LONG = DOC({ truncated: true, by_question: true, pages_total: 120, original: false })
+    replies['/api/chats/c1/dokumente/d1'] = () => json({ ...LONG, read: [1, 118], pages: [{ n: 1, text: 'First page' }, { n: 118, text: 'The warranty' }] })
+    await render(show(LONG, { page: 118 }))
+    const notes = () => [...host.querySelectorAll('.dp-note')].map((n) => n.textContent).join(' ')
+    expect(host.querySelector('.dp-text')!.textContent).toContain('The warranty')
+    expect(notes()).toContain('what the chat model has read so far')
+    expect(host.querySelector('.dp-note--cut')).toBeNull()
+    await render(show(LONG, { page: 80 }))
+    expect(notes()).toContain('The chat model has not read page 80 yet')
+    replies['/api/dokumente/d1'] = () => json({ ...LONG, pages: [{ n: 80, text: 'Everything' }] })
+    await render(show(LONG), null)
+    expect(notes()).toContain('picks the parts that fit')
+    expect(host.querySelector('.dp-foot')!.textContent).toContain('looks for the parts that fit')
+  })
+
   it('says of a Word file too large to show that this is the reason', async () => {
     await render(show(DOC({ kind: 'docx', original: false, text_only: true })))
     expect(host.querySelector('.dp-note')!.textContent).toContain('This Word file is too large to show')

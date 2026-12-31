@@ -18,9 +18,9 @@ German: "=== Seite 3 ===") and the request to cite pages as "(p. 3)" / "(S. 3)".
 presentation count as its pages. The markers follow the UI language.
 
 Limits: long PDFs cost a lot of prefill time (on the M5 about 270–760 tokens/s) and
-memory. So Studio takes at most `MAX_DOC_CHARS` characters per document (whole pages from
-the start) and `MAX_MESSAGE_DOC_CHARS` per message and says visibly which pages are
-missing. A scanned PDF without text is refused at first. The chat then offers the text recognition of the
+memory. So a question gets at most `MAX_DOC_CHARS` characters per document and `MAX_MESSAGE_DOC_CHARS`
+in all. Of a longer document the whole text stays beside the original as `<id>.whole`, and every question
+gets the parts of it that fit (long_documents.py). A scanned PDF without text is refused at first. The chat then offers the text recognition of the
 workspace (`workflows.scan_answer`), and `from_scan` makes the document from what that found.
 
 Error texts come from the i18n catalog (`docs.*`); `DocumentError.key` keeps the key, so
@@ -48,7 +48,7 @@ from urllib.parse import quote
 from . import i18n, memory_usage, platform_support, text_encoding
 from .i18n import msg
 from .office_text import MAX_CHARS, fits_in_page
-from .storage import now_iso, write_json
+from .storage import now_iso, read_json, write_json
 
 log = logging.getLogger("studio.documents")
 
@@ -120,10 +120,6 @@ i18n.register({
         "de": "Nur PowerPoint-Dateien (.pptx) lassen sich als Folien zeigen.",
     },
     "docs.too_many": {"en": "At most {max} documents per message.", "de": "Höchstens {max} Dokumente pro Nachricht."},
-    "docs.too_long_together": {
-        "en": "Together the documents are too long (≈ {need}k tokens, at most ≈ {max}k). Send them one by one.",
-        "de": "Zusammen sind die Dokumente zu lang (≈ {need}k Token, höchstens ≈ {max}k). Schicke sie einzeln.",
-    },
     # How Qwen sees a document (model-facing; follows the UI language)
     "docs.prompt.head_pdf_one": {"en": "[Document: {name} · 1 page]", "de": "[Dokument: {name} · 1 Seite]"},
     "docs.prompt.head_pdf": {"en": "[Document: {name} · {total} pages]", "de": "[Dokument: {name} · {total} Seiten]"},
@@ -136,6 +132,19 @@ i18n.register({
               "document is too long. Say so if the question concerns the rest.",
         "de": "Hinweis: Hier stehen nur die Seiten 1–{last} von {total}; der Rest fehlt, weil das Dokument "
               "zu lang ist. Sag das, wenn die Frage den Rest betrifft.",
+    },
+    # A document that is too long for one question (long_documents.py)
+    "docs.prompt.chosen": {
+        "en": "Note: this document is too long to be read at once. Only the parts that fit the question best are here; […] stands for "
+              "text that is left out. If the answer is not in them, say that you did not find it in the parts you read, and do not "
+              "guess. When the user asks about something else in the document, the parts for that come along.",
+        "de": "Hinweis: Dieses Dokument ist zu lang, um es auf einmal zu lesen. Hier stehen nur die Teile, die am besten zur Frage "
+              "passen; […] steht für ausgelassenen Text. Steht die Antwort nicht darin, sag, dass du sie in den gelesenen Teilen nicht "
+              "gefunden hast, und rate nicht. Fragt der Nutzer nach etwas anderem im Dokument, kommen die Teile dafür mit.",
+    },
+    "docs.prompt.more": {
+        "en": "[More from the document {name}, for this question; […] stands for text that is left out]",
+        "de": "[Weiteres aus dem Dokument {name}, für diese Frage; […] steht für ausgelassenen Text]",
     },
     # A presentation: its slides are the pages, so that "(p. 3)" leads to slide 3 in the panel
     "docs.prompt.head_slides_one": {"en": "[Presentation: {name} · 1 slide]", "de": "[Präsentation: {name} · 1 Folie]"},
@@ -180,6 +189,10 @@ STAGING_MAX_AGE = 24 * 3600.0
 # The hourly clean-up leaves younger originals alone
 ORPHAN_AGE = 3600.0
 ORIGINAL = ".original"
+# The whole text of a document that is too long for one question
+WHOLE = ".whole"
+# So much of it is searched
+WHOLE_CHARS = MAX_CHARS
 # extraction may take at most this long (broken or malicious PDFs)
 EXTRACT_TIMEOUT = 60.0
 # memory of the reader; a small file can unpack to many gigabytes of objects
@@ -435,6 +448,40 @@ def _whole_pages(texts: list[str], total: int, max_chars: int) -> dict[str, Any]
     }
 
 
+def _whole_lines(text: str, max_chars: int) -> dict[str, Any]:
+    """What of a text without pages is taken: the beginning, up to `max_chars`."""
+    total_chars = len(text)
+    cut = _start_of(text, max_chars, _token_limit(max_chars))
+    if len(cut) < total_chars:
+        nl = cut.rfind("\n")
+        if nl > len(cut) // 2:
+            cut = cut[:nl]
+        text = cut.rstrip()
+    return {
+        "pages": [{"n": 1, "text": text}],
+        "page_count": None,
+        "pages_total": None,
+        "chars": len(text),
+        "chars_total": total_chars,
+        "truncated": len(text) < total_chars,
+        "tokens": text_tokens(text),
+    }
+
+
+def cut_to_fit(doc: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
+    """(what one question takes of a document read up to `WHOLE_CHARS`, all its pages if that is not everything)."""
+    if doc["chars"] <= MAX_DOC_CHARS and doc["tokens"] <= MAX_DOC_TOKENS:
+        return doc, None
+    pages = doc["pages"]
+    if doc["kind"] in PAGED:
+        cut = _whole_pages([p["text"] for p in pages], doc["pages_total"], MAX_DOC_CHARS)
+    else:
+        cut = _whole_lines(pages[0]["text"], MAX_DOC_CHARS)
+    # beyond that nothing is searched: Studio reads no more of one file
+    end = {"searched": len(pages) if doc["kind"] in PAGED else 0} if doc["truncated"] else {}
+    return {**doc, **cut, "chars_total": doc["chars_total"], "truncated": True, "by_question": True, **end}, pages
+
+
 def from_scan(name: str, data: bytes, text: str, total: int, max_chars: int = MAX_DOC_CHARS) -> dict[str, Any]:
     """Like `extract`, for a scanned PDF with `total` pages. `text`: what the text recognition found,
     with "[3]" on a line of its own before page 3 (vision.swift, onnx_vision_worker.py)."""
@@ -491,22 +538,7 @@ def extract(name: str, data: bytes, max_chars: int | None = None) -> dict[str, A
         text = clean_text(_plain_text(kind, data))
         if not text:
             raise _error(422, "docs.no_text")
-        total_chars = len(text)
-        cut = _start_of(text, max_chars, _token_limit(max_chars))
-        if len(cut) < total_chars:
-            nl = cut.rfind("\n")
-            if nl > len(cut) // 2:
-                cut = cut[:nl]
-            text = cut.rstrip()
-        doc.update(
-            pages=[{"n": 1, "text": text}],
-            page_count=None,
-            pages_total=None,
-            chars=len(text),
-            chars_total=total_chars,
-            truncated=len(text) < total_chars,
-            tokens=text_tokens(text),
-        )
+        doc.update(_whole_lines(text, max_chars))
         if kind == "docx" and not fits_in_page(data):
             doc["text_only"] = True
     return doc
@@ -638,19 +670,37 @@ def render_for_prompt(doc: dict[str, Any]) -> str:
         head_key = "docs.prompt.head_slides" if slides else "docs.prompt.head_pdf"
         head = [msg(head_key + "_one" if total == 1 else head_key, name=name, total=str(total)),
                 msg("docs.prompt.cite_slides" if slides else "docs.prompt.cite_pages")]
-        if doc.get("truncated") and pages:
+        if doc.get("by_question"):
+            head.append(msg("docs.prompt.chosen"))
+        elif doc.get("truncated") and pages:
             head.append(msg("docs.prompt.truncated_slides" if slides else "docs.prompt.truncated_pdf",
                             last=str(pages[-1]["n"]), total=str(total)))
-        body = []
-        for p in pages:
-            body.append(msg("docs.prompt.slide" if slides else "docs.prompt.page", n=str(p["n"])))
-            body.append(p.get("text") or msg("docs.prompt.empty_slide" if slides else "docs.prompt.empty_page"))
-        return "\n".join([*head, *body, msg("docs.prompt.end", name=name)])
+        return "\n".join([*head, *_render_pages(pages, slides), msg("docs.prompt.end", name=name)])
     text = pages[0].get("text", "") if pages else ""
     head = [msg("docs.prompt.head_text", name=name)]
     if doc.get("truncated"):
-        head.append(msg("docs.prompt.truncated_text"))
+        head.append(msg("docs.prompt.chosen" if doc.get("by_question") else "docs.prompt.truncated_text"))
     return "\n".join([*head, text, msg("docs.prompt.end", name=name)])
+
+
+def _render_pages(pages: list[dict[str, Any]], slides: bool) -> list[str]:
+    body = []
+    for p in pages:
+        body.append(msg("docs.prompt.slide" if slides else "docs.prompt.page", n=str(p["n"])))
+        body.append(p.get("text") or msg("docs.prompt.empty_slide" if slides else "docs.prompt.empty_page"))
+    return body
+
+
+def render_parts(found: Any) -> str:
+    """More parts of long documents from earlier in the chat, for this question (`document_parts`, long_documents.py)."""
+    out = []
+    for part in found if isinstance(found, list) else []:
+        if not isinstance(part, dict) or not part.get("pages"):
+            continue
+        name, kind = part.get("name") or default_doc_name(), part.get("kind")
+        body = _render_pages(part["pages"], kind == "pptx") if kind in PAGED else [str(part["pages"][0].get("text") or "")]
+        out.append("\n".join([msg("docs.prompt.more", name=name), *body, msg("docs.prompt.end", name=name)]))
+    return "\n\n".join(out)
 
 
 def message_text(message: dict[str, Any]) -> str:
@@ -660,12 +710,15 @@ def message_text(message: dict[str, Any]) -> str:
     found = message.get("wissen") or []
     skill = message.get("skill")
     chats = message.get("chat_sources")
+    more = message.get("document_parts")
     from .talk import style
 
     spoken = style(message)
-    if (not docs and not found and not skill and not chats and not spoken and not message.get("research")) or message.get("role") != "user":
+    if (not docs and not more and not found and not skill and not chats and not spoken and not message.get("research")) \
+            or message.get("role") != "user":
         return content
     parts = [render_for_prompt(d) for d in docs if isinstance(d, dict)]
+    parts += filter(None, [render_parts(more)])
     if chats:
         # earlier chats chosen with @
         from .chat_sources import render_chats
@@ -707,32 +760,49 @@ class DocumentStore:
         return self.dir / f"{doc_id}{suffix}"
 
     def add(self, name: str, data: bytes) -> dict[str, Any]:
-        return self.save(extract(name, data), data)
+        return self.save(extract(name, data, WHOLE_CHARS), data)
 
     def save(self, extracted: dict[str, Any], data: bytes | None = None) -> dict[str, Any]:
-        """Store an extracted document and its file `data` (both 0600), return it with its id. Of a
-        `text_only` document the file is not kept.
+        """Store a document extracted up to `WHOLE_CHARS` and its file `data` (both 0600), return it with its id, cut to what one
+        question takes. Of a `text_only` document the file is not kept.
 
-        The file comes last: an original without `<id>.json` always means "sent". Nobody knows the
-        id before both are complete."""
-        doc = {"id": secrets.token_hex(8), "created_at": now_iso(), **extracted}
+        The file and the whole text come last: without `<id>.json` they always mean "sent". Nobody knows the
+        id before all are complete."""
+        cut, whole = cut_to_fit(extracted)
+        doc = {"id": secrets.token_hex(8), "created_at": now_iso(), **cut}
         self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self._path(doc["id"])
         assert path is not None
         write_json(path, doc, mode=0o600)
-        if data is not None and not doc.get("text_only"):
-            original = path.with_suffix(ORIGINAL)
-            try:
+        original = path.with_suffix(ORIGINAL)
+        try:
+            if whole is not None:
+                self.keep_whole(doc["id"], whole)
+            if data is not None and not doc.get("text_only"):
                 fd = os.open(original, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
                 with os.fdopen(fd, "wb") as f:
                     f.write(data)
                     f.flush()
                     os.fsync(f.fileno())
-            except BaseException:  # full disk: neither of them stays
-                original.unlink(missing_ok=True)
-                path.unlink(missing_ok=True)
-                raise
+        except BaseException:  # full disk: none of them stays
+            for made in (original, path.with_suffix(WHOLE), path):
+                made.unlink(missing_ok=True)
+            raise
         return doc
+
+    def keep_whole(self, doc_id: str, pages: list[dict[str, Any]]) -> None:
+        path = self._path(doc_id, WHOLE)
+        if path is not None:
+            write_json(path, {"pages": pages}, mode=0o600)
+
+    def whole(self, doc_id: Any) -> list[dict[str, Any]] | None:
+        """All pages of a document that is too long for one question; None for any other."""
+        path = self._path(str(doc_id or ""), WHOLE)
+        data = read_json(path) if path is not None and path.is_file() else None
+        pages = data.get("pages") if isinstance(data, dict) else None
+        if not isinstance(pages, list):
+            return None
+        return [p for p in pages if isinstance(p, dict) and isinstance(p.get("n"), int) and isinstance(p.get("text"), str)] or None
 
     def get(self, doc_id: str) -> dict[str, Any] | None:
         path = self._path(doc_id)
@@ -760,14 +830,6 @@ class DocumentStore:
             out.append(doc)
         if len(out) > MAX_DOCS_PER_MESSAGE:
             raise _error(422, "docs.too_many", max=MAX_DOCS_PER_MESSAGE)
-        total = sum(int(d.get("chars") or 0) for d in out)
-        if total > MAX_MESSAGE_DOC_CHARS:
-            raise _error(
-                422,
-                "docs.too_long_together",
-                need=max(estimate_tokens(total), sum(int(d.get("tokens") or 0) for d in out)) // 1000,
-                max=estimate_tokens(MAX_MESSAGE_DOC_CHARS) // 1000,
-            )
         return out
 
     def has_original(self, doc_id: Any) -> bool:
@@ -788,10 +850,10 @@ class DocumentStore:
         raise _error(404, "docs.original_missing")
 
     def sent(self, now: float | None = None, min_age: float = 0.0) -> set[str]:
-        """Ids of the originals (at least `min_age` old) whose document is not staged any more."""
+        """Ids of the files (at least `min_age` old) whose document is not staged any more."""
         now = time.time() if now is None else now
         ids = set()
-        for path in self.dir.glob(f"*{ORIGINAL}"):
+        for path in [p for suffix in (ORIGINAL, WHOLE) for p in self.dir.glob(f"*{suffix}")]:
             try:
                 if ID_RE.match(path.stem) and not path.with_suffix(".json").exists() and now - path.stat().st_mtime >= min_age:
                     ids.add(path.stem)
@@ -800,13 +862,16 @@ class DocumentStore:
         return ids
 
     def forget(self, ids: Collection[str]) -> int:
-        """Remove the originals no chat shows. Those of staged documents stay."""
+        """Remove the originals and whole texts no chat shows. Those of staged documents stay."""
         removed = 0
         for doc_id in ids:
-            path = self._path(doc_id, ORIGINAL)
-            if path is not None and path.is_file() and not path.with_suffix(".json").exists():
+            staged = self._path(doc_id)
+            if staged is None or staged.exists():
+                continue
+            files = [p for p in (staged.with_suffix(ORIGINAL), staged.with_suffix(WHOLE)) if p.is_file()]
+            for path in files:
                 path.unlink(missing_ok=True)
-                removed += 1
+            removed += bool(files)
         return removed
 
     def prune_originals(self, in_use: Callable[[], set[str]], now: float | None = None, min_age: float = ORPHAN_AGE) -> int:
@@ -856,6 +921,10 @@ def public_message(message: dict[str, Any], has_original: Callable[[Any], bool])
     chats = message.get("chat_sources")
     if chats:  # the page shows which chats, never their text
         message = {**message, "chat_sources": [{k: v for k, v in c.items() if k != "text"} for c in chats if isinstance(c, dict)]}
+    parts = message.get("document_parts")
+    if parts:
+        message = {**message, "document_parts": [
+            {**{k: v for k, v in p.items() if k != "pages"}, "original": has_original(p.get("id"))} for p in parts if isinstance(p, dict)]}
     docs = message.get("documents")
     if not docs:
         return message

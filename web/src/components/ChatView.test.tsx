@@ -1810,6 +1810,22 @@ describe('the document panel', () => {
     expect(panel()).toBeNull()
   })
 
+  it('says which pages of a long document a question got, and opens the one a later question brought', async () => {
+    const LONG = { ...DOC, name: 'Manual.pdf', kind: 'pdf', original: false, truncated: true, by_question: true, pages_total: 120, page_count: 40 }
+    chat = CHAT([Q('q1', 'What is error E17?', { documents: [{ ...LONG, read: [...Array(38).keys(), 77, 78].map((n) => n + 1) }] }), A('a1', 'One')])
+    on('GET', /^\/api\/chats\/c1\/dokumente\/d1$/, () => json({ ...LONG, read: [1, 118], pages: [{ n: 1, text: 'Start' }, { n: 118, text: 'Three years' }] }))
+    on('POST', /messages$/, () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(
+      `id: r1-1\nevent: documents\ndata: ${JSON.stringify({ documents: [], document_parts: [{ id: 'd1', name: 'Manual.pdf', kind: 'pdf', pages_total: 120, read: [118] }] })}\n\n`)) }), { headers: { 'content-type': 'text/event-stream' } }))
+    await open()
+    const cards = () => [...host.querySelectorAll('.msg-doc')].map((c) => c.textContent)
+    expect(cards()).toEqual(['Manual.pdf120 pages · read: p. 1–38, 78–79'])
+    await send('How long is the warranty?')
+    expect(cards()[1]).toBe('Manual.pdfalso read: p. 118')
+    act(() => host.querySelectorAll<HTMLElement>('.msg-doc')[1].click())
+    await settle()
+    expect(panel()!.textContent).toContain('Three years')
+  })
+
   it('stays open when the first message gives a new chat its id', async () => {
     on('POST', /^\/api\/chats$/, () => json({ id: 'c3', title: 'New', updated_at: '2026-12-20T09:00:00Z', messages: [] }, 201))
     on('GET', /^\/api\/chats\/c3$/, () => json({ ...CHAT([Q('n1', 'Read', { documents: [DOC] }), A('n2', 'Ok')]), id: 'c3' }))

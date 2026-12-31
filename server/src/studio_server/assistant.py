@@ -34,7 +34,7 @@ from .chat_images import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
 from .chat_context import ChatContext, history_key
 from .chat_sources import render_chats
 from .chats import ChatStore, has_foreign_text, has_skill_text, last_message_id, passes_on_skill_text
-from .documents import estimate_tokens, message_text, prompt_tokens, text_tokens
+from .documents import estimate_tokens, message_text, prompt_tokens, render_parts, text_tokens
 from .config import MODEL_NAME
 from .events import sse
 from .helper import PROMPT_MAX_TOKENS, HelperService
@@ -841,7 +841,11 @@ class Assistant:
         documents = question.get("documents") or []
         images = question.get("images") or []
         chats = render_chats(question.get("chat_sources"))
-        own = (prompt_tokens(documents) + text_tokens(question.get("content") or "") + text_tokens(chats) + text_tokens(render_research(question))
+        # more of an earlier document is an extra too
+        more = question.get("document_parts") or []
+        if more and base + max_tokens_for(level) + DOCS_RESERVE_TOKENS + text_tokens(render_parts(more)) + text_tokens(question.get("content") or "") > limit:
+            more = question["document_parts"] = []
+        own = (prompt_tokens(documents) + text_tokens(render_parts(more)) + text_tokens(question.get("content") or "") + text_tokens(chats) + text_tokens(render_research(question))
                + text_tokens(skills.by_hand(question.get("skill"))) + text_tokens(talk.style(question))
                + TOKENS_PER_IMAGE * len(images))
         # room for the whole answer (8k, with short thinking 9k, with full thinking 16k) plus buffer
@@ -896,6 +900,7 @@ class Assistant:
         skill: dict[str, Any] | None = None,
         level: str | None = None,
         chat_sources: list[dict[str, Any]] | None = None,
+        document_parts: list[dict[str, Any]] | None = None,
         spoken: bool = False,
         begin: Callable[..., Run] | None = None,
     ) -> Run:
@@ -909,6 +914,8 @@ class Assistant:
             user_msg["profile"] = profile
         if documents:
             user_msg["documents"] = documents
+        if document_parts:
+            user_msg["document_parts"] = document_parts
         if images:
             user_msg["images"] = images
         if chat_sources:
@@ -943,7 +950,18 @@ class Assistant:
             run = self._start_chat_run(chat_id, level, profile)
         if wissen is not None:
             self._show_passages(run, user_msg)
+        self._show_parts(run, user_msg)
         return run
+
+    @staticmethod
+    def _show_parts(run: Run, question: dict[str, Any]) -> None:
+        """Which parts of long documents go along (long_documents.py), without their text."""
+        long = [d for d in question.get("documents") or [] if d.get("by_question")]
+        if long or "document_parts" in question:
+            run.emit("documents", {
+                "documents": [{k: d.get(k) for k in ("id", "by_question", "read", "page_count", "truncated", "chars_total")} for d in long],
+                "document_parts": [{k: v for k, v in p.items() if k != "pages"} for p in question.get("document_parts") or []],
+            })
 
     @staticmethod
     def _show_passages(run: Run, question: dict[str, Any]) -> None:
@@ -984,12 +1002,14 @@ class Assistant:
         *,
         level: str | None = None,
         passages: tuple[list[dict[str, Any]] | None, str | None, bool] | None = None,
+        documents: dict[str, Any] | None = None,
         last_seen: str | None = None,
         begin: Callable[..., Run] | None = None,
     ) -> Run:
         """Edit an own message: it changes, everything after it is answered again (`begin`: as in `start_chat`).
 
-        `passages`: result of a new search (`Studio.find_passages`); None keeps the old ones."""
+        `passages`: result of a new search (`Studio.find_passages`); None keeps the old ones. `documents`: the fields with
+        what the new question gets of long documents (`Studio.parts_for_edit`)."""
         chat = self.check_can_start(chat_id, last_seen=last_seen)
         old = next((m for m in chat["messages"] if m.get("id") == message_id), None)
         if old is None or old.get("role") != "user":
@@ -1005,8 +1025,11 @@ class Assistant:
         if passages is not None and (passages[0] is not None or passages[1] or "wissen" in old):
             # new question: its own passages, or none; the old ones and their note no longer apply
             extra["wissen"], extra["wissen_hinweis"], extra["wissen_chats"] = passages
+        extra.update(documents or {})
         question = {**old, **extra, "content": content}
         self._check_room(chat, chat["messages"][: chat["messages"].index(old)], question, level)
+        if "document_parts" in question:
+            extra["document_parts"] = question["document_parts"]
         if question.get("wissen") != old.get("wissen"):
             extra.update(wissen=question["wissen"], wissen_hinweis=question.get("wissen_hinweis"))
         if self.chats.replace_user_message(chat_id, message_id, content, extra) is None:
@@ -1016,6 +1039,7 @@ class Assistant:
         run = self._start_chat_run(chat_id, level, profile, replaces=True)
         if "wissen" in extra:
             self._show_passages(run, question)
+        self._show_parts(run, question)
         return run
 
     def start_continue(self, chat_id: str) -> Run:

@@ -273,8 +273,9 @@ _MESSAGE = {
     "stats": {**dict.fromkeys(("tokens", "tokens_per_second", "seconds", "thinking_seconds", "context_tokens", "condensed_saved",
                                "first_token_seconds", "prompt_tokens", "continued"), _NUMBER),
               **dict.fromkeys(("finish_reason", "profile", "model"), str)},
-    "documents": [{**_NAMED, "kind": str, "text": str, "preview": str, "created_at": str, "pages": [{"n": _NUMBER, "text": str}],
-                   **dict.fromkeys(("size", "page_count", "pages_total", "chars", "chars_total", "tokens"), _NUMBER)}],
+    "documents": [{**_NAMED, "kind": str, "text": str, "preview": str, "created_at": str, "pages": [{"n": _NUMBER, "text": str}], "read": [_NUMBER],
+                   **dict.fromkeys(("size", "page_count", "pages_total", "chars", "chars_total", "tokens", "searched"), _NUMBER)}],
+    "document_parts": [{**_NAMED, "kind": str, "pages_total": _NUMBER, "pages": [{"n": _NUMBER, "text": str}], "read": [_NUMBER]}],
     "images": [{**_NAMED, "width": _NUMBER, "height": _NUMBER}],
     "wissen": [{**dict.fromkeys(("name", "rel", "pfad", "folder", "path", "text", "chat_id", "message_id", "date"), str),
                 **dict.fromkeys(("n", "score", "seite", "zeile"), _NUMBER)}],
@@ -316,7 +317,7 @@ def readable_chat(raw: bytes, chat_id: str | None = None) -> dict[str, Any] | No
         if part:  # these may come back as messages
             part["messages"] = [m for m in part.get("messages") or [] if isinstance(m.get("role"), str)]
     for message in _all_messages(chat):
-        for doc in message.get("documents") or []:
+        for doc in [*(message.get("documents") or []), *(message.get("document_parts") or [])]:
             doc["pages"] = [filled(page, {"n": number, "text": ""}) for number, page in enumerate(doc.get("pages") or [], 1)]
     return chat
 

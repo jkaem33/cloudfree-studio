@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from . import condense, connections, note_tool, skills
 from .chat_images import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
 from .chat_sources import render_chats
-from .documents import render_for_prompt, text_tokens
+from .documents import render_for_prompt, render_parts, text_tokens
 from .i18n import msg, register as texts
 from .knowledge import render_passages
 from .research import render as render_research
@@ -146,6 +146,9 @@ def parts(studio: Any, chat: dict[str, Any]) -> dict[str, Any]:
         for d in m.get("documents") or []:
             if isinstance(d, dict):
                 add("documents", text_tokens(render_for_prompt(d)), 1, str(d.get("name") or ""))
+        for d in m.get("document_parts") or []:
+            if isinstance(d, dict):
+                add("documents", text_tokens(render_parts([d])), 0, str(d.get("name") or ""))
         if m.get("wissen"):
             add("passages", text_tokens(render_passages(m["wissen"]) or ""), len(m["wissen"]))
         if m.get("chat_sources"):

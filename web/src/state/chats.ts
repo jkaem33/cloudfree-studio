@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, OfflineError } from '../api/client'
 import { StreamDropError, chunkText, detailText, getStream, postStream, type SseEvent } from '../api/sse'
-import type { Chat, ChatContextInfo, ChatDocument, ChatMeterInfo, ChatImage, ChatMessage, ChatSummary, InterruptedEdit, KnowledgePassage, Persona, PersonaStyle, SamplerProfile, ThinkingLevel } from '../api/types'
+import type { Chat, ChatContextInfo, ChatDocument, DocumentPart, ChatMeterInfo, ChatImage, ChatMessage, ChatSummary, InterruptedEdit, KnowledgePassage, Persona, PersonaStyle, SamplerProfile, ThinkingLevel } from '../api/types'
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
@@ -862,6 +862,23 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
               ),
             }))
             setStream((s) => (s && (s.note === KNOWLEDGE_NOTE || s.note === CHATS_NOTE) ? { ...s, note: null } : s))
+            break
+          }
+          case 'documents': {
+            // which parts of long documents go along with this question
+            const data = (ev.data ?? {}) as { documents?: Partial<ChatDocument>[]; document_parts?: DocumentPart[] }
+            const target = mode.kind === 'edit' ? mode.messageId : userMsg.key
+            patchConv(chatId, (c) => {
+              const known = new Map(c.messages.flatMap((m) => m.documents ?? []).map((d) => [d.id, d]))
+              return {
+                ...c,
+                messages: c.messages.map((m) => (m.key === target || (!!m.id && m.id === target) ? {
+                  ...m,
+                  documents: m.documents?.map((d) => ({ ...d, ...data.documents?.find((now) => now.id === d.id) })),
+                  document_parts: data.document_parts?.map((p) => ({ ...p, original: known.get(p.id)?.original })),
+                } : m)),
+              }
+            })
             break
           }
           case 'research': {

@@ -99,16 +99,23 @@ def upload(client, name, data):
 def test_documents_check_reserves_the_whole_answer_budget(client, fake_llm, monkeypatch, thinking):
     from studio_server import assistant
 
-    # ≈ 12k token document; 20k used to be enough (reserve 4096), now 8k or 16k for the answer are missing
+    # ≈ 12k token document; 20k used to be enough (reserve 4096), now 8k or 16k for the answer are missing.
+    # Without thinking the question gets the part of the document there is room for, with it not even that fits.
     monkeypatch.setattr(assistant, "CONTEXT_LIMIT", 20000)
     meta = upload(client, "lang.txt", ("Wort " * 7680).encode()).json()
     chat = client.post("/api/chats").json()
     r = client.post(f"/api/chats/{chat['id']}/messages",
                     json={"content": "Und?", "documents": [meta["id"]], "thinking": thinking})
-    assert r.status_code == 409 and "Anhänge" in r.json()["detail"] and "neuen Chat" not in r.json()["detail"]
-    monkeypatch.setattr(assistant, "CONTEXT_LIMIT", 40000)
-    events = send(client, chat["id"], "Und?", documents=[meta["id"]], thinking=thinking)
-    assert events[-1][0] == "done"
+    if thinking:
+        assert r.status_code == 409 and "Anhänge" in r.json()["detail"] and "neuen Chat" not in r.json()["detail"]
+        monkeypatch.setattr(assistant, "CONTEXT_LIMIT", 40000)
+        events = send(client, chat["id"], "Und?", documents=[meta["id"]], thinking=thinking)
+        assert events[-1][0] == "done"
+    else:
+        assert r.status_code == 200, r.text
+        sent = client.get(f"/api/chats/{chat['id']}").json()["messages"][0]["documents"][0]
+        budget = assistant.max_tokens_for("off") + assistant.DOCS_RESERVE_TOKENS
+        assert 4_000 < sent["tokens"] < 20000 - budget and sent["chars"] < sent["chars_total"] and sent["by_question"]
 
 
 def test_documents_check_counts_notes_when_nothing_is_measured(client, fake_llm, monkeypatch):

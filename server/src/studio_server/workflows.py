@@ -276,7 +276,7 @@ async def read_scan(request, studio, name, data, id):
 
     `id`: made up by the page; the events about the progress carry it."""
     try:
-        doc = await documents.extract_isolated(name, data)
+        doc = await documents.extract_isolated(name, data, max_chars=documents.WHOLE_CHARS)
     except documents.DocumentError as exc:
         if exc.scan is None:
             raise
@@ -287,9 +287,10 @@ async def read_scan(request, studio, name, data, id):
 
         async with _turn(studio, "ocr"):
             found = await watched(request, studio, data, "ocr", progress)
-        doc = documents.from_scan(name, data, found["text"], pages)
+        doc = documents.from_scan(name, data, found["text"], pages, documents.WHOLE_CHARS)
     await asyncio.to_thread(studio.prune_documents)
     doc = await asyncio.to_thread(studio.documents.save, doc, data)
+    studio.long_documents.prepare(doc)
     return documents.public(doc, studio.documents.has_original(doc["id"]))
 
 

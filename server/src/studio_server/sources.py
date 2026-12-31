@@ -275,12 +275,13 @@ def register(app: FastAPI, studio: "Studio") -> None:
             return await workflows.read_scan(request, studio, path.name, data, body.id)
         await asyncio.to_thread(studio.prune_documents)
         try:
-            extracted = await documents.extract_isolated(path.name, data)
+            extracted = await documents.extract_isolated(path.name, data, max_chars=documents.WHOLE_CHARS)
         except documents.DocumentError as exc:
             if exc.scan is None:
                 raise
             return JSONResponse(workflows.scan_answer(studio.models, exc.scan, len(data)), status_code=422)
         doc = await asyncio.to_thread(studio.documents.save, extracted, data)
+        studio.long_documents.prepare(doc)
         return documents.public(doc, studio.documents.has_original(doc["id"]))
 
     @app.get("/api/sources/view")

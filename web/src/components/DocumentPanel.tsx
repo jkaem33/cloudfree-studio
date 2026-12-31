@@ -10,7 +10,7 @@ import { nextZoom } from '../lib/pdfLayout'
 import { readText } from '../lib/textFile'
 import { errorText } from '../state/studio'
 import { useLang, useT } from '../i18n'
-import { docCut, docCutPages, docPages } from './ChatDocuments'
+import { docCut, docCutPages, docPages, docUnsearched } from './ChatDocuments'
 import DocumentFrame from './DocumentFrame'
 import { Markdown } from './Markdown'
 import SheetView from './SheetView'
@@ -379,7 +379,7 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
         </div>
       )}
       <div className={cx('dp-body', !mayCopy && 'is-sealed')}>
-        {!showPage ? doc && <ModelText places={places} doc={doc} jump={jump} passage={passage} />
+        {!showPage ? doc && <ModelText places={places} doc={doc} jump={jump} passage={passage} opened={view.seq} />
           : !value ? <Loading />
           : 'sheets' in value ? <SheetView data={value} />
           : 'slides' in value ? <SlideView data={value} jump={jump} onPage={setPage} onPages={setPages} />
@@ -514,7 +514,7 @@ function TextFile({ bytes, markdown, passage }: { bytes: ArrayBuffer; markdown: 
 }
 
 /** The text the chat model got from a document, page by page (PDF, presentation) or in one piece. */
-function ModelText({ places, doc, jump, passage }: { places: Place[]; doc: ChatDocument; jump: Jump; passage?: KnowledgePassage }) {
+function ModelText({ places, doc, jump, passage, opened }: { places: Place[]; doc: ChatDocument; jump: Jump; passage?: KnowledgePassage; opened: number }) {
   const t = useT()
   const box = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState<ChatDocumentFull | null>(null)
@@ -522,6 +522,8 @@ function ModelText({ places, doc, jump, passage }: { places: Place[]; doc: ChatD
   const [reload, setReload] = useState(0)
   const where = useRef(places)
   where.current = places
+  // of a long document every question can bring more
+  const asked = doc.by_question ? opened : 0
   useEffect(() => {
     let live = true
     setError(null)
@@ -529,7 +531,7 @@ function ModelText({ places, doc, jump, passage }: { places: Place[]; doc: ChatD
       .then((next) => live && setFull(next))
       .catch((err) => live && setError(errorText(err)))
     return () => { live = false }
-  }, [doc.id, passage, reload])
+  }, [doc.id, passage, reload, asked])
 
   const slides = doc.kind === 'pptx'
   const paged = slides || doc.kind === 'pdf'
@@ -547,9 +549,17 @@ function ModelText({ places, doc, jump, passage }: { places: Place[]; doc: ChatD
   const missing = paged && marked && page && full && !full.pages.some((p) => p.n === page)
   const cut = docCut(doc)
   const part = docCutPages(doc)
+  /** Not sent yet: here stands all that is searched. */
+  const searched = !!full?.by_question && !full.read
   return (
     <>
-      {(cut || missing) && (
+      {full?.by_question ? (
+        <p className="dp-note" role="note">
+          {missing && !searched ? t(slides ? 'share.slides.notReadYet' : 'chat.docs.notReadYet', { page: String(page) })
+            : t(searched ? 'chat.docs.byQuestionWhy' : 'chat.docs.readSoFar')}
+          {docUnsearched(full) && ` (${docUnsearched(full)})`}
+        </p>
+      ) : (cut || missing) && (
         <p className="dp-note dp-note--cut" role="note">
           <CircleAlert width={14} height={14} strokeWidth={1.75} aria-hidden />
           <span>
@@ -570,7 +580,7 @@ function ModelText({ places, doc, jump, passage }: { places: Place[]; doc: ChatD
           </section>
         ))}
       </div>
-      {!passage && <p className="dp-foot">{t('chat.docs.foot')}</p>}
+      {!passage && <p className="dp-foot">{t(searched ? 'chat.docs.searchFoot' : 'chat.docs.foot')}</p>}
     </>
   )
 }

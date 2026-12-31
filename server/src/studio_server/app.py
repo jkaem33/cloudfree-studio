@@ -29,7 +29,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import enterprise
 from .assistant import Assistant, AssistantError
 from .operations import ENGINE_CHECK_LOCK, Betrieb, KeepAwake, folder_size
-from .chat_images import MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, ChatImageError, ChatImageStore
+from .chat_images import MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, TOKENS_PER_IMAGE, ChatImageError, ChatImageStore
 from .chat_images import public as public_chat_image
 from .dictation import (
     DIKTAT_IDLE_SECONDS,
@@ -52,6 +52,7 @@ from .documents import (
     MAX_DOCS_PER_MESSAGE,
     MAX_UPLOAD_BYTES,
     ORPHAN_AGE,
+    WHOLE_CHARS,
     DocumentError,
     DocumentStore,
     DOC_TYPES,
@@ -95,6 +96,7 @@ from .images import ImageStore, parse_time, sheet_label, sheet_number
 from .integrity import ModelManifest
 from .jobs import FAILED, MAX_SEED, JobError, JobManager
 from .logs import ErrorRing, attach, detach
+from .long_documents import LongDocuments, long_ones, parts_read
 from .helper import (
     HELPER_MEMORY_BYTES,
     TITLE_MEMORY_BYTES,
@@ -150,6 +152,7 @@ from .knowledge import (
     Wissen,
     WissenError,
     public_passage,
+    render_passages,
 )
 
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
@@ -564,6 +567,8 @@ class Studio:
         self.search = ChatSearch(self.chats)
         # Documents in the chat: uploaded but not sent yet, and the original files
         self.documents = DocumentStore(settings.data_path("documents"))
+        # Of those that are too long for one question, each question gets the parts that fit
+        self.long_documents = LongDocuments(self)
         self.prune_documents()
         # Those of temporary chats too, if the last run crashed
         self.prune_originals(min_age=0)
@@ -918,6 +923,7 @@ class Studio:
             unused = ids - self.file_ids_in_use()
             self.chat_images.forget(unused)
             self.documents.forget(unused)
+            self.long_documents.forget(unused)
 
         if ids:
             try:
@@ -1334,6 +1340,33 @@ class Studio:
         if hits:
             return [public_passage(h) for h in hits], None
         return [], self._nothing_found(folders)
+
+    def documents_room(self, chat: dict[str, Any], question: dict[str, Any], level: str) -> int:
+        """Tokens a question may still take in this chat for documents. A long chat condenses its older part first."""
+        assistant = self.assistant
+        room = assistant.room(chat, level)
+        span = assistant.condenser.plan(chat, question, level) if assistant.condenser is not None else None
+        if span:
+            room = max(room, assistant.room(assistant.condenser.shadow(chat, span), level))
+        return (room - text_tokens(question["content"]) - text_tokens(render_passages(question.get("wissen") or []))
+                - TOKENS_PER_IMAGE * len(question.get("images") or []))
+
+    async def parts_for_edit(self, chat: dict[str, Any], old: dict[str, Any], content: str, found: Any, level: str) -> dict[str, Any]:
+        """What a changed question gets of long documents, its own and those before it, as fields of the message."""
+        before = chat["messages"][: chat["messages"].index(old)]
+        now = {**chat, "messages": before}
+        room = self.documents_room(now, {**old, "content": content, "wissen": found}, level)
+        out: dict[str, Any] = {}
+        docs = [d for d in old.get("documents") or [] if isinstance(d, dict)]
+        if any(d.get("by_question") for d in docs):
+            out["documents"] = await self.long_documents.attach(docs, content, room)
+            room -= prompt_tokens(out["documents"])
+        elif docs:
+            room -= prompt_tokens(docs)
+        more = await self.long_documents.follow(now, before, content, room)
+        if more or "document_parts" in old:
+            out["document_parts"] = more
+        return out
 
     def _nothing_found(self, folders: list[str] | None) -> str:
         """Why a question got no passages: nothing fits, or Studio does not know the files yet."""
@@ -2718,9 +2751,17 @@ def create_app(
             begin = studio.research.begin_with(folders) if body.research else None
             found, note, from_chats = ([], None, False) if begin else await studio.find_passages(
                 content, knowledge=body.wissen, folders=folders, chats=body.chats, chat_id=chat_id)
+            level = body.thinking_level or ("full" if body.thinking else "off")
+            more: list[dict[str, Any]] = []
+            if docs or long_ones(chat["messages"]):
+                free = studio.documents_room(
+                    chat, {"role": "user", "content": content, "documents": docs, "images": images, "wissen": found}, level)
+                if docs:
+                    docs = await studio.long_documents.attach(docs, content, free * 2 // 3 if body.chat_sources else free)
+                    free -= prompt_tokens(docs)
+                more = await studio.long_documents.follow(chat, chat["messages"], content, free)
             earlier: list[dict[str, Any]] = []
             if body.chat_sources:
-                level = body.thinking_level or ("full" if body.thinking else "off")
                 room = studio.assistant.room(chat, level) - prompt_tokens(docs) - text_tokens(content)
                 earlier = await asyncio.to_thread(
                     quote_chats, studio.chats, chat_id, body.chat_sources, content, room)
@@ -2739,6 +2780,7 @@ def create_app(
                 level=body.thinking_level,
                 wissen_hinweis=note,
                 chat_sources=earlier or None,
+                document_parts=more or None,
                 spoken=body.spoken,
                 begin=begin,
             )
@@ -2762,12 +2804,13 @@ def create_app(
         # PDFs are read by an own process that is stopped after EXTRACT_TIMEOUT; storing
         # happens only afterwards, so a late result never lands in the documents folder.
         try:
-            extracted = await extract_isolated(name, data, EXTRACT_TIMEOUT)
+            extracted = await extract_isolated(name, data, EXTRACT_TIMEOUT, WHOLE_CHARS)
         except DocumentError as exc:
             if exc.scan is None:
                 raise
             return JSONResponse(workflows.scan_answer(studio.models, exc.scan, len(data)), status_code=422)
         doc = await asyncio.to_thread(studio.documents.save, extracted, data)
+        studio.long_documents.prepare(doc)
         return public_document(doc, studio.documents.has_original(doc["id"]))
 
     @app.post(DOC_UPLOAD_PATH + "/text")
@@ -2801,8 +2844,8 @@ def create_app(
             raise HTTPException(404, msg("app.chat_document_missing"))
         return doc
 
-    def document_pages(doc: dict[str, Any]) -> dict[str, Any]:
-        return {**{k: v for k, v in doc.items() if k != "sha256"}, "original": studio.documents.has_original(doc["id"])}
+    def document_pages(doc: dict[str, Any], **more: Any) -> dict[str, Any]:
+        return {**{k: v for k, v in doc.items() if k != "sha256"}, **more, "original": studio.documents.has_original(doc["id"])}
 
     def original_response(doc: dict[str, Any]) -> Response:
         """The uploaded file. Always a download: the page itself decides how to show it."""
@@ -2820,8 +2863,10 @@ def create_app(
 
     @app.get(DOC_UPLOAD_PATH + "/{doc_id}")
     def get_document(doc_id: str):
-        """An attached document that is not sent yet, with the text of its pages."""
-        return document_pages(staged_document(doc_id))
+        """An attached document that is not sent yet, with the text of its pages; of a long one all that is searched."""
+        doc = staged_document(doc_id)
+        whole = studio.documents.whole(doc_id)
+        return document_pages(doc, **({"pages": whole} if whole else {}))
 
     @app.get(DOC_UPLOAD_PATH + "/{doc_id}/original")
     def get_document_original(doc_id: str):
@@ -2837,8 +2882,9 @@ def create_app(
 
     @app.get("/api/chats/{chat_id}/dokumente/{doc_id}")
     async def get_chat_document(chat_id: str, doc_id: str):
-        """A sent document with the text of all taken-over pages (for the page view)."""
-        return document_pages(chat_document(chat_id, doc_id))
+        """A sent document with the text the chat model got (for the page view), also what later questions brought of it."""
+        doc = chat_document(chat_id, doc_id)
+        return document_pages(doc, **parts_read(studio.chats.get(chat_id) or {}, doc))
 
     @app.get("/api/chats/{chat_id}/dokumente/{doc_id}/original")
     def get_chat_document_original(chat_id: str, doc_id: str):
@@ -2955,7 +3001,7 @@ def create_app(
             raise HTTPException(404, msg("app.message_missing"))
         chat = studio.assistant.check_can_start(chat_id, last_seen=body.last_message_id)
         old = next((m for m in chat["messages"] if m.get("id") == message_id), None)
-        passages = begin = None
+        passages = begin = documents = None
         if old is not None and old.get("role") == "user" and old.get("content") != content:
             # The question is new: search again, exactly where the person had asked to
             asked = old.get("asked") or {"folders": bool(old.get("wissen") is not None or old.get("wissen_hinweis"))}
@@ -2966,8 +3012,10 @@ def create_app(
             passages = ([], None, False) if begin else await studio.find_passages(
                 content, knowledge=bool(asked.get("folders")), folders=folders,
                 chats=asked.get("chats"), chat_id=chat_id)
+            documents = await studio.parts_for_edit(
+                chat, old, content, passages[0], body.thinking_level or ("full" if body.thinking else "off"))
         run = studio.assistant.start_edit(
-            chat_id, message_id, content, body.thinking, body.profile, level=body.thinking_level, passages=passages,
+            chat_id, message_id, content, body.thinking, body.profile, level=body.thinking_level, passages=passages, documents=documents,
             last_seen=body.last_message_id, begin=begin,
         )
         return chat_stream(run)

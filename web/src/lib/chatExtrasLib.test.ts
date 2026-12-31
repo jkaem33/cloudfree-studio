@@ -5,7 +5,7 @@ import { ownWords, quoteParts } from './quotes'
 import { pageFromHref, remarkPageLinks, splitPages } from './pageLinks'
 import { resolveLang } from './highlight'
 import { isOutsideLink, previewDocument } from '../components/Markdown'
-import { docCut, docMeta } from '../components/ChatDocuments'
+import { docCut, docMeta, docUnsearched, pageRanges } from '../components/ChatDocuments'
 import type { ChatDocument } from '../api/types'
 import { setLang } from '../i18n'
 
@@ -146,6 +146,17 @@ describe('documents', () => {
     expect(docMeta({ ...base, kind: 'docx', pages_total: null, page_count: null, tokens: 1700 })).toBe('about 3 pages of text')
     expect(docMeta({ ...base, kind: 'docx', pages_total: null, page_count: null, tokens: 360 })).toBe('about 1 page of text')
     expect(docMeta({ ...base, kind: 'md', pages_total: null, page_count: null, tokens: 300 })).toBe('less than a page of text')
+  })
+  it('says of a long one how long it is, and that nothing is missing', () => {
+    const long: ChatDocument = { ...base, truncated: true, by_question: true, page_count: 23, pages_total: 80, chars_total: 160000 }
+    expect([docMeta(long), docCut(long), docUnsearched(long)]).toEqual(['80 pages', null, null])
+    expect(docMeta({ ...long, kind: 'docx', page_count: null, pages_total: null })).toBe('about 100 pages of text')
+    expect(docCut({ ...long, pages_total: 900, searched: 500 })).toBe('only p. 1–500 are searched')
+    expect(docCut({ ...long, kind: 'txt', searched: 0 })).toBe('only the beginning is searched')
+  })
+  it('names pages as ranges', () => {
+    expect(pageRanges([1, 2, 3, 45, 78, 79])).toBe('1–3, 45, 78–79')
+    expect(pageRanges([1, 3, 5, 7, 9, 11])).toBe('1, 3, 5, 7, 9 …')
   })
   it('describes the length in German', () => {
     setLang('de', { persist: false })

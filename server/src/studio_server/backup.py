@@ -45,7 +45,7 @@ from .chat_context import join_origins
 from .chat_images import ChatImageStore
 from .chats import shown_files
 from .config import LAYOUTS, ConfigError, Settings, load_settings
-from .documents import ORIGINAL, DocumentStore
+from .documents import ORIGINAL, WHOLE, DocumentStore
 from .i18n import msg
 from .storage import now_iso, read_json, unique_target, write_json
 from .visible_text import visible
@@ -830,7 +830,7 @@ def _fill_gaps(settings: Settings, plan: dict[str, Any], stage: Path) -> None:
 
 
 def _keep_for_trash(settings: Settings, plan: dict[str, Any], stage: Path) -> None:
-    """The Trash stays in place, but a backup has neither the images and original documents of its chats
+    """The Trash stays in place, but a backup has neither the images and documents of its chats
     nor the layers of its pictures.
 
     They come along into the staged copy. Those of temporary chats go now: they would stay in the
@@ -841,7 +841,7 @@ def _keep_for_trash(settings: Settings, plan: dict[str, Any], stage: Path) -> No
     if not (settings.home / (KEPT + plan["stamp"])).exists():  # else the chats may have moved there before a crash
         DocumentStore(part_path(settings, "documents")).prune_originals(lambda: _shown(settings.chats_dir) | trash, min_age=0)
     for part, names in (("chat_images", {image + end for image in trash for end in (".jpg", ".json")}),
-                        ("documents", {doc + ORIGINAL for doc in trash}),
+                        ("documents", {doc + end for doc in trash for end in (ORIGINAL, WHOLE)}),
                         ("layers", _trashed_pictures(settings))):
         current, staged = part_path(settings, part), stage / part_name(settings, part)
         if part not in plan["parts"] or plan["parts"][part] and not staged.exists():

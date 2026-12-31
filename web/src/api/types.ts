@@ -469,11 +469,20 @@ export interface ChatDocument {
   chars_total: number
   /** Too long for one message: only the first pages (or the start of the text) go to Qwen. */
   truncated: boolean
+  /** Too long for one question: every question gets the parts of the whole document that fit it. */
+  by_question?: boolean
+  /** Of such a document: the pages that went along completely with this question. */
+  read?: number[]
+  /** Of such a document: nothing after this page is searched (0: the text goes on, but Studio reads no more of it). */
+  searched?: number
   /** Rough token estimate of the text Qwen gets. */
   tokens: number
   preview?: string
   created_at?: string
 }
+
+/** What a later question got of a long document of its chat. */
+export type DocumentPart = Pick<ChatDocument, 'id' | 'name' | 'kind' | 'original' | 'pages_total' | 'read'>
 
 /** A PDF without text the text recognition can read. `model`: what has to be downloaded for that first. */
 export interface ScanOffer {
@@ -652,6 +661,8 @@ export interface ChatMessage {
   profile?: SamplerProfile | null
   /** Own message: attached documents (text only, shown as cards above the bubble). */
   documents?: ChatDocument[]
+  /** Own message: more of long documents from earlier in the chat, for this question. */
+  document_parts?: DocumentPart[]
   /** Own message: attached images Qwen looked at (thumbnails above the bubble). */
   images?: ChatImage[]
   /** Own message sent with "Knowledge": passages from your folders (empty = nothing found, see the hint). */

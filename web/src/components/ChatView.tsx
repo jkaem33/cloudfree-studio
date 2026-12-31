@@ -934,13 +934,25 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     !docs.uploading && !images.uploading && !offline && !chatFull && !summaryHere?.running
   const waiting = !!stream || remoteHere || flow.condensing
   const canSend = written && (!waiting || !!activeId)
-  // which documents an answer's "(p. 3)" points to: those of the nearest own message before it
+  // which documents an answer's "(p. 3)" points to: those of the nearest own message before it, and first of all those
+  // that question got more of
+  const partDocs = useRef(new WeakMap<UiMessage, ChatDocument[]>())
   const answerDocs = useMemo(() => {
-    const map = new Map<string, UiMessage>()
-    let last: UiMessage | null = null
+    const map = new Map<string, ChatDocument[]>()
+    const known = new Map<string, ChatDocument>()
+    let last: ChatDocument[] | null = null
+    let docs: ChatDocument[] | null = null
     for (const m of messages) {
-      if (m.role === 'user' && m.documents?.length) last = m
-      else if (m.role === 'assistant' && last) map.set(m.key, last)
+      if (m.role === 'user') {
+        m.documents?.forEach((d) => known.set(d.id, d))
+        if (m.documents?.length) last = m.documents
+        docs = last
+        if (!m.document_parts?.length) continue
+        const parts = m.document_parts.flatMap((p) => known.get(p.id) ?? [])
+        // the same list as before: a new one would draw every answer again
+        docs = partDocs.current.get(m) ?? [...parts, ...(last ?? []).filter((d) => !parts.includes(d))]
+        partDocs.current.set(m, docs)
+      } else if (m.role === 'assistant' && docs) map.set(m.key, docs)
     }
     return map
   }, [messages])
@@ -1770,8 +1782,8 @@ const AnswerTurn = memo(function AnswerTurn({ m, chatId, gone, modelName, stream
   goesOn: boolean
   canResend: boolean
   canBranch: boolean
-  /** The question whose documents "(p. 3)" in the answer means. */
-  docsFrom?: UiMessage
+  /** The documents "(p. 3)" in the answer means. */
+  docsFrom?: ChatDocument[]
   /** The question right above, with its earlier answers. */
   question?: UiMessage
   sources?: KnowledgePassage[]
@@ -1790,7 +1802,7 @@ const AnswerTurn = memo(function AnswerTurn({ m, chatId, gone, modelName, stream
 }) {
   const last = place === 'last'
   const ready = !!chatId && !!m.id && !m.pending && !!m.content && !gone
-  const pageDocs = useMemo(() => docsFrom?.documents?.filter((d) => d.kind === 'pdf' || d.kind === 'pptx'), [docsFrom])
+  const pageDocs = useMemo(() => docsFrom?.filter((d) => d.kind === 'pdf' || d.kind === 'pptx'), [docsFrom])
   const earlier = useEarlierAnswer(m, m.pending ? undefined : question?.answer_versions, newest, false)
   const choice = useMemo<ChoiceTarget>(() => (canAnswer ? { onAnswer: act.answerChoice, onOther: act.focusInput } : { answered }), [canAnswer, answered, act])
   return (
@@ -1866,7 +1878,7 @@ const QuestionTurn = memo(function QuestionTurn({ m, condensed, edit, replaces, 
         <InterruptedEdit edit={interrupted} disabled={!canResend} onUse={() => act.edit(m, interrupted.content)} onDiscard={act.discardEdit} />
       )}
       {!!m.images?.length && !edit && <MessageImages images={m.images} onOpen={onOpenImage} />}
-      {!!m.documents?.length && !edit && <MessageDocs docs={m.documents} onOpen={(d) => onOpenPage(d, null)} />}
+      {(!!m.documents?.length || !!m.document_parts?.length) && !edit && <MessageDocs docs={m.documents} parts={m.document_parts} onOpen={onOpenPage} />}
       {!!m.chat_sources?.length && !edit && <MessageChats chats={m.chat_sources} onOpen={act.openChat} />}
       {m.wissen && !edit && !(m.research?.state === 'running' && answering) && <MessageSources passages={m.wissen} hint={m.wissen_hinweis} onOpen={onOpenSource} />}
       {m.skill && !edit && <SkillsUsed skills={[m.skill]} />}
