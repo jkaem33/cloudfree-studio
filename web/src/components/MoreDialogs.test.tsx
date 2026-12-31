@@ -118,10 +118,13 @@ it('asks before a repair that takes something away, and opens the page where a p
 })
 
 it('says when the browser forbids the microphone', async () => {
-  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { permissions: { query: async () => ({ state: 'denied' }) } }))
-  answers['/api/self-check'] = view()
-  await open('check')
-  expect(text()).toContain('microphone')
+  // only this one property: the rest of the browser stays readable for the wording of the hint
+  Object.defineProperty(navigator, 'permissions', { value: { query: async () => ({ state: 'denied' }) }, configurable: true })
+  try {
+    answers['/api/self-check'] = view()
+    await open('check')
+    expect(text()).toContain('microphone')
+  } finally { Reflect.deleteProperty(navigator, 'permissions') }
 })
 
 it('copies a report without a private path or address', () => {
