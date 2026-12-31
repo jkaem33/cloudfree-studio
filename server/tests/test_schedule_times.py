@@ -222,7 +222,8 @@ def test_each_result_is_a_new_file(client, tasks, home, fmt):
     tick(client, tasks)
     files = sorted((home / "Out").iterdir())
     assert len(files) == 2 and all(f.name.startswith("A B x 20") and f.suffix == "." + fmt for f in files)
-    assert files[0].read_bytes()[:2] == b"PK" if fmt == "docx" else files[0].read_text() == "# Title\n\nText\n"
+    assert files[0].read_bytes()[:2] == b"PK" if fmt == "docx" else \
+        files[0].read_text() == {"md": "# Title\n\nText\n", "txt": "Title\n\nText\n"}[fmt]
     row = view(client, uid)
     assert row["shown"]["save"] == "~/Out" and {run["saved"] for run in row["history"]} == {f"~/Out/{f.name}" for f in files}
 
@@ -403,6 +404,94 @@ def test_a_lost_folder_is_an_error_of_the_entry_and_nothing_counts_as_new_afterw
     assert not calls and view(client, uid)["note"] is None
 
 
+def test_files_that_arrive_together_run_one_after_the_other(client, tasks, home):
+    calls = answers(tasks, {"text": "x"})
+    uid = watching(client, tasks, home)
+    for n in range(4):
+        (home / "In" / f"{n}.txt").write_text(str(n))
+        os.utime(home / "In" / f"{n}.txt", (n + 1, n + 1))
+    looks(client, tasks)
+    assert not calls and view(client, uid)["files_waiting"] == 4
+    looks(client, tasks)
+    assert [text for _, text, _ in calls] == ["0"] and view(client, uid)["files_waiting"] == 3
+    (home / "In" / "2.txt").unlink()
+    (home / "In" / "late.txt").write_text("somebody still writes this")
+    tick(client, tasks)  # at once, without a pause; what is new now has to wait for a real look
+    tick(client, tasks)
+    tick(client, tasks)
+    assert [text for _, text, _ in calls] == ["0", "1", "3"] and view(client, uid)["files_waiting"] == 0
+    looks(client, tasks, 2)
+    assert len(calls) == 4
+    (home / "In" / "more.txt").write_text("more")
+    looks(client, tasks)
+    client.post(f"{PATH}/{uid}/pause")
+    assert view(client, uid)["files_waiting"] == 0
+
+
+# ---- Files that every run reads anew --------------------------------------------------------------
+def test_a_run_reads_a_folder_as_it_is_now_the_newest_file_first(client, tasks, home, monkeypatch):
+    calls = answers(tasks, {"text": "x"})
+    for n, name in enumerate(("old.txt", "new.md", ".hidden.txt", "picture.png")):
+        (home / "In" / name).write_text(name)
+        os.utime(home / "In" / name, (86400 * (n + 2),) * 2)
+    (home / "In" / "scan.pdf").write_bytes(b"nothing")
+    (home / "In" / "Sub").mkdir()
+    (home / "In" / "Sub" / "deep.txt").write_text("deep")
+    uid = add(client, tasks, text="", read={"folder": str(home / "In")})
+    tick(client, tasks)
+    assert calls[0][1] == "=== new.md (1970-01-04) ===\nnew.md\n\n=== old.txt (1970-01-03) ===\nold.txt"
+    row = view(client, uid)
+    assert row["shown"] == {"read": "~/In"} and row["text"] == ""
+    run = row["history"][0]
+    assert (run["read"], run["unread"], run["left"], run["file_cut"]) == (["new.md", "old.txt"], ["scan.pdf"], 0, False)
+    (home / "In" / "old.txt").write_text("changed " * 100)
+    monkeypatch.setattr(schedule_files, "FILE_CHARS", 300)
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    assert "changed" in calls[1][1] and "new.md" not in calls[1][1]
+    run = view(client, uid)["history"][0]
+    assert run["read"] == ["old.txt"] and run["left"] == 2 and run["file_cut"]
+    for file in (home / "In").glob("*.*"):
+        file.unlink()
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    assert "~/In" in view(client, uid)["history"][0]["error"] and len(calls) == 2
+
+
+def test_a_run_reads_one_chosen_file_anew(client, tasks, home):
+    calls = answers(tasks, {"text": "x"})
+    file = home / "In" / "list.txt"
+    file.write_text("Monday")
+    listed = client.get(f"{PATH}/files", params={"folder": str(home / "In")}).json()
+    assert [f["name"] for f in listed["files"]] == ["list.txt"] and listed["count"] == 1
+    uid = add(client, tasks, text="", read={"folder": str(home / "In"), "file": "list.txt"})
+    tick(client, tasks)
+    file.write_text("Tuesday")
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    assert [text for _, text, _ in calls] == ["Monday", "Tuesday"]
+    file.unlink()
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    assert "list.txt" in view(client, uid)["history"][0]["error"] and len(calls) == 2
+
+
+def test_files_to_read_come_only_from_an_allowed_folder_and_instead_of_a_text(client, home, monkeypatch):
+    from studio_server import enterprise
+
+    (home / ".secret").mkdir()
+    for folder in (home / ".secret", home / "gone", home):
+        assert client.get(f"{PATH}/files", params={"folder": str(folder)}).status_code in (404, 422)
+        assert client.post(PATH, json={**BASIC, "text": "", "read": {"folder": str(folder)}}).status_code in (404, 422)
+    good = {"folder": str(home / "In")}
+    assert client.post(PATH, json={**BASIC, "read": good}).status_code == 422
+    assert client.post(PATH, json={**BASIC, "text": ""}).status_code == 422
+    assert client.get(PATH).json() == []
+    monkeypatch.setattr(enterprise, "managed", lambda: True)
+    refused = client.get(f"{PATH}/files", params=good)
+    assert refused.status_code == 403
+
+
 def test_two_workflows_that_feed_each_other_do_not_run_for_ever(client, tasks, home):
     calls = answers(tasks, {"text": "x"})
     watching(client, tasks, home, save={"folder": str(home / "Out")})
@@ -451,3 +540,68 @@ def test_enterprise_reads_and_writes_no_folder(client, tasks, home, monkeypatch)
     tick(client, tasks)
     assert "Enterprise" in tasks.read()[0]["history"][0]["save_error"] and tasks.read()[0]["id"] == uid
     assert not list((home / "Out").iterdir())
+
+
+# ---- Changing an entry ----------------------------------------------------------------------------
+def edit(client, uid, **changes):
+    answer = client.put(f"{PATH}/{uid}", json={**BASIC, **changes})
+    return answer.status_code
+
+
+def test_an_entry_gets_another_time_and_text_and_keeps_its_results(client, tasks):
+    calls = answers(tasks, {"text": "x"})
+    uid = add(client, tasks, minutes=None, at="07:30")
+    tick(client, tasks)
+    assert edit(client, uid, name="Later", minutes=None, at="08:00", days=[0], text="other", steps=["Shorten", "Translate"]) == 200
+    row = view(client, uid)
+    assert (row["name"], row["at"], row["days"], row["text"], row["steps"]) == ("Later", "08:00", [0], "other", ["Shorten", "Translate"])
+    assert row["next"] == upcoming(row, time.time()) and len(row["history"]) == 1 and row["enabled"]
+    change(tasks, uid, next=time.time() - 1)
+    tick(client, tasks)
+    assert calls[-1][0] == "Translate" and calls[-2][1] == "other" and len(client.get(PATH).json()) == 1
+
+
+def test_a_change_of_a_word_leaves_the_time_and_the_pause_alone(client, tasks):
+    uid = add(client, tasks, due=False)
+    change(tasks, uid, next=time.time() + 100)
+    before = view(client, uid)["next"]
+    assert edit(client, uid, text="other") == 200 and view(client, uid)["next"] == before
+    change(tasks, uid, tries=1)
+    assert edit(client, uid) == 200 and view(client, uid)["next"] > before + 1000 and "tries" not in view(client, uid)
+    client.post(f"{PATH}/{uid}/pause")
+    assert edit(client, uid, minutes=60) == 200 and not view(client, uid)["enabled"]
+
+
+def test_a_single_run_that_is_over_gets_a_new_time(client, tasks):
+    answers(tasks, {"text": "x"})
+    soon = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+    uid = add(client, tasks, due=False, minutes=None, once=soon)
+    past = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+    change(tasks, uid, once=past, enabled=False)
+    assert edit(client, uid, minutes=None, once=past, text="other") == 200  # only the text: it stays off
+    assert view(client, uid)["text"] == "other" and not view(client, uid)["enabled"]
+    long_ago = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+    assert edit(client, uid, minutes=None, once=long_ago) == 422
+    assert edit(client, uid, minutes=None, once=soon) == 200 and view(client, uid)["enabled"]
+
+
+def test_a_change_ends_the_run_with_the_old_text(client, tasks):
+    async def infer(instruction, text, profile, run, so_far=""):
+        await tasks.edit(uid, schedules.Spec(**{**BASIC, "text": "other"}))
+        assert await run.is_disconnected()
+        return {"text": "late", "model": "m", "truncated": False}
+
+    tasks.infer = infer
+    uid = add(client, tasks)
+    tick(client, tasks)
+    row = view(client, uid)
+    assert row["history"] == [] and row["enabled"] and row["text"] == "other" and row["next"] > time.time()
+
+
+def test_only_an_entry_that_is_there_and_whole_can_be_changed(client, tasks, settings):
+    from studio_server.storage import write_json
+
+    assert edit(client, "none") == 404
+    write_json(settings.data_path("schedules"), [{"name": "n"}])
+    damaged = client.get(PATH).json()[0]["id"]
+    assert edit(client, damaged) == 409

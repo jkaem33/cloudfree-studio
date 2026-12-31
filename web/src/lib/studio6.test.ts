@@ -1,6 +1,6 @@
 import {compareNative,resetNative,timeRender} from './imageTiming'
 import {expect, it, vi} from 'vitest'
-import {executeFlow, node, validFlow, restoreFlow, type FlowNode} from './flow'
+import {executeFlow, node, sortLines, validFlow, restoreFlow, type FlowNode} from './flow'
 import {readCut,saveCut} from './cutProject'
 import {geometry,interpolate,plain,splitClip,type Clip} from './timeline'
 
@@ -79,4 +79,16 @@ it('stops the current review before requesting any more stages on abort',async()
   await expect(executeFlow(graph,'source',controller.signal,infer,report,'error')).rejects.toThrow()
   expect(infer).toHaveBeenCalledTimes(1)
   expect(report).toHaveBeenCalledTimes(1)
+})
+// The same list is in server/tests/test_schedule_runs.py: a flow gives the same result in the page and by schedule
+const sorted=['','- Zebra','Apfel 2','Äpfel 9','Apfel 10','äpfelchen','Apfelsaft','birnen','Nudeln','Öl','Straße 1','Strasse 7','Zucker']
+it('sorts lines like words, not by character code',()=>{
+  expect(sortLines([...sorted].reverse())).toEqual(sorted)
+})
+it('keeps two texts apart where they come together, and lines of a list without a gap',async()=>{
+  const report=vi.fn(), infer=vi.fn(async (instruction:string)=>instruction==='a'?'First:\n- one':'Second')
+  const both:FlowNode[]=[{...node(1),instruction:'a'},{...node(2),instruction:'b'}]
+  await executeFlow([...both,{...node(3,[1,2]),kind:'mergeText'},{...node(4,[1,2]),kind:'unique'}],'',signal,infer,report,'error')
+  expect(report).toHaveBeenCalledWith(3,'First:\n- one\n\nSecond')
+  expect(report).toHaveBeenCalledWith(4,'First:\n- one\nSecond')
 })

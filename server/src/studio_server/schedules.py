@@ -5,18 +5,20 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 
 from . import enterprise, i18n
 from .documents import DocumentError
 from .knowledge import WissenError
-from .schedule_files import SETTLE_SECONDS, Inbox, SaveTo, Watch
+from .models import ModelError
+from .schedule_files import SETTLE_SECONDS, Inbox, Read, SaveTo, Watch, changed, files_in, newest, read_anew
 from .schedule_files import save as save_file
 from .schedule_times import missed, moment, upcoming
 from .storage import PART_DEPTH, fitting, load_or_set_aside, too_deep, write_json
@@ -39,6 +41,8 @@ i18n.register({
                       "en": "The time of this workflow is over. “Run now” still runs it."},
     "schedule.no_files": {"de": "Im Enterprise-Modus liest und schreibt ein Ablauf keine Ordner.",
                           "en": "In Enterprise mode, a workflow reads and writes no folders."},
+    "schedule.no_model": {"de": "Das Modell für diesen Ablauf ist nicht mehr installiert. Wähl mit „Ändern“ ein anderes.",
+                          "en": "The model for this workflow is no longer installed. Choose another one with “Change”."},
 })
 
 # A run that Studio was too busy for, or that ended with Studio, starts again after this many
@@ -51,12 +55,16 @@ CONTINUE_ROUNDS = 4
 KEPT_RUNS = 5
 KEPT_FILES = 20  # a watched folder has one run for each file, and they may come together
 KEPT_CHARS = 40000
+LISTED_FILES = 300  # of a folder, to choose one
+IDLE_SECONDS = 15  # between two looks at what is due
+LINES = ("unique", "sortLines", "substitute")  # steps whose result is lines, not an answer
 # What a row holds only while it runs, is due by hand or will be tried again
 RUN_KEYS = ("manual", "by_hand", "started", "file", "tries", "hand_tries")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _LAST_MOMENT = 253_402_300_799  # the year 9999: no clock and no page knows a later one
-_RUN = {**dict.fromkeys(("text", "model", "error", "file", "saved", "save_error"), str), "sources": [str]}
-_RUN_FLAGS = ("by_hand", "file_cut", "truncated", "shortened", "empty")
+_RUN = {**dict.fromkeys(("text", "model", "error", "file", "saved", "save_error"), str),
+        **dict.fromkeys(("sources", "read", "unread"), [str])}
+_RUN_FLAGS = ("by_hand", "file_cut", "truncated", "shortened", "empty", "lines")
 
 
 NodeId = Annotated[int, Field(strict=True, ge=1, le=9007199254740991)]
@@ -84,9 +92,12 @@ class Spec(BaseModel):
     days: list[Annotated[int, Field(ge=0, le=6)]] | None = Field(default=None, min_length=1, max_length=7)
     once: Annotated[str, Field(pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d$")] | None = None
     watch: Watch | None = None
+    # Instead of `text`: files that every run reads anew
+    read: Read | None = None
     save: SaveTo | None = None
     notify: bool = False
     profile: Literal["normal", "praezise", "kreativ"] = "normal"
+    model: str | None = Field(default=None, min_length=1, max_length=200)  # without one, the chosen chat model
     knowledge: bool = False
     folders: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(default=None, min_length=1, max_length=20)
     approved: Literal[True]
@@ -100,8 +111,8 @@ class Spec(BaseModel):
             raise ValueError("Choose one time")
         if self.once:
             moment(self.once)
-        if not self.text and not self.watch:
-            raise ValueError("Empty text")
+        if self.read and (self.text or self.watch) or not (self.text or self.watch or self.read):
+            raise ValueError("Choose one text")
         seen = set()
         for node in self.graph or []:
             parents = set(node.parents)
@@ -177,6 +188,13 @@ def kept(history, count=KEPT_RUNS):
     return newest if good is None or good in newest else [*newest[:-1], good]
 
 
+def alphabetical(line):
+    """As in a phone book: "Äpfel" beside "Apfel", small letters among the big ones, 9 before 10 (web: lib/flow.ts)."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", line) if not unicodedata.category(c).startswith("M"))
+    plain = re.sub("[0-9]+", lambda number: number[0].rjust(20, "0"), plain.lower().replace("ß", "ss"))
+    return plain.encode("utf-16-be", "surrogatepass"), line.encode("utf-16-be", "surrogatepass")
+
+
 async def execute_graph(spec, source, infer, run, result):
     """Run approved text-only nodes in topological order, with a single local inference slot."""
     values = {}
@@ -186,7 +204,7 @@ async def execute_graph(spec, source, infer, run, result):
             return ""
         consumed.update(node.parents)
         inputs = [values[key] for key in node.parents if values[key] is not None]
-        text = bounded("\n".join(inputs) if node.parents else source)
+        text = bounded(("\n\n" if node.kind == "mergeText" else "\n").join(inputs) if node.parents else source)
         if (node.parents and not inputs) or (
             node.condition and (node.condition.lower() in text.lower()) == node.invert
         ):
@@ -218,11 +236,13 @@ async def execute_graph(spec, source, infer, run, result):
             elif node.kind in ("unique", "sortLines"):
                 lines = text.replace("\r\n", "\n").split("\n")
                 text = "\n".join(dict.fromkeys(lines) if node.kind == "unique" else
-                                 sorted(lines, key=lambda line: line.encode("utf-16-be")))
+                                 sorted(lines, key=alphabetical))
             bounded(text)
         values[node.id] = text
-    result["empty"] = not any(text is not None for key, text in values.items() if key not in consumed)
-    return "\n".join(text for key, text in values.items() if key not in consumed and text is not None)
+    ends = [node for node in spec.graph if node.id not in consumed and values[node.id] is not None]
+    result["empty"] = not ends
+    result["lines"] = any(node.kind in LINES for node in ends)
+    return "\n\n".join(values[node.id] for node in ends)
 
 
 def is_moment(value):
@@ -239,7 +259,7 @@ def sound(row):
                     and all(type(row.get(key, 0)) is int for key in ("tries", "hand_tries"))
                     and (row.get("started") is None or is_moment(row["started"])) and isinstance(row["history"], list)
                     and all(fitting(run, _RUN) == run and is_moment(run["at"]) and is_moment(run.get("late", 0))
-                            for run in row["history"]))
+                            and type(run.get("left", 0)) is int for run in row["history"]))
     except (ValueError, TypeError, KeyError):
         return False
 
@@ -247,7 +267,7 @@ def sound(row):
 def shown(row):
     """A checked row for the page, only with the fields that `sound` looked at."""
     known = {key: row[key] for key in (*Spec.model_fields, "id", "enabled", "next", "manual", "file", "tries", "damaged") if key in row}
-    runs = [{**{key: run[key] for key in ("at", "late", *_RUN) if key in run}, **{key: bool(run[key]) for key in _RUN_FLAGS if key in run}}
+    runs = [{**{key: run[key] for key in ("at", "late", "left", *_RUN) if key in run}, **{key: bool(run[key]) for key in _RUN_FLAGS if key in run}}
             for run in row["history"]]
     return {**known, "history": runs}
 
@@ -281,9 +301,10 @@ def checked(row):
 
 
 class Run:
-    def __init__(self, foreign=False):
+    def __init__(self, foreign=False, model=None):
         self.stopped = False
-        self.foreign = foreign  # text of files goes along: from a watched folder or from the knowledge
+        self.foreign = foreign  # text of files goes along: from a folder or from the knowledge
+        self.model = model
 
     async def is_disconnected(self):
         return self.stopped
@@ -323,14 +344,15 @@ class Schedules:
                                                          or watch and (uid in self.arrivals or why not in (None, "busy")))
             rows.append(dict(
                 shown(row), running=runs, waiting=("next" if self.behind() else None) if runs else why if due else None,
-                shown={key: folders.display(Path(row[key]["folder"])) for key in ("watch", "save") if row.get(key)},
-                **{"looked": self.inbox.looked.get(uid), "note": self.notes.get(uid)} if watch else {}))
+                shown={key: folders.display(Path(row[key]["folder"])) for key in ("watch", "read", "save") if row.get(key)},
+                **{"looked": self.inbox.looked.get(uid), "note": self.notes.get(uid),
+                   "files_waiting": len(self.inbox.pending.get(uid, ())) if row["enabled"] else 0} if watch else {}))
         return rows
 
     def check_folders(self, uid, spec):
         """May this schedule use its folders? What is in a watched one now is not new."""
         try:
-            for target in (spec.watch, spec.save):
+            for target in (spec.watch, spec.read, spec.save):
                 if target:
                     if enterprise.managed():
                         raise WissenError(403, i18n.msg("schedule.no_files"))
@@ -340,9 +362,21 @@ class Schedules:
         except WissenError as exc:
             raise HTTPException(exc.status, exc.detail) from exc
 
+    def files(self, raw):
+        """The files a run could read in this folder, the newest first."""
+        folders = self.studio.wissen.folders
+        try:
+            if enterprise.managed():
+                raise WissenError(403, i18n.msg("schedule.no_files"))
+            present = files_in(folders, str(folders.check(raw)))
+        except WissenError as exc:
+            raise HTTPException(exc.status, exc.detail) from exc
+        names = newest(present)
+        return {"files": [{"name": name, "at": changed(present[name]) / 1e9} for name in names[:LISTED_FILES]], "count": len(names)}
+
     async def add(self, spec):
         uid = uuid4().hex
-        if spec.watch or spec.save:
+        if spec.watch or spec.read or spec.save:
             await asyncio.to_thread(self.check_folders, uid, spec)
         rows = self.read()
         if len(rows) >= 20:
@@ -353,13 +387,42 @@ class Schedules:
         rows.append(dict(spec.model_dump(), id=uid, history=[], enabled=True, next=due or 0))
         self.save(rows)
 
-    def update(self, uid, action):
+    def find(self, uid, damaged=False):
         rows = self.read()
         row = next((r for r in rows if r["id"] == uid), None)
         if row is None:
             raise HTTPException(404, i18n.msg("schedule.missing"))
-        if "damaged" in row and action != "remove":
+        if "damaged" in row and not damaged:
             raise HTTPException(409, i18n.msg("schedule.damaged"))
+        return rows, row
+
+    async def edit(self, uid, spec):
+        """Other details for the same entry: its results stay, a run with the old ones ends."""
+        self.find(uid)
+        if spec.watch or spec.read or spec.save:
+            await asyncio.to_thread(self.check_folders, uid, spec)
+        rows, row = self.find(uid)
+        now, new = time.time(), spec.model_dump()
+        due = upcoming(new, now)
+        over = bool(row.get("once")) and upcoming(row, now) is None
+        timing = ("minutes", "at", "days", "once", "watch")
+        same = all(row.get(key) == new[key] for key in timing)
+        if spec.once and due is None and not same:
+            raise HTTPException(422, i18n.msg("schedule.past"))
+        if same and due and "tries" not in row and row["next"] > now:
+            due = row["next"]  # "every hour" does not begin again because of a word
+        if uid in self.active:
+            self.active[uid].stopped = True
+        self.arrivals.pop(uid, None)
+        self.notes.pop(uid, None)
+        for key in RUN_KEYS:
+            row.pop(key, None)
+        # The time of a single run was over, now it has another one: it is on again. A paused entry stays paused
+        row.update(new, next=due or 0, enabled=(row["enabled"] or over) and (due is not None or bool(spec.watch)))
+        self.save(rows)
+
+    def update(self, uid, action):
+        rows, row = self.find(uid, damaged=action == "remove")
         if action == "run":
             if uid not in self.active and "manual" not in row:
                 row["manual"] = time.time()
@@ -487,10 +550,11 @@ class Schedules:
             if not watch or not wanted and not (row["enabled"] and self.inbox.due(uid, now)):
                 continue
             try:
-                name = await asyncio.to_thread(self.inbox.look, uid, watch)
+                look = partial(self.inbox.look, uid, watch, **{"quiet": 0} if wanted else {})
+                name = await asyncio.to_thread(look)
                 if wanted and name is None and self.inbox.pending.get(uid):
                     await asyncio.sleep(SETTLE_SECONDS)  # is somebody still writing to it?
-                    name = await asyncio.to_thread(self.inbox.look, uid, watch)
+                    name = await asyncio.to_thread(look)
             except WissenError as exc:
                 self.notes[uid] = {"at": now, "error": exc.detail}
                 self.arrivals.pop(uid, None)
@@ -512,8 +576,9 @@ class Schedules:
         return None
 
     async def tick(self):
+        """Runs what is due next. Did something run?"""
         if not self.path.exists():
-            return
+            return False
         s = self.studio
         rows = self.read()
         now = time.time()
@@ -528,24 +593,25 @@ class Schedules:
             why = self.waiting()
         busy = why == "busy"
         if why and not busy or self.active or self.owes():
-            return
+            return False
         row = self.due(rows, now, TURN_SECONDS if busy else 0)
         if not row or row.get("watch") and "file" not in row:
             if enterprise.managed():
-                return  # no folder outside the volume, also when a restored list names one
+                return False  # no folder outside the volume, also when a restored list names one
             found = await self.arrived(rows, now, row, busy)
             uid = found[0] if found else row and row["id"]
             rows = self.read()
             row = next((r for r in rows if r["id"] == uid and (r["enabled"] or "manual" in r)), None)
             if not row:
-                return
+                return False
             if not found:
                 row.pop("manual", None)
                 self.save(rows)
-                return
+                return False
             row["file"] = found[1]
             self.inbox.take(*found)
         await self.run(row, rows, now, busy)
+        return True
 
     async def run(self, row, rows, now, turn=False):
         """`turn`: Studio is busy. The run waits for what is being made now, and the queue waits for the run."""
@@ -566,12 +632,17 @@ class Schedules:
             result["file"] = row["file"]
         row["started"] = now
         self.save(rows)
-        run = self.active[uid] = Run(foreign=bool(spec.watch or spec.knowledge))
+        run = self.active[uid] = Run(foreign=bool(spec.watch or spec.read or spec.knowledge), model=spec.model)
         retry = False
         try:
             text = spec.text
             if spec.watch:
                 text, result["file_cut"] = await self.inbox.text(row["watch"], row["file"])
+            elif spec.read:
+                if enterprise.managed():
+                    raise WissenError(403, i18n.msg("schedule.no_files"))
+                text, about = await read_anew(s.wissen.folders, row["read"], lambda: run.stopped)
+                result.update(about)
             if spec.knowledge:
                 text, result["sources"] = with_passages(text, await s.wissen.search(text[:1000], folder=spec.folders))
             text = await self.steps(spec, text, run, result, turn)
@@ -588,8 +659,9 @@ class Schedules:
             result["error"] = str(exc.detail)[:500]
             # Studio was busy or short of memory: nothing is wrong with the workflow
             retry = exc.status_code in (429, 503)
-        except (WissenError, DocumentError) as exc:
-            result["error"] = str(exc.detail)[:500]
+        except (WissenError, DocumentError, ModelError) as exc:
+            missing = isinstance(exc, ModelError) and exc.code in ("not_found", "not_installed")
+            result["error"] = i18n.msg("schedule.no_model") if missing else str(exc.detail)[:500]
             retry = exc.status == 503
         except Exception:
             log.exception("Scheduled workflow failed")
@@ -643,6 +715,8 @@ class Schedules:
         try:
             if enterprise.managed():
                 raise WissenError(403, i18n.msg("schedule.no_files"))
+            if result.get("lines") and spec.save.format != "txt":
+                text = text.replace("\n", "  \n")  # in Markdown only this keeps the lines apart
             path = await asyncio.to_thread(save_file, folders, spec.save.model_dump(), name, text)
             result["saved"] = folders.display(path)
             await asyncio.to_thread(self.inbox.wrote, path)
@@ -650,14 +724,17 @@ class Schedules:
             result["save_error"] = exc.detail
 
     async def serve(self):
+        ran = False
         while True:
             try:
-                await asyncio.wait_for(self.wake.wait(), 15)
+                # Files that came together run one after the other; `arrivals` is what waits for its turn
+                await asyncio.wait_for(self.wake.wait(), 0.1 if ran and self.arrivals else IDLE_SECONDS)
             except TimeoutError:
                 pass
             self.wake.clear()
+            ran = False
             try:
-                await self.tick()
+                ran = await self.tick()
             except Exception:
                 log.exception("Scheduled workflow unavailable")
 
@@ -670,9 +747,18 @@ def register(app, studio, infer):
     async def listing():
         return schedules.view()
 
+    @app.get(path + "/files")
+    async def files(folder: str = Query(min_length=1, max_length=2000)):
+        return await asyncio.to_thread(schedules.files, folder)
+
     @app.post(path)
     async def add(body: Spec):
         await schedules.add(body)
+        return schedules.view()
+
+    @app.put(path + "/{uid}")
+    async def edit(uid: str, body: Spec):
+        await schedules.edit(uid, body)
         return schedules.view()
 
     @app.post(path + "/{uid}/{action}")

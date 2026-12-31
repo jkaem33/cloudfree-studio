@@ -30,6 +30,16 @@ export function validFlow(value: unknown): value is FlowNode[] {
   return true
 }
 
+/** Steps whose result is lines, not an answer: shown line by line. */
+export const LINE_KINDS: NodeKind[] = ['unique', 'sortLines', 'substitute']
+/** As in a phone book: "Äpfel" beside "Apfel", small letters among the big ones, 9 before 10 (server: schedules.py). */
+export function sortLines(lines: string[]) {
+  const key = (line: string) => line.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('ß', 'ss')
+    .replace(/[0-9]+/g, number => number.padStart(20, '0'))
+  return lines.map(line => [key(line), line]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)
+    .map(([, line]) => line)
+}
+
 export type ReviewStage='outline'|'writer'|'reviewer'|'editedAnswer'
 export async function review(goal:string,source:string,infer:(instruction:string,text:string,role?:ReviewStage)=>Promise<string>,
   show:(stage:ReviewStage,text:string)=>void) {
@@ -98,7 +108,7 @@ export async function executeFlow(nodes: FlowNode[], source: string, signal: Abo
       return answer
     }
     const active = inputs.filter((v): v is string => v !== undefined)
-    let text = bounded(n.parents.length ? active.join('\n') : source)
+    let text = bounded(n.parents.length ? active.join(n.kind === 'mergeText' ? '\n\n' : '\n') : source)
     if ((n.parents.length && !active.length) ||
         (n.condition && text.toLowerCase().includes(n.condition.toLowerCase()) === n.invert)) {
       report(n.id)
@@ -130,7 +140,7 @@ export async function executeFlow(nodes: FlowNode[], source: string, signal: Abo
         slot = task.then(() => {},() => { stopped = true })
         text = bounded(await task)
       } else if (n.kind === 'unique') text = [...new Set(text.split(/\r?\n/))].join('\n')
-      else if (n.kind === 'sortLines') text = text.split(/\r?\n/).sort().join('\n')
+      else if (n.kind === 'sortLines') text = sortLines(text.split(/\r?\n/)).join('\n')
       else if (n.kind === 'substitute') {
         const vars: Record<string,string> = {input:text,source,iteration:String(i)}
         n.parents.forEach((id,j) => { vars[String(id)] = inputs[j] ?? '' })

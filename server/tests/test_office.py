@@ -10,7 +10,7 @@ import zlib
 
 import pytest
 
-from studio_server import documents, office_text
+from studio_server import documents, office_export, office_text
 from studio_server.documents import DocumentError, extract, extract_isolated
 from studio_server.knowledge import read_file
 
@@ -630,3 +630,18 @@ def test_a_wide_table_above_a_long_one_takes_no_time_in_excel():
     name, rows, _ = answer_rows("a|" * 45_000 + "\n" + "-|" * 45_000 + "\n\nb|c\n-|-\n" + "1|2\n" * 50_000)
     assert len(rows[0]) == 45_000 and len(rows) == 50_003
     assert time.perf_counter() - start < 30  # each column looked at each row: 2 billion steps
+
+
+def test_a_text_file_has_the_words_without_the_signs_and_every_line_of_its_own():
+    text = office_export.text("# Trip\n\nHello **you**\nsecond line  \nthird\n\n- one\n  - two\n- three\n\n1. a\n\n| Day | Town |\n|---|---|\n| 1 | *Rome* |")
+    assert text == "Trip\n\nHello you\nsecond line\nthird\n\n• one\n    • two\n• three\n1. a\n\nDay\tTown\n1\tRome\n"
+    assert office_export.text("b\na") == "b\na\n"
+
+
+def test_a_result_of_the_workspace_as_a_file(client):
+    path = "/api/workspace/document"
+    answer = client.post(path, json={"text": "**Hi**", "title": "Result", "format": "txt"})
+    assert answer.text == "Hi\n" and answer.headers["content-type"].startswith("text/plain")
+    word = client.post(path, json={"text": "**Hi**", "title": "Result", "format": "docx"})
+    assert word.content[:2] == b"PK" and "wordprocessingml" in word.headers["content-type"]
+    assert client.post(path, json={"text": "x", "title": "y", "format": "exe"}).status_code == 422

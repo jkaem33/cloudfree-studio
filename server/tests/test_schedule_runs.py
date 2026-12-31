@@ -336,3 +336,62 @@ def test_pausing_stops_the_model_that_is_writing(client, tasks):
     tick(client, tasks)
     row = view(client, uid)
     assert row["history"] == [] and not row["enabled"]
+
+
+def test_a_run_knows_the_day_and_uses_the_chosen_model(client, tasks, monkeypatch, fake_llm):
+    from datetime import datetime
+
+    from studio_server import i18n
+    from studio_server.models import ModelError
+
+    studio = client.app.state.studio
+    studio.local_api.check_model = lambda *args, **kw: 0  # as if a chat model were installed
+    asked = []
+
+    async def guest(eid):
+        asked.append(eid)
+        if eid == "gone":
+            raise ModelError(404, "not_found", "?")
+
+    monkeypatch.setattr(studio.models, "guest", guest)
+    add(client, tasks)
+    tick(client, tasks)
+    assert i18n.long_date(datetime.now()) in fake_llm.messages[-1][0]["content"] and not asked
+    add(client, tasks, model="small")
+    tick(client, tasks)
+    assert asked == ["small"]
+    uid = add(client, tasks, model="gone")
+    tick(client, tasks)
+    row = view(client, uid)
+    assert "Ändern" in row["history"][0]["error"] and "tries" not in row and row["model"] == "gone"
+
+
+def node(id, *parents, kind="infer", instruction="go"):
+    return {"id": id, "parents": list(parents), "kind": kind, "instruction": instruction,
+            "condition": "", "invert": False, "repeat": 1, "retries": 0}
+
+
+def test_texts_that_come_together_stay_apart(client, tasks):
+    """Without an empty line the second text would go on in the last point of the first."""
+    answers(tasks, {"text": "First:\n- one"}, {"text": "Second"})
+    both = [node(1), node(2)]
+    uid = add(client, tasks, steps=[], graph=[*both, node(3, 1, 2, kind="mergeText")])
+    tick(client, tasks)
+    run = view(client, uid)["history"][0]
+    assert run["text"] == "First:\n- one\n\nSecond" and run["lines"] is False
+    answers(tasks, {"text": "First:\n- one"}, {"text": "Second"})
+    uid = add(client, tasks, steps=[], graph=both)
+    tick(client, tasks)
+    assert view(client, uid)["history"][0]["text"] == "First:\n- one\n\nSecond"
+
+
+# The same list is in web/src/lib/studio6.test.ts: a flow gives the same result in the page and by schedule
+SORTED = ["", "- Zebra", "Apfel 2", "Äpfel 9", "Apfel 10", "äpfelchen", "Apfelsaft", "birnen", "Nudeln", "Öl", "Straße 1",
+          "Strasse 7", "Zucker"]
+
+
+def test_lines_are_sorted_like_words(client, tasks):
+    uid = add(client, tasks, text="\n".join(reversed(SORTED)), steps=[], graph=[node(1, kind="sortLines", instruction="")])
+    tick(client, tasks)
+    run = view(client, uid)["history"][0]
+    assert run["text"].split("\n") == SORTED and run["lines"] is True

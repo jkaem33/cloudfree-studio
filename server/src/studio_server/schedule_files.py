@@ -1,7 +1,8 @@
-"""Files of the scheduled workflows: a result saved in a folder, and a run for each new file in a folder.
+"""Files of the scheduled workflows: a result saved in a folder, a run for each new file in a folder, and files that
+every run reads anew.
 
-Both folders pass the same check as a folder shared with the knowledge (`knowledge.Folders.check`), at every use.
-Nothing here changes or deletes a file of the person: a result always gets a new name, and a watched file is only read.
+These folders pass the same check as a folder shared with the knowledge (`knowledge.Folders.check`), at every use.
+Nothing here changes or deletes a file of the person: a result always gets a new name, every other file is only read.
 Studio looks at names, sizes and dates now and then; it does not listen to the file system, so it needs no
 extra package and works on every system.
 """
@@ -14,6 +15,7 @@ import re
 import shutil
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -38,20 +40,27 @@ i18n.register({
     "schedule.watch.gone": {"en": "The folder {folder} is no longer there or no longer allowed.",
                             "de": "Der Ordner {folder} ist nicht mehr da oder nicht mehr erlaubt."},
     "schedule.watch.many": {"en": "The folder {folder} has more than {max} files of these types. Choose a folder of its own "
-                                  "for new files.",
-                            "de": "Im Ordner {folder} liegen mehr als {max} Dateien dieser Arten. Nimm für neue Dateien einen "
-                                  "eigenen Ordner."},
+                                  "for them.",
+                            "de": "Im Ordner {folder} liegen mehr als {max} Dateien dieser Arten. Nimm dafür einen eigenen "
+                                  "Ordner."},
     "schedule.watch.vanished": {"en": "The file was gone before Studio could read it.",
                                 "de": "Die Datei war weg, bevor Studio sie lesen konnte."},
+    "schedule.read.file": {"en": "The file {name} is no longer in the folder {folder}.",
+                           "de": "Die Datei {name} ist nicht mehr im Ordner {folder}."},
+    "schedule.read.empty": {"en": "Studio found no file with text in the folder {folder}. It does not look into subfolders.",
+                            "de": "Studio hat im Ordner {folder} keine Datei mit Text gefunden. Unterordner liest es nicht."},
 })
 
 # Free space a drive keeps when a result is saved
 SPARE_BYTES = 200 * 1024**2
 MAX_SAME = 200  # files with the same name and minute
 LOOK_SECONDS = 60
+QUIET_SECONDS = 15  # so long nobody wrote to a new file: a scanner pauses between two pages
 SETTLE_SECONDS = 3  # between the two looks after "Look now"
 MAX_FILES = 5000  # a folder with more is no inbox
 FILE_CHARS = 50_000
+READ_FILES = 50  # of a folder in one run
+ROOM_LEFT = 200  # the beginning of another file with less than that says nothing
 EXTENSIONS = {
     "pdf": (".pdf",), "word": (".docx",), "excel": (".xlsx",), "powerpoint": (".pptx",),
     "text": tuple(documents.TEXT_EXTENSIONS), "csv": (".csv", ".tsv"),
@@ -70,6 +79,12 @@ class Watch(BaseModel, extra="forbid"):
     types: list[Literal["pdf", "word", "excel", "powerpoint", "text", "csv"]] = Field(min_length=1, max_length=6)
 
 
+class Read(BaseModel, extra="forbid"):
+    """Without `file`: all files right in the folder, the newest first, as far as they fit."""
+    folder: FolderPath
+    file: Annotated[str, Field(min_length=1, max_length=255)] | None = None
+
+
 def folder_of(folders: knowledge.Folders, raw: str) -> Path | None:
     return folders.allowed({"pfad": raw})
 
@@ -81,7 +96,10 @@ def save(folders: knowledge.Folders, target: dict[str, str], name: str, text: st
     if folder is None:
         raise WissenError(404, i18n.msg("schedule.save.gone", folder=shown))
     fmt = target["format"]
-    data = office_export.answer(text, name, "docx")[1] if fmt == "docx" else (choices.plain(text).rstrip() + "\n").encode("utf-8")
+    if fmt == "docx":
+        data = office_export.answer(text, name, "docx")[1]
+    else:
+        data = (office_export.text(text) if fmt == "txt" else choices.plain(text).rstrip() + "\n").encode("utf-8")
     # Characters no file name may have on Windows, for every system: the folder may be shared with one
     base = " ".join(re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", name).split()).strip(". ")[:80] or "Studio"
     stem = f"{base} {datetime.now():%Y-%m-%d %H-%M}"
@@ -136,6 +154,82 @@ def _present(folder: Path, types: list[str]) -> dict[str, str] | None:
     return found
 
 
+def files_in(folders: knowledge.Folders, raw: str, types: list[str] | None = None) -> dict[str, str]:
+    """`_present` of a folder that Studio may read. WissenError: why not."""
+    shown = folders.display(Path(raw))
+    folder = folder_of(folders, raw)
+    try:
+        present = _present(folder, types or list(EXTENSIONS)) if folder else None
+    except OSError:
+        folder = present = None
+    if folder is None:
+        raise WissenError(404, i18n.msg("schedule.watch.gone", folder=shown))
+    if present is None:
+        raise WissenError(413, i18n.msg("schedule.watch.many", folder=shown, max=MAX_FILES))
+    return present
+
+
+def changed(sign: str) -> int:
+    return int(sign.split(":")[1])
+
+
+def newest(present: dict[str, str]) -> list[str]:
+    return sorted(present, key=lambda name: (-changed(present[name]), name))
+
+
+async def file_text(folders: knowledge.Folders, raw: str, name: str, room: int = FILE_CHARS) -> tuple[str, bool]:
+    """The text of a file and whether it is only the beginning. WissenError, DocumentError: why not."""
+    folder = folder_of(folders, raw)
+    if folder is None:
+        raise WissenError(404, i18n.msg("schedule.watch.gone", folder=folders.display(Path(raw))))
+    path = folder / Path(name).name
+    from .sources import read_file  # that module needs this one
+
+    try:
+        data = await asyncio.to_thread(read_file, path, folder)
+    except OSError:
+        raise WissenError(404, i18n.msg("schedule.watch.vanished")) from None
+    doc = await documents.extract_isolated(name, data, max_chars=room)
+    text = "\n\n".join(page["text"] for page in doc["pages"] if page.get("text"))
+    return text, bool(doc.get("truncated"))
+
+
+async def read_anew(folders: knowledge.Folders, read: dict[str, Any], stopped: Callable[[], bool]) -> tuple[str, dict[str, Any]]:
+    """What a run works on, as it is in the folder now, and what the result says about it. WissenError, DocumentError: why not."""
+    present = await asyncio.to_thread(files_in, folders, read["folder"])
+    shown = folders.display(Path(read["folder"]))
+    if one := read.get("file"):
+        if one not in present:
+            raise WissenError(404, i18n.msg("schedule.read.file", name=one, folder=shown))
+        text, cut = await file_text(folders, read["folder"], one)
+        return text, {"read": [one], "file_cut": cut}
+    parts: list[str] = []
+    used: list[str] = []
+    unread: list[str] = []
+    room, cut = FILE_CHARS, False
+    names = newest(present)
+    for name in names[:READ_FILES]:
+        if room < ROOM_LEFT or stopped():
+            break
+        head = f"=== {name} ({datetime.fromtimestamp(changed(present[name]) / 1e9):%Y-%m-%d}) ===\n"
+        try:
+            text, short = await file_text(folders, read["folder"], name, max(1, room - len(head)))
+        except (WissenError, documents.DocumentError) as exc:
+            if exc.status == 503:
+                raise  # too little memory right now: the run comes again
+            text = ""
+        if not text.strip():
+            unread.append(name)
+            continue
+        parts.append(head + text)
+        used.append(name)
+        room -= len(parts[-1])
+        cut = cut or short
+    if not used:
+        raise WissenError(422, i18n.msg("schedule.read.empty", folder=shown))
+    return "\n\n".join(parts), {"read": used, "unread": unread, "left": len(names) - len(used) - len(unread), "file_cut": cut}
+
+
 class Inbox:
     """Which files of the watched folders are known. One file for all schedules (0600), written only after a change.
 
@@ -150,6 +244,7 @@ class Inbox:
             uid: row for uid, row in (data if isinstance(data, dict) else {}).items()
             if isinstance(row, dict) and isinstance(row.get("files"), dict)}
         self.pending: dict[str, dict[str, str]] = {}  # unknown files as they were at the last look
+        self.ready: dict[str, list[str]] = {}  # those of them nobody writes to any more
         self.looked: dict[str, float] = {}
 
     def store(self) -> None:
@@ -163,27 +258,24 @@ class Inbox:
                 self.store()
 
     def due(self, uid: str, now: float) -> bool:
-        return not 0 <= now - self.looked.get(uid, float("-inf")) < LOOK_SECONDS
+        wait = 0 if self.ready.get(uid) else QUIET_SECONDS if self.pending.get(uid) else LOOK_SECONDS
+        return not 0 <= now - self.looked.get(uid, float("-inf")) < wait
 
-    def look(self, uid: str, watch: dict[str, Any]) -> str | None:
+    def look(self, uid: str, watch: dict[str, Any], quiet: float = QUIET_SECONDS) -> str | None:
         """The name of a new file nobody writes to any more (as at the last look), the oldest first; or None.
 
-        The first look only remembers what is there. WissenError: the folder cannot be watched."""
+        The first look only remembers what is there. A look sooner than `quiet` seconds after the last one cannot tell
+        whether a file is complete: it finds only the ones that were. WissenError: the folder cannot be watched."""
         with self.lock:
-            return self._look(uid, watch)
+            return self._look(uid, watch, quiet)
 
-    def _look(self, uid: str, watch: dict[str, Any]) -> str | None:
-        self.looked[uid] = time.time()
-        shown = self.folders.display(Path(watch["folder"]))
-        folder = folder_of(self.folders, watch["folder"])
-        try:
-            present = _present(folder, watch["types"]) if folder else None
-        except OSError:
-            folder = present = None
-        if folder is None:
-            raise WissenError(404, i18n.msg("schedule.watch.gone", folder=shown))
-        if present is None:
-            raise WissenError(413, i18n.msg("schedule.watch.many", folder=shown, max=MAX_FILES))
+    def _look(self, uid: str, watch: dict[str, Any], quiet: float) -> str | None:
+        now = time.time()
+        soon = 0 <= now - self.looked.get(uid, float("-inf")) < quiet
+        complete = self.ready.pop(uid, [])
+        if not soon:
+            self.looked[uid] = now
+        present = files_in(self.folders, watch["folder"], watch["types"])
         row = self.known.get(uid)
         if row is None or row.get("folder") != watch["folder"] or row.get("types") != watch["types"]:
             self.known[uid] = {"folder": watch["folder"], "types": watch["types"], "files": present}
@@ -205,9 +297,10 @@ class Inbox:
         if files != before:
             self.store()
         waiting = self.pending.get(uid, {})
-        self.pending[uid] = {name: sign for name, sign in present.items() if name not in files}
-        ready = [name for name, sign in self.pending[uid].items() if waiting.get(name) == sign]
-        return min(ready, key=lambda name: (int(present[name].split(":")[1]), name), default=None)
+        same = {name: sign for name, sign in present.items() if name not in files and waiting.get(name) == sign}
+        self.pending[uid] = same if soon else {name: sign for name, sign in present.items() if name not in files}
+        self.ready[uid] = [name for name in same if not soon or name in complete]
+        return min(self.ready[uid], key=lambda name: (changed(present[name]), name), default=None)
 
     def take(self, uid: str, name: str) -> None:
         """From now on this file is known: a run that fails does not take it again by itself."""
@@ -220,6 +313,7 @@ class Inbox:
                 del files[name]  # it did not run: the next look finds it again
                 raise
             waiting.pop(name, None)
+            self.ready[uid] = [other for other in self.ready.get(uid, ()) if other != name]
 
     def wrote(self, path: Path) -> None:
         """Studio's own result is no new file, for no schedule: two of them could keep each other busy for ever."""
@@ -232,17 +326,4 @@ class Inbox:
                 self.store()
 
     async def text(self, watch: dict[str, Any], name: str) -> tuple[str, bool]:
-        """The text of a file and whether it is only the beginning. WissenError, DocumentError: why not."""
-        folder = folder_of(self.folders, watch["folder"])
-        if folder is None:
-            raise WissenError(404, i18n.msg("schedule.watch.gone", folder=self.folders.display(Path(watch["folder"]))))
-        path = folder / Path(name).name
-        from .sources import read_file  # that module needs this one
-
-        try:
-            data = await asyncio.to_thread(read_file, path, folder)
-        except OSError:
-            raise WissenError(404, i18n.msg("schedule.watch.vanished")) from None
-        doc = await documents.extract_isolated(name, data, max_chars=FILE_CHARS)
-        text = "\n\n".join(page["text"] for page in doc["pages"] if page.get("text"))
-        return text, bool(doc.get("truncated"))
+        return await file_text(self.folders, watch["folder"], name)

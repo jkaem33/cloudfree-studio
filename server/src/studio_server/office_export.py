@@ -717,6 +717,30 @@ def answer(content: str, title: str, fmt: str, sources: Sequence[str] = (), pict
     return title, _package(page, fmt, answer_sheet)
 
 
+class _Lines(Blocks):
+    """A line break inside a paragraph stays one: a text file has no other way to show lines."""
+
+    def handle_data(self, data: str) -> None:
+        for i, line in enumerate([data] if self._pre or self._math or self._tex is not None else data.split("\n")):
+            runs = self._runs()
+            if i and runs and not runs[-1][0].endswith("\n"):  # after a <br> there is one already
+                self._text("\n")
+            if line:
+                super().handle_data(line)
+
+
+def text(content: str) -> str:
+    """An answer (Markdown) as plain text, without its signs: a dot before each point of a list, tabs in a table."""
+    out: list[str] = []
+    last = None
+    for block in _Lines(f"<main>{render(content)}</main>").blocks:
+        lines = "\n".join("\t".join(plain(cell) for cell in row) for row in block["rows"]) if block["kind"] == "table" \
+            else _line(block)
+        out += ["\n" if last == block["kind"] == "item" else "\n\n"] * bool(out) + [lines]
+        last = block["kind"]
+    return "".join(out) + "\n"
+
+
 def _package(page: Blocks, fmt: str, sheet: Callable[[Blocks, Styles], str]) -> bytes:
     pictures: list[tuple[str, Picture]] = []  # name in the file
     if fmt == "docx":
