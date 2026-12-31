@@ -9764,10 +9764,29 @@ textarea {
   }
 }
 
-/* Image mode on short viewports (e.g. 200 % zoom on a laptop, 640 × 400 CSS px): header, engine
-   note, composer and tab bar must not eat the gallery. Compact paddings, a one-line engine note
-   (its full text stays in the title and behind “Details”) and capped input and option heights. */
+/* first run: the group scrolls when it is higher than the window */
+@media (max-height: 640px) {
+  .pane.images--empty {
+    overflow-y: auto;
+  }
+}
+/* Images and videos in a low window (640 × 400 CSS px at 200 % zoom, 320 × 256 at 400 %): the page
+   scrolls as a whole, so the composer never lies over the text above it or the tab bar, and the
+   gallery keeps at least a row. Compact paddings and a one-line engine note (its full text stays
+   in the title and behind “Details”). */
 @media (max-height: 480px) {
+  .pane.images:not(.images--empty) {
+    overflow-y: auto;
+  }
+  .pane.images:not(.images--empty) > .feed-scroll {
+    flex: 1 0 112px;
+    margin-block: 0;
+    padding-block: 0;
+    scroll-padding-block: 8px;
+    overscroll-behavior: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
   .composer-warn {
     margin-bottom: 4px;
     padding: 3px 6px 3px 10px;
@@ -9777,34 +9796,17 @@ textarea {
     -webkit-line-clamp: 1;
   }
   .composer-wrap--image {
-    padding-bottom: 4px;
+    padding-block: 6px 4px;
   }
   .composer-wrap--image .composer {
     gap: 4px;
     padding: 6px 8px 6px 12px;
-  }
-  .composer-wrap--image .composer__input {
-    max-height: 18vh;
-  }
-  .composer-wrap--image .composer__opts {
-    max-height: 30vh;
-    overflow-y: auto;
   }
   .composer-wrap--image .composer-hint {
     margin-top: 2px;
   }
   .composer-wrap--image .composer-info {
     margin-bottom: 4px;
-  }
-  /* The first-run example ideas are optional; on a short screen they would push the composer
-     over the tab bar. The empty state above still explains what to do. */
-  .composer-wrap--image .suggest-row {
-    display: none;
-  }
-  /* the first-run empty state may scroll instead of pushing the composer down */
-  .images--empty .feed-scroll {
-    flex: 0 1 auto;
-    min-height: 0;
   }
 }
 

@@ -11,7 +11,8 @@ steps, sampler, shift) stay fixed and are deliberately not adjustable here (SPEC
 - `leerlauf_minuten`: unload Qwen after this many idle minutes (0 = never).
   None = default from STUDIO_LLM_IDLE_MINUTES (15).
 - `standardformat`: format for a new image (key from engine.SIZES).
-- `papierkorb_tage`: permanently delete images in the trash after this many days;
+- `papierkorb_tage`: after this many days, delete images in the trash for good and move
+  videos there to the Trash of the computer;
   None = never (default). Permanent deletion exists only as an explicit setting.
 - `nacht_ab`: "Render later · at night" starts at this hour (until 7 am).
 - `abkuehlen_minuten`: pause after a render before a "later" job starts.

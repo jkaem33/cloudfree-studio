@@ -1,5 +1,5 @@
 import type { EstimateKind, Job, JobArt, Status, StudioImage } from '../api/types'
-import { dateFormat, getLang, numberFormat, t, type MessageKey } from '../i18n'
+import { dateFormat, formatList, getLang, numberFormat, t, type MessageKey } from '../i18n'
 
 /*
  * Every text and number here follows the active UI language (src/i18n) at call time.
@@ -167,6 +167,10 @@ export function artAction(job: Pick<Job, 'art' | 'upscale' | 'source_sheet'>): s
       return null
   }
 }
+
+/** "2 images and 1 video", for what lies in the trash. */
+export const imagesAndVideos = (images: number, videos: number): string =>
+  formatList([images && t('common.count.images', { count: images }), videos && t('common.count.videos', { count: videos })].filter((x) => x !== 0))
 
 export function parseDate(s: string | null | undefined): Date | null {
   if (!s) return null

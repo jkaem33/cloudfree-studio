@@ -245,21 +245,21 @@ export const shell: Shape<typeof en> = {
     trash: {
       title: 'Papierkorb',
       deleteForGood: 'Papierkorb von selbst leeren',
-      hint: 'Ältere Bilder sind dann endgültig weg. Studio sagt es dir einen Tag vorher.',
+      hint: 'Ältere Bilder sind dann endgültig weg, ältere Videos kommen in den Papierkorb deines Computers. Studio sagt es dir einen Tag vorher.',
       never: 'Nie (Standard)',
       afterDays: { one: 'Nach {count} Tag', other: 'Nach {count} Tagen' },
       confirmTitle: { one: 'Papierkorb nach {count} Tag leeren?', other: 'Papierkorb nach {count} Tagen leeren?' },
       confirmLabel: 'Frist einschalten',
       confirmBody: {
-        one: 'Bilder, die länger als {count} Tag im Papierkorb liegen, löscht Cloudfree Studio endgültig. Das lässt sich nicht rückgängig machen.',
-        other: 'Bilder, die länger als {count} Tage im Papierkorb liegen, löscht Cloudfree Studio endgültig. Das lässt sich nicht rückgängig machen.',
+        one: 'Bilder, die länger als {count} Tag im Papierkorb liegen, löscht Cloudfree Studio endgültig. Das lässt sich nicht rückgängig machen. Videos legt es dann in den Papierkorb deines Computers.',
+        other: 'Bilder, die länger als {count} Tage im Papierkorb liegen, löscht Cloudfree Studio endgültig. Das lässt sich nicht rückgängig machen. Videos legt es dann in den Papierkorb deines Computers.',
       },
       olderGone: {
-        one: '{count} Bild liegt schon so lange dort und ist gleich weg.',
-        other: '{count} Bilder liegen schon so lange dort und sind gleich weg.',
+        one: '{what} liegt schon so lange dort und ist gleich weg.',
+        other: '{what} liegen schon so lange dort und sind gleich weg.',
       },
-      noneOlder: 'Gerade liegt kein Bild so lange dort.',
-      done: { one: 'Papierkorb: Bilder werden nach {count} Tag endgültig gelöscht.', other: 'Papierkorb: Bilder werden nach {count} Tagen endgültig gelöscht.' },
+      noneOlder: 'Gerade liegt nichts so lange dort.',
+      done: { one: 'Der Papierkorb leert sich jetzt nach {count} Tag von selbst.', other: 'Der Papierkorb leert sich jetzt nach {count} Tagen von selbst.' },
     },
     chat: {
       imagesInChat: 'Bilder im Chat',

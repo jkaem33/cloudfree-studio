@@ -156,7 +156,7 @@ it('announces that the trash deadline deletes images, and keeps them on request'
   const due = { count: 2, at: '2030-01-02T10:00:00Z', days: 30 }
   studio.value = { connection: 'online', status: { trash_due: due } }
   await show(<ToastProvider><PersistNotice /></ToastProvider>)
-  expect(document.querySelector('.notice')!.textContent).toContain('2 images in the trash will soon be deleted for good')
+  expect(document.querySelector('.notice')!.textContent).toContain('2 images in the trash of Studio will soon be gone')
   await click('Keep')
   expect(calls.at(-1)!.url).toBe('/api/papierkorb/behalten')
   expect(document.body.textContent).toContain('2 images stay in the trash for 30 more days')
@@ -166,6 +166,13 @@ it('announces that the trash deadline deletes images, and keeps them on request'
   studio.value = { connection: 'online', status: { trash_due: { ...due, count: 3 } } }
   await show(<ToastProvider><PersistNotice /></ToastProvider>)
   expect(document.querySelector('.notice')!.textContent).toContain('3 images')
+  // videos follow the same deadline, but only go to the Trash of the computer
+  studio.value = { connection: 'online', status: { trash_due: { ...due, videos: 1 } } }
+  await show(<ToastProvider><PersistNotice /></ToastProvider>)
+  expect(document.querySelector('.notice')!.textContent).toMatch(/2 images and 1 video in .*images cannot be restored, and videos are in the Trash of your computer/)
+  studio.value = { connection: 'online', status: { trash_due: { ...due, count: 0, videos: 1 } } }
+  await show(<ToastProvider><PersistNotice /></ToastProvider>)
+  expect(document.querySelector('.notice')!.textContent).not.toContain('image')
 })
 
 it('reminds quietly of a new version after two months, and asks GitHub only on the click', async () => {

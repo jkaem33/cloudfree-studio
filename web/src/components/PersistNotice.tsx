@@ -4,7 +4,7 @@ import { CircleAlert, CircleCheck, Info } from 'lucide-react'
 import { backupApi, type RestoreResult } from '../api/backup'
 import { api } from '../api/client'
 import { useT } from '../i18n'
-import { fullDate } from '../lib/format'
+import { fullDate, imagesAndVideos } from '../lib/format'
 import { onPersistProblem, persistProblem } from '../lib/persist'
 import { openSettingsAt } from '../state/more'
 import { errorText, useStudio } from '../state/studio'
@@ -57,7 +57,7 @@ function Notice({ tone, title, children, action, onAction, second, onSecond }: {
 /**
  * What a person must know about their saved content: it arrived late, it was replaced by a
  * restore, a change is not saved, how the restore at the last start went, that the trash
- * deadline is about to delete images for good, or that nobody has looked for a new version for long.
+ * deadline is about to remove images and videos, or that nobody has looked for a new version for long.
  */
 export function PersistNotice() {
   const t = useT()
@@ -121,8 +121,8 @@ export function PersistNotice() {
 
 const TRASH_SEEN = 'studio.papierkorbHinweis.v1'
 
-/** The trash deadline deletes for good: say so a day ahead, with a way to keep the images. */
-function TrashNotice({ due }: { due: { count: number; at: string; days: number } | null }) {
+/** The trash deadline takes things away: say so a day ahead, with a way to keep them. */
+function TrashNotice({ due }: { due: { count: number; videos?: number; at: string; days: number } | null }) {
   const t = useT()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -133,20 +133,23 @@ function TrashNotice({ due }: { due: { count: number; at: string; days: number }
       return null
     }
   })
-  // more images or another day is news: then the notice comes back
-  const key = due ? `${due.at}|${due.count}` : ''
+  const videos = due?.videos ?? 0
+  const count = (due?.count ?? 0) + videos
+  // more of them or another day is news: then the notice comes back
+  const key = due ? `${due.at}|${count}` : ''
   if (!due || seen === key) return null
+  const what = imagesAndVideos(due.count, videos)
   return (
     <Notice
       tone="warn"
-      title={t('backup.notice.trashTitle', { count: due.count })}
+      title={t('backup.notice.trashTitle', { count, what })}
       action={t('backup.notice.trashKeep')}
       onAction={async () => {
         if (busy) return
         setBusy(true)
         try {
-          const { count } = await api.keepTrash()
-          toast(t('backup.notice.trashKept', { count, days: due.days }))
+          await api.keepTrash()
+          toast(t('backup.notice.trashKept', { count, what, days: due.days }))
         } catch (err) {
           toast(t('backup.notice.trashKeepFailed', { error: errorText(err) }), 'error')
         } finally {
@@ -163,7 +166,7 @@ function TrashNotice({ due }: { due: { count: number; at: string; days: number }
         setSeen(key)
       }}
     >
-      <p>{t('backup.notice.trashText', { date: fullDate(due.at) })}</p>
+      <p>{t(!videos ? 'backup.notice.trashText' : due.count ? 'backup.notice.trashBoth' : 'backup.notice.trashVideos', { date: fullDate(due.at) })}</p>
     </Notice>
   )
 }

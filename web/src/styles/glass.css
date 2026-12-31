@@ -86,11 +86,11 @@
   position: relative;
   z-index: 5;
 }
-.pane > .composer-wrap {
+:is(.pane, .video-dock) > .composer-wrap {
   z-index: 4;
 }
 /* a menu of the composer opens upwards, over the header */
-.pane > .composer-wrap:has(.pop, .slash) {
+:is(.pane, .video-dock) > .composer-wrap:has(.pop, .slash) {
   z-index: 6;
 }
 .pane:not(.chat--empty, .images--empty) > :is(.conv-scroll, .feed-scroll) {

@@ -5,8 +5,9 @@ import { Check, ChevronDown, Menu, Search } from 'lucide-react'
 import type { Settings, SettingsPatch } from '../api/types'
 import { glassOff, onTheme, safeColors, setGlassOff, setSafeColors, setTheme, themePreference, type Theme } from '../lib/theme'
 import { api } from '../api/client'
+import { videosApi } from '../api/videos'
 import { errorText, useStudio } from '../state/studio'
-import { DEFAULT_STEPS, IMAGE_MODEL, SIZES, decimal, engineName, parseDate } from '../lib/format'
+import { DEFAULT_STEPS, IMAGE_MODEL, SIZES, decimal, engineName, imagesAndVideos, parseDate } from '../lib/format'
 import { askNotifyPermission, notifyPermission, notifyProblem, useNotifyPrefs, type Permission } from '../lib/notify'
 import { shellApp } from '../lib/shellApp'
 import { ChatSettings, type SettingsTab } from './ChatSettings'
@@ -59,7 +60,7 @@ export function SettingsPage({
   const [saved, setSaved] = useState<string | null>(null)
   const [error, setError] = useState<{ key: string; text: string } | null>(null)
   const [chatDialog, setChatDialog] = useState<{ open: boolean; tab: SettingsTab }>({ open: false, tab: 'personas' })
-  const [trashAsk, setTrashAsk] = useState<{ days: number; older: number | null } | null>(null)
+  const [trashAsk, setTrashAsk] = useState<{ days: number; older: { images: number; videos: number } | 'unknown' | null } | null>(null)
   const savedTimer = useRef<number | undefined>(undefined)
   const headingRef = useRef<HTMLHeadingElement>(null)
 
@@ -101,7 +102,7 @@ export function SettingsPage({
     }
   }
 
-  // the trash deadline deletes for good: ask first and say how many images go right away
+  // the trash deadline takes things away: ask first and say how many go right away
   const askTrash = async (days: number | null) => {
     if (days == null) {
       await save('papierkorb', { papierkorb_tage: null })
@@ -109,18 +110,23 @@ export function SettingsPage({
     }
     setTrashAsk({ days, older: null })
     try {
-      const items = await api.trash()
+      const [images, { videos }] = await Promise.all([api.trash(), videosApi.trash()])
       const cutoff = Date.now() - days * 86400e3
-      const older = items.filter((i) => {
-        const at = parseDate((i as { trashed_at?: string }).trashed_at)
+      const old = (since: string | null | undefined) => {
+        const at = parseDate(since)
         return at != null && at.getTime() < cutoff
-      }).length
+      }
+      const older = {
+        images: images.filter((i) => old((i as { trashed_at?: string }).trashed_at)).length,
+        videos: videos.filter((v) => old(v.deleted_at)).length,
+      }
       setTrashAsk((a) => (a && a.days === days ? { ...a, older } : a))
     } catch {
-      setTrashAsk((a) => (a && a.days === days ? { ...a, older: -1 } : a))
+      setTrashAsk((a) => (a && a.days === days ? { ...a, older: 'unknown' } : a))
     }
   }
 
+  const older = trashAsk?.older
   const s = settings
   const row = (key: string) => ({
     busy: saving === key,
@@ -373,13 +379,11 @@ export function SettingsPage({
       >
         <p>
           {trashAsk ? tr('shell.settings.trash.confirmBody', { count: trashAsk.days }) : ''}{' '}
-          {trashAsk?.older == null
+          {!older || older === 'unknown'
             ? ''
-            : trashAsk.older > 0
-              ? tr('shell.settings.trash.olderGone', { count: trashAsk.older })
-              : trashAsk.older === 0
-                ? tr('shell.settings.trash.noneOlder')
-                : ''}
+            : older.images + older.videos
+              ? tr('shell.settings.trash.olderGone', { count: older.images + older.videos, what: imagesAndVideos(older.images, older.videos) })
+              : tr('shell.settings.trash.noneOlder')}
         </p>
       </ConfirmDialog>
     </main>

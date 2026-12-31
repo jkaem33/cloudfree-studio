@@ -63,6 +63,7 @@ export const common = {
   },
   count: {
     images: { zero: 'No images', one: '{count} image', other: '{count} images' },
+    videos: { zero: 'No videos', one: '{count} video', other: '{count} videos' },
     chats: { zero: 'No chats', one: '{count} chat', other: '{count} chats' },
     hours: { one: '{count} hour', other: '{count} hours' },
   },

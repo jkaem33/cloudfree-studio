@@ -61,6 +61,7 @@ export const common: Shape<typeof en> = {
   },
   count: {
     images: { zero: 'Keine Bilder', one: '{count} Bild', other: '{count} Bilder' },
+    videos: { zero: 'Keine Videos', one: '{count} Video', other: '{count} Videos' },
     chats: { zero: 'Keine Chats', one: '{count} Chat', other: '{count} Chats' },
     hours: { one: '{count} Stunde', other: '{count} Stunden' },
   },

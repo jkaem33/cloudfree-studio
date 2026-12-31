@@ -337,7 +337,7 @@ export interface Status {
   /** Images in the trash that its deadline deletes next (announced a day ahead), else null. */
   /** The automatic backup is more than two rhythms late. */
   backup_overdue?: boolean
-  trash_due?: { count: number; at: string; days: number } | null
+  trash_due?: { count: number; videos?: number; at: string; days: number } | null
   /** Model manager: active chat model, downloads, first-run setup. Optional for older servers. */
   models?: ModelsStatus
   /** What this computer can do, and why not (2.0). Absent on older servers: then it is a Mac. */

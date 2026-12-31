@@ -253,21 +253,21 @@ export const shell = {
     trash: {
       title: 'Trash',
       deleteForGood: 'Empty the Trash by itself',
-      hint: 'Older images are then deleted for good. Studio tells you a day ahead.',
+      hint: 'Older images are then deleted for good, older videos go to the Trash of your computer. Studio tells you a day ahead.',
       never: 'Never (default)',
       afterDays: { one: 'After {count} day', other: 'After {count} days' },
       confirmTitle: { one: 'Empty the Trash after {count} day?', other: 'Empty the Trash after {count} days?' },
       confirmLabel: 'Turn on the deadline',
       confirmBody: {
-        one: 'Cloudfree Studio deletes images that have been in the Trash for more than {count} day for good. This cannot be undone.',
-        other: 'Cloudfree Studio deletes images that have been in the Trash for more than {count} days for good. This cannot be undone.',
+        one: 'Cloudfree Studio deletes images that have been in the Trash for more than {count} day for good. This cannot be undone. Videos then go to the Trash of your computer.',
+        other: 'Cloudfree Studio deletes images that have been in the Trash for more than {count} days for good. This cannot be undone. Videos then go to the Trash of your computer.',
       },
       olderGone: {
-        one: '{count} image has been there that long and goes right away.',
-        other: '{count} images have been there that long and go right away.',
+        one: '{what} has been there that long and goes right away.',
+        other: '{what} have been there that long and go right away.',
       },
-      noneOlder: 'No image has been there that long right now.',
-      done: { one: 'Trash: images are deleted for good after {count} day.', other: 'Trash: images are deleted for good after {count} days.' },
+      noneOlder: 'Nothing has been there that long right now.',
+      done: { one: 'The Trash now empties itself after {count} day.', other: 'The Trash now empties itself after {count} days.' },
     },
     chat: {
       imagesInChat: 'Images in the chat',

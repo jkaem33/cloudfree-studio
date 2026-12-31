@@ -189,22 +189,14 @@
   text-overflow: ellipsis;
 }
 
-/* a low window (200 % zoom): the form gets small, and the videos keep the height of a row to click */
+/* a low window (200 % zoom): the form gets small */
 @media (max-height: 480px) {
-  .pane:not(.images--empty) .video-composer {
-    max-height: calc(100% - var(--header-h) - 88px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
   .video-way {
     margin-bottom: 4px;
   }
   .film-empty {
     margin-bottom: 0;
     padding: 6px;
-  }
-  .film-empty :is(.film-empty__title, .film-empty__note) {
-    display: none;
   }
   .film-empty__ways {
     margin-top: 0;
