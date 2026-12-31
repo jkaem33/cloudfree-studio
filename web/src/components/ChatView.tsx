@@ -3,6 +3,7 @@ import { redactDraft } from '../lib/redact'
 import { TEMPORARY_DRAFT, chatDraft, draftWriter, moveDraft, quotedIn, returnDraft, setDraft, useDraft } from '../lib/drafts'
 import { usePreload } from '../lib/preload'
 import { useUnsaved } from '../lib/unsaved'
+import type { OpenedFiles } from '../lib/openedFiles'
 import { AnswerEditor } from './AnswerEditor'
 import { AnswerVersions, InterruptedEdit } from './AnswerVersions'
 import { Collections, useFolderChoice } from './Collections'
@@ -149,7 +150,9 @@ interface Props {
    * From the gallery ("Discuss in chat", "Critique image"): images for a new chat. With
    * `text` the message goes out right away (the critique), otherwise the images wait in the composer.
    */
-  incoming?: { seq: number; images: ChatImage[]; text?: string | null; files?: File[] } | null
+  incoming?: { seq: number; images: ChatImage[]; text?: string | null } | null
+  /** Files given to the Mac app: they wait in the composer of a new chat. */
+  openedFiles?: OpenedFiles
 }
 
 /** A chat opens with this many messages at its end; what stands above them follows without holding up the page. */
@@ -158,7 +161,7 @@ const AT_ONCE = 30
 /** The server takes at most this many characters per message (app.py, MessageIn). */
 const MESSAGE_MAX = 100_000
 
-export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, showMenuButton, onUsePrompt, onImageMode, onNewChat, composerFocus, incoming }: Props) {
+export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, showMenuButton, onUsePrompt, onImageMode, onNewChat, composerFocus, incoming, openedFiles }: Props) {
   const { connection, runPromptHelper, helper, chatHelper, status } = useStudio()
   const modelName = loadedModelName(status)
   const toast = useToast()
@@ -586,11 +589,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   }
 
   // once the status says whether the chat model sees pictures
-  const attachedIncoming = useRef(0)
   useEffect(() => {
-    if (!incoming?.files || incoming.seq === attachedIncoming.current || activeId || !status) return
-    attachedIncoming.current = incoming.seq
-    attachFiles(incoming.files)
+    if (!openedFiles?.files.length || activeId || !status) return
+    openedFiles.taken(openedFiles.files)
+    attachFiles(openedFiles.files)
   })
 
   /** Says so before anything is sent; the text stays where it is. */

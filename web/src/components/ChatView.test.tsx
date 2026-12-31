@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Chat, Status } from '../api/types'
 import { chatDraft } from '../lib/drafts'
+import { useOpenedFiles } from '../lib/openedFiles'
 import { anyUnsaved } from '../lib/unsaved'
 import { useChats } from '../state/chats'
 import { CHAT_EVENT, RECOGNITION_EVENT } from '../state/studio'
@@ -144,6 +145,40 @@ afterEach(() => {
   host.remove()
   setCopyOff(false)
   vi.unstubAllGlobals()
+})
+
+it('files given to the Mac app one after another while it starts are all attached, once', async () => {
+  function Started() {
+    const chats = useChats(true, null)
+    const openedFiles = useOpenedFiles(nothing)
+    return (
+      <ToastProvider>
+        <ChatView chats={chats} active onOpenDrawer={nothing} drawerOpen={false} showMenuButton={false}
+          onUsePrompt={nothing} onNewChat={nothing} composerFocus={0} incoming={null} openedFiles={openedFiles} />
+      </ToastProvider>
+    )
+  }
+  const uploads: string[] = []
+  on('POST', /^\/api\/documents/, (call) => { uploads.push(call.path); return json({ detail: 'x' }, 500) })
+  const { status, ...starting } = studio.value
+  studio.value = starting
+  act(() => root.render(<Started />))
+  await settle()
+  act(() => {
+    window.studioOpenFiles!([{ name: 'One.txt', data: btoa('1') }])
+    window.studioOpenFiles!([{ name: 'Two.txt', data: btoa('2') }])
+  })
+  await settle()
+  expect(host.textContent).not.toContain('One.txt')
+  studio.value = { ...starting, status }
+  act(() => root.render(<Started />))
+  await settle()
+  for (const name of ['One.txt', 'Two.txt']) expect([name, host.textContent!.split(name).length - 1 > 0]).toEqual([name, true])
+  const before = calls.filter((c) => c.method === 'POST').length
+  act(() => window.studioOpenFiles!([{ name: 'Three.txt', data: btoa('3') }]))
+  await settle()
+  expect(host.textContent).toContain('Three.txt')
+  expect(calls.filter((c) => c.method === 'POST').length).toBe(before + 1)
 })
 
 describe('a long chat', () => {
