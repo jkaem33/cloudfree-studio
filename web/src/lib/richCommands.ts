@@ -116,6 +116,27 @@ export function setList(root: HTMLElement, range: Range, kind: 'ul' | 'ol'): Ran
   })
 }
 
+/** Shift and Enter: a new line in the same paragraph. */
+export function breakLine(range: Range): Range {
+  const doc = range.startContainer.ownerDocument!
+  const behind = (block: Element) => {
+    const rest = range.cloneRange()
+    rest.setEnd(block, block.childNodes.length)
+    return rest.cloneContents()
+  }
+  const at = range.startContainer
+  const link = (at.nodeType === 1 ? at as HTMLElement : at.parentElement)!.closest('a,code')
+  if (link && !behind(link).textContent) range.setStartAfter(link) // the next line is no part of it
+  const br = doc.createElement('br')
+  range.insertNode(br)
+  range.setStartAfter(br)
+  const after = behind(br.parentElement!.closest('p,li,td,th,h1,h2,h3,h4,h5,h6,blockquote,div')!)
+  after.querySelectorAll('ul,ol,p,div,table').forEach((inner) => inner.remove())
+  // at the end of a paragraph the new line shows only with something on it
+  if (!after.textContent && !after.querySelector('br,[data-md]')) br.after(doc.createElement('br'))
+  return caret(br.parentNode!, [...br.parentNode!.childNodes].indexOf(br) + 1)
+}
+
 /** Enter in a list with boxes: the new item gets one too. */
 export function tickNewItem(range: Range) {
   const item = (range.startContainer.nodeType === 1 ? range.startContainer as HTMLElement : range.startContainer.parentElement)?.closest('li')

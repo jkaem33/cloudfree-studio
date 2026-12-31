@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom'
 import { Bold, ChevronDown, Italic, List, ListOrdered, Table2 } from 'lucide-react'
 import { useT } from '../i18n'
 import { mightHaveMath } from '../lib/math'
-import { addTable, changeTable, eraseBeside, lookAt, nextCell, setLine, setList, tickNewItem, tidy, type Look, type TableStep } from '../lib/richCommands'
-import { isMarkdown, markdownOf, parser, RichPage } from '../lib/richText'
+import { addTable, breakLine, changeTable, eraseBeside, lookAt, nextCell, setLine, setList, tickNewItem, tidy, type Look, type TableStep } from '../lib/richCommands'
+import { isMarkdown, markdownOf, parser, RichPage, undrawn } from '../lib/richText'
 import { loadMath, Markdown, useMath } from './Markdown'
 import { cx, IconButton } from './ui'
 
@@ -108,9 +108,35 @@ export function RichText({ ref, text, label, locked, onWrite, onMark, bar }: {
     looked()
   }
 
+  /** One press of a button. */
+  const run = (change: (box: HTMLElement, range: Range) => Range | void) => {
+    const box = root.current!
+    let range = here()
+    if (!range) {
+      range = document.createRange()
+      range.selectNodeContents(box.lastElementChild ?? box)
+      range.collapse(false)
+    }
+    put(range)
+    const after = change(box, range)
+    if (after) put(after)
+    wrote(false)
+  }
+  const newLine = useEffectEvent(() => run((box, range) => {
+    if (!range.collapsed) document.execCommand('delete')
+    const at = here() ?? range
+    if (lookAt(box, at).line === 'p') return breakLine(at)
+    document.execCommand('insertParagraph') // a heading is one line
+  }))
+
   useEffect(() => {
     const box = root.current!
     const before = (event: InputEvent) => {
+      // the browser would write a sign that is only a space in Markdown
+      if (event.inputType === 'insertLineBreak') {
+        event.preventDefault()
+        newLine()
+      }
       // underlines and colours have no place in an answer, and the page has its own way back
       if (/^format(?!Bold|Italic|StrikeThrough)|^history/.test(event.inputType)) event.preventDefault()
     }
@@ -136,24 +162,14 @@ export function RichText({ ref, text, label, locked, onWrite, onMark, bar }: {
     },
   }))
 
-  /** One press of a button. */
-  const run = (change: (box: HTMLElement, range: Range) => Range | void) => {
-    const box = root.current!
-    let range = here()
-    if (!range) {
-      range = document.createRange()
-      range.selectNodeContents(box.lastElementChild ?? box)
-      range.collapse(false)
-    }
-    put(range)
-    const after = change(box, range)
-    if (after) put(after)
-    wrote(false)
-  }
   const mark = (command: 'bold' | 'italic') => run(() => {
     document.execCommand?.('styleWithCSS', false, 'false')
     document.execCommand?.(command)
   })
+  const copy = () => {
+    const range = here()
+    if (range) setTimeout(undrawn(root.current!, range)) // once the browser has taken what is selected
+  }
   const paste = async (event: React.ClipboardEvent) => {
     event.preventDefault()
     if (locked) return
@@ -190,7 +206,7 @@ export function RichText({ ref, text, label, locked, onWrite, onMark, bar }: {
       if (beside) event.preventDefault()
       if (beside) run(() => beside)
     }
-    if (!table || (event.key !== 'Enter' && event.key !== 'Tab')) return
+    if (!table || (event.key !== 'Enter' && event.key !== 'Tab') || (event.key === 'Enter' && event.shiftKey)) return
     const next = nextCell(range, event.key === 'Enter' ? 'down' : event.shiftKey ? 'back' : 'on')
     if (!next && event.key === 'Tab') return // out of the last cell, and out of the page
     event.preventDefault()
@@ -249,6 +265,8 @@ export function RichText({ ref, text, label, locked, onWrite, onMark, bar }: {
           wrote(/^(insertText|insertComposition|deleteContent)/.test(inputType ?? ''))
         }}
         onClick={(event) => { if (locked && event.target instanceof HTMLInputElement) event.preventDefault() }}
+        onCopy={copy}
+        onCut={copy}
         onPaste={(event) => void paste(event)}
         onKeyDown={keys}
         onDragStart={(event) => event.preventDefault()}
@@ -256,7 +274,7 @@ export function RichText({ ref, text, label, locked, onWrite, onMark, bar }: {
         onFocus={() => paint(null)}
         onBlur={() => { if (last.current && !last.current.collapsed && last.current.startContainer.isConnected) paint(tidy(root.current!, last.current)) }}
       />
-      {pieces.map(({ el, md }, i) => createPortal(<div title={t('chatTools.editor.piece')}><Markdown text={md} /></div>, el, `${i}`))}
+      {pieces.map(({ el, md }, i) => createPortal(<span title={t('chatTools.editor.piece')}><Markdown text={md} /></span>, el, `${i}`))}
     </>
   )
 }

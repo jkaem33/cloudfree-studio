@@ -2,8 +2,8 @@
 import { renderToString } from 'katex'
 import { describe, expect, it } from 'vitest'
 import { remarkMathPlugins } from './mathPlugins'
-import { addTable, changeTable, eraseBeside, nextCell, setLine, setList, tickNewItem, tidy } from './richCommands'
-import { isMarkdown, markdownOf, parser, RichPage, wordsIn } from './richText'
+import { addTable, breakLine, changeTable, eraseBeside, nextCell, setLine, setList, tickNewItem, tidy } from './richCommands'
+import { isMarkdown, markdownOf, parser, RichPage, undrawn, wordsIn } from './richText'
 
 const parse = parser(remarkMathPlugins)
 function page(text: string) {
@@ -141,6 +141,36 @@ describe('an answer on the page', () => {
     expect(from('<p>25 m<sup>2</sup>, H<sub>2</sub>O<sup><a href="https://a.de/1#x-fn-1">1</a></sup></p>')).toBe('25 m², H₂O¹')
   })
 
+  it('leaves an address alone when other signs in the paragraph need a backslash', () => {
+    for (const address of ['http://a.de/b_c_d', 'www.a.de/b_c*d', 'me_x_y@a.de']) {
+      const one = page('Der **Überblick**.')
+      one.root.firstChild!.appendChild(document.createTextNode(` *x* ${address}`))
+      expect(one.read()).toBe(`Der **Überblick**. \\*x\\* ${address}`)
+    }
+  })
+
+  it('copies a passage with a formula and code so that it comes back as it was', () => {
+    const text = '> Zitat\n\nDie Formel $$E = mc^2$$ gilt.[^1]\n\n```js\nlet a = 1\n```\n\n[^1]: Einstein.'
+    const { root } = page(text)
+    // as the chat draws them: with blocks
+    for (const el of root.querySelectorAll('[data-draw]')) el.innerHTML = '<span><div class="md"><p>gezeichnet</p></div></span>'
+    const before = root.innerHTML
+    const range = document.createRange()
+    range.selectNodeContents(root)
+    const redraw = undrawn(root, range)
+    expect(root.textContent).toBe('ZitatDie Formel E = mc^2 gilt.1let a = 11 Einstein.')
+    const copied = root.innerHTML
+    redraw()
+    expect(root.innerHTML).toBe(before)
+    expect(markdownOf(new DOMParser().parseFromString(copied, 'text/html').body.childNodes)).toBe(text)
+  })
+
+  it('leaves no empty quote behind', () => {
+    const one = page('eins\n\n> zwei')
+    one.root.querySelector('blockquote p')!.replaceChildren(document.createElement('br'))
+    expect(one.read()).toBe('eins')
+  })
+
   it('tells an answer from the button "Copy" from plain text', () => {
     for (const text of ['## Titel\n\nText', 'Ein **fettes** Wort', '- a\n- b', '| a |\n|---|\n| b |', '```js\n1\n```', '[Link](https://a.de)']) expect(isMarkdown(text), text).toBe(true)
     for (const text of ['Anna Beispiel\nHauptstr. 5\n50667 Köln', '3 * 4 * 5 = 60', 'https://a.de', 'datei_mit_strichen_da', 'a < b und c > d', '    eingerückt']) expect(isMarkdown(text), text).toBe(false)
@@ -200,6 +230,30 @@ describe('the buttons of the page', () => {
     expect(tidy(root, range).toString()).toBe('eins')
     setLine(root, range, 'h1')
     expect(root.innerHTML).toBe('<h1>eins</h1><p>zwei</p>')
+  })
+
+  it('begins a new line inside a paragraph, an item and a cell', () => {
+    const type = (text: string, word: string, offset: number) => {
+      const one = page(text)
+      const range = select(one.root, word)
+      range.setStart(range.startContainer, offset)
+      range.collapse(true)
+      const at = breakLine(range)
+      at.insertNode(document.createTextNode('neu'))
+      return one.read()
+    }
+    expect(type('Nur ein Satz.', 'Nur', 13)).toBe('Nur ein Satz.\\\nneu')
+    expect(type('Nur **ein** Satz.', 'Nur', 3)).toBe('Nur\\\nneu **ein** Satz.')
+    expect(type('**Mehr** unter https://a.de/b_c', 'https', 16)).toBe('**Mehr** unter https://a.de/b_c  \nneu')
+    expect(type('- eins\n  - zwei', 'eins', 4)).toBe('- eins\\\n  neu\n  - zwei')
+    expect(type('| a |\n| --- |\n| b |', 'b', 1)).toBe('| a |\n| --- |\n| b<br>neu |')
+    // a break at the end shows only with something below it
+    const one = page('eins\n\nzwei')
+    const end = select(one.root, 'eins')
+    end.collapse()
+    breakLine(end)
+    breakLine(select(one.root, 'zwei'))
+    expect(one.root.innerHTML).toBe('<p>eins<br><br></p><p><br>zwei</p>')
   })
 
   it('gives a new item of a checklist its box', () => {

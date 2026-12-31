@@ -289,72 +289,73 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
               <DiffView before={passage} after={offer.text} label={t('chatTools.editor.offer')} />
             )}
           </div>
+          <footer className="bt__foot dc-foot">
+            <button type="button" className="btn btn--ghost btn--sm" onClick={discard}>{t('chatTools.editor.discard')}</button>
+            <button type="button" className="btn btn--primary btn--sm" autoFocus aria-describedby={offer.checks.length ? `${id}-checks` : undefined} onClick={take}>{t('chatTools.editor.take')}</button>
+          </footer>
         </>
-      ) : view === 'page' ? (
-        <div className="answer-editor__view" onKeyDown={keys} {...steps.events}>
-          <RichText ref={page} text={text} label={t('chatTools.editor.title')} locked={locked} onWrite={write} onMark={(from, to) => setMarked([from, to])} bar={bar} />
-        </div>
-      ) : (
-        <div className="answer-editor__view" onKeyDown={keys} {...steps.events}>
-          {bar()}
-          <textarea
-            ref={area}
-            className="input answer-editor__text"
-            aria-label={t('chatTools.editor.title')}
-            value={text}
-            readOnly={locked}
-            onChange={(e) => write(e.target.value, e.target.selectionEnd, true)}
-            onSelect={(e) => !locked && setMarked([e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
-          />
-        </div>
-      )}
-      {error && <div className="answer-editor__error"><ErrorNote>{error}</ErrorNote></div>}
-      {offer ? (
-        <footer className="bt__foot dc-foot">
-          <button type="button" className="btn btn--ghost btn--sm" onClick={discard}>{t('chatTools.editor.discard')}</button>
-          <button type="button" className="btn btn--primary btn--sm" autoFocus aria-describedby={offer.checks.length ? `${id}-checks` : undefined} onClick={take}>{t('chatTools.editor.take')}</button>
-        </footer>
       ) : (
         <>
-          <form
-            className="answer-editor__ask"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void change(wish, wish)
-            }}
-          >
-            <label htmlFor={`${id}-wish`} className="answer-editor__scope">
-              <strong>{some ? t('chatTools.editor.onlyPassage') : t('chatTools.editor.whole')}</strong>
-              <span>{some ? t('chatTools.editor.quote', { text: quoted.length > 90 ? `${quoted.slice(0, 90)}…` : quoted }) : t('chatTools.editor.howTo')}</span>
-            </label>
-            <div className="answer-editor__row">
-              <input
-                id={`${id}-wish`}
-                ref={field}
-                className="input"
-                value={wish}
-                maxLength={2000}
-                placeholder={t('chatTools.editor.placeholder')}
-                disabled={saving}
-                onChange={(e) => setWish(e.target.value)}
-              />
-              {working ? (
-                <button type="button" className="btn btn--secondary" onClick={() => working.abort()}>
-                  <Spinner size={14} /> {t('chatTools.editor.stop')}
-                </button>
-              ) : (
-                <button type="submit" className="btn btn--secondary" disabled={!wish.trim() || saving}>{t('chatTools.editor.change')}</button>
-              )}
-            </div>
-            <div className="answer-editor__quick">
-              {QUICK.map((q) => (
-                <button key={q} type="button" className="chip" disabled={locked} onClick={() => void change(t(`chatTools.editor.ask.${q}`), '', q === 'simpler')}>
-                  {t(`chatTools.editor.quick.${q}`)}
-                </button>
-              ))}
-            </div>
-            <span className="sr-only" role="status">{comparing ? t('chatTools.editor.comparing') : working ? t('chatTools.editor.working') : ''}</span>
-          </form>
+          <div className="answer-editor__scroll">
+            {view === 'page' ? (
+              <div className="answer-editor__view" onKeyDown={keys} {...steps.events}>
+                <RichText ref={page} text={text} label={t('chatTools.editor.title')} locked={locked} onWrite={write} onMark={(from, to) => setMarked([from, to])} bar={bar} />
+              </div>
+            ) : (
+              <div className="answer-editor__view" onKeyDown={keys} {...steps.events}>
+                {bar()}
+                <textarea
+                  ref={area}
+                  className="input answer-editor__text"
+                  aria-label={t('chatTools.editor.title')}
+                  value={text}
+                  readOnly={locked}
+                  onChange={(e) => write(e.target.value, e.target.selectionEnd, true)}
+                  onSelect={(e) => !locked && setMarked([e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
+                />
+              </div>
+            )}
+            {error && <div className="answer-editor__error"><ErrorNote>{error}</ErrorNote></div>}
+            <form
+              className="answer-editor__ask"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void change(wish, wish)
+              }}
+            >
+              <label htmlFor={`${id}-wish`} className="answer-editor__scope">
+                <strong>{some ? t('chatTools.editor.onlyPassage') : t('chatTools.editor.whole')}</strong>
+                <span>{some ? t('chatTools.editor.quote', { text: quoted.length > 90 ? `${quoted.slice(0, 90)}…` : quoted }) : t('chatTools.editor.howTo')}</span>
+              </label>
+              <div className="answer-editor__row">
+                <input
+                  id={`${id}-wish`}
+                  ref={field}
+                  className="input"
+                  value={wish}
+                  maxLength={2000}
+                  placeholder={t('chatTools.editor.placeholder')}
+                  disabled={saving}
+                  onChange={(e) => setWish(e.target.value)}
+                />
+                {working ? (
+                  <button type="button" className="btn btn--secondary" onClick={() => working.abort()}>
+                    <Spinner size={14} /> {t('chatTools.editor.stop')}
+                  </button>
+                ) : (
+                  <button type="submit" className="btn btn--secondary" disabled={!wish.trim() || saving}>{t('chatTools.editor.change')}</button>
+                )}
+              </div>
+              <div className="answer-editor__quick">
+                {QUICK.map((q) => (
+                  <button key={q} type="button" className="chip" disabled={locked} onClick={() => void change(t(`chatTools.editor.ask.${q}`), '', q === 'simpler')}>
+                    {t(`chatTools.editor.quick.${q}`)}
+                  </button>
+                ))}
+              </div>
+              <span className="sr-only" role="status">{comparing ? t('chatTools.editor.comparing') : working ? t('chatTools.editor.working') : ''}</span>
+            </form>
+          </div>
           <footer className="bt__foot dc-foot">
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => requestClose.current()}>{t('common.action.cancel')}</button>
             <button type="button" className="btn btn--primary btn--sm" disabled={!dirty || locked || !text.trim()} onClick={() => void save()}>

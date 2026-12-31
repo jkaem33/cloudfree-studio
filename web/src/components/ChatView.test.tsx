@@ -1628,6 +1628,19 @@ describe('an answer as a document', () => {
     expect(document.body.textContent).toContain('stays as an earlier answer')
   })
 
+  it('keeps a new line made with Shift and Enter', async () => {
+    await chip('Formatted')
+    const page = host.querySelector<HTMLElement>('.rich')!
+    const words = page.firstChild!.firstChild!
+    act(() => {
+      page.focus()
+      getSelection()!.setBaseAndExtent(words, 14, words, 14)
+      expect(page.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertLineBreak' }))).toBe(false)
+    })
+    await chip('Plain text')
+    expect(area().value).toBe('The quick fox.\\\nThe slow snail.')
+  })
+
   it('stays open with its text when saving fails', async () => {
     type(area(), 'Mine')
     on('PATCH', /messages\/a1$/, () => json({ detail: 'The disk is full.' }, 507))

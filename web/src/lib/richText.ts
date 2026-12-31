@@ -195,6 +195,10 @@ function runsOf(nodes: Iterable<Node>, marks: Marks, out: Run[], brk: string) {
   }
 }
 
+/** What Markdown could take for a sign of its own. An address stays as it is: a backslash would become a part of it. */
+const SIGN = /(?:https?:\/\/|www\.)[^\s<]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[\\`*_~$]|<(?=[a-z/!?])|&(?=#?\w+;)|\[(?=[^\]]*\][([:])|^\[(?=[ x]\]\s)/gi
+/** An address at the end takes a backslash along; two spaces break the line there. */
+const ADDRESS = /(?<!\]\(\S*)(?:https?:\/\/|www\.)[^\s<]*$/i
 const SIGNS: [keyof Marks, string][] = [['bold', '**'], ['italic', '*'], ['gone', '~~']]
 
 /** `careful`: every sign that could mean something in Markdown is meant as a sign. */
@@ -207,6 +211,8 @@ function lineOf(nodes: Iterable<Node>, careful: boolean, { brk = '\\\n', cell = 
   let out = ''
   let open: string[] = []
   let space = ''
+  /** At the start of a new line. */
+  let fresh = false
   /** A mark next to a space is none: the space goes where the marks before it have closed and the next ones have not begun. */
   const switchTo = (next: string[]) => {
     let same = 0
@@ -219,21 +225,22 @@ function lineOf(nodes: Iterable<Node>, careful: boolean, { brk = '\\\n', cell = 
   }
   for (const { text, raw, marks } of runs) {
     const [, before, words, after] = raw === undefined ? /^(\s*)([\s\S]*?)(\s*)$/.exec(text!)! : ['', '', raw, '']
-    space += before
+    if (!fresh) space += before
     if (!words) continue
-    if (raw === brk) space = ''
+    fresh = raw === brk
+    if (fresh) space = ''
     const bare = marks.url && (marks.url === words || marks.url === `http://${words}` || marks.url === `mailto:${words}`)
     switchTo([
       ...SIGNS.filter(([key]) => marks[key]).map(([, sign]) => sign),
       ...(marks.url && !bare ? [`[](${/[\s()<>]/.test(marks.url) ? `<${marks.url.replace(/[<>\n]/g, encodeURIComponent)}>` : marks.url})`] : []),
     ])
     let shown = words
-    if (raw !== undefined) shown = raw
+    if (raw !== undefined) shown = raw === '\\\n' && ADDRESS.test(out) ? '  \n' : raw
     else if (marks.code) {
       const ticks = '`'.repeat(Math.max(1, ...(words.match(/`+/g) ?? []).map((all) => all.length + 1)))
       const pad = /^`|`$/.test(words) ? ' ' : ''
       shown = ticks + pad + words + pad + ticks
-    } else if (careful && !bare) shown = words.replace(/[\\`*_~$]|<(?=[a-z/!?])|&(?=#?\w+;)|\[(?=[^\]]*\][([:])|^\[(?=[ x]\]\s)/gi, '\\$&')
+    } else if (careful && !bare) shown = words.replace(SIGN, (found) => (found.length > 1 ? found : `\\${found}`))
     out += cell ? shown.replace(/(?<!\\)\|/g, '\\|') : shown
     space = after
   }
@@ -270,7 +277,10 @@ function partsOf(nodes: Iterable<Node>, careful: boolean): Part[] {
         if (words) add(`${'#'.repeat(+level[1])} ${words}`, 'other')
       } else if (el.matches('ul,ol')) add(listOf(el, careful), 'list')
       else if (el.matches('table')) add(tableOf(el as HTMLTableElement, careful), 'other')
-      else if (el.matches('blockquote')) add(join(partsOf(el.childNodes, careful)).replace(/^/gm, '> ').replace(/^> $/gm, '>'), 'other')
+      else if (el.matches('blockquote')) {
+        const inner = join(partsOf(el.childNodes, careful))
+        if (inner) add(inner.replace(/^/gm, '> ').replace(/^> $/gm, '>'), 'other')
+      }
       else if (el.matches('hr')) add('---', 'other')
       else if (el.matches('pre')) add(`\`\`\`\n${el.textContent!.replace(/\n$/, '')}\n\`\`\``, 'other')
       else parts.push(...partsOf(el.childNodes, careful))
@@ -528,6 +538,23 @@ export class RichPage {
     range.setEnd(...end)
     return range
   }
+}
+
+/** While a selection is copied, a drawn piece holds only its words: a formula is drawn with blocks, and a paragraph with blocks
+ * in it falls apart where it is pasted. Gives back what puts the drawings back. */
+export function undrawn(root: HTMLElement, range: Range): () => void {
+  const back = [...root.querySelectorAll<HTMLElement>('[data-draw]')].filter((piece) => range.intersectsNode(piece)).map((piece) => {
+    const el = piece.firstElementChild ?? piece // what React drew keeps its outer element, so it can take it away at any time
+    const drawing = [...el.childNodes]
+    const md = piece.dataset.md!
+    const code = /^(`{3,}).*\n([\s\S]*)\n\1$/.exec(md)
+    if (code) {
+      el.replaceChildren(el.ownerDocument.createElement('pre'))
+      el.firstChild!.textContent = code[2]
+    } else el.textContent = md.replace(/^\$\$\s*|\s*\$\$$/g, '')
+    return () => el.replaceChildren(...drawing)
+  })
+  return () => back.forEach((put) => put())
 }
 
 export function emptyLine(doc: Document): HTMLElement {
