@@ -14,6 +14,8 @@ function I18nRoot() {
 
 export function start() {
   applyTheme()
+  // An empty browser store has its values only since the server answered: the Mac app hears of the theme now
+  window.dispatchEvent(new Event('studio:theme'))
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme)
   window.addEventListener('beforeprint', printLight)
   window.addEventListener('afterprint', applyTheme)

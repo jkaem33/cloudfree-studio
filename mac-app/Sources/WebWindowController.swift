@@ -754,8 +754,9 @@ final class LanguageBridge: NSObject, WKScriptMessageHandler {
 
 /// Tells the app whether Studio's page is light, dark or like the system, so the window around it matches.
 ///
-/// The page keeps the choice (localStorage `studio.theme`, web/src/lib/theme.ts) and reports it on load, on every change
-/// and when macOS changes. The app remembers it: its start screen is there before the page.
+/// The page keeps the choice (localStorage `studio.theme`, web/src/lib/theme.ts) and reports it when it starts, on every
+/// change and when macOS changes. On load the store may still be empty, always in Enterprise: then the page fetches the
+/// choice from the server first. The app remembers it: its start screen is there before the page.
 @MainActor
 final class ThemeBridge: NSObject, WKScriptMessageHandler {
     private static let defaultsKey = "CloudfreeTheme"
@@ -782,9 +783,10 @@ final class ThemeBridge: NSObject, WKScriptMessageHandler {
 
     private static let script = #"""
     (() => {
-      const post = () => {
+      const post = (event) => {
         let theme = null;
         try { theme = window.localStorage.getItem('studio.theme'); } catch (_) {}
+        if (theme === null && event.type === 'DOMContentLoaded') return;
         if (theme !== 'dark' && theme !== 'system') theme = 'light';
         try { window.webkit.messageHandlers.cloudfreeTheme.postMessage(theme); } catch (_) {}
       };
