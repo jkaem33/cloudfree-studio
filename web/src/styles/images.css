@@ -43,7 +43,8 @@
 }
 
 /* ---------- viewer: first what to do with the picture, then what is known about it ---------- */
-/* one list to read down: words stay whole in every language and at 200 % text */
+/* one list to read down: words stay whole in every language and at 200 % text.
+   Only its own buttons: the window of the image editor hangs in this list as well */
 .viewer__info .viewer__actions-row {
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
@@ -51,7 +52,7 @@
   border-radius: var(--r-lg);
   background: var(--bg-muted);
 }
-.viewer__info .viewer__actions-row .btn {
+.viewer__info :is(.viewer__actions-row, .viewer__actions-row > .menu-anchor) > .btn {
   justify-content: flex-start;
   gap: 10px;
   width: 100%;
@@ -67,7 +68,7 @@
   white-space: normal;
   overflow: visible;
 }
-.viewer__info .viewer__actions-row .btn svg {
+.viewer__info :is(.viewer__actions-row, .viewer__actions-row > .menu-anchor) > .btn svg {
   flex: none;
   color: var(--ink-3);
 }
@@ -76,12 +77,12 @@
   min-width: 0;
 }
 @media (hover: hover) and (pointer: fine) {
-  .viewer__info .viewer__actions-row .btn:hover:not(:disabled) {
+  .viewer__info :is(.viewer__actions-row, .viewer__actions-row > .menu-anchor) > .btn:hover:not(:disabled) {
     background: var(--bg-raised);
   }
 }
 @media (pointer: coarse) {
-  .viewer__info .viewer__actions-row .btn {
+  .viewer__info :is(.viewer__actions-row, .viewer__actions-row > .menu-anchor) > .btn {
     min-height: 44px;
   }
 }

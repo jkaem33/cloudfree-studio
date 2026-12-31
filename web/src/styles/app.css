@@ -4311,7 +4311,7 @@ textarea {
   grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
   gap: var(--s-2);
 }
-.viewer__actions-row .btn {
+:is(.viewer__actions-row, .viewer__actions-row > .menu-anchor) > .btn {
   min-width: 0;
   padding: 0 8px;
   gap: 6px;
@@ -5218,7 +5218,8 @@ textarea {
     border-radius: var(--r-pill);
     background: var(--line-strong);
   }
-  .viewer__actions .btn {
+  .viewer__actions > .btn,
+  .viewer__missing > .btn {
     height: 44px;
   }
   .confirm__actions .btn {
@@ -7143,11 +7144,11 @@ textarea {
   margin-left: 2px;
   opacity: 0.7;
 }
-.viewer__actions-row .menu-anchor {
+.viewer__actions-row > .menu-anchor {
   display: grid;
   min-width: 0;
 }
-.viewer__actions-row .menu-anchor .btn {
+.viewer__actions-row > .menu-anchor > .btn {
   width: 100%;
 }
 
@@ -7230,7 +7231,7 @@ textarea {
 .viewer__actions .viewer__actions-row {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.viewer__actions-row .btn {
+:is(.viewer__actions-row, .viewer__actions-row > .menu-anchor) > .btn {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

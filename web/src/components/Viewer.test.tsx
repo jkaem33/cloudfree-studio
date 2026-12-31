@@ -3,6 +3,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { StudioImage } from '../api/types'
+import app from '../styles/app.css?raw'
+import images from '../styles/images.css?raw'
 import { Viewer } from './Viewer'
 
 const studio = vi.hoisted(() => ({
@@ -39,6 +41,10 @@ it('leaves the pictures alone while the image editor is open', async () => {
     onIndex.mockClear()
     await act(async () => { [...document.querySelectorAll('button')].find(b => b.textContent === 'Image editor')!.click() })
     expect(document.querySelector('dialog.layer-editor[open]')).not.toBeNull()
+    // The rules for the list of actions once reached into the editor and made its save button invisible
+    const rules = [...(app + images).replace(/\/\*[^]*?\*\//g, '').matchAll(/([^{}]+)\{/g)].map(rule => rule[1].trim()).filter(rule => rule.includes('.viewer__actions'))
+    expect(rules.filter(rule => document.querySelector('.viewer__actions-row > .btn')!.matches(rule)).length).toBeGreaterThan(2)
+    expect([...document.querySelectorAll('dialog.layer-editor button')].flatMap(button => rules.filter(rule => button.matches(rule)))).toEqual([])
     for (const key of ['ArrowRight', 'ArrowLeft', 'Backspace', 'Delete', 'e']) {
       // WebKit leaves the focus on the page after a click on a button
       await press(key)
