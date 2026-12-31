@@ -11,6 +11,7 @@ export const creative = {
     startNew: 'Start a new picture',
     startNewWhy: 'What you have started stays with all its layers under “Earlier pictures”.',
     aside: 'Your picture from before is now under “Earlier pictures”, with all its layers. You find it when you close the editor.',
+    otherWindow: 'Another window had put something else here meanwhile. It is not lost: you find it in the workspace under “Edit a picture”, in “Earlier pictures”.',
     earlier: 'Earlier pictures',
     sheets: { one: '{count} layer', other: '{count} layers' },
     resume: 'Go on',

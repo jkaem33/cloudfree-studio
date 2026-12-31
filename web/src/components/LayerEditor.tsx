@@ -131,9 +131,9 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
   const selected = layers[index]
   /** A picture that was added although it is larger than the area. The offer goes when it fits or something else is selected. */
   const [large, setLarge] = useState<ImageBitmap>()
-  const beyond = !!selected && selected.image === large && !selected.locked &&
-    (selected.image.width * selected.scale > project.width + .5 || selected.image.height * selected.scale > project.height + .5)
-  const wider = { width: Math.max(project.width, selected?.image.width ?? 0), height: Math.max(project.height, selected?.image.height ?? 0) }
+  const shown = { width: Math.round((selected?.image.width ?? 0) * (selected?.scale ?? 1)), height: Math.round((selected?.image.height ?? 0) * (selected?.scale ?? 1)) }
+  const beyond = !!selected && selected.image === large && !selected.locked && (shown.width > project.width || shown.height > project.height)
+  const wider = { width: Math.max(project.width, shown.width), height: Math.max(project.height, shown.height) }
   const g = selected?.grade ?? neutral
   useEffect(() => {
     if (canvas.current) draw(canvas.current, project)
@@ -161,9 +161,12 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
   const keep = useEffectEvent((held: boolean) => {
     if (!draft || project === safe || !held && !written.current) return
     written.current = held
-    keepLayers(draft, held ? { project, clean: !dirty } : null, error => {
+    keepLayers(draft, held ? { project, clean: !dirty } : null, (error, aside) => {
       setUnsafe(error ? errorText(error) : '')
       if (!error) setSafe(project)
+      if (!aside) return
+      toast(t('creative.layers.otherWindow'))
+      void look()
     })
   })
   useEffect(() => {
@@ -574,7 +577,7 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
         {error && <p role="alert">{error}</p>}
         {beyond && <div className="layer-row" role="group" aria-labelledby={mark.current + 'beyond'}>
           <p role="status" id={mark.current + 'beyond'}>{t('creative.layers.beyond', { name: selected.name, size: area })}</p>
-          {wider.width * wider.height <= LAYER_PIXELS && <button className="btn btn--secondary btn--sm" disabled={busy} onClick={() => change(wider)}>{t('creative.layers.grow')}</button>}
+          {Math.max(wider.width, wider.height) <= SIDE && wider.width * wider.height <= LAYER_PIXELS && <button className="btn btn--secondary btn--sm" disabled={busy} onClick={() => change(wider)}>{t('creative.layers.grow')}</button>}
           <button className="btn btn--secondary btn--sm" disabled={busy} onClick={() => {
             const { width, height } = selected.image, scale = Math.min(project.width / width, project.height / height)
             adjust({ scale, x: Math.round((project.width - width * scale) / 2), y: Math.round((project.height - height * scale) / 2) })

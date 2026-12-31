@@ -3,11 +3,13 @@
 `data/layers/<name>/project.json` and one PNG per picture in it. `name` is the id of the gallery
 picture the layers lie on, or `workspace` for the editor in the workspace. The page writes a picture
 once and the small project after every change (web/src/lib/layerDrafts.ts), and it checks everything
-again when it opens the project, as with a file.
+again when it opens the project, as with a file. It also says which version it started from (`base`):
+if another window has saved something else since, that is put aside first, so neither is lost.
 
-A new picture in the workspace puts the one before aside: `data/layers/earlier-<time>-<x>.zip` with the
-same files. One file each, because older versions clear away every folder here they do not know.
+A new picture in the workspace puts the one before aside too: `data/layers/earlier-<time>-<x>.zip` with
+the same files. One file each, because older versions clear away every folder here they do not know.
 """
+import hashlib
 import io
 import os
 import re
@@ -100,27 +102,48 @@ def _preview(folder, data) -> bytes | None:
         return None
 
 
-def put_aside(root) -> bool:
-    """The picture in the workspace becomes an earlier one. False: there is none."""
-    folder = root / WORKSPACE
+def _tag(folder) -> str:
+    """Short name of the saved version, to notice that it changed. Empty: there is none."""
+    try:
+        return hashlib.sha256((folder / PROJECT).read_bytes()).hexdigest()[:16]
+    except FileNotFoundError:
+        return ""
+
+
+def _copy_aside(root, name: str) -> bool:
+    """What is saved under this name also becomes an earlier picture. False: there is nothing."""
+    folder = root / name
     data = read_json(folder / PROJECT)
     if not isinstance(data, dict):
         return False
+    pictures = sorted(folder.glob("*.png"))
+    try:  # another window may just have sent its own
+        used = {layer.png for layer in Project.model_validate(data).layers}
+        pictures = [path for path in pictures if path.stem in used]
+    except ValueError:
+        pass
     changed = datetime.fromtimestamp((folder / PROJECT).stat().st_mtime, timezone.utc)
-    name = f"earlier-{changed:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
-    part = root / f".{name}.tmp"
+    earlier_name = f"earlier-{changed:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+    part = root / f".{earlier_name}.tmp"
     try:
         with zipfile.ZipFile(part, "w") as box:  # stored as they are: a PNG does not get smaller
-            for path in (folder / PROJECT, *sorted(folder.glob("*.png"))):
+            for path in (folder / PROJECT, *pictures):
                 box.write(path, path.name)
             if preview := _preview(folder, data):
                 box.writestr(PREVIEW, preview)
         part.chmod(0o600)
-        replace(part, root / f"{name}.zip")
+        replace(part, root / f"{earlier_name}.zip")
     finally:
         part.unlink(missing_ok=True)
-    shutil.rmtree(folder)
     return True
+
+
+def put_aside(root) -> bool:
+    """The picture in the workspace becomes an earlier one and makes room. False: there is none."""
+    kept = _copy_aside(root, WORKSPACE)
+    if kept:
+        shutil.rmtree(root / WORKSPACE)
+    return kept
 
 
 def bring_back(root, name: str) -> None:
@@ -211,8 +234,10 @@ def register(app, settings):
         return {"names": names(settings)}
 
     @app.get(ENDPOINT + "/{name}")
-    def project(name: Name) -> Any:
-        data = read_json(existing(name, PROJECT))
+    def project(name: Name, response: Response) -> Any:
+        with lock:
+            data = read_json(existing(name, PROJECT))
+            response.headers["ETag"] = _tag(root / name)
         if not isinstance(data, dict):
             raise HTTPException(404, i18n.msg("layers.gone"))
         return data
@@ -239,22 +264,27 @@ def register(app, settings):
         return {"saved": True}
 
     @app.put(ENDPOINT + "/{name}")
-    def save(name: Name, body: Project):
+    def save(name: Name, body: Project, response: Response, base: str | None = None):
+        """`base`: the ETag of the version the page started from, empty if there was none."""
         used = {layer.png for layer in body.layers}
         with lock:
             folder = root / name
             if not all((folder / f"{picture}.png").is_file() for picture in used):
                 raise HTTPException(409, i18n.msg("layers.incomplete"))
+            aside = base is not None and _tag(folder) not in ("", base) and _copy_aside(root, name)
             write_json(folder / PROJECT, body.model_dump(), mode=0o600)
             # Only now the pictures of the version before can go
             for path in folder.glob("*.png"):
                 if path.stem not in used:
                     path.unlink(missing_ok=True)
-        return {"saved": True}
+            response.headers["ETag"] = _tag(folder)
+        return {"saved": True, "aside": aside}
 
     @app.delete(ENDPOINT + "/{name}")
-    def remove(name: Name):
+    def remove(name: Name, base: str | None = None):
         with lock:
+            if base is not None and _tag(root / name) not in ("", base):
+                return {"removed": False}  # another window has saved something else here
             if (root / name).is_dir() and not (root / name).is_symlink():
                 shutil.rmtree(root / name)
         return {"removed": True}

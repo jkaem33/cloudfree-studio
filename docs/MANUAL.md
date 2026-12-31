@@ -162,7 +162,7 @@ Click an image to open the viewer. The ⋯ button on a picture in the gallery ha
 | Make larger | 2× or 4× larger, without new content |
 | Download | PNG with description and start number, or without any metadata |
 
-Changing works well for lettering and single objects, poorly for light and time of day. Pictures of any size can be changed, also cut or enlarged ones: when only one area changes, the picture keeps its size; a large picture that changes as a whole gets smaller, and you can enlarge it again. On a PC, an image model may only be able to change one area. If another installed model can change the whole picture, Studio uses it for this one change; otherwise the panel offers one to download. **All details** at the end has size, model, start number and time.
+Changing works well for lettering and single objects, poorly for light and time of day. Pictures of any size can be changed, also cut or enlarged ones: when only one area changes, the picture keeps its size; a large picture that changes as a whole or gets more around it becomes smaller, and you can enlarge it again. On a PC, an image model may only be able to change one area. If another installed model can change the whole picture, Studio uses it for this one change; otherwise the panel offers one to download. **All details** at the end has size, model, start number and time.
 
 ### Gallery
 
@@ -374,7 +374,7 @@ For files, use the [agent for a folder](#agent-for-a-folder) under **Texts and c
 
 Open it from the viewer, under **Workspace › Image and video › Edit a picture** or from a result. You can use up to 12 layers; the first one sets the size. If a picture you add is larger, Studio offers to enlarge the picture area or to fit the picture in.
 
-In the workspace, **Start a new picture** opens another photo and **Add as a layer** puts one on the picture you are at. What you had started is not lost: it waits with all its layers under **Earlier pictures**, where you go on with it or delete it.
+In the workspace, **Start a new picture** opens another photo and **Add as a layer** puts one on the picture you are at. What you had started is not lost: it waits with all its layers under **Earlier pictures**, where you go on with it or delete it. If the editor is open in two windows, the work of the other window goes there too instead of being overwritten.
 
 - Move, scale, rotate and mirror layers; opacity, blend mode, brightness, contrast, saturation, warmth and tone curve.
 - **Crop** lays a frame over the picture. Drag it or its handles with the mouse or a finger, or move them with the arrow keys (hold Shift for 10 pixels). Fixed shapes: square, 4:3, 16:9 and a photo of 10 × 15, across or upright. The four fields take exact numbers.

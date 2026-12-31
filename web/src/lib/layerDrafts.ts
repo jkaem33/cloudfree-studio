@@ -4,19 +4,25 @@ import { markUnsaved } from './unsaved'
 
 /**
  * Keeps unfinished layers with the Studio data (layers.py), so that a quit or a crash does not cost them.
- * A picture is sent once; after that a change costs only the small project.
+ * A picture is sent once; after that a change costs only the small project. If another window has saved
+ * something else under the name meanwhile, the server puts that aside, among the earlier pictures.
  */
 const LAYERS = '/api/workspace/layers', EARLIER = '/api/workspace/earlier-layers'
 const DELAY = 800
 
 type Work = { project: Project; /** The person saved this version as a file or a picture. */ clean: boolean }
-type Done = (error?: unknown) => void
+/** `aside`: another window had saved something else there; it is among the earlier pictures now. */
+type Done = (error?: unknown, aside?: boolean) => void
 type Task = { next?: { work: Work | null; done: Done }; timer?: ReturnType<typeof setTimeout>; /** While something is sent. */ running?: Promise<void> }
 const tasks = new Map<string, Task>()
 /** Names of the pictures; the bytes depend on the colour space of the project. */
 const ids = new WeakMap<ImageBitmap, Partial<Record<PredefinedColorSpace, string>>>()
 /** Which pictures the server has, per project. */
 const sent = new Map<string, Set<string>>()
+/** The version of a project this page read or wrote last. None: there was none. */
+const bases = new Map<string, string>()
+const base = (name: string) => '?base=' + encodeURIComponent(bases.get(name) ?? '')
+const knows = (name: string, { headers }: Response) => { bases.set(name, headers.get('ETag') ?? '') }
 
 const url = (name: string, picture = '') => `${LAYERS}/${encodeURIComponent(name)}${picture && '/' + picture}`
 export const layerMark = (name: string) => 'layers:' + name
@@ -42,8 +48,10 @@ async function send(name: string, { project, clean }: Work) {
     layers.push({ ...layer, png })
   }
   try {
-    await request(url(name), { method: 'PUT', body: JSON.stringify({ ...project, layers, version: 1, clean }) })
+    const saved = await request(url(name) + base(name), { method: 'PUT', body: JSON.stringify({ ...project, layers, version: 1, clean }) })
     sent.set(name, new Set(layers.map((l) => l.png)))
+    knows(name, saved)
+    return (await saved.json()).aside === true
   } catch (error) {
     sent.delete(name) // another window may have removed pictures: send them all again next time
     throw error
@@ -54,14 +62,16 @@ async function run(name: string, task: Task) {
   for (let again = true; task.next; ) {
     const { next } = task, { work, done } = next
     task.next = undefined
+    let aside = false
     try {
-      if (work) await send(name, work)
+      if (work) aside = await send(name, work)
       else {
         sent.delete(name)
-        await request(url(name), { method: 'DELETE' })
+        await request(url(name) + base(name), { method: 'DELETE' })
+        bases.delete(name)
       }
       if (!task.next) markUnsaved(layerMark(name), false)
-      done()
+      done(undefined, aside)
     } catch (error) {
       if (again && error instanceof ApiError && error.status === 409) {
         again = false
@@ -96,6 +106,7 @@ export async function putAside(name: string, work?: Work, next?: string): Promis
   else await task?.running
   const { kept } = await (await request(next ? earlierPreview(next) : EARLIER, { method: 'POST' })).json()
   sent.delete(name)
+  bases.delete(name)
   return !!kept
 }
 
@@ -105,7 +116,8 @@ export async function hasLayers(name: string): Promise<boolean> {
 }
 
 export async function loadLayers(name: string): Promise<Work> {
-  const data = await (await request(url(name))).json()
+  const found = await request(url(name))
+  const data = await found.json()
   const pictures: string[] = []
   const project = await restore(data, async (png) => {
     const bytes = new Uint8Array(await (await request(url(name, png))).arrayBuffer())
@@ -114,5 +126,6 @@ export async function loadLayers(name: string): Promise<Work> {
   })
   project.layers.forEach(({ image }, i) => ids.set(image, { [project.colorSpace ?? 'srgb']: pictures[i] }))
   sent.set(name, new Set(pictures))
+  knows(name, found)
   return { project, clean: data.clean === true }
 }

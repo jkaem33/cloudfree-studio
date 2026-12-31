@@ -14,6 +14,7 @@ export const creative: Shape<typeof en> = {
     startNew: 'Neues Bild beginnen',
     startNewWhy: 'Was du angefangen hast, bleibt mit allen Ebenen unter „Frühere Bilder“.',
     aside: 'Dein voriges Bild liegt jetzt mit allen Ebenen unter „Frühere Bilder“. Du findest es, wenn du den Editor schließt.',
+    otherWindow: 'In einem anderen Fenster lag hier inzwischen etwas anderes. Es ist nicht verloren: Du findest es im Arbeitsbereich unter „Bild bearbeiten“ bei „Frühere Bilder“.',
     earlier: 'Frühere Bilder',
     sheets: { one: '{count} Ebene', other: '{count} Ebenen' },
     resume: 'Weiterarbeiten',

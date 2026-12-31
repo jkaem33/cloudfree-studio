@@ -478,19 +478,22 @@ dialog.layer-editor { width: min(1380px, 96vw); }
 .crop-shade { position: absolute; inset: 0; overflow: hidden; }
 .crop-shade > div { position: absolute; box-shadow: 0 0 0 9999px rgb(0 0 0 / .6); }
 /* white with a dark line on both sides: it shows on every picture */
-.crop-frame { --hold: 28px; position: absolute; outline: 1px solid #fff; box-shadow: 0 0 0 2px rgb(0 0 0 / .7), inset 0 0 0 1px rgb(0 0 0 / .7); }
-.crop-frame button { position: absolute; padding: 0; border: 0; background: none; touch-action: none; }
-.crop-frame .crop-frame__inside { inset: 0; cursor: move; }
-.crop-frame .crop-frame__hold { width: var(--hold); height: var(--hold); margin: calc(var(--hold) / -2); display: grid; place-items: center; }
-.crop-frame__hold::before { content: ""; width: 14px; height: 14px; background: #fff; border-radius: 3px; box-shadow: 0 0 0 1.5px rgb(0 0 0 / .8); }
+.crop-frame { --hold: 28px; container-type: size; position: absolute; outline: 1px solid #fff; box-shadow: 0 0 0 2px rgb(0 0 0 / .7), inset 0 0 0 1px rgb(0 0 0 / .7); }
+/* How far a hold reaches into the frame: half its size, less in a small frame, and there it moves outward,
+   so that between the holds there is always room to take the frame itself */
+.crop-frame button { --in-x: min(var(--hold) / 2, (100cqw - var(--hold)) / 2); --in-y: min(var(--hold) / 2, (100cqh - var(--hold)) / 2);
+  position: absolute; padding: 0; border: 0; background: none; touch-action: none; }
+.crop-frame .crop-frame__inside { inset: min(0px, (100cqh - var(--hold)) / 2) min(0px, (100cqw - var(--hold)) / 2); cursor: move; }
+.crop-frame .crop-frame__hold { --to-x: 0; --to-y: 0; left: calc(50% - var(--hold) / 2); top: calc(50% - var(--hold) / 2); width: var(--hold); height: var(--hold); display: grid; place-items: center; }
+/* the mark stays on the line of the frame as long as the hold reaches it */
+.crop-frame__hold::before { content: ""; width: 14px; height: 14px; background: #fff; border-radius: 3px; box-shadow: 0 0 0 1.5px rgb(0 0 0 / .8);
+  translate: calc(var(--to-x) * (var(--hold) / 2 - max(var(--in-x), 7px))) calc(var(--to-y) * (var(--hold) / 2 - max(var(--in-y), 7px))); }
 .crop-frame__hold:is(.crop-frame__hold--n, .crop-frame__hold--s)::before { width: 26px; height: 8px; }
 .crop-frame__hold:is(.crop-frame__hold--e, .crop-frame__hold--w)::before { width: 8px; height: 26px; }
-.crop-frame__hold:is([class*="--n"]) { top: 0; }
-.crop-frame__hold:is([class*="--s"]) { top: 100%; }
-.crop-frame__hold:is(.crop-frame__hold--e, .crop-frame__hold--w) { top: 50%; }
-.crop-frame__hold:is(.crop-frame__hold--nw, .crop-frame__hold--w, .crop-frame__hold--sw) { left: 0; }
-.crop-frame__hold:is(.crop-frame__hold--ne, .crop-frame__hold--e, .crop-frame__hold--se) { left: 100%; }
-.crop-frame__hold:is(.crop-frame__hold--n, .crop-frame__hold--s) { left: 50%; }
+.crop-frame .crop-frame__hold:is([class*="--n"]) { --to-y: 1; top: calc(var(--in-y) - var(--hold)); }
+.crop-frame .crop-frame__hold:is([class*="--s"]) { --to-y: -1; top: calc(100% - var(--in-y)); }
+.crop-frame .crop-frame__hold:is(.crop-frame__hold--nw, .crop-frame__hold--w, .crop-frame__hold--sw) { --to-x: 1; left: calc(var(--in-x) - var(--hold)); }
+.crop-frame .crop-frame__hold:is(.crop-frame__hold--ne, .crop-frame__hold--e, .crop-frame__hold--se) { --to-x: -1; left: calc(100% - var(--in-x)); }
 .crop-frame__hold:is(.crop-frame__hold--nw, .crop-frame__hold--se) { cursor: nwse-resize; }
 .crop-frame__hold:is(.crop-frame__hold--ne, .crop-frame__hold--sw) { cursor: nesw-resize; }
 .crop-frame__hold:is(.crop-frame__hold--n, .crop-frame__hold--s) { cursor: ns-resize; }

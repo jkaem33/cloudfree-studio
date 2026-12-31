@@ -6,6 +6,7 @@ const computer = vi.hoisted(() => ({ status: {} as object }))
 vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => ({ status: computer.status }) }))
 import { LayerEditor } from './LayerEditor'
 import { anyUnsaved, markUnsaved } from '../lib/unsaved'
+import { ToastProvider } from './ui'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -242,7 +243,7 @@ it('keeps its layers across a quit, and lets nothing take their place while they
   const files = new Map<string, BodyInit>(), calls: string[] = []
   let down = false
   vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
-    const name = path.split('/api/workspace/layers')[1]
+    const name = path.split('?')[0].split('/api/workspace/layers')[1]
     if (path.startsWith('/media/')) return new Response('x')
     if (name === undefined) return Response.json({ models: [], active: {}, jobs: [] })
     if (name && !name.startsWith('/kept')) return Response.json({}) // of the tests before
@@ -358,7 +359,43 @@ it('offers room for a picture that is larger than the area', async () => {
   await act(async () => button('Fit the picture in').click())
   expect([area(), slider('Size').value, slider('Y').value]).toEqual([[40, 30], '0.5', '10'])
   expect(editor().textContent).not.toContain('is larger than')
+  // The size the person gave it counts, and no area is larger than a saved one may be
+  await set(slider('Size'), '0.75')
+  await act(async () => button('Enlarge the picture area').click())
+  expect(area()).toEqual([60, 30])
+  await act(async () => button('Undo').click())
+  size = { width: 800, height: 20 }
+  await add('strip.png')
+  await set(slider('Size'), '8')
+  expect(editor().textContent).toContain('“strip.png” is larger than')
+  expect(button('Enlarge the picture area')).toBeUndefined()
 })
+
+it('says which version it started from, and where the one of another window went', async () => {
+  const png = new Uint8Array(33)
+  HTMLCanvasElement.prototype.toBlob = ok => ok(new Blob([png], { type: 'image/png' }))
+  const calls: string[] = []
+  let aside = false
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
+    if (path === '/api/workspace/layers') return Response.json({ names: [] })
+    if (!path.startsWith('/api/workspace/layers/shared?')) return path.startsWith('/media/') ? new Response('x') : Response.json({ models: [], active: {}, jobs: [], earlier: [] })
+    calls.push(init.method + ' ' + path.split('?')[1])
+    return Response.json({ saved: true, aside }, { headers: { ETag: 'v' + calls.length } })
+  })
+  const later = () => act(async () => { await new Promise(ok => setTimeout(ok, 900)) })
+  await act(async () => root.render(<ToastProvider><Around draft="shared" /></ToastProvider>))
+  await act(async () => host.querySelector('button')!.click())
+  await add()
+  await later()
+  aside = true
+  await set(slider('X'), '7')
+  await later()
+  expect(host.textContent).toContain('Another window had put something else here')
+  await act(async () => button('Undo').click())
+  await act(async () => button('Undo').click())
+  await later()
+  expect(calls).toEqual(['PUT base=', 'PUT base=v1', 'DELETE base=v2'])
+}, 15_000)
 
 it('begins a new picture in the workspace and keeps the one before, also when that fails', async () => {
   const png = new Uint8Array(33), view = new DataView(png.buffer)
@@ -368,6 +405,7 @@ it('begins a new picture in the workspace and keeps the one before, also when th
   let now: string | undefined, before: { id: string; json: string }[] = [], down = false, count = 0
   vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET', [, id] = path.split('/api/workspace/earlier-layers/')
+    path = path.split('?')[0]
     if (down) return Response.json({ detail: 'The disk is full.' }, { status: 507 })
     const aside = () => { if (now) before.unshift({ id: `earlier-${++count}`, json: now }); now = undefined }
     if (path === '/api/workspace/earlier-layers') {

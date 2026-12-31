@@ -117,6 +117,47 @@ def test_a_new_picture_puts_the_one_before_aside(client, settings):
     assert client.get(path).json() == {"earlier": []}
 
 
+def test_what_another_window_saved_is_put_aside_not_overwritten(client, settings):
+    path = f"{PATH}/workspace"
+
+    def save(base, *pictures):
+        answer = client.put(path, params={"base": base}, json=project(*pictures))
+        return answer.headers.get("etag"), answer.json()
+
+    def aside():
+        return [entry["layers"] for entry in client.get(layers.EARLIER).json()["earlier"]]
+
+    put(client, "workspace", A)
+    first, answer = save("", A)
+    assert answer == {"saved": True, "aside": False} and client.get(path).headers["etag"] == first
+    # One window begins a new picture and goes on with it …
+    client.post(layers.EARLIER)
+    put(client, "workspace", B, png("blue"))
+    second = save("", B)[0]
+    put(client, "workspace", C, png("green"))
+    second, answer = save(second, B, C)
+    assert not answer["aside"] and aside() == [1]
+    # … and the other one, which has never seen it, moves its own layer
+    assert client.put(path, params={"base": first}, json=project(A)).status_code == 409
+    put(client, "workspace", A)
+    third, answer = save(first, A)
+    assert answer["aside"] and sorted(aside()) == [1, 2]
+    folder = settings.data_path("layers") / "workspace"
+    assert sorted(p.name for p in folder.iterdir()) == [f"{A}.png", "project.json"]
+    # Only its own pictures are in it, not what the other window had just sent
+    name = next(entry["id"] for entry in client.get(layers.EARLIER).json()["earlier"] if entry["layers"] == 2)
+    with zipfile.ZipFile(settings.data_path("layers") / f"{name}.zip") as box:
+        assert sorted(box.namelist()) == sorted([f"{B}.png", f"{C}.png", "preview.jpg", "project.json"])
+    # A window whose layers are all gone removes only its own
+    assert client.delete(path, params={"base": second}).json() == {"removed": False}
+    assert client.get(path).headers["etag"] == third
+    assert client.delete(path, params={"base": third}).json() == {"removed": True}
+    # A page of an older version says nothing about it: as before
+    put(client, "workspace", A)
+    save("", A)
+    assert client.put(path, json=project(A, index=0, border=5)).json() == {"saved": True, "aside": False}
+
+
 def test_a_damaged_earlier_picture_leaves_the_present_one_alone(client, settings):
     path, root = layers.EARLIER, settings.data_path("layers")
     put(client, "workspace", A)
