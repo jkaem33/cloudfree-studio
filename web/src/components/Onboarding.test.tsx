@@ -14,7 +14,7 @@ const { MODELS_EVENT } = await import('../state/studio')
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const license = { id: 'own', name: 'Research License', url: 'https://example.invalid', requires_acceptance: true, restricted: true, accepted: false, accepted_at: null }
-const chat = { id: 'chat', name: 'Chat', variant: 'Q4', role: 'chat', roles: ['chat'], description: '', license, size_bytes: 10, missing_bytes: 10, fit: { fit: 'good', reason: null }, requires: [], install: 'missing', state: 'not_installed', job: null, files: [] }
+const chat = { id: 'chat', name: 'Chat', variant: 'Q4', role: 'chat', roles: ['chat'], description: '', license, size_bytes: 10, remaining_bytes: 10, missing_bytes: 10, fit: { fit: 'good', reason: null }, requires: [], install: 'missing', state: 'not_installed', job: null, files: [] }
 const preset = (over = {}) => ({ ids: ['chat'], chat: 'chat', image: null, extras: [], engines: [], licenses: ['chat'], download_bytes: 10, remaining_bytes: 10, missing_bytes: 10, fits_disk: true, ...over })
 let host: HTMLElement
 let root: Root
@@ -103,7 +103,7 @@ it('starts on the language that is chosen, not on the first one', async () => {
 const MB = 1e6
 type Row = typeof chat & { requires: { id: string; installed: boolean }[] }
 const row = (id: string, size: number, over: Record<string, unknown> = {}) =>
-  ({ ...chat, id, name: id, license: { ...license, requires_acceptance: false }, size_bytes: size * MB, missing_bytes: size * MB, ...over }) as Row
+  ({ ...chat, id, name: id, license: { ...license, requires_acceptance: false }, size_bytes: size * MB, remaining_bytes: size * MB, missing_bytes: size * MB, ...over }) as Row
 const rows = () => [
   row('chat-engine', 100, { role: 'engine', roles: ['engine'], fit: null }),
   row('image-engine', 200, { role: 'engine', roles: ['engine'], fit: null }),

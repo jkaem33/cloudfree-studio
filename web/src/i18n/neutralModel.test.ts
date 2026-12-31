@@ -16,7 +16,7 @@ describe('chat model wording', () => {
     it(`never calls the chat model Qwen (${lang})`, () => {
       const found = texts(dict)
         // search words of the command palette are not shown
-        .filter(([key]) => !/^find\.words\./.test(key))
+        .filter(([key]) => !/^(find|models)\.words\./.test(key))
         .filter(([, text]) => /qwen/i.test(text.replace(CATALOG, '')))
       expect(found).toEqual([])
     })

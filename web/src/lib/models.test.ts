@@ -26,6 +26,7 @@ import {
   jobFraction,
   lacksSpace,
   graphicsCard,
+  heldBack,
   memoryNeed,
   nextPace,
   noImages,
@@ -33,6 +34,7 @@ import {
   purposeState,
   quickChat,
   roughTime,
+  runsHere,
   setProgress,
   shouldOnboard,
   shownPresets,
@@ -99,7 +101,7 @@ function model(over: Partial<Model> = {}): Model {
     description: '',
     license: { id: 'apache-2.0', name: 'Apache License 2.0', url: 'https://example.invalid', requires_acceptance: false, accepted: false, accepted_at: null },
     size_bytes: 1_000_000_000,
-    missing_bytes: 1_000_000_000,
+    remaining_bytes: 1_000_000_000, missing_bytes: 1_000_000_000,
     min_ram_gb: 8,
     recommended_ram_gb: 16,
     platforms: ['macos-arm64'],
@@ -187,6 +189,21 @@ describe('groups', () => {
     expect(suggestedModels(all, 'en')).toEqual(['ti2v', 'lessac'])
     expect(suggestedModels([video('slow', 'Wan', 'cpu')], 'en')).toEqual(['slow'])
     expect(suggestedModels([video('huge', 'H3', 'too_large')], 'en')).toEqual([])
+    // without a graphics card the picture that is done first, not the model in use or the smaller one
+    const image = (id: string, guide_seconds: number, over: Partial<Model>) => model({ id, role: 'image', roles: ['image'], fit: { fit: 'cpu', reason: 'cpu_only' }, guide_seconds, ...over })
+    expect(suggestedModels([image('nine', 540, { active: true, size_bytes: 1 }), image('four', 240, { size_bytes: 2 })], 'en')).toEqual(['four'])
+  })
+
+  it('says how a model runs here, and warns only where a better choice stands beside it', () => {
+    const on = (fit: Model['fit'], over: Partial<Model> = {}) => runsHere(model({ fit, ...over }))
+    const cpu = { fit: 'cpu', reason: 'cpu_only' } as const
+    expect(on({ fit: 'good', reason: 'fits_unified' })).toEqual({ tone: 'ok', text: 'Runs well here' })
+    expect(on({ fit: 'cpu', reason: 'cpu_small' })).toEqual({ tone: 'ok', text: 'Runs here without a graphics card too' })
+    expect(on(cpu)).toEqual({ tone: 'wait', text: 'Runs slowly here' })
+    expect(on(cpu, { role: 'image', guide_seconds: 540 })).toEqual({ tone: 'neutral', text: 'One image takes about 9 min here' })
+    expect(on(cpu, { role: 'video', guide_seconds: 10800 })).toEqual({ tone: 'neutral', text: 'One clip takes about 3 h here' })
+    expect(on(cpu, { role: 'upscale' })!.tone).toBe('neutral')
+    expect(on(null)).toBeNull()
   })
 
   it('says for every purpose whether it works here', () => {
@@ -230,7 +247,7 @@ describe('states and actions', () => {
   })
 
   it('an installed chat model can become the chat model, be checked and go to the Trash', () => {
-    const installed = model({ state: 'installed', install: 'complete', verified: true, missing_bytes: 0 })
+    const installed = model({ state: 'installed', install: 'complete', verified: true, remaining_bytes: 0, missing_bytes: 0})
     expect(canUseForChat(installed)).toBe(true)
     expect(actionsFor(installed)).toEqual(['useForChat', 'verify', 'remove'])
     expect(stateLabel(installed)).toBe('Installed and checked')
@@ -241,10 +258,22 @@ describe('states and actions', () => {
     expect(actionsFor(model({ state: 'partial', install: 'partial' }))).toEqual(['downloadRest', 'remove'])
   })
 
-  it('dictation and knowledge models can be removed although they are in use, the chosen chat model not', () => {
+  it('a model in use can go when it is the only one of its kind; otherwise another one has to be chosen first', () => {
     const installed = { state: 'installed', install: 'complete', verified: true, active: true } as const
-    for (const role of ['dictation', 'embedding'] as const) expect(actionsFor(model({ ...installed, role, roles: [role] }))).toEqual(['verify', 'remove'])
-    expect(actionsFor(model(installed))).toEqual(['verify'])
+    const chat = model({ ...installed, id: 'chat' }), image = model({ ...installed, id: 'image', role: 'image', roles: ['image'] })
+    const spare = (role: 'chat' | 'image', over: Partial<Model> = {}) => model({ id: 'spare', role, roles: [role], state: 'installed', install: 'complete', ...over })
+    for (const m of [chat, image]) expect(actionsFor(m)).toEqual(['verify', 'remove'])
+    expect(heldBack(chat, [chat, image])).toBe(false)
+    expect(heldBack(chat, [chat, spare('chat')])).toBe(true)
+    expect(heldBack(image, [image, spare('image')])).toBe(true)
+    expect(heldBack(image, [image, spare('chat')])).toBe(false)
+    expect(heldBack(chat, [chat, spare('chat', { install: 'missing', state: 'not_installed' })])).toBe(false)
+    // dictation and knowledge simply go without theirs afterwards
+    for (const role of ['dictation', 'embedding'] as const) {
+      const m = model({ ...installed, id: 'one', role, roles: [role] })
+      expect(actionsFor(m)).toEqual(['verify', 'remove'])
+      expect(heldBack(m, [m, { ...m, id: 'two', active: false }])).toBe(false)
+    }
   })
 
   it('a complete model whose engine is missing offers the engine', () => {
@@ -265,9 +294,7 @@ describe('states and actions', () => {
     expect(stateLabel(old)).toBe('Wird nicht mehr genutzt')
   })
 
-  it('the active model cannot be removed, and a model without its engine cannot chat', () => {
-    const active = model({ state: 'installed', install: 'complete', verified: true, active: true })
-    expect(actionsFor(active)).toEqual(['verify'])
+  it('a model without its engine cannot chat', () => {
     const noEngine = model({ state: 'installed', install: 'complete', requires: [{ id: 'llama', installed: false }] })
     expect(canUseForChat(noEngine)).toBe(false)
     const image = model({ role: 'image', roles: ['image'], state: 'installed', install: 'complete' })
@@ -350,7 +377,7 @@ describe('onboarding', () => {
         extras: ['extra'],
         engines: ['engine'],
         download_bytes: 10,
-        missing_bytes: 10,
+        remaining_bytes: 10, missing_bytes: 10,
         fits_disk: true,
         licenses: ['image'],
       },
@@ -430,7 +457,7 @@ describe('onboarding', () => {
     const list = [
       model({ id: 'engine', state: 'installed', size_bytes: 100 }),
       model({ id: 'chat', state: 'downloading', size_bytes: 300, job: job({ bytes_done: 150, bytes_total: 300 }) }),
-      model({ id: 'image', state: 'queued', size_bytes: 600, missing_bytes: 600 }),
+      model({ id: 'image', state: 'queued', size_bytes: 600, remaining_bytes: 600, missing_bytes: 600}),
     ]
     const p = setProgress(list, ['engine', 'chat', 'image'])
     expect(p.bytesTotal).toBe(1000)
@@ -439,7 +466,7 @@ describe('onboarding', () => {
     expect(p.running).toBe(true)
     expect(p.done).toBe(false)
     expect(p.installed).toEqual(['engine'])
-    const stopped = setProgress([model({ id: 'chat', state: 'paused', size_bytes: 10, missing_bytes: 4, job: job({ state: 'paused', bytes_done: 6, bytes_total: 10 }) })], ['chat'])
+    const stopped = setProgress([model({ id: 'chat', state: 'paused', size_bytes: 10, remaining_bytes: 4, missing_bytes: 4, job: job({ state: 'paused', bytes_done: 6, bytes_total: 10 }) })], ['chat'])
     expect(stopped.stopped).toBe(true)
     expect(stopped.bytesDone).toBe(6)
     const done = setProgress([model({ id: 'chat', state: 'installed' })], ['chat'])
@@ -466,6 +493,7 @@ describe('memoryNeed', () => {
   it('measures against the memory the model runs in', () => {
     expect(memoryNeed(fit('good'), hw(true, null))).toMatchObject({ total: 32 * GB, share: 0.25, graphics: false })
     expect(memoryNeed(fit('good'), hw(false, 16 * GB))).toMatchObject({ total: 16 * GB, share: 0.5, graphics: true })
+    expect(memoryNeed({ ...fit('good'), reason: 'fits_unified' }, hw(false, 16 * GB))).toMatchObject({ total: 32 * GB, graphics: false }) // a voice computes on the processor
     expect(memoryNeed(fit('partial'), hw(false, 16 * GB))).toMatchObject({ total: 48 * GB, graphics: false })
     expect(memoryNeed(fit('cpu'), hw(false, 4 * GB))).toMatchObject({ total: 32 * GB, graphics: false })
     expect(memoryNeed(fit('too_large', 90 * GB), hw(true, null))!.share).toBe(1)

@@ -135,7 +135,7 @@ it('keeps a started change with its picture until it is sent', async () => {
 })
 
 const klein = { id: 'flux', name: 'FLUX.2 klein', variant: 'Q4', role: 'image', roles: ['image'], backend: 'sdcpp', edits: true, supported: true,
-  requires: [], size_bytes: 7.1e9, missing_bytes: 7.1e9, state: 'not_installed', install: 'missing', fit: { fit: 'good', reason: 'fits_vram' },
+  requires: [], size_bytes: 7.1e9, remaining_bytes: 7.1e9, missing_bytes: 7.1e9, state: 'not_installed', install: 'missing', fit: { fit: 'good', reason: 'fits_vram' },
   license: { id: 'apache-2.0', name: 'Apache 2.0', url: 'https://example.org', requires_acceptance: false, accepted: false }, job: null }
 const panel = () => document.querySelector<HTMLElement>('.edit-panel')!
 const onlyAreas = { features: { images: { edit: false, inpaint: true, references: false, img2img: true } } }

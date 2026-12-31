@@ -109,7 +109,7 @@ it('cuts out on Windows and Linux too and says what the numbers mean there', asy
 })
 
 it('says before the click what cutting out still needs on a PC, and loads nothing that cannot run', async () => {
-  const model = (more: object) => ({ id: 'birefnet-lite', name: 'BiRefNet lite', state: 'not_installed', size_bytes: 115e6, missing_bytes: 115e6, requires: [],
+  const model = (more: object) => ({ id: 'birefnet-lite', name: 'BiRefNet lite', state: 'not_installed', size_bytes: 115e6, remaining_bytes: 115e6, missing_bytes: 115e6, requires: [],
     license: { id: 'mit', name: 'MIT', url: 'https://example.org', requires_acceptance: false, accepted: true }, fit: { fit: 'tight', reason: 'close_other_apps', needed_bytes: 11 * 1024 ** 3 }, ...more })
   const show = async (more: object, os = 'windows') => {
     vi.stubGlobal('fetch', async (path: string) => path.startsWith('/media/') ? new Response('x') : Response.json({ models: [model(more)], active: {}, jobs: [], disk_free_bytes: 1e12 }))

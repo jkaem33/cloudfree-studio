@@ -5,6 +5,7 @@ import type { FitLevel, Hardware, Model, ModelFit, ModelEvent, ModelJob, ModelJo
 import type { Status } from '../api/types'
 import { formatList, numberFormat, t, tDynamic } from '../i18n'
 import { models as enModels } from '../i18n/en/models'
+import { approx } from './format'
 import { canUseForImages } from './platform'
 import { MODEL_PURPOSES, type ModelPurpose } from './modelPurpose'
 
@@ -147,9 +148,11 @@ const byFit = (a: Model, b: Model) => FIT_ORDER.indexOf(a.fit?.fit ?? 'unknown')
  */
 export function suggestedModels(list: Model[], lang: string): string[] {
   const usable = list.filter((m) => m.supported && !m.retired && !m.id.startsWith('hf-') && (!m.fit || FIT_ORDER.includes(m.fit.fit)))
+  // without a graphics card a picture takes minutes: then the quickest is the best
+  const wait = (m: Model) => (m.role === 'image' && m.guide_seconds) || 0
   const best = (all: Model[], better: (m: Model) => boolean) =>
     all.some((m) => m.recommended) ? undefined
-      : [...all].sort((a, b) => byFit(a, b) || Number(better(b)) - Number(better(a)) || a.size_bytes - b.size_bytes)[0]
+      : [...all].sort((a, b) => byFit(a, b) || wait(a) - wait(b) || Number(better(b)) - Number(better(a)) || a.size_bytes - b.size_bytes)[0]
   const speaks = { de: /deutsch/i, en: /english/i }[lang]
   return [
     best(usable.filter((m) => m.role === 'image'), (m) => m.active),
@@ -232,6 +235,22 @@ export function fitLabel(fit: FitLevel | null | undefined): string | null {
   return tDynamic(`models.fit.${fit}`, undefined, fit)
 }
 
+/**
+ * How a model runs on this computer, for its row. A picture or clip without a graphics card takes its time with every
+ * model: that is told, not warned of. A chat model that is too slow here has a smaller one beside it.
+ */
+export function runsHere(m: Pick<Model, 'fit' | 'guide_seconds' | 'role'>): { tone: Tone; text: string } | null {
+  const text = fitLabel(m.fit?.fit)
+  if (!m.fit || !text) return null
+  if (m.fit.fit !== 'cpu') return { tone: fitTone(m.fit.fit), text }
+  if (m.fit.reason === 'cpu_small') return { tone: 'ok', text: t('models.fit.cpu_small') }
+  if (m.guide_seconds) return { tone: 'neutral', text: t(m.role === 'video' ? 'models.fit.clip' : 'models.fit.image', { time: approx(m.guide_seconds) }) }
+  return { tone: m.role === 'chat' ? 'wait' : 'neutral', text }
+}
+
+/** Other words people type for what a model does; the catalog has only its name and one sentence. */
+export const modelWords = (m: Pick<Model, 'id' | 'role'>) => `${tDynamic(`models.words.${m.role}`, undefined, '')} ${tDynamic(`models.words.${m.id}`, undefined, '')}`
+
 export function fitReason(m: Pick<Model, 'fit'>): string | null {
   const f = m.fit
   if (!f?.reason) return null
@@ -252,7 +271,7 @@ export function memoryNeed(fit: ModelFit | null | undefined, hw: Pick<Hardware, 
   const needed = fit?.needed_bytes, ram = hw?.ram_bytes
   if (!fit || !hw || !needed || !ram || fit.fit === 'unsupported') return null
   const vram = graphicsCard(hw)?.vram_bytes ?? 0
-  const graphics = !!vram && fit.fit === 'good'
+  const graphics = !!vram && fit.fit === 'good' && fit.reason !== 'fits_unified' // that one computes on the processor
   const total = graphics ? vram : fit.fit === 'partial' ? ram + vram : ram
   return { needed, total, graphics, share: Math.min(1, needed / total) }
 }
@@ -271,6 +290,13 @@ export type ActionId =
   | 'useForChat'
   | 'useForImages'
 
+/** Chat or pictures use it now. Another installed model can take over, so that one has to be chosen before it goes. */
+export function heldBack(m: Model, all: Model[]): boolean {
+  if (!m.active || m.retired || m.install !== 'complete' || !(m.roles.includes('chat') || m.role === 'image')) return false
+  const kind = m.role === 'image' ? 'image' : 'chat'
+  return all.some((o) => o.id !== m.id && o.roles.includes(kind) && o.install === 'complete' && o.supported && !o.retired)
+}
+
 /**
  * Buttons for a row, most important first. The first one is the row's main action;
  * `remove` is always last (a danger action, after a gap).
@@ -278,8 +304,7 @@ export type ActionId =
 export function actionsFor(m: Model): ActionId[] {
   // no longer used by Studio: never downloaded or checked again, only moved to the Trash
   if (m.compatibility?.level === 'incompatible' && m.state === 'not_installed') return []
-  // The chosen chat or image model stays; dictation and knowledge simply go without theirs afterwards
-  const removable = (!m.active || m.role === 'dictation' || m.role === 'embedding') && !isBusy(m)
+  const removable = !isBusy(m)
   if (m.retired) return m.install !== 'missing' && removable ? ['remove'] : []
   const out: ActionId[] = []
   switch (m.state) {
@@ -410,7 +435,7 @@ export function applyEvent(list: Model[], ev: ModelEvent): Model[] {
     if (m.id !== ev.id) return m
     hit = true
     const install = ev.install ?? m.install
-    return { ...m, state: ev.state, install, verified: ev.verified, job: ev.job, missing_bytes: install === 'complete' ? 0 : m.missing_bytes }
+    return { ...m, state: ev.state, install, verified: ev.verified, job: ev.job, ...(install === 'complete' && { remaining_bytes: 0, missing_bytes: 0 }) }
   })
   return hit ? next : list
 }
@@ -458,7 +483,7 @@ export function setProgress(list: Model[], ids: string[]): SetProgress {
       stopped = true
       failed = true
     }
-    const present = m.job?.kind === 'download' ? m.job.bytes_done : m.size_bytes - m.missing_bytes
+    const present = m.job?.kind === 'download' ? m.job.bytes_done : m.size_bytes - m.remaining_bytes
     bytesDone += Math.max(0, Math.min(m.size_bytes, present || 0))
   }
   const known = ids.filter((id) => byId.has(id))
@@ -491,7 +516,7 @@ export function firstChatBytes(rec: Pick<Recommendations, 'presets'>, name: Pres
   const id = quickChat(rec, name, list) ?? rec.presets[name].chat
   const m = list.find((x) => x.id === id)
   const parts = m ? [m, ...m.requires.map((q) => list.find((x) => x.id === q.id))] : []
-  return parts.reduce((n, x) => n + (x && x.state !== 'installed' ? x.missing_bytes : 0), 0)
+  return parts.reduce((n, x) => n + (x && x.state !== 'installed' ? x.remaining_bytes : 0), 0)
 }
 
 /** An ordinary connection, for the estimate before anything has been measured. */

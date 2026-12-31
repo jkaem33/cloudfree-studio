@@ -189,6 +189,15 @@ def test_unknown_mlx_architecture_and_disk_limit(client, monkeypatch):
     assert report["level"] == "limited" and report["reason"] == "space"
 
 
+@pytest.mark.parametrize("fit, short", [("tight", True), ("cpu", False), ("partial", False)])
+def test_slow_is_not_short_of_memory(client, monkeypatch, fit, short):
+    manager = client.app.state.studio.models
+    e = manager.cat.get("qwen3.5-2b-gguf")
+    monkeypatch.setattr(compatibility.catalog, "entry_fit", lambda *_: {"fit": fit})
+    monkeypatch.setattr(compatibility.catalog, "engine_for", lambda *_: manager.cat.get("spleeter-2stems"))
+    assert (compatibility.report(manager, e, manager.hw, "missing", False, 10**12)["reason"] == "resources") is short
+
+
 def test_video_profile_and_staging(client, monkeypatch, tmp_path):
     from studio_server import creative, engine
     e = catalog.load().get("wan-2.1-t2v-1.3b")

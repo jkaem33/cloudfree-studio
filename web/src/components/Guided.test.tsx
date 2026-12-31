@@ -189,7 +189,7 @@ it('takes the size WebKit corrects after the first picture',async()=>{
 const choice=(name:string)=>[...host.querySelectorAll<HTMLButtonElement>('.work-choice')].find(b=>b.textContent!.startsWith(name))!
 const offered=()=>host.querySelector('.get-model__names')?.textContent
 it('offers the models for a pose, lines or depth right there, together with the one that finds them',async()=>{
-  const entry=(id:string,gb:number,extra={})=>model(id,{state:'not_installed',supported:true,edits:false,size_bytes:gb*1e9,missing_bytes:gb*1e9,license:{name:'License',requires_acceptance:false},fit:{fit:'good',reason:null},...extra})
+  const entry=(id:string,gb:number,extra={})=>model(id,{state:'not_installed',supported:true,edits:false,size_bytes:gb*1e9,remaining_bytes: gb*1e9, missing_bytes: gb*1e9,license:{name:'License',requires_acceptance:false},fit:{fit:'good',reason:null},...extra})
   const pose=entry('sd15-controlnet-openpose-sdcpp',5.7,{role:'control',backend:'sdcpp'}), lines=entry('sd15-controlnet-canny-sdcpp',5.7,{role:'control',backend:'sdcpp'})
   const all=[entry('sd15-controlnet-openpose',2.9,{role:'control',supported:false}),pose,lines,entry('sd15-controlnet-depth-sdcpp',5.7,{role:'control',backend:'sdcpp'}),
     entry('dwpose-384',.4,{role:'vision'}),entry('depth-anything-v2-small',.1,{role:'vision'}),entry('realesrgan-sdcpp',.1,{role:'upscale',backend:'sdcpp'})]

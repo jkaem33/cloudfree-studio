@@ -517,13 +517,14 @@ Whole songs from a description (ACE-Step) are not offered. Tests with the real f
 
 ## Models
 
-A model is a skill that Studio downloads to your computer: one for chatting, one for images, and so on. **Models** in the sidebar starts with what you want to do: **Chat**, **Images**, **Videos**, **Voice and music**, **Knowledge**. Each says whether you have it already; a click goes to it. As long as there is no chat model, the set Studio picked for your computer can be downloaded at once below them.
+Models are what Studio works with: one for chatting, one for images, and so on. You download each once. **Models** in the sidebar starts with what you want to do: **Chat**, **Images**, **Videos**, **Voice and music**, **Knowledge**. Each says whether you have it already; a click goes to it. As long as there is no chat model, the set Studio picked for your computer can be downloaded at once below them.
 
-Each part starts with what is installed, downloading or recommended for your computer. The rest is behind one line below it, for example **12 more image models**; click it to see them. The search and the filters look through everything and show all matches at once. **Details** on a model has its license, maker, memory and technical facts. At the end stand the programs behind the models; Studio downloads the right one along with a model.
+Each part starts with what is installed, downloading or recommended for your computer. The rest is behind one line below it, for example **12 more image models**; click it to see them. The search and the filters look through everything and show all matches at once. You can type what a model is for, such as "read aloud", not only its name. **Details** on a model has its license, maker, memory and technical facts. At the end stand the programs behind the models; Studio downloads the right one along with a model.
 
 **What the labels say**
 
-- **On this computer:** *Runs well here*, *Runs, but it is tight* (close other large apps), *Runs more slowly here* (a part runs on the processor instead of the graphics card), *Runs slowly here* (processor only; also for built-in graphics), *Too large for this computer*, *Not for this computer*.
+- **On this computer:** *Runs well here*, *Runs, but it is tight* (close other large apps), *Runs more slowly here* (a part runs on the processor instead of the graphics card), *Runs slowly here* (processor only; also for built-in graphics), *Too large for this computer*, *Not for this computer*. Without a graphics card, a small chat model says *Runs here without a graphics card too*, and an image or video model says about how long one image or clip takes.
+- **Recommended** marks what Studio picked for your computer. **Best choice here** marks the image and video model that suits it best, where Studio does not recommend one, for example without a graphics card.
 - **Compatibility:** *Tested here* means the model produced a result on this computer. *Compatible* means format and memory match. *Experimental* means it has not run here yet. *Limited* names something to solve, such as space. *Incompatible* cannot run here. None of them says how good the answers are.
 
 **Actions**
@@ -532,7 +533,7 @@ Each part starts with what is installed, downloading or recommended for your com
 - **Use for chat** changes the chat model.
 - **Check files** compares every file of a model with the catalog. Engines are not part of it.
 - **Import existing files** copies files you already have. They must be exactly the right version.
-- **Move to Trash** uses the Trash of your computer. Files of a Hugging Face model whose entry was lost are listed by themselves and can go to the Trash too.
+- **Move to Trash** uses the Trash of your computer. The chat or image model in use can go only after you chose another one, or if it is the only one you have. Files of a Hugging Face model whose entry was lost are listed by themselves and can go to the Trash too.
 
 After a download, Studio tests a chat, knowledge or audio model for a short moment when it is idle. Images and videos are never rendered as a test.
 

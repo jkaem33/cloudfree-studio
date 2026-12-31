@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from . import catalog as catalog_mod
 from . import enterprise, i18n, platform_support
 from .i18n import msg
-from .model_download import ENGINE_BINARIES, current_build, missing_bytes
+from .model_download import ENGINE_BINARIES, current_build, remaining_bytes
 from .models import ModelError, fmt_bytes
 from .storage import now_iso, set_aside_view
 
@@ -441,7 +441,7 @@ def _models(studio: Any, slow: dict[str, Any]) -> list[Finding]:
             continue
         name = " · ".join(filter(None, (row["name"], row["variant"])))
         keys = {manager.key(manager.dirs.target(entry, f)) for f in entry.files if not f.unpack}
-        size = fmt_bytes(row["missing_bytes"] or row["size_bytes"])
+        size = fmt_bytes(row["remaining_bytes"] or row["size_bytes"])
         if wrong & keys:
             wrong -= keys
             load = _may_load(entry)
@@ -505,7 +505,7 @@ def _engines(studio: Any, slow: dict[str, Any]) -> list[Finding]:
                            msg("check.engine_old.detail", used=used, wanted=build),
                            None if _may_load(wanted) else msg("check.model_offline"),
                            [_download(manager, wanted, msg("check.engine_new", wanted=build,
-                                                           size=fmt_bytes(missing_bytes(wanted, manager.dirs))))]
+                                                           size=fmt_bytes(remaining_bytes(wanted, manager.dirs))))]
                            if _may_load(wanted) else []))
     features = slow["features"]
     images = features.get("images") or {}
@@ -537,7 +537,7 @@ def _chat(studio: Any, slow: dict[str, Any]) -> list[Finding]:
     if entry.vision and not studio.llm.vision:
         incomplete = manager.install(entry)[0] != "complete"
         out.append(Finding("vision", HINT, msg("check.no_vision", name=entry.name), msg("check.no_vision.detail"),
-                           fixes=[_download(manager, entry, msg("check.model_resume", size=fmt_bytes(missing_bytes(entry, manager.dirs))))]
+                           fixes=[_download(manager, entry, msg("check.model_resume", size=fmt_bytes(remaining_bytes(entry, manager.dirs))))]
                            if incomplete and _may_load(entry) else models))
     return out
 

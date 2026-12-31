@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import catalog, engine_files, platform_support
-from .model_download import DISK_MARGIN_BYTES, disk_free, missing_bytes
+from .model_download import DISK_MARGIN_BYTES, disk_free, missing_bytes, remaining_bytes
 from .workbench import Holder
 
 
@@ -126,9 +126,8 @@ def report(manager, e, hw, install, verified, free=None):
     fit = (catalog.entry_fit(e, hw) or {}).get("fit")
     deps = [catalog.engine_for(manager.cat, req, hw) for req in e.requires]
     absent = [d for d in deps if d and manager.install(d)[0] != "complete"]
-    needed = sum(missing_bytes(d, manager.dirs) for d in absent)
-    if install != "complete":
-        needed += missing_bytes(e, manager.dirs)
+    wanted = absent + [e] * (install != "complete")
+    needed = sum(missing_bytes(d, manager.dirs) for d in wanted)
     if free is None:
         free = disk_free(manager.settings.models_dir)
     saved = manager.state.probes.get(e.id)
@@ -155,12 +154,12 @@ def report(manager, e, hw, install, verified, free=None):
         status, reason = "tested", "passed"
     elif install == "partial" or (install == "complete" and not verified):
         status, reason = "limited", "verify"
-    elif fit in ("tight", "partial", "cpu"):
+    elif fit == "tight":  # slow on the processor is no lack of memory: `fit` says that
         status, reason = "limited", "resources"
     elif e.id.startswith("hf-") or e.bundle == "optional":
         status, reason = "experimental", "experimental"
     return dict(level=status, reason=reason, check=check, checked_at=saved.get("at"),
-                engine=e.backend, download_bytes=needed, dependencies=[d.name for d in absent],
+                engine=e.backend, download_bytes=sum(remaining_bytes(d, manager.dirs) for d in wanted), dependencies=[d.name for d in absent],
                 architecture=saved.get("architecture") or e.raw.get("architecture") or e.raw.get("workspace_profile"))
 
 

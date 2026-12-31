@@ -87,7 +87,7 @@ Notes:
 
 ## Memory per model
 
-Studio keeps only one large model loaded at a time, so the largest model decides what a computer needs. The Models page says for every model how it runs on this computer: "Runs well here", "Runs, but it is tight", "Runs more slowly here" (partly on the graphics card), "Runs slowly here" (processor only), "Too large for this computer" or "Not for this computer".
+Studio keeps only one large model loaded at a time, so the largest model decides what a computer needs. The Models page says for every model how it runs on this computer: "Runs well here", "Runs, but it is tight", "Runs more slowly here" (partly on the graphics card), "Runs slowly here" (processor only), "Runs here without a graphics card too" (a chat model small enough for the processor), "Too large for this computer" or "Not for this computer".
 
 **Chat (GGUF, llama.cpp)**
 
@@ -131,7 +131,7 @@ These come from the catalog code (`catalog.recommend`) for typical computers; `.
 | Mac with an Intel processor, 16 GB | Qwen3.5 2B on the CPU | none recommended (can be added with macOS 26, slow) | ~2 GB |
 | Mac with Apple silicon, 32 GB | Qwen3.6 35B-A3B (MLX) | Qwen Image 2.1 Turbo (Draw Things) | ~42 GB |
 
-On a computer without a graphics card, setup does not recommend an image model, because one image takes minutes on the processor. You can still add one on the Models page.
+On a computer without a graphics card, setup does not recommend an image model, because one image takes minutes on the processor. You can still add one on the Models page: it marks the quickest one as "Best choice here" and says for each how long one image takes. Voices, dictation, the knowledge search and the models that look at pictures run on the processor on every computer, so they are no slower without a graphics card.
 
 ## Speed classes
 

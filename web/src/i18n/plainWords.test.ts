@@ -20,7 +20,7 @@ describe('plain words', () => {
     it(`explains or avoids jargon (${lang})`, () => {
       const found = texts(dict)
         // search words of the command palette are not shown; the agent's instruction goes to the model
-        .filter(([key]) => !/^find\.words\.|settings\.words\.|voiceInstruction/.test(key))
+        .filter(([key]) => !/^(find|models)\.words\.|settings\.words\.|voiceInstruction/.test(key))
         .filter(([, text]) => JARGON.test(text))
       expect(found).toEqual([])
     })

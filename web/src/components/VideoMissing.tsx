@@ -33,7 +33,7 @@ export function VideoMissing({ active, onFilm }: { active: boolean; onFilm: () =
             <Spinner size={13} /> {share != null ? t('video.missing.loading', { name: loading.name, percent: Math.round(share * 100) }) : t('video.missing.waiting', { name: loading.name })}
           </p>
         ) : best ? (
-          <p className="video-missing__model">{t('video.missing.offer', { name: best.name, size: formatBytes(best.missing_bytes || best.size_bytes) })}</p>
+          <p className="video-missing__model">{t('video.missing.offer', { name: best.name, size: formatBytes(best.remaining_bytes || best.size_bytes) })}</p>
         ) : null}
         {time != null && <p>{t('video.missing.time', { n: 2, time: roughly(time) })}</p>}
         <div className="video-missing__ways">

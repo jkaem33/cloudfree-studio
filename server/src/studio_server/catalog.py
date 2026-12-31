@@ -168,6 +168,11 @@ class Entry:
     def runtime_bytes(self) -> int:
         return self.memory_bytes if self.memory_bytes is not None else self.size
 
+    def guide_seconds(self, pace: str) -> float | None:
+        """Guide time of one picture or clip with a graphics card ("gpu") or without one ("cpu")."""
+        preset = ((self.sdcpp or {}).get("presets") or {}).get("entwurf") or {}
+        return (preset.get("guide_seconds") or {}).get(pace)
+
     @property
     def is_engine(self) -> bool:
         return self.role == "engine"
@@ -527,15 +532,26 @@ def entry_fit(entry: Entry, hw: hardware.Hardware) -> dict[str, Any] | None:
         if sdcpp_build(hw)["platform"] is None:
             return {"fit": "unsupported", "reason": "platform", "needed_bytes": hardware.needed_bytes(entry.runtime_bytes)}
         return sdcpp_fit(entry, hw)
-    if entry.backend == "vision":
-        return vision_fit(entry, hw)
-    return hardware.model_fit(entry.runtime_bytes, hw, "mlx" if entry.format == "mlx" else "gguf")
+    if entry.backend in ON_PROCESSOR:
+        return processor_fit(entry, hw)
+    fit = hardware.model_fit(entry.runtime_bytes, hw, "mlx" if entry.format == "mlx" else "gguf")
+    if fit["fit"] == "cpu" and entry.role == "embedding":
+        return processor_fit(entry, hw)  # small, and it reads while the computer has nothing else to do
+    if fit["fit"] == "cpu" and entry.size <= SMALL_ON_PROCESSOR:
+        return {**fit, "reason": "cpu_small"}
+    return fit
 
 
-def vision_fit(entry: Entry, hw: hardware.Hardware) -> dict[str, Any]:
-    """Fit of a model that looks at pictures: always on the processor and for a moment, whatever graphics card there
-    is. Its `memory_bytes` are the measured peak, so nothing is added."""
-    need = entry.runtime_bytes
+# These programs compute on the processor on every computer: without a graphics card they are not slower.
+ON_PROCESSOR = ("vision", "sherpa", "diffsinger", "wav2lip")
+# Chat models up to this size answer at a usable pace without a graphics card (docs/HARDWARE.md, "Speed classes")
+SMALL_ON_PROCESSOR = 4_000_000_000
+
+
+def processor_fit(entry: Entry, hw: hardware.Hardware) -> dict[str, Any]:
+    """Fit of a model that runs on the processor anyway. For one that looks at pictures `memory_bytes` is the
+    measured peak, so nothing is added."""
+    need = entry.runtime_bytes if entry.backend == "vision" else hardware.needed_bytes(entry.runtime_bytes)
     if hw.ram_bytes <= 0:
         return {"needed_bytes": need, "fit": "unknown", "reason": "ram_unknown"}
     if need <= hw.ram_bytes * hardware.RAM_SHARE_CPU:

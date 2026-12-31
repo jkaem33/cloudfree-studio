@@ -24,6 +24,7 @@ export type FitReason =
   | 'fits_vram'
   | 'partial_offload'
   | 'cpu_only'
+  | 'cpu_small'
   | 'mlx_needs_apple_silicon'
   | 'ram_unknown'
   | 'platform'
@@ -125,6 +126,9 @@ export interface Model {
   description: string
   license: ModelLicense
   size_bytes: number
+  /** still to download: the size to show */
+  remaining_bytes: number
+  /** space it needs on the disk (with room for unpacking): only for the check of the free space */
   missing_bytes: number
   min_ram_gb: number
   recommended_ram_gb: number
@@ -132,6 +136,8 @@ export interface Model {
   supported: boolean
   /** null for engines */
   fit: ModelFit | null
+  /** Without a graphics card (fit "cpu"): about how long one picture or clip takes. */
+  guide_seconds?: number | null
   recommended: boolean
   requires: { id: string; installed: boolean }[]
   install: 'complete' | 'partial' | 'missing'

@@ -71,7 +71,7 @@ function model(over: Partial<Model> = {}): Model {
     description: '',
     license: { id: 'apache-2.0', name: 'Apache License 2.0', url: 'https://example.invalid', requires_acceptance: false, accepted: false, accepted_at: null },
     size_bytes: 1e9,
-    missing_bytes: 0,
+    remaining_bytes: 0, missing_bytes: 0,
     min_ram_gb: 8,
     recommended_ram_gb: 16,
     platforms: ['windows-x64', 'linux-x64'],

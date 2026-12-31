@@ -26,7 +26,7 @@ function model(over: Partial<Model> = {}): Model {
     id: 'm', name: 'Model', variant: 'Q4', role: 'chat', roles: ['chat'], format: 'gguf', backend: 'llamacpp',
     bundle: 'optional', required: false, vision: false, description: '',
     license: { id: 'apache-2.0', name: 'Apache-2.0', url: 'https://example.invalid/a', requires_acceptance: true, accepted: false, accepted_at: null },
-    size_bytes: 1000, missing_bytes: 1000, min_ram_gb: 8, recommended_ram_gb: 8, platforms: ['macos-arm64'], supported: true,
+    size_bytes: 1000, remaining_bytes: 1000, missing_bytes: 1000, min_ram_gb: 8, recommended_ram_gb: 8, platforms: ['macos-arm64'], supported: true,
     fit: { fit: 'good', reason: 'fits_unified' }, recommended: false, requires: [], install: 'missing', verified: false,
     state: 'not_installed', job: null, active: false, files: [], path: 'm', source: null,
     ...over,
@@ -238,7 +238,7 @@ it('the import section stays open while files are missing and hands the focus on
 })
 
 it('a model without its engine says so and downloads only the engine', async () => {
-  const chat = model({ id: 'chat', name: 'Chat', install: 'complete', state: 'installed', verified: true, missing_bytes: 0, active: true, requires: [{ id: 'llama', installed: false }], license: { ...model().license, requires_acceptance: false } })
+  const chat = model({ id: 'chat', name: 'Chat', install: 'complete', state: 'installed', verified: true, remaining_bytes: 0, missing_bytes: 0, active: true, requires: [{ id: 'llama', installed: false }], license: { ...model().license, requires_acceptance: false } })
   list.models = [chat, model({ id: 'llama', name: 'llama.cpp', role: 'engine', roles: ['engine'] })]
   await show(page)
   expect(host.textContent).toContain('Not usable yet: llama.cpp')
@@ -251,8 +251,85 @@ it('names the chosen chat model before its engine is removed', async () => {
   list.active.chat = 'chat'
   list.models = [chat, model({ id: 'llama', name: 'llama.cpp', role: 'engine', roles: ['engine'], install: 'complete', state: 'installed' })]
   await show(page)
-  await click((b) => b.textContent === 'Move to Trash')
+  await click((b) => b.textContent === 'Move to Trash' && !!b.closest('[data-model-id="llama"]'))
   expect(document.body.textContent).toContain('The chosen chat model Chat (Q4) needs this engine')
+})
+
+it('says why the model in use cannot go, and asks before the only one goes', async () => {
+  const here = { install: 'complete', state: 'installed', verified: true, remaining_bytes: 0, missing_bytes: 0 } as const
+  const chat = model({ ...here, id: 'chat', name: 'Chat', active: true })
+  list.active.chat = 'chat'
+  list.models = [chat, model({ ...here, id: 'other', name: 'Other' })]
+  await show(page)
+  const trash = () => host.querySelector<HTMLButtonElement>('[data-model-id="chat"] .mm-row__actions button')!
+  expect(trash().getAttribute('aria-disabled')).toBe('true')
+  const why = trash().getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!.textContent).join(' ')
+  expect(why).toContain('In use right now. To remove it, choose another model first.')
+  act(() => trash().click())
+  expect(document.querySelector('dialog[open]')).toBeNull()
+
+  act(() => root.unmount())
+  root = createRoot(host)
+  list.models = [chat]
+  await show(page)
+  expect(host.textContent).not.toContain('choose another model first')
+  await act(async () => trash().click())
+  expect(document.querySelector('dialog[open]')!.textContent).toContain('This is your only chat model')
+})
+
+describe('finding a model', () => {
+  const voice = (over: Partial<Model>) => model({ license: { ...model().license, requires_acceptance: false }, ...over })
+  beforeEach(() => {
+    setLang('de', { persist: false })
+    list.models = [
+      voice({ id: 'qwen', name: 'Qwen3.5 2B', fit: { fit: 'cpu', reason: 'cpu_small' }, recommended: true }),
+      voice({ id: 'large', name: 'Qwen3.5 9B', fit: { fit: 'cpu', reason: 'cpu_only' } }),
+      voice({ id: 'piper', name: 'Kerstin', role: 'tts', roles: ['tts'] }), voice({ id: 'whisper', name: 'Whisper Small', role: 'dictation', roles: ['dictation'] }),
+      voice({ id: 'spleeter', name: 'Spleeter', role: 'music', roles: ['music'] }), voice({ id: 'birefnet-lite', name: 'BiRefNet', role: 'vision', roles: ['vision'] }),
+      voice({ id: 'yunet-face', name: 'YuNet', role: 'vision', roles: ['vision'] }),
+      voice({ id: 'klein', name: 'FLUX', role: 'image', roles: ['image'], fit: { fit: 'cpu', reason: 'cpu_only' }, guide_seconds: 240 }),
+      voice({ id: 'z', name: 'Z-Image', role: 'image', roles: ['image'], fit: { fit: 'cpu', reason: 'cpu_only' }, guide_seconds: 540 }),
+    ]
+  })
+  const rows = () => [...host.querySelectorAll('[data-model-id]')].map((r) => r.getAttribute('data-model-id'))
+  const search = (text: string) => act(async () => {
+    const field = host.querySelector<HTMLInputElement>('.mm-filters input[type=search]')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+  it('understands what the model is for', async () => {
+    await show(page)
+    for (const [text, ids] of Object.entries({
+      Musik: ['spleeter'], vorlesen: ['piper'], Diktieren: ['whisper'], 'Hintergrund entfernen': ['birefnet-lite'], Übersetzen: ['qwen', 'large'], Stimme: ['piper', 'spleeter'],
+      'Stimme und Musik': ['whisper', 'piper', 'spleeter'], Gesicht: ['yunet-face'],
+    })) {
+      await search(text)
+      expect(rows().sort(), text).toEqual([...ids].sort())
+    }
+  })
+
+  it('goes on looking on Hugging Face with the same word', async () => {
+    await show(page)
+    await search('Gemma')
+    expect(rows()).toEqual([])
+    await click((b) => b.textContent === 'Auf Hugging Face nach „Gemma“ suchen')
+    expect([...host.querySelectorAll<HTMLInputElement>('input')].some((i) => i.value === 'Gemma')).toBe(true)
+    expect(calls.some((c) => c.includes('/api/models/hub'))).toBe(false)
+  })
+
+  it('marks and filters the best choice of a computer without a graphics card', async () => {
+    await show(page)
+    const row = (id: string) => host.querySelector(`[data-model-id="${id}"]`)!.textContent
+    expect(row('klein')).toContain('Beste Wahl hier')
+    expect(row('klein')).toContain('Ein Bild dauert hier etwa 4 min')
+    expect(row('z')).not.toContain('Beste Wahl hier')
+    expect(host.querySelectorAll('.is-wait')).toHaveLength(1) // only the large chat model
+    await act(async () => host.querySelector<HTMLInputElement>('#mm-filters-more input[type=checkbox]')!.click())
+    expect(rows()).not.toContain('large')
+    expect(rows()).not.toContain('z')
+    expect(rows()).toEqual(expect.arrayContaining(['qwen', 'piper', 'whisper', 'klein']))
+  })
 })
 
 describe('the long catalog', () => {

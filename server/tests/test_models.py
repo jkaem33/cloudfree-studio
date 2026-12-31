@@ -762,12 +762,13 @@ async def test_active_chat_model_switch_and_delete_guard(settings, server):
     with pytest.raises(models.ModelError) as exc:
         await mgr.set_active("chat", "tiny-mlx")
     assert exc.value.code == "not_installed"
-    mgr.download("tiny-mlx")
-    await until(lambda: mgr.entry_view(mgr.cat.get("tiny-mlx"))["state"] == "installed")
+    for id in ("tiny-gguf", "tiny-mlx"):
+        mgr.download(id)
+        await until(lambda id=id: mgr.entry_view(mgr.cat.get(id))["state"] == "installed")
     out = await mgr.set_active("chat", "tiny-mlx")
     assert out["active"]["chat"] == "tiny-mlx" and calls and calls[-1].display_name == "Tiny MLX"
     with pytest.raises(models.ModelError) as exc:
-        mgr.delete("tiny-mlx")
+        await mgr.remove("tiny-mlx")
     assert exc.value.code == "active_model"
     # The choice is the chat model at the next start
     choice = models.chat_choice(settings, mgr.cat, models.ModelState(settings.data_path("model_state")), "macos-arm64")
@@ -775,6 +776,33 @@ async def test_active_chat_model_switch_and_delete_guard(settings, server):
     with pytest.raises(models.ModelError) as exc:
         await mgr.set_active("chat", "llama.cpp-test")
     assert exc.value.code == "not_chat"
+
+
+async def test_the_only_chat_model_leaves_the_memory_and_goes(settings, server):
+    class Chat:
+        backend_id, busy, loaded = "llamacpp", False, True
+
+        async def unload_now(self):
+            self.loaded = False
+
+        async def set_backend(self, backend):
+            assert not self.loaded
+
+    studio = type("S", (), {})()
+    mgr = make_manager(settings, server, studio=studio)
+    mgr.download("tiny-gguf")
+    await until(lambda: mgr.entry_view(mgr.cat.get("tiny-gguf"))["state"] == "installed")
+    studio.llm = Chat()
+    mgr.active_chat, mgr.state.active["chat"] = "tiny-gguf", "tiny-gguf"
+    out = await mgr.remove("tiny-gguf")
+    assert out["model"]["install"] == "missing" and mgr.active_chat is None and "chat" not in mgr.state.active
+    # While it answers it stays
+    mgr.download("tiny-gguf")
+    await until(lambda: mgr.entry_view(mgr.cat.get("tiny-gguf"))["state"] == "installed")
+    mgr.active_chat, studio.llm.busy = "tiny-gguf", True
+    with pytest.raises(models.ModelError) as exc:
+        await mgr.remove("tiny-gguf")
+    assert exc.value.code == "in_use"
 
 
 async def test_shutdown_pauses_a_running_download(settings, server):
@@ -980,8 +1008,11 @@ def test_api_models_flow(make_app, server):
         # The first chat model downloaded becomes the active one (onboarding)
         assert c.get("/api/models").json()["active"]["chat"] == "tiny-gguf"
         assert c.get("/api/status").json()["llm"]["backend"] == "llamacpp"
+        # The only chat model may go; the web app asks first
         r = c.delete("/api/models/tiny-gguf")
-        assert r.status_code == 409 and r.json()["code"] == "active_model"
+        assert r.status_code == 200 and r.json()["model"]["install"] == "missing" and r.json()["model"]["active"] is False
+        assert c.get("/api/models").json()["active"]["chat"] is None
+        assert c.get("/api/status").json()["models"]["needs_setup"] is True
         r = c.delete("/api/models/llama.cpp-test")
         assert r.status_code == 200 and r.json()["model"]["install"] == "missing"
 

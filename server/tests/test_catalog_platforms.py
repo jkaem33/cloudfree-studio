@@ -392,6 +392,21 @@ def test_a_model_that_looks_at_pictures_is_measured_against_the_main_memory(cat)
     assert cutout.min_ram_gb == 16 and cutout.min_ram_gb * GiB >= cutout.memory_bytes
 
 
+def test_without_a_graphics_card_small_models_fit_and_only_the_rest_is_slow(cat):
+    laptop = pc("windows", ram_gb=16)
+    fits = {id: catalog_mod.entry_fit(cat.get(id), laptop) for id in (
+        "piper-thorsten", "whisper-small-onnx", "speaker-turns", "spleeter-2stems", "wav2lip-96", "diffsinger-toki-1.5",
+        "qwen3-embedding-0.6b-gguf", "qwen3.5-2b-gguf", "qwen3.5-4b-gguf", "qwen3.5-9b-gguf", "flux.2-klein-4b-sdcpp")}
+    assert {id: (f["fit"], f["reason"]) for id, f in fits.items()} == {
+        **dict.fromkeys(("piper-thorsten", "whisper-small-onnx", "speaker-turns", "spleeter-2stems", "wav2lip-96",
+                         "diffsinger-toki-1.5", "qwen3-embedding-0.6b-gguf"), ("good", "fits_unified")),
+        "qwen3.5-2b-gguf": ("cpu", "cpu_small"), "qwen3.5-4b-gguf": ("cpu", "cpu_small"),
+        "qwen3.5-9b-gguf": ("cpu", "cpu_only"), "flux.2-klein-4b-sdcpp": ("cpu", "cpu_only")}
+    # A graphics card changes nothing for a voice: it is not used
+    assert catalog_mod.entry_fit(cat.get("piper-thorsten"), pc("windows", ram_gb=16, vram_gb=8))["reason"] == "fits_unified"
+    assert cat.get("flux.2-klein-4b-sdcpp").guide_seconds("cpu") == 240 and cat.get("piper-thorsten").guide_seconds("cpu") is None
+
+
 def test_one_image_model_per_backend(cat):
     data = {"schema": 1, "hosts": list(cat.hosts), "redirect_hosts": list(cat.redirect_hosts),
             "models": [dict(e.raw) for e in cat.entries]}

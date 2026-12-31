@@ -43,6 +43,7 @@ from .model_download import (
     disk_free,
     install_state,
     missing_bytes,
+    remaining_bytes,
     now_iso,
     verify_entry,
 )
@@ -225,10 +226,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             note("No models selected. Choose them in the app (Models) or run ./setup.sh --models recommended.")
         return 0
-    todo_bytes = 0
+    todo_bytes = needed = 0
     for e in entries:
         state = install_state(e, dirs)[0]
-        todo_bytes += missing_bytes(e, dirs) if state != "complete" else 0
+        if state != "complete":
+            todo_bytes += remaining_bytes(e, dirs)
+            needed += missing_bytes(e, dirs)  # with room for unpacking
         print(f"    {e.id:34} {role_label(e):10} {gb(e.size):>9}  {state}")
     if args.plan:
         print(f"\n    still to download: {gb(todo_bytes)}")
@@ -241,8 +244,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.verify:
         free = disk_free(dirs.models_dir if dirs.models_dir.exists() else home)
-        if free is not None and todo_bytes > free:
-            fail(f"not enough space: {gb(todo_bytes)} to download, {gb(free)} free on the drive")
+        if free is not None and needed > free:
+            fail(f"not enough space: {gb(needed)} needed, {gb(free)} free on the drive")
             return 1
         if args.models is None and not _ask_download(todo_bytes, free):
             note("Nothing was downloaded. The app recommends models for this computer when you open it (Models).")

@@ -33,9 +33,8 @@ describe('dictionaries', () => {
     const named = (key: string, prefix: string) =>
       !broad.includes(prefix) || new RegExp(`\\b${key.slice(prefix.length)}\\b`).test(code)
     for (const m of code.matchAll(/`(models\.workspace\.[a-z]+_)\$\{/g)) prefixes.add(m[1])
-    const used = (key: string) =>
-      code.includes(`'${key}'`) || code.includes(`"${key}"`) || code.includes(`\`${key}\``) ||
-      [...prefixes].some((p) => key.startsWith(p) && named(key, p))
+    const literals = new Set(Array.from(code.matchAll(/(?<=['"`])[\w.-]+(?=['"`])/g), (m) => m[0]))
+    const used = (key: string) => literals.has(key) || [...prefixes].some((p) => key.startsWith(p) && named(key, p))
     expect(leaves(DICTIONARIES.en).filter((k) => !used(k))).toEqual([])
   })
 })

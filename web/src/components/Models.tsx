@@ -6,12 +6,15 @@ import { errorText, useStudio } from '../state/studio'
 import { MODELS_PAGE_EVENT, SETUP_EVENT, takePurpose, useModelList } from '../state/models'
 import { newVideo } from '../state/videos'
 import { MODEL_PURPOSES, type ModelPurpose } from '../lib/modelPurpose'
+import { matchScore } from '../lib/palette'
 import {
   LOW_DISK_BYTES,
   actionsFor,
   backendText,
-  fitLabel,
   fitReason,
+  heldBack,
+  modelWords,
+  runsHere,
   fitTone,
   formatBytes,
   formatMemory,
@@ -248,6 +251,8 @@ function Catalog({ list, hw, replace, reload, goal, onGoal }: {
   const suggested = useMemo(() => suggestedModels(list.models, lang), [list.models, lang])
   const [showFilters, setShowFilters] = useState(false)
   const [query, setQuery] = useState('')
+  /** Looked for in the catalog without a hit: the search on Hugging Face starts with it. */
+  const [elsewhere, setElsewhere] = useState('')
   const [maxGB, setMaxGB] = useState('')
   const [goodFit, setGoodFit] = useState(false)
   const [picked, setPicked] = useState(false)
@@ -282,22 +287,26 @@ function Catalog({ list, hw, replace, reload, goal, onGoal }: {
     ...(comparison.length || scope === 'compare' ? [['compare', tr('models.library.compare'), comparison.length] as [Scope, string, number]] : []),
     ...(managed ? [] : [['hub', tr('models.library.hubTab'), null] as [Scope, string, null]]),
   ]
-  const visible = list.models.filter(m => {
+  const marked = (m: Model) => m.recommended || suggested.includes(m.id)
+  const bestHere = (m: Model) => m.fit?.fit === 'good' || m.fit?.reason === 'cpu_small' || (!!m.fit && marked(m))
+  const found = list.models.filter(m => {
     if (scope === 'hub') return m.id.startsWith('hf-')
     if (scope === 'compare') return comparison.includes(m.id)
     if (scope === 'stars' && !favorites.includes(m.id)) return false
     if (scope === 'installed' && !here(m)) return false
     if (picked && !m.recommended) return false
     if (level && m.compatibility?.level !== level) return false
-    if (goodFit && m.fit?.fit !== 'good') return false
+    if (goodFit && !bestHere(m)) return false
     if (maxGB && m.size_bytes > Number(maxGB) * 1e9) return false
     if (role && roleText(m) !== role) return false
     if (keys.some(key => facets[key] && filters[key](m) !== facets[key])) return false
-    if (query === m.id) return true
-    const index = [m.name, m.variant, m.source?.repo, m.license.name, m.license.id, m.backend, m.description,
-      m.vision && tr('models.badge.vision')].join(' ').toLowerCase()
-    return query.toLowerCase().trim().split(/\s+/).every(word => index.includes(word))
+    return true
   })
+  const index = (m: Model) => [m.name, m.variant, m.source?.repo, m.license.name, m.license.id, m.backend, m.description, roleText(m), modelWords(m),
+    m.vision && tr('models.badge.vision')].join(' ')
+  const hits = found.filter(m => scope === 'hub' || scope === 'compare' || query === m.id || matchScore(index(m), query) > 0)
+  // the heading of a group is no name of a model, but people read it and type it
+  const visible = hits.length ? hits : found.filter(m => matchScore(tr(`models.group.${groupOf(m)}`), query) > 0)
   const groups = groupModels(visible)
   // a search or filter shows its hits as one list: nothing hides behind a disclosure then
   const filtering = scope !== 'all' || !!(query.trim() || level || goodFit || picked || maxGB || role) || keys.some(key => facets[key])
@@ -481,7 +490,7 @@ function Catalog({ list, hw, replace, reload, goal, onGoal }: {
         await run(m, a, () => modelsApi.pause(m.id))
         return
       case 'cancel': {
-        const done = m.job?.bytes_done ?? m.size_bytes - m.missing_bytes
+        const done = m.job?.bytes_done ?? m.size_bytes - m.remaining_bytes
         if (done > 0 && !m.job?.importing) {
           setAskError(null)
           setAsk({ kind: 'cancel', model: m })
@@ -595,7 +604,8 @@ function Catalog({ list, hw, replace, reload, goal, onGoal }: {
       key={m.id}
       use={applyFor(m)}
       twin={(names.get(m.name) ?? 0) > 1}
-      suggested={m.recommended || (suggested.includes(m.id) && (m.fit?.fit === 'good' || m.fit?.fit === 'tight'))}
+      suggested={m.recommended || (suggested.includes(m.id) && (m.fit?.fit === 'good' || m.fit?.fit === 'tight')) ? 'recommended' : suggested.includes(m.id) ? 'best' : null}
+      held={heldBack(m, list.models)}
       controls={<>
         {m.can_import && m.supported && !m.retired && m.role!=='engine' && m.compatibility?.level!=='incompatible' && (!m.job || m.job.importing) && m.files.some(f=>f.state==='missing') &&
           <details className="local-import">
@@ -634,7 +644,7 @@ function Catalog({ list, hw, replace, reload, goal, onGoal }: {
     />
   )
 
-  const setBytes = list.models.filter((m) => m.recommended && m.state !== 'installed').reduce((n, m) => n + m.missing_bytes, 0)
+  const setBytes = list.models.filter((m) => m.recommended && m.state !== 'installed').reduce((n, m) => n + m.remaining_bytes, 0)
   const setCount = list.models.filter((m) => m.recommended && m.role !== 'engine').length
   const missingChat = noDrive ? tr('backup.drive.text', { path: noDrive }) : !noChat ? tr('models.active.noneChosen')
     : tr(!managed ? 'models.active.none' : status.protection?.mode === 'offline' ? 'models.active.noneOffline'
@@ -716,9 +726,9 @@ function Catalog({ list, hw, replace, reload, goal, onGoal }: {
       <div className="library-tools mm-scopes" role="group" aria-label={tr('models.library.show')}>
         {scopes.map(([id, title, count]) =>
           <button type="button" key={id} className="btn btn--sm btn--ghost" aria-pressed={scope === id}
-            onClick={() => setScope(id)}>{title}{count != null && count > 0 && <span className="mm-scope__count"> {count}</span>}</button>)}
+            onClick={() => { setElsewhere(''); setScope(id) }}>{title}{count != null && count > 0 && <span className="mm-scope__count"> {count}</span>}</button>)}
       </div>
-      {scope === 'hub' ? <HubSearch platform={list.platform} reload={reload} models={list.models}
+      {scope === 'hub' ? <HubSearch start={elsewhere} platform={list.platform} reload={reload} models={list.models}
         show={m => {
           clearFilters()
           setQuery(m.id); setScope('all')
@@ -728,12 +738,12 @@ function Catalog({ list, hw, replace, reload, goal, onGoal }: {
           <table>
             <thead><tr>{(['name', 'size', 'fit', 'kind', 'license'] as const).map((k) => <th key={k} scope="col">{tr(`models.facts.${k}`)}</th>)}</tr></thead>
             <tbody>{visible.map(m => <tr key={m.id}><th scope="row">{fullName(m)}</th>
-            <td>{formatBytes(m.size_bytes)}</td><td>{m.fit && fitLabel(m.fit.fit)}</td>
+            <td>{formatBytes(m.size_bytes)}</td><td>{runsHere(m)?.text}</td>
             <td>{roleText(m)} {m.vision && tr('models.badge.vision')}</td><td>{licenseName(m.license.name)}</td>
           </tr>)}</tbody></table>
         </div>
       ) : <div className="mm-filters">
-        <input type="search" aria-label={tr('models.library.search')} placeholder={tr('models.library.search')}
+        <input type="search" aria-label={tr('models.library.search')} placeholder={tr('models.library.searchExample')}
           value={query} onChange={e => setQuery(e.target.value)} />
         <button type="button" className="btn btn--secondary" aria-expanded={showFilters} aria-controls="mm-filters-more"
           onClick={() => setShowFilters(!showFilters)}>
@@ -764,8 +774,11 @@ function Catalog({ list, hw, replace, reload, goal, onGoal }: {
         <button type="button" className="btn btn--ghost btn--sm" disabled={!chosen} onClick={clearFilters}>{tr('models.library.filtersClear')}</button>
         </div>
       </div>}
-      {scope === 'installed' && visible.length > 0 && <p className="set-sec__intro">{tr('models.library.used', { size: formatBytes(visible.reduce((n, m) => n + m.size_bytes - m.missing_bytes, 0)) })}</p>}
-      {!visible.length && scope !== 'hub' && <p role="status" className="set-sec__intro">{tr(scope === 'installed' && !query ? 'models.library.nothingHere' : 'models.library.empty')}</p>}
+      {scope === 'installed' && visible.length > 0 && <p className="set-sec__intro">{tr('models.library.used', { size: formatBytes(visible.reduce((n, m) => n + m.size_bytes - m.remaining_bytes, 0)) })}</p>}
+      {!visible.length && scope !== 'hub' && <div role="status">
+        <p className="set-sec__intro">{tr(scope === 'installed' && !query ? 'models.library.nothingHere' : 'models.library.empty')}</p>
+        {query.trim() && !managed && <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setElsewhere(query.trim()); setScope('hub') }}>{tr('models.library.hubFor', { query: query.trim() })}</button>}
+      </div>}
       </div>
       {scope !== 'compare' && scope !== 'hub' && groups.map((g) => {
         if (g.models.length === 0) return null
@@ -835,9 +848,12 @@ function Catalog({ list, hw, replace, reload, goal, onGoal }: {
         {ask?.kind === 'remove' && (
           <p>
             {tr(list.platform.startsWith('windows') ? 'platform.models.removeBodyWindows' : 'models.confirm.removeBody', {
-              size: formatBytes(ask.model.size_bytes - ask.model.missing_bytes),
+              size: formatBytes(ask.model.size_bytes - ask.model.remaining_bytes),
             })}
           </p>
+        )}
+        {ask?.kind === 'remove' && ask.model.active && (ask.model.roles.includes('chat') || ask.model.role === 'image') && (
+          <p>{tr(ask.model.role === 'image' ? 'models.confirm.removeLastImage' : 'models.confirm.removeLastChat')}</p>
         )}
         {ask?.kind === 'remove' && activeModel?.requires.some((r) => r.id === ask.model.id) && (
           <p>{tr('models.confirm.removeEngine', { name: fullName(activeModel) })}</p>
@@ -902,6 +918,7 @@ function ModelRow({
   use,
   twin,
   suggested,
+  held,
   controls,
   model: m,
   byId,
@@ -918,8 +935,10 @@ function ModelRow({
   use: ReactNode
   /** Another model has the same name: the variant belongs to it then. */
   twin: boolean
-  /** The one to take for its purpose on this computer. */
-  suggested: boolean
+  /** The one to take for its purpose on this computer; "best": none runs well here, this one comes closest. */
+  suggested: 'recommended' | 'best' | null
+  /** In use: it cannot go before another one is chosen. */
+  held: boolean
   controls: ReactNode
   model: Model
   byId: Map<string, Model>
@@ -937,6 +956,7 @@ function ModelRow({
   const tr = useT()
   const nameId = useId()
   const spaceId = useId()
+  const heldId = useId()
   const status = useStudio().status
   const managed = status?.enterprise && !status.protection?.downloads.includes(m.id)
   const all = actionsFor(m).filter(a => !managed || !['download', 'downloadEngine', 'downloadAgain', 'downloadRest', 'retry', 'resume'].includes(a))
@@ -952,6 +972,7 @@ function ModelRow({
   const jobError = m.state === 'failed' ? jobErrorText(m.job?.error) : null
   const missingEngines = m.requires.filter((r) => !r.installed).map((r) => byId.get(r.id)).filter((x): x is Model => !!x)
   const usedEngines = m.requires.filter((r) => r.installed).map((r) => byId.get(r.id)).filter((x): x is Model => !!x)
+  const runs = fit ? runsHere(m) : null
   const reason = fit ? fitReason(m) : null
   const need = fit && m.role !== 'engine' ? memoryNeed(fit, memory) : null
   const action = (a: ActionId, i: number) => (
@@ -963,8 +984,8 @@ function ModelRow({
         i === 0 && (a === 'download' || a === 'downloadEngine' || a === 'resume' || a === 'retry' || a === 'downloadRest' || a === 'downloadAgain' || a === 'useForChat' || a === 'useForImages')
       }
       pending={pending === a || (pending === 'download' && (a === 'downloadAgain' || a === 'downloadEngine'))}
-      blocked={!!pending || ((a === 'download' || a === 'downloadRest' || a === 'resume' || a === 'retry' || a === 'downloadAgain') && needsSpace)}
-      describedBy={`${nameId}${needsSpace ? ` ${spaceId}` : ''}`}
+      blocked={!!pending || (a === 'remove' && held) || ((a === 'download' || a === 'downloadRest' || a === 'resume' || a === 'retry' || a === 'downloadAgain') && needsSpace)}
+      describedBy={[nameId, needsSpace && spaceId, a === 'remove' && held && heldId].filter(Boolean).join(' ')}
       onClick={() => onAction(a)}
     />
   )
@@ -980,13 +1001,13 @@ function ModelRow({
           </Name>
           <span className="mm-row__badges">
             {m.active && <span className="mm-badge mm-badge--active">{tr('models.badge.active')}</span>}
-            {suggested && !m.active && <span className="mm-badge mm-badge--active">{tr('models.badge.recommended')}</span>}
+            {suggested && !m.active && <span className="mm-badge mm-badge--active">{tr(`models.badge.${suggested}`)}</span>}
           </span>
         </div>
         {m.description && <p className="mm-row__desc">{m.description}</p>}
         <p className="mm-row__meta">
           <span className="mm-row__size">{formatBytes(m.size_bytes)}</span>
-          {fit && fitLabel(fit.fit) && <span className={cx('mm-row__runs', `is-${fitTone(fit.fit)}`)}><span className={cx('dot', fitTone(fit.fit) === 'ok' && 'dot--ok', fitTone(fit.fit) === 'wait' && 'dot--warn', fitTone(fit.fit) === 'err' && 'dot--err')} aria-hidden />{fitLabel(fit.fit)}</span>}
+          {runs && <span className={cx('mm-row__runs', `is-${runs.tone}`)}><span className={cx('dot', runs.tone === 'ok' && 'dot--ok', runs.tone === 'wait' && 'dot--warn', runs.tone === 'err' && 'dot--err')} aria-hidden />{runs.text}</span>}
           {m.vision && m.role === 'chat' && <span>{tr('models.badge.vision')}</span>}
           {m.role !== 'chat' && m.role !== 'image' && m.role !== 'engine' && <span>{roleText(m)}</span>}
           {m.license.requires_acceptance && !m.license.accepted && <span>{tr('models.license.needed')}</span>}
@@ -1001,7 +1022,7 @@ function ModelRow({
         {(m.state !== 'not_installed' || m.retired) && <p className={cx('mm-state', `mm-state--${tone}`)}>
           <span className={cx('dot', tone === 'ok' && 'dot--ok', tone === 'wait' && 'dot--warn', tone === 'err' && 'dot--err', tone === 'busy' && 'mm-dot--busy')} aria-hidden />
           <span className="mm-state__label">{stateLabel(m)}</span>
-          {m.state === 'partial' && m.missing_bytes > 0 && <span className="mm-state__sub">{tr('models.meta.missing', { size: formatBytes(m.missing_bytes) })}</span>}
+          {m.state === 'partial' && m.remaining_bytes > 0 && <span className="mm-state__sub">{tr('models.meta.missing', { size: formatBytes(m.remaining_bytes) })}</span>}
           {m.job && (busy || m.state === 'paused') && <span className="mm-state__sub">{progressLine(m)}</span>}
         </p>}
         {showBar && (
@@ -1023,6 +1044,7 @@ function ModelRow({
             {tr('models.disk.notEnough', { need: formatBytes(m.missing_bytes), free: formatBytes(free) })}
           </p>
         )}
+        {held && actions.includes('remove') && <p className="mm-row__note" id={heldId}>{tr('models.meta.held')}</p>}
         {error && <ErrorNote>{error}</ErrorNote>}
       </div>
       {(actions.length > 0 || use) && (
@@ -1037,7 +1059,7 @@ function ModelRow({
           {fact(tr('models.facts.kind'), <>{roleText(m)}{m.roles.includes('chat') && m.role !== 'chat' && <> · {tr('models.badge.alsoChat')}</>}</>)}
           {fact(tr('models.facts.runsWith'), m.role !== 'engine' && m.backend && <>{backendText(m.backend)}{m.state === 'installed' && usedEngines.length > 0 && m.role === 'chat' && <> · {tr('models.meta.needsInstalled', { name: usedEngines.map((e) => e.name).join(', ') })}</>}</>)}
           {fact(tr('models.facts.memory'), need && <span className="mm-mem">
-            <span className="mm-mem__bar" aria-hidden><i className={`is-${fitTone(fit?.fit)}`} style={{ width: `${need.share * 100}%` }} /></span>
+            <span className="mm-mem__bar" aria-hidden><i className={`is-${fit?.fit === 'cpu' ? 'ok' : fitTone(fit?.fit)}`} style={{ width: `${need.share * 100}%` }} /></span>
             <span>{tr(need.graphics ? 'models.meta.graphicsNeed' : 'models.meta.memoryNeed', { need: formatMemory(need.needed), total: formatRam(need.total) })}</span>
           </span>)}
           {fact(tr('models.facts.speed'), reason && fit && fit.fit !== 'good' && fitTone(fit.fit) !== 'err' && reason)}
@@ -1229,9 +1251,9 @@ function Versions({model,models,reload}:{model:Model;models:Model[];reload:()=>P
   </details>
 }
 
-function HubSearch({ reload, platform, models, show }: { models: Model[]; show: (model: Model) => void; platform: string; reload: () => Promise<ModelList | null> }) {
+function HubSearch({ start, reload, platform, models, show }: { /** What was looked for in the catalog without a hit. */ start: string; models: Model[]; show: (model: Model) => void; platform: string; reload: () => Promise<ModelList | null> }) {
   const tr = useT()
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(start)
   const [format, setFormat] = useState('auto')
   const local = format === 'video' && !query.trim() ? models.filter(m => m.role === 'video' && m.supported && !m.retired) :
     catalogMatches(models, query).filter(m => format === 'auto' || (format === 'video' && m.role === 'video'))

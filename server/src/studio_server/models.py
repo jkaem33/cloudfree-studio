@@ -184,8 +184,8 @@ i18n.register({
         "de": "{name} braucht die llama.cpp-Engine. Bitte zuerst installieren.",
     },
     "models.active_model": {
-        "en": "{name} is the active chat model. Choose another chat model first.",
-        "de": "{name} ist das aktive Chatmodell. Bitte zuerst ein anderes Chatmodell wählen.",
+        "en": "The chat uses {name}. Choose another chat model first.",
+        "de": "Der Chat benutzt {name}. Wähle zuerst ein anderes Chatmodell.",
     },
     "models.in_use": {
         "en": "{name} is in use right now. Try again when it is done.",
@@ -656,6 +656,8 @@ class ModelManager:
             "description": e.describe(lang or i18n.current_lang()),
             "license": lic,
             "size_bytes": e.size,
+            # what a download still loads; `missing_bytes` adds the room for unpacking (only for the space check)
+            "remaining_bytes": remaining_bytes(e, self.dirs) if install != "complete" else 0,
             "missing_bytes": missing_bytes(e, self.dirs) if install != "complete" else 0,
             "min_ram_gb": e.min_ram_gb,
             "recommended_ram_gb": e.recommended_ram_gb,
@@ -667,7 +669,9 @@ class ModelManager:
             # stable-diffusion.cpp: this image model can follow an instruction about a picture
             "edits": bool(e.sdcpp and (e.sdcpp.get("capabilities") or {}).get("edit")),
             "compatibility": compatibility.report(self, e, hw, install, verified),
-            "fit": catalog_mod.entry_fit(e, hw),
+            "fit": (fit := catalog_mod.entry_fit(e, hw)),
+            # how long one picture or clip takes without a graphics card
+            "guide_seconds": e.guide_seconds("cpu") if (fit or {}).get("fit") == "cpu" else None,
             "recommended": e.id in (recommended or set()),
             "requires": needs,
             "install": install,
@@ -804,7 +808,6 @@ class ModelManager:
                 "extras": sel.extras,
                 "engines": sel.engines,
                 "download_bytes": sel.size,
-                # What the click downloads; `missing_bytes` adds the room for unpacking (only for the space check)
                 "remaining_bytes": sum(remaining_bytes(e, self.dirs) for e in sel.entries),
                 "missing_bytes": missing,
                 "fits_disk": free is None or missing + DISK_MARGIN_BYTES <= free,
@@ -1040,12 +1043,22 @@ class ModelManager:
         finally:
             self._uses[e.id] -= 1
 
+    def only_chat(self, e: Entry) -> bool:
+        """It answers in the chat, and no other installed model could take over."""
+        return e.id == self.active_chat and not any(
+            o.id != e.id and "chat" in o.roles and not o.retired and o.supports(self.platform)
+            and self.install(o)[0] == "complete" for o in self.cat.entries)
+
     def _busy_reason(self, e: Entry) -> str | None:
         job = self.jobs.get(e.id)
         if job is not None and job.state in ("queued", "running"):
             return "job_running"
         if "chat" in e.roles and e.id == self.active_chat:
-            return "active_model"
+            if not self.only_chat(e):
+                return "active_model"
+            llm = getattr(self.studio, "llm", None)
+            if getattr(llm, "loaded", False) or getattr(llm, "busy", False):
+                return "in_use"
         if e.retired:
             return None  # never loaded by Studio (the service of its role uses another model)
         if self._uses[e.id]:
@@ -1087,6 +1100,22 @@ class ModelManager:
             if any(svc.loaded or svc.busy for svc in helpers):
                 return "in_use"
         return None
+
+    async def remove(self, eid: str) -> dict[str, Any]:
+        """`delete` for the only chat model too: it leaves the memory first, and Studio is without one afterwards."""
+        e = self.entry(eid)
+        llm = getattr(self.studio, "llm", None)
+        last = "chat" in e.roles and self.only_chat(e)
+        if last and llm is not None and llm.loaded and not llm.busy:
+            await llm.unload_now()
+        out = self.delete(eid)
+        if last:
+            if self.state.active.get("chat") == eid:
+                self.state.active.pop("chat")
+                self.state.save()
+            await self._use_startup_chat()
+            out["model"] = self.entry_view(e)
+        return out
 
     def delete(self, eid: str) -> dict[str, Any]:
         """Move the entry's files to the Trash. A folder of its own goes as a whole."""
@@ -2062,7 +2091,7 @@ def register(app: Any, studio: Any) -> ModelManager:
     async def delete(model_id: str):
         await asyncio.to_thread(manager.detect)
         await manager.stop_probes(manager.entry(model_id))
-        return manager.delete(model_id)
+        return await manager.remove(model_id)
 
     @app.delete("/api/models/{model_id}/registration")
     async def hub_unregister(model_id: str):
