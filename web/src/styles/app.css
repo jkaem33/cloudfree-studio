@@ -6937,6 +6937,10 @@ textarea {
 .tile__meta .tag--stars {
   letter-spacing: 1px;
 }
+/* never under the star of a favorite: three stars would read as four */
+.tile__meta:has(+ .tile__flags) {
+  right: 38px;
+}
 .star-filter {
   display: inline-flex;
   align-items: center;
