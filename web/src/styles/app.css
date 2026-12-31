@@ -3801,7 +3801,8 @@ textarea {
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.chip-select select {
+.chip-select select,
+.chip-select select:disabled {
   position: absolute;
   inset: 0;
   width: 100%;
