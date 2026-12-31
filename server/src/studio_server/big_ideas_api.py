@@ -398,8 +398,9 @@ class Gross:
                 job = jobs.get(s["job_id"]) if s.get("job_id") else None
                 if job is not None and job["state"] in (WAITING, *ACTIVE_STATES):
                     continue
-                if (job is not None and job.get("image_id")) or (job is None and s.get("image_id") and self.studio.images.get(s["image_id"])):
-                    continue
+                image_id = (job.get("image_id") if job is not None else None) or s.get("image_id")
+                if image_id and self.studio.images.get(image_id):
+                    continue  # one in the Trash counts as missing, as on the page
                 todo.append(s)
         started = 0
         for shot in todo:

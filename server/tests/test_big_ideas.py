@@ -353,6 +353,12 @@ def test_storyboard_plans_in_one_pass_then_renders_a_contact_sheet(client, fake_
     listing = client.get("/api/storyboards").json()["storyboards"]
     assert listing[0]["id"] == sb["id"] and listing[0]["shots"] == 3 and listing[0]["cover"]
     assert client.post(f"/api/storyboards/{sb['id']}/rendern", json={"shot_ids": ["s-00000000"]}).status_code == 404
+    # an image in the Trash is missing here, and the button for the missing ones makes it
+    sb = client.get(f"/api/storyboards/{sb['id']}").json()
+    client.delete(f"/api/images/{sb['shots'][0]['image_id']}")
+    r = client.post(f"/api/storyboards/{sb['id']}/rendern", json={}).json()
+    assert r["gestartet"] == 1
+    wait_for(lambda: job(client, r["storyboard"]["shots"][0]["job_id"])["state"] == "fertig", timeout=15)
     # delete: into the storyboards' Trash, the images stay in the gallery
     assert client.delete(f"/api/storyboards/{sb['id']}").status_code == 204
     assert not path.exists() and (settings.daten_dir / "storyboards" / "papierkorb" / path.name).exists()

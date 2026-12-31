@@ -207,6 +207,16 @@
   white-space: nowrap;
 }
 
+/* on a phone the name of the view stays whole beside the star and the state of the model: the number gives way first */
+@media (max-width: 600px) {
+  .images .pane-head__title {
+    display: flex;
+    flex-wrap: wrap;
+    height: 1.4em;
+    line-height: 1.4;
+  }
+}
+
 /* ---------- several pictures chosen: the bar stays inside the pane at every width ---------- */
 .select-bar {
   flex-wrap: wrap;
