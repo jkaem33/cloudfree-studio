@@ -1264,6 +1264,46 @@ describe('small things', () => {
     expect(JSON.parse(localStorage.getItem('studio.prompts')!)).toContain('One')
   })
 
+  it('a saved text has a name, is found, changed in place and stays readable for an older Studio', async () => {
+    const stored = (key: string) => JSON.parse(localStorage.getItem(key) ?? 'null')
+    const texts = Array.from({ length: 8 }, (_, i) => `Write to customer ${i}`)
+    localStorage.setItem('studio.prompts', JSON.stringify(texts))
+    await open()
+    type(field(), 'Answer like a friend: ')
+    await choose('Add', 'Templates and skills', 'Saved texts')
+    const library = host.querySelector<HTMLElement>('#chat-prompts')!
+    const input = (name: string) => [...library.querySelectorAll('input')].find((i) => (i.getAttribute('aria-label') ?? i.labels![0].textContent) === name)!
+    const enter = (el: HTMLElement) => act(() => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+    type(input('Short name (optional)'), 'Friend')
+    enter(input('Short name (optional)'))
+    await settle()
+    expect(stored('studio.prompts')).toEqual(['Answer like a friend: ', ...texts])
+    expect(stored('studio.promptNames')).toEqual([{ name: 'Friend', text: 'Answer like a friend: ' }])
+    expect(library.textContent).toContain('already saved')
+    const rows = () => [...library.querySelectorAll('.saved-text')].map((r) => r.textContent)
+    type(input('Search saved texts'), 'customer 5')
+    expect(rows()).toEqual(['Write to customer 5'])
+    await click('Change text: Write to customer 5')
+    type(input('Short name (optional)'), 'Five')
+    // closed on the way: what was typed waits
+    await click('Close the list')
+    expect(document.activeElement).toBe(field())
+    await choose('Add', 'Templates and skills', 'Saved texts')
+    const again = host.querySelector<HTMLElement>('#chat-prompts')!
+    expect(again.querySelector('input')!.value).toBe('Five')
+    type(again.querySelector('textarea')!, 'Write to customer five')
+    enter(again.querySelector('input')!)
+    await settle()
+    expect(stored('studio.prompts')[6]).toBe('Write to customer five')
+    expect(stored('studio.promptNames')).toHaveLength(2)
+    expect(document.activeElement!.getAttribute('aria-label')).toBe('Change text: Five')
+    await click('Remove text: Five')
+    await click('Undo')
+    expect(stored('studio.prompts')[6]).toBe('Write to customer five')
+    expect(stored('studio.promptNames')).toContainEqual({ name: 'Five', text: 'Write to customer five' })
+    expect(sent(/messages$/)).toHaveLength(0)
+  })
+
   it('takes no input in the HTML preview where copying is off', async () => {
     chat = CHAT([Q('q1', 'First'), A('a1', '```html\n<p style="user-select:text!important">secret</p>\n```')])
     await open()

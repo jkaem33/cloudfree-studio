@@ -7,7 +7,7 @@ import type { OpenedFiles } from '../lib/openedFiles'
 import { AnswerEditor } from './AnswerEditor'
 import { AnswerVersions, EarlierAnswer, InterruptedEdit, Pager, useEarlierAnswer } from './AnswerVersions'
 import { Collections, useFolderChoice } from './Collections'
-import { Prompts, savedPrompts } from './Prompts'
+import { Prompts, savedLabel, savedTexts } from './Prompts'
 import { AutoRead, Speech, useReader } from './Speech'
 import { Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -1232,6 +1232,10 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
 
   const attachLabel = vision ? t('chat.composer.attachVision') : t('chat.composer.attach')
   const togglePrompts = () => setPromptsOpen((shown) => !shown)
+  const closePrompts = () => {
+    setPromptsOpen(false)
+    inputRef.current?.focus()
+  }
   const plusItems: MenuEntry[] = [
     { key: 'attach', label: attachLabel, hint: vision ? t('chatMore.plus.attachHintVision') : t('chatMore.plus.attachHint'), icon: <Paperclip {...icon} />, onSelect: () => filePicker.current?.click() },
     ...refs.plus.filter((e) => e.key === 'research'),
@@ -1270,7 +1274,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       { key: 'past', label: withChats ? t('chatTools.past.turnOff') : t('chatTools.past.turnOn'), icon: <History {...icon} />, run: () => setWithChats(!withChats) },
       ...skills.filter((s) => s.id !== skill?.id).map((s) => ({ key: 'skill-' + s.id, label: t('chatTools.skills.named', { name: s.name }), hint: s.when, icon: <SkillIcon {...icon} />, run: () => pickSkill(s) })),
       { key: 'new', label: t('chatMore.slash.newChat'), icon: <SquarePen {...icon} />, run: onNewChat },
-      ...(text.startsWith('/') ? savedPrompts() : []).map((prompt, i) => ({ key: 'saved-' + i, label: prompt.trim().replace(/\s+/g, ' ').slice(0, 80), hint: t('chatMore.slash.saved'), icon: <BookOpen {...icon} />, run: () => setText(prompt) })),
+      ...(text.startsWith('/') ? savedTexts() : []).map((saved, i) => ({ key: 'saved-' + i, label: savedLabel(saved), hint: t('chatMore.slash.saved'), icon: <BookOpen {...icon} />, run: () => setText(saved.text) })),
     ],
   })
 
@@ -1536,10 +1540,9 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         >
           {knowledgeOffered && (withKnowledge || refs.research) && chatProjekt && projectFolders && <ProjectFoldersLine projekt={chatProjekt} shared={knowledge?.folders} />}
           {knowledgeOffered && (withKnowledge || refs.research) && !projectFolders && <Collections value={foldersForSearch} change={setFoldersForSearch} disabled={streamingHere} shared={knowledge?.folders} />}
-          {promptsOpen && <Prompts id="chat-prompts" text={text} insert={value => {
+          {promptsOpen && <Prompts id="chat-prompts" text={text} onClose={closePrompts} insert={value => {
             setText(text ? text + '\n' + value : value)
-            setPromptsOpen(false)
-            inputRef.current?.focus()
+            closePrompts()
           }} />}
           {text !== redacted && <button className="btn btn--secondary btn--sm" type="button"
             onClick={()=>{setText(redacted);inputRef.current?.focus()}}>{t('models.workspace.redactDraft')}</button>}

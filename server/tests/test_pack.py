@@ -130,6 +130,24 @@ def test_a_prompt_with_a_space_at_its_end_is_known_again(full):
     assert states(read(full, data)) == {"prompts": ["same"]}
 
 
+def test_a_saved_text_takes_its_name_along(full):
+    page(full, **{"studio.promptNames": [{"name": "Erster", "text": "Prompt eins"}, {"name": "weg", "text": "nicht mehr da"}, "kaputt"]})
+    items = next(s["items"] for s in full.get("/api/pack").json()["sections"] if s["id"] == "prompts")
+    assert [i["name"] for i in items] == ["Erster", "Prompt zwei"]
+    data = full.post("/api/pack/export", json={"chosen": {"prompts": [i["key"] for i in items]}}).content
+    assert json.loads(data)["content"]["prompts"] == [{"text": "Prompt eins", "name": "Erster"}, {"text": "Prompt zwei"}]
+    assert states(read(full, data)) == {"prompts": ["same", "same"]}
+    page(full, **{"studio.prompts": ["mein"], "studio.promptNames": [{"name": "Meiner", "text": "mein"}]})
+    preview = read(full, data)
+    assert [i["name"] for i in preview["sections"][0]["items"]] == ["Erster", "Prompt zwei"]
+    apply(full, preview)
+    assert stored(full, "studio.prompts") == ["Prompt zwei", "Prompt eins", "mein"]
+    assert stored(full, "studio.promptNames") == [{"name": "Erster", "text": "Prompt eins"}, {"name": "Meiner", "text": "mein"}]
+    # a name that cannot be passed on does not keep the text back
+    page(full, **{"studio.promptNames": [{"name": "x" * 900, "text": "mein"}]})
+    assert "mein" in [i["name"] for s in full.get("/api/pack").json()["sections"] if s["id"] == "prompts" for i in s["items"]]
+
+
 def test_an_existing_entry_is_kept_replaced_or_joined(full):
     other = {**SKILL, "text": "Ganz anders."}
     data = make({"skills": [other], "workflows": [{"name": "Brief", "steps": "c"}], "prompts": [{"text": "Prompt eins"}]})

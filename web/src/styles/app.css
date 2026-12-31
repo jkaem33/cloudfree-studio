@@ -10155,8 +10155,6 @@ textarea {
   }
 }
 
-.prompt-list { max-height: 25vh; overflow: auto; padding: 6px 12px; }
-.prompt-list p { margin-block: 8px; color: var(--ink-3); font-size: var(--fs-sm); }
 .answer-history__item { padding-block: 12px; border-bottom: 1px solid var(--line); color: var(--ink); }
 .answer-history__bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .knowledge-collections { font-size: var(--fs-sm); padding: 6px 12px; overflow-wrap: anywhere; }

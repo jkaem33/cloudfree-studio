@@ -212,9 +212,13 @@ class InstructionEntry(_Entry):
 
 class PromptEntry(_Entry):
     text: str = Field(max_length=100_000)
+    name: str | None = Field(default=None, max_length=1000)
     _text = field_validator("text")(_block(20_000))
+    _name = field_validator("name")(lambda name: name and _line(TITLE_MAX)(name))
 
     def title(self) -> str:
+        if self.name:
+            return self.name
         line = _clean_line(self.text, TITLE_MAX + 1)
         return line if len(line) <= TITLE_MAX else line[:TITLE_MAX - 1].rstrip() + "…"
 
@@ -548,12 +552,19 @@ class _Page(Section):
     @property
     def items(self) -> list[Any]:
         if self._items is None:
-            try:
-                data = json.loads(self.studio.workspace.read()["values"].get(self.key) or "[]")
-            except (ValueError, RecursionError):
-                data = []  # damaged: the page shows an empty list as well
-            self._items = data if isinstance(data, list) else []
+            self._items = self._list(self.key)
         return self._items
+
+    def _list(self, key: str) -> list[Any]:
+        try:
+            data = json.loads(self.studio.workspace.read()["values"].get(key) or "[]")
+        except (ValueError, RecursionError):
+            data = []  # damaged: the page shows an empty list as well
+        return data if isinstance(data, list) else []
+
+    def _keep(self, key: str, items: list[Any]) -> None:
+        state = self.studio.workspace
+        state.change(state.read()["id"], {key: json.dumps(items, ensure_ascii=False, separators=(",", ":"))})
 
     def _entry(self, item: Any) -> _Entry | None:
         try:
@@ -605,20 +616,28 @@ class _Page(Section):
 
     def finish(self) -> None:
         if self._dirty:
-            state = self.studio.workspace
-            state.change(state.read()["id"], {self.key: json.dumps(self.items, ensure_ascii=False, separators=(",", ":"))})
+            self._keep(self.key, self.items)
 
 
 class Prompts(_Page):
     id, entry, max, key, newest_first, both = "prompts", PromptEntry, 200, "studio.prompts", True, False
+    #: [{name, text}] beside the texts themselves, which are plain strings: an older Studio reads those
+    NAMES = "studio.promptNames"
 
     def __init__(self, studio: Any) -> None:
         super().__init__(studio)
         # cleaned once: each one again for every entry of a package would take minutes
         self._texts: set[str] | None = None
+        self._names: list[Any] = []
+        self._new_names: list[Any] = []
 
     def _entry(self, item: Any) -> _Entry | None:
-        return super()._entry({"text": item})
+        name = next((n.get("name") for n in self._names if isinstance(n, dict) and n.get("text") == item), None)
+        return super()._entry({"text": item, "name": name}) or super()._entry({"text": item})
+
+    def own(self) -> list[_Entry]:
+        self._names = self._list(self.NAMES)
+        return super().own()
 
     def _raw(self, entry: _Entry) -> Any:
         return entry.text_view()
@@ -633,7 +652,14 @@ class Prompts(_Page):
         step = super().write(entry, False, skills_on)  # one that is there already is the same, so nothing is replaced
         if self._texts is not None:
             self._texts.add(entry.text_view())
+        if name := getattr(entry, "name", None):
+            self._new_names.append({"name": name, "text": entry.text_view()})
         return step
+
+    def finish(self) -> None:
+        super().finish()
+        if self._new_names:
+            self._keep(self.NAMES, [*self._new_names, *self._list(self.NAMES)])
 
 
 class Workflows(_Page):
