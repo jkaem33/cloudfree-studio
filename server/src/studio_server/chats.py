@@ -98,7 +98,8 @@ def last_message_id(chat: dict[str, Any], generating: bool = False) -> str | Non
     return next((m["id"] for m in shown if m.get("id")), None)
 
 
-# Fields of a message with text the person did not write. Pictures apart: `foreign` is "images" while there was nothing else
+# Fields of a message with text the person did not write. Pictures apart: `foreign` of a chat is "images" while there was
+# nothing else, and "text" otherwise. Up to 4.0.1 it was true for both.
 TEXT_FIELDS = ("documents", "wissen", "chat_sources", "calls")
 FOREIGN_FIELDS = (*TEXT_FIELDS, "images")
 
@@ -117,8 +118,13 @@ def has_foreign_text(chat: dict[str, Any]) -> bool:
 
 def has_text_of_others(chat: dict[str, Any]) -> bool:
     """The same without the pictures, for what the person has to confirm anyway (note_tool.py)."""
-    return (chat.get("foreign", "summary_of" in chat) not in (False, None, "images") or _any_message_with(chat, TEXT_FIELDS)
-            or any(_read_files(m.get("research")) for m in _all_messages(chat)))
+    if _any_message_with(chat, TEXT_FIELDS) or any(_read_files(m.get("research")) for m in _all_messages(chat)):
+        return True
+    mark = chat.get("foreign", "summary_of" in chat)
+    if mark is True and _any_message_with(chat, ("images",)):
+        # a chat from before that difference: its pictures are the reason, unless the text came from elsewhere as a whole
+        return "summary_of" in chat or "imported" in chat
+    return mark not in (False, None, "images")
 
 
 def _read_files(research: Any) -> bool:
@@ -362,7 +368,7 @@ class ChatStore:
 
     def _write(self, chat: dict[str, Any]) -> None:
         if has_foreign_text(chat):
-            chat["foreign"] = True if has_text_of_others(chat) else "images"
+            chat["foreign"] = "text" if has_text_of_others(chat) else "images"
         if has_skill_text(chat):
             chat["skilled"] = True
         if chat.get("temporary"):

@@ -665,7 +665,7 @@ def _adapt(folder: Callable[[str], Path], own: bool) -> None:
         for path in [path for path in folder("chats").iterdir() if path.suffix.casefold() == ".json"]:
             chat = read_json(path)
             if isinstance(chat, dict):  # also without messages: its summary goes to the model
-                write_json(path, {**chat, "foreign": True}, mode=0o600)
+                write_json(path, {**chat, "foreign": "text"}, mode=0o600)
     path = folder("schedules")
     rows = read_json(path)
     if isinstance(rows, list):

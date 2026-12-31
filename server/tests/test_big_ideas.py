@@ -512,7 +512,7 @@ def test_tools_go_on_working_with_a_picture_in_the_chat(vision_app):  # noqa: F8
         store = c.app.state.studio.chats
         assert store.get(chat)["foreign"] == "images"
         store.update_message(chat, store.get(chat)["messages"][0]["id"], {"chat_sources": [{"id": "x"}]})
-        assert store.get(chat)["foreign"] is True
+        assert store.get(chat)["foreign"] == "text"
         llm.script = ["Gut.", *llm.script[1:]]
         assert "note_suggestions" not in send(c, chat, "Merk dir, dass ich Eis mag")[-1][1]["message"]
 

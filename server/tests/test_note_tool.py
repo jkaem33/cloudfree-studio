@@ -6,6 +6,8 @@ import pytest
 
 from conftest import read_sse
 from studio_server import chat_tool, note_tool, skills
+from studio_server.chats import has_foreign_text
+from studio_server.storage import write_json
 from test_chats_33 import Rounds
 
 NOTE = "Ich esse kein Fleisch."
@@ -179,6 +181,22 @@ def test_unknown_suggestions(client, fake_llm):
 ])
 def test_what_counts_as_the_same_note(old, new, same):
     assert note_tool._covers(old, new) is same
+
+
+@pytest.mark.parametrize("chat, suggests", [
+    ({"foreign": True}, True),
+    ({"foreign": True, "imported": {"from": "chatgpt"}}, False),  # an imported chat is text of others as a whole
+    ({"foreign": True, "summary_of": {"id": "a"}}, False),
+    ({"foreign": "text"}, False),  # a document that is not in the chat any more
+])
+def test_a_picture_in_a_chat_of_4_0_1_is_no_text_of_others(client, chat, suggests):
+    """It marked a chat with a picture like one with a document."""
+    store = client.app.state.studio.chats
+    cid = new_chat(client)
+    write_json(store.dir / f"{cid}.json", {**store.get(cid), "messages": [{"id": "q", "role": "user", "content": "Was ist das?", "images": [{"id": "a"}]}], **chat})
+    stored = store.append(cid, {"role": "assistant", "content": "Ein Hund."}) and store.get(cid)
+    assert has_foreign_text(stored) and stored["foreign"] == ("images" if suggests else "text")
+    assert (note_tool.suggestion(NOTE, stored, []) is not None) is suggests
 
 
 def test_the_prompt_cache_goes_on_after_a_suggestion(client, fake_llm):

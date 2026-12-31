@@ -68,7 +68,7 @@ def test_it_plans_searches_notes_and_writes_a_report(studio_client, fake_llm):
     assert "[W1] Dokumente/Verträge/mietvertrag.md" in sent and "gründlichen Bericht" in sent and sent.endswith("Was kostet die Wohnung?")
     assert fake_llm.tools[:3] == [None] * 3 and all("cache" not in c for c in fake_llm.calls[:3])
     assert "cache" in fake_llm.calls[-1]
-    assert client.studio.chats.get(cid)["foreign"] is True
+    assert client.studio.chats.get(cid)["foreign"] == "text"
 
 
 def test_regenerate_writes_again_without_searching(studio_client, fake_llm):

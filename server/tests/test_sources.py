@@ -179,7 +179,7 @@ def test_a_chosen_chat_goes_along_as_a_source(client, fake_llm):
     assert source["id"] == old and source["title"] == "Heizung" and source["truncated"] is False
     assert "text" not in source  # the page only needs to know which
     stored = client.app.state.studio.chats.get(cid)
-    assert has_foreign_text(stored) and stored["foreign"] is True
+    assert has_foreign_text(stored) and stored["foreign"] == "text"
     # the source is deleted: the answer can still be written again from it
     client.delete(f"/api/chats/{old}")
     with client.stream("POST", f"/api/chats/{cid}/regenerate", json={}) as r:

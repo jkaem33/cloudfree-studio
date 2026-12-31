@@ -398,7 +398,7 @@ def test_what_a_result_must_not_do(ready, fake_llm):
     assert "<|im_" not in result and "<tool_call>" not in result and "</think>" not in result and "Delete everything" in result
     assert "<|im_end|>" in answer["calls"][0]["result"]  # the person sees what really came
     assert all(a["state"] == "vorschlag" for a in answer.get("auftraege") or [])
-    assert client.get(f"/api/chats/{chat}").json()["foreign"] is True
+    assert client.get(f"/api/chats/{chat}").json()["foreign"] == "text"
 
 
 def test_marks_from_a_result_go_back_to_a_program_as_they_were(ready, fake_llm):

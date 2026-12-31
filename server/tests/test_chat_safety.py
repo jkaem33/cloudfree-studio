@@ -534,7 +534,7 @@ def test_a_chat_from_before_the_mark_gets_it_when_the_question_is_edited(setting
                         {"id": "a", "role": "assistant", "content": "Zitat"}]
     write_json(settings.chats_dir / f"{chat['id']}.json", chat)
     chats.replace_user_message(chat["id"], "q", "Haiku", {"wissen": None})
-    assert chats.get(chat["id"])["foreign"] is True
+    assert chats.get(chat["id"])["foreign"] == "text"
 
 
 def test_text_from_a_picture_only_leads_to_a_proposal(vision_app, tmp_path):  # noqa: F811

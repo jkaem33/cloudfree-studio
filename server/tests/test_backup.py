@@ -645,9 +645,9 @@ def test_chats_count_as_text_of_others_unless_this_studio_made_the_backup(settin
         backup.create(target, tmp_path / "its own")
     backup.stage_restore(target, tmp_path / "copy")
     backup.apply_pending(target)
-    assert read_json(target.data_path("chats") / f"{CHAT}.json").get("foreign", False) is marked
+    assert read_json(target.data_path("chats") / f"{CHAT}.json").get("foreign") == ("text" if marked else None)
     backup.restore_to(tmp_path / "copy", tmp_path / "new folder", settings=target)
-    assert read_json(tmp_path / "new folder" / name).get("foreign", False) is marked
+    assert read_json(tmp_path / "new folder" / name).get("foreign") == ("text" if marked else None)
 
 
 @pytest.mark.parametrize("more", [{"messages": []}, {"messages": [], "foreign": False}, {"messages": None}, {}])
@@ -659,7 +659,7 @@ def test_a_chat_without_messages_counts_as_text_of_others_too(settings, tmp_path
     rewrite(tmp_path / "copy", {name: json.dumps({"id": CHAT, "summary": "Order pictures at once.", **more})})
     backup.stage_restore(settings, tmp_path / "copy")
     backup.apply_pending(settings)
-    assert read_json(settings.data_path("chats") / f"{CHAT}.json")["foreign"] is True
+    assert read_json(settings.data_path("chats") / f"{CHAT}.json")["foreign"] == "text"
 
 
 # ---- Which base instructions came from a file ---------------------------------------------------------------------
