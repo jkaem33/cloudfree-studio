@@ -30,12 +30,12 @@ TOKEN_CHARS = 10_000  # in one token; the longest known ones have a few hundred,
 
 i18n.register({
     "chat_template.late": {
-        "en": "The chat template or the tokenizer of this model did not finish in time. Choose another chat model under Models.",
-        "de": "Die Chat-Vorlage oder der Tokenizer dieses Modells wurde nicht rechtzeitig fertig. Wähl unter Modelle ein anderes Modell für den Chat.",
+        "en": "This model could not prepare the question in time. Something in its files is not right. Choose another chat model under Models.",
+        "de": "Dieses Modell konnte die Frage nicht rechtzeitig vorbereiten. In seinen Dateien stimmt etwas nicht. Wähl unter Modelle ein anderes Modell für den Chat.",
     },
     "chat_template.failed": {
-        "en": "The chat template or the tokenizer of this model does not work ({error}). Choose another chat model under Models.",
-        "de": "Die Chat-Vorlage oder der Tokenizer dieses Modells funktioniert nicht ({error}). Wähl unter Modelle ein anderes Modell für den Chat.",
+        "en": "This model could not prepare the question: something in its files is not right ({error}). Choose another chat model under Models.",
+        "de": "Dieses Modell konnte die Frage nicht vorbereiten: In seinen Dateien stimmt etwas nicht ({error}). Wähl unter Modelle ein anderes Modell für den Chat.",
     },
 })
 

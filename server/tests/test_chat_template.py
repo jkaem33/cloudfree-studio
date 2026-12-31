@@ -72,7 +72,7 @@ def test_the_process_stays_for_the_next_message(process):
 @helper_pipes
 @pytest.mark.parametrize("text", ["bad", "long", "fine panic"])
 def test_a_broken_template_is_reported_and_the_next_message_works(process, text):
-    with pytest.raises(RuntimeError, match="Chat-Vorlage"):
+    with pytest.raises(RuntimeError, match="stimmt etwas nicht"):
         process.render(ask(text), False)
     assert process.render(ask("fine"), False).startswith("fine")
 
@@ -116,7 +116,7 @@ def test_the_process_turns_every_text_into_tokens(process, monkeypatch):
 def test_a_token_as_long_as_a_book_is_refused(tmp_path):
     worker = WORKER.replace('{"a": 0}', '{"a": 0, "a" * 1_000_000: 1}')
     made = TemplateProcess(tmp_path, "text", [sys.executable, "-c", worker])
-    with pytest.raises(RuntimeError, match="Chat-Vorlage"):
+    with pytest.raises(RuntimeError, match="stimmt etwas nicht"):
         made.render(ask("fine"), False)
     made.unload()
 
