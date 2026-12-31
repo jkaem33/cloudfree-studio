@@ -139,7 +139,7 @@ export const work = {
     talkStart: 'Start talking',
     talkNeed: 'Talking needs {what}.',
     talkAnd: ' and ',
-    part: { Voice: 'a voice', Ears: 'speech recognition', Mic: 'a browser that may use the microphone' },
+    part: { Voice: 'a voice', Ears: 'speech recognition' },
     song: 'Song',
     separate: 'Separate',
     noSplit: 'Separating needs a small model.',

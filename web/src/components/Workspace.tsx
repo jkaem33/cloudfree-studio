@@ -47,7 +47,6 @@ import { WorkText, type Put } from './WorkText'
 import { IconButton, Segmented, useToastHost } from './ui'
 import { useModelList } from '../state/models'
 import { converse } from '../lib/conversation'
-import { canDictate } from '../lib/dictation'
 import { useLocalVoice } from './Speech'
 import { LayerEditor } from './LayerEditor'
 import { keepPage } from '../lib/history'
@@ -555,7 +554,7 @@ export function Workspace() {
   /** For a tool that can stand in a window of its own. */
   const frame = (id: Tool) => ({ open, run: running, reveal: () => reveal(id), onPlace: (where: Where) => setPlaces(old => (old[id] ?? 'page') === where ? old : { ...old, [id]: where }) })
   const performAt = (id: Tool) => (task: Parameters<typeof perform>[0], result?: Parameters<typeof perform>[1]) => perform(task, result, id)
-  const missingForTalk = [!voice && 'Voice', !canTranscribe && 'Ears', !canDictate() && 'Mic'].filter(Boolean) as ('Voice' | 'Ears' | 'Mic')[]
+  const missingForTalk = [!voice && 'Voice', !canTranscribe && 'Ears'].filter(Boolean) as ('Voice' | 'Ears')[]
 
   return <>
     <button className="sys sys--button sys--nav" data-tour="workspace" onClick={() => { setOpen(true); dialog.current?.showModal() }}>

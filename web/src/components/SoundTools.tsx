@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Model } from '../api/models'
 import { formatNumber, useT } from '../i18n'
 import { SPEECH_CHARS, separateMusic, speechBlob } from '../lib/audioTools'
+import { canDictate, cannotRecordText } from '../lib/dictation'
 import { hush } from '../lib/readAloud'
 import { speak } from '../lib/conversation'
 import { useDraft } from '../lib/drafts'
@@ -141,16 +142,15 @@ export function Transcribe({ recognition: r, take, busy, blocked, listen, use }:
 /** Talking with the chat model, hands free. What was said stands below as results. */
 export function Talk({ voices, missing, busy, blocked, start }: {
   voices: Voices
-  missing: ('Voice' | 'Ears' | 'Mic')[]
+  missing: ('Voice' | 'Ears')[]
   busy: boolean
   blocked: React.ReactNode
   start: () => void
 }) {
   const t = useT()
-  const fixable = missing.some(part => part !== 'Mic')
+  if (!blocked && !canDictate()) return <p className="tool-need">{cannotRecordText()}</p>
   return <div className="tool-form">
-    {!blocked && missing.length > 0 && <p className="tool-need">{t('work.sound.talkNeed', { what: missing.map(part => t(`work.sound.part.${part}`)).join(t('work.sound.talkAnd')) })}
-      {fixable && <> <ModelsButton purpose="voice" primary /></>}</p>}
+    {!blocked && missing.length > 0 && <p className="tool-need">{t('work.sound.talkNeed', { what: missing.map(part => t(`work.sound.part.${part}`)).join(t('work.sound.talkAnd')) })} <ModelsButton purpose="voice" primary /></p>}
     {!missing.includes('Voice') && <VoiceChoice voices={voices} disabled={busy} />}
     {(blocked || !missing.length) && <Go label={t('work.sound.talkStart')} disabled={busy} why={blocked} onClick={start} />}
   </div>

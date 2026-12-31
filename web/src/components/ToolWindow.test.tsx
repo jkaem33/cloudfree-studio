@@ -187,7 +187,7 @@ it('offers a window of its own only where the app opens one, and names the limit
     agent.mockReturnValue('Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 CloudfreeApp/1.0')
     root = show()
     act(()=>own()!.click())
-    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('no more than four windows')
+    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('four separate windows at most. Close one of them, then click again.')
   } finally {
     delete window.__cloudfreeApp
     act(()=>root.unmount())

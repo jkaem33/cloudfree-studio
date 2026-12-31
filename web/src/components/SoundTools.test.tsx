@@ -12,9 +12,9 @@ import { Workspace } from './Workspace'
 
 /* Reading aloud and writing down in the workspace window, with a microphone and a server that are not there. */
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-const studio = vi.hoisted(() => ({ status: {} as Partial<Status>, connection: 'online' }))
+const studio = vi.hoisted(() => ({ status: {} as Partial<Status>, connection: 'online', records: true }))
 vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => studio }))
-vi.mock('../lib/dictation', async original => ({ ...await original<object>(), canDictate: () => true, recordingToWavs: async () => [new Blob(['wav'])] }))
+vi.mock('../lib/dictation', async original => ({ ...await original<object>(), canDictate: () => studio.records, recordingToWavs: async () => [new Blob(['wav'])] }))
 const heard = vi.hoisted(() => vi.fn())
 vi.mock('../lib/readFiles', async original => ({ ...await original<object>(), writeDown: heard }))
 
@@ -125,6 +125,26 @@ it('keeps a recording quiet when the window is opened again, and says when it no
     voice.dispatchEvent(new Event('change', { bubbles: true }))
   })
   expect(pane('speak').textContent).toContain(other)
+})
+
+it('where nothing can be recorded, talking says what helps in this browser or app', async () => {
+  const agent = vi.spyOn(navigator, 'userAgent', 'get')
+  try {
+    await act(async () => openTool('talk'))
+    expect(pane('talk').textContent).toContain('Start talking')
+    studio.records = false
+    const says = async () => { await act(async () => root.render(<ToastProvider key={Math.random()}><Workspace /></ToastProvider>)); await open(); await act(async () => openTool('talk')); await wait(30); return pane('talk').textContent }
+    expect(await says()).toContain('This browser cannot record. Open Studio in a current version of')
+    window.__cloudfreeApp = 'desktop'
+    expect(await says()).toContain('This app cannot record here. Open Studio in the browser: menu “File”')
+    delete window.__cloudfreeApp
+    agent.mockReturnValue('Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 CloudfreeApp/1.0')
+    expect(await says()).toContain('Privacy & Security › Microphone')
+  } finally {
+    studio.records = true
+    delete window.__cloudfreeApp
+    agent.mockRestore()
+  }
 })
 
 it('names the recognition that Studio uses, and the recording each text is from', async () => {

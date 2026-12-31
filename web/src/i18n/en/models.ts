@@ -118,7 +118,7 @@ export const models = {
     floatTool: "Detach tool",
     dockTool: "Dock tool",
     externalTool: "Open in separate window",
-    windowLimit: "Studio opens no more than four windows of their own. Close one of them, then this one opens. Until then the tool stays here.",
+    windowLimit: "Studio can open four separate windows at most. Close one of them, then click again. Until then the tool stays here.",
     windowRefused: "The window could not be opened. The tool stays here. Your browser may be blocking new windows.",
     moveTool: "Move with arrow keys. Use Shift to resize.",
     toolBlocked: "Your organization has not approved this tool for the Enterprise mode.",

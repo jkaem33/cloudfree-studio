@@ -133,6 +133,12 @@ export function micBlockedText(): string {
   return t('shell.mic.blocked')
 }
 
+/** Why nothing can be recorded here at all (`canDictate`), and what helps. */
+export function cannotRecordText(): string {
+  const app = shellApp()
+  return app === 'mac' ? micBlockedText() : t(app ? 'appMore.talk.noMicrophoneApp' : 'appMore.talk.noMicrophone')
+}
+
 /** Message in the UI language for a getUserMedia / recorder error. */
 export function micErrorText(err: unknown): string {
   const name = err instanceof DOMException || err instanceof Error ? err.name : ''

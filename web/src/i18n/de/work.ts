@@ -135,7 +135,7 @@ export const work: Shape<typeof en> = {
     talkStart: 'Gespräch starten',
     talkNeed: 'Zum Sprechen fehlt noch: {what}.',
     talkAnd: ' und ',
-    part: { Voice: 'eine Stimme', Ears: 'die Spracherkennung', Mic: 'ein Browser, der das Mikrofon nutzen darf' },
+    part: { Voice: 'eine Stimme', Ears: 'die Spracherkennung' },
     song: 'Lied',
     separate: 'Trennen',
     noSplit: 'Zum Trennen fehlt ein kleines Modell.',

@@ -3,10 +3,9 @@ import { AudioLines, Brain, Ear as EarIcon, Hand, MicOff, Settings2, Square, Vol
 import { errorText, useStudio } from '../state/studio'
 import { openModelsPage, useModelList } from '../state/models'
 import type { UiMessage } from '../state/chats'
-import { canDictate, micErrorText } from '../lib/dictation'
+import { canDictate, cannotRecordText, micErrorText } from '../lib/dictation'
 import { featureReason } from '../lib/platform'
 import { toolBlocked } from '../lib/policy'
-import { shellApp } from '../lib/shellApp'
 import { readable, talk, type TalkNote, type TalkPhase, type TalkState } from '../lib/talk'
 import { openEar, prepareVoice, writeDown } from '../lib/talkEar'
 import { hush } from '../lib/readAloud'
@@ -35,7 +34,7 @@ function useTalkParts() {
   const missing: { text: string; models?: boolean; wait?: boolean } | null =
     blocked ? { text: t(blocked) }
     : connection === 'offline' ? { text: t('appMore.talk.offline') }
-    : !canDictate() ? { text: t(shellApp() === 'desktop' ? 'appMore.talk.noMicrophoneApp' : 'appMore.talk.noMicrophone') }
+    : !canDictate() ? { text: cannotRecordText() }
     : chat && !chat.available ? { text: featureReason(status?.features, 'chat') ?? t('platform.reason.generic'), models: chat.reason === 'model_missing' }
     : !list && (!whisper || !voice) ? { text: t('appMore.talk.looking'), wait: true }
     : !whisper && !cpu ? { text: t('appMore.talk.noRecognizer'), models: true }

@@ -118,7 +118,7 @@ export const models: Shape<typeof en> = {
     floatTool: "Werkzeug lösen",
     dockTool: "Werkzeug andocken",
     externalTool: "In eigenem Fenster öffnen",
-    windowLimit: "Mehr als vier eigene Fenster gehen nicht. Schließ eines davon, dann öffnet sich dieses. Das Werkzeug bleibt solange hier.",
+    windowLimit: "Mehr als vier eigene Fenster gehen nicht. Schließ eines davon und klick dann noch einmal. Das Werkzeug bleibt solange hier.",
     windowRefused: "Das Fenster ließ sich nicht öffnen. Das Werkzeug bleibt hier. Vielleicht verhindert dein Browser neue Fenster.",
     moveTool: "Mit Pfeiltasten bewegen, mit Umschalt die Größe ändern.",
     toolBlocked: "Deine Organisation hat dieses Werkzeug für den Enterprise-Modus nicht freigegeben.",
