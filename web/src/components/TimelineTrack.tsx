@@ -11,7 +11,7 @@ type Edge='start'|'end'
 export function TimelineTrack({clip,length,onTrim,onDone}:{clip:Clip;length:number;onTrim:(edge:Edge,seconds:number)=>void;onDone:()=>void}) {
   const t=useT()
   const box=useRef<HTMLDivElement>(null)
-  const held=useRef<{edge:Edge;x:number;from:number}>(undefined)
+  const held=useRef<{edge:Edge;x:number;from?:number}>(undefined)
   const [scale,hold]=useState<number>()
   const all=scale??(length||1), left=Math.min(100,clip.at/all*100)
   const release=()=>{
@@ -20,19 +20,21 @@ export function TimelineTrack({clip,length,onTrim,onDone}:{clip:Clip;length:numb
     hold(undefined)
     onDone()
   }
-  return <div className="timeline-track" ref={box}>
+  return <div className="timeline-track" ref={box} tabIndex={-1}>
     <span style={{marginLeft:left+'%',width:Math.min(100-left,(clip.end-clip.start)/all*100)+'%'}}>
       {(['start','end'] as const).map(edge=><i key={edge} data-edge={edge} aria-hidden title={t(edge==='start'?'creative.timeline.dragStart':'creative.timeline.dragEnd')}
         onPointerDown={e=>{
           if(e.button || e.currentTarget.closest('fieldset:disabled'))return
           e.preventDefault()
+          // Undo works where the focus is. A number typed in a field counts now, so the drag begins with the first move
+          box.current?.focus({preventScroll:true})
           e.currentTarget.setPointerCapture(e.pointerId)
-          held.current={edge,x:e.clientX,from:clip[edge]}
+          held.current={edge,x:e.clientX}
           hold(all)
         }}
         onPointerMove={e=>{
           const width=box.current?.clientWidth
-          if(held.current && width)onTrim(edge,Math.round((held.current.from+(e.clientX-held.current.x)/width*all)*100)/100)
+          if(held.current && width)onTrim(edge,Math.round(((held.current.from??=clip[edge])+(e.clientX-held.current.x)/width*all)*100)/100)
         }}
         onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}/>)}
     </span>

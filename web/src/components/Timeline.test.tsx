@@ -122,6 +122,24 @@ describe('a film', () => {
     expect(places()).toEqual([[0, 100]])
   })
 
+  it('takes back a dragged end with the undo shortcut, wherever the focus was', async () => {
+    const elsewhere = document.body.appendChild(document.createElement('button'))
+    const [track] = host.querySelectorAll<HTMLElement>('.timeline-track'), end = track.querySelector('[data-edge=end]')!
+    Object.defineProperty(track, 'clientWidth', { value: 1200 })
+    Object.assign(end, { setPointerCapture: () => {} })
+    const drag = async (from: HTMLElement) => {
+      from.focus()
+      for (const [type, clientX] of [['pointerdown', 800], ['pointermove', 700], ['pointerup', 700]] as const)
+        await act(async () => { end.dispatchEvent(new MouseEvent(type, { clientX, bubbles: true, cancelable: true })) })
+      expect(places()).not.toEqual([[0, 67], [67, 33]])
+      await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })) })
+      expect(places()).toEqual([[0, 67], [67, 33]])
+    }
+    await drag(elsewhere)
+    await drag(host.querySelector<HTMLElement>('.media-track input')!)
+    elsewhere.remove()
+  })
+
   it('shows its parts as large as before under a song that is much longer', async () => {
     length = 200
     await add(sound())

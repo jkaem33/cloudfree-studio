@@ -330,6 +330,8 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 .flow-node input, .media-track input { max-width: 100%; }
 .workspace .timeline-wave { width:100%; height:58px; display:block; border-radius:var(--r-sm); color:var(--accent-ink); }
 .workspace .timeline-track { display:flex; align-items:center; height:30px; background:var(--bg-muted); border-radius:var(--r-sm); }
+/* a place for the keys while an end is dragged, not a control: no ring */
+.timeline-track:focus { outline:none; }
 .timeline-track span { position:relative; flex:none; background:var(--accent-ink); height:12px; border-radius:4px; }
 /* the grip is small, what can be held is not */
 .timeline-track i { position:absolute; top:-9px; width:24px; height:30px; cursor:ew-resize; touch-action:none; }
