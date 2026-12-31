@@ -341,6 +341,10 @@ class EngineError(Exception):
 
     code: int | None = None  # exit code, if the engine itself ended with an error
 
+    def __init__(self, *args: Any, reason: str = "") -> None:
+        super().__init__(*args)
+        self.reason = reason  # "memory", "crashed" or "empty" (it wrote nothing): for a place with its own words for it
+
 
 class EngineUnavailable(EngineError):
     """Engine or models are missing (the job waits and is tried again later)."""
@@ -889,10 +893,16 @@ class ImageEngine:
     def error_message(self, code: int, tail: list[str]) -> str:
         return _error_message(code, tail)
 
+    def error_reason(self, code: int, tail: list[str]) -> str:
+        """`EngineError.reason` of a run that ended with an error."""
+        name = signal_name(code)
+        # Studio did not end it, so the system did: that is what it does with a program that takes too much memory
+        return "memory" if name == "SIGKILL" else "crashed" if name else ""
+
     def output_path(self, progress: EngineProgress, workdir: Path, output: Path) -> Path:
         """After exit 0: path of the finished PNG (or EngineError)."""
         if progress.wrote is None:
-            raise EngineError(msg("engine.no_image_written"))
+            raise EngineError(msg("engine.no_image_written"), reason="empty")
         return output
 
     def describe(self, preset: str, kind: str | None = None) -> dict[str, Any]:
@@ -1133,7 +1143,7 @@ class ImageEngine:
                 on_progress(progress)
             seconds, produced = await self._run(argv, workdir, raw, progress, on_progress, cancel)
             if not produced.is_file():
-                raise EngineError(msg("engine.no_image_written"))
+                raise EngineError(msg("engine.no_image_written"), reason="empty")
             final = workdir / "bild.png"
             out_w, out_h = opts.output_size(width, height)
             await asyncio.to_thread(_finalize_png, produced, final, *opts.output_size(run_w, run_h),
@@ -1224,7 +1234,7 @@ class ImageEngine:
             code = proc.returncode
             normal_exit = code == 0
             if code != 0:
-                failure = EngineError(self.error_message(code, list(tail)))
+                failure = EngineError(self.error_message(code, list(tail)), reason=self.error_reason(code, list(tail)))
                 failure.code = code
                 raise failure
             produced = self.output_path(progress, workdir, output)

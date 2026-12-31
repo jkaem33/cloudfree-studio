@@ -9,7 +9,7 @@ import os
 import threading
 import time
 import wave
-from datetime import timedelta
+from datetime import datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -98,9 +98,15 @@ def order(client, **more):
 
 
 def test_without_a_model_the_area_still_answers(client):
-    assert listed(client) == {"videos": [], "models": [], "blocked": None, "trash": 0}
+    assert listed(client) == {"videos": [], "models": [], "guide": {}, "blocked": None, "trash": 0}
     answer = client.post(videos.ENDPOINT, json={"prompt": "A lake"})
     assert answer.status_code == 409 and "Videomodell" in answer.json()["detail"]
+
+
+def test_the_name_comes_from_the_own_words(area):
+    named = order(area, title="  Eine Katze springt über die Mauer, langsam und von der Seite gefilmt ")
+    assert named["title"] == "Eine Katze springt über die Mauer, langsam und von der Seite …" and named["prompt"] == "A lake at dawn, slow push in."
+    assert order(area, title=" ")["title"] == "A lake at dawn, slow push in"
 
 
 def test_a_long_clip_goes_on_from_its_last_frame(area):
@@ -464,6 +470,42 @@ def test_trash_and_way_back(area, tmp_path, monkeypatch):
     assert not list(root.rglob("*.mp4")) and area.get(where + "/file").status_code == 404
     gone = list((tmp_path / "trash").rglob("*.mp4"))
     assert len(gone) == 1 and gone[0].parent.name.startswith("Mein See Morgen")
+
+
+def test_the_deadline_of_the_trash_counts_for_videos_too(client, tmp_path, monkeypatch):
+    """A day after the notice an old one leaves Studio, into the Trash of the computer; kept ones start over."""
+    monkeypatch.setenv("STUDIO_TRASH_DIR", str(tmp_path / "trash"))
+    studio = client.app.state.studio
+    area, now = studio.videos, datetime.now().astimezone()
+    old, new = cut(client, tmp_path, "Alt"), cut(client, tmp_path, "Neu")
+    for video in (old, new):
+        client.delete(f"{videos.ENDPOINT}/{video}")
+    area.rows[old]["deleted_at"] = (now - timedelta(days=40)).isoformat()
+    assert area.expire(None) == (0, 0) and studio.trash_due() is None
+    client.patch("/api/einstellungen", json={"papierkorb_tage": 90})
+    assert area.expire(30, now) == (1, 0) and area.expire(30, now + timedelta(hours=23)) == (0, 0)
+    due = studio.trash_due()
+    assert due is None or due["videos"] == 1
+    assert client.post("/api/papierkorb/behalten").json() == {"count": 1}
+    assert area.expire(30, now + timedelta(hours=25)) == (0, 0) and area.due(30) == []
+    later = now + timedelta(days=31)
+    assert area.expire(30, later) == (2, 0) and len(area.due(30)) == 2
+    area.load()  # the notice survives a restart
+    client.post(f"{videos.ENDPOINT}/{new}/restore")
+    assert area.expire(30, later + timedelta(hours=25)) == (0, 1)
+    assert [v["title"] for v in listed(client)["videos"]] == ["Neu"] and not listed(client)["trash"]
+    assert len(list((tmp_path / "trash").rglob("*.mp4"))) == 1
+
+
+def test_what_is_over_the_deadline_goes_when_the_person_sets_it(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("STUDIO_TRASH_DIR", str(tmp_path / "trash"))
+    studio = client.app.state.studio
+    ids = [cut(client, tmp_path, str(n)) for n in range(2)]
+    for video in ids:
+        client.delete(f"{videos.ENDPOINT}/{video}")
+    studio.videos.rows[ids[0]]["deleted_at"] = (datetime.now().astimezone() - timedelta(days=40)).isoformat()
+    client.patch("/api/einstellungen", json={"papierkorb_tage": 30})
+    assert [v["id"] for v in client.get(videos.ENDPOINT + "?trash=1").json()["videos"]] == [ids[1]]
 
 
 def cut(client, tmp_path, title):

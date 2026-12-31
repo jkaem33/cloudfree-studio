@@ -256,7 +256,7 @@ def test_clip_refusals(pc):
 
 
 @pytest.mark.parametrize("setup,part", [
-    ({"frames_short": 4}, "13"), ({"no_output": True}, None), ({"blank": True}, None),
+    ({"frames_short": 4}, "nicht vollständig"), ({"no_output": True}, None), ({"blank": True}, None),
     ({"fail_code": 1, "fail_text": "unknown tensor"}, "unknown tensor")])
 def test_clip_failures_have_a_reason(pc, setup, part):
     client, studio, install, fake = pc
@@ -275,7 +275,36 @@ def test_clip_crash(pc):
     install(WAN)
     configure(fake, crash_after_step=2)
     result = client.post(creative.ENDPOINT, json=order(client, WAN))
-    assert result.status_code == 409 and "SIGKILL" in error_of(result)
+    # nobody but the system ends it: that is what happens when the memory is full
+    assert result.status_code == 409 and "Speicher reicht für diesen Clip nicht" in error_of(result) and "SIGKILL" not in error_of(result)
+
+
+@pytest.mark.parametrize("setup,why,words", [
+    ({"fail_code": 1, "fail_text": "vk::Device::allocateMemory: ErrorOutOfDeviceMemory"}, "memory", "kleineres Format"),
+    ({"no_output": True}, "empty", "Speicherplatz"), ({"fail_code": 1, "fail_text": "unknown tensor"}, None, "unknown tensor")])
+def test_a_failed_clip_says_what_helps_with_a_clip(pc, setup, why, words):
+    client, studio, install, fake = pc
+    install(WAN)
+    configure(fake, **setup)
+    order = client.post(videos.ENDPOINT, json={"prompt": "A lake", "length": 1}).json()["id"]
+    assert wait_for(lambda: studio.videos.rows[order]["state"] == "failed", 30)
+    row = next(v for v in client.get(videos.ENDPOINT).json()["videos"] if v["id"] == order)
+    assert row["why"] == why and words in row["error"] and "Bildmodell" not in row["error"]
+
+
+def test_how_a_program_that_died_is_told(pc):
+    reason = pc[1].engine.error_reason
+    assert [reason(code, []) for code in (-9, 137, -11, 139, 0xC0000005, 0xC0000135, 1)] == ["memory"] * 2 + ["crashed"] * 3 + [""] * 2
+
+
+def test_the_rough_time_of_a_clip_is_known_before_there_is_a_model(pc):
+    client, studio, _, _ = pc
+    guide = client.get(videos.ENDPOINT).json()["guide"]
+    entry = studio.models.cat.get(WAN)
+    assert set(guide) == {WAN, SMALL_WAN} | {e.id for e in studio.models.cat.entries if e.role == "video" and e.backend == "sdcpp" and not e.retired}
+    # 4 seconds are two parts of 49 frames
+    assert guide[WAN]["4"] * 832 * 512 == pytest.approx(2 * studio.engine.clip_seconds(entry, 832, 512, 49)) and "3" not in guide[WAN]
+    assert set(guide[SMALL_WAN]) == {"1", "2", "3"}
 
 
 def test_streamed_clip_reports_steps_and_an_estimate(pc):

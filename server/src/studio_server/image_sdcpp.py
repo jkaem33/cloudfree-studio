@@ -158,6 +158,8 @@ LOG_ORIGIN_RE = re.compile(r"\s+---\s+[\w.\-]+:\d+\s*$")
 # Windows exit codes (NTSTATUS) of a crash
 STATUS_DLL_NOT_FOUND = 0xC0000135
 STATUS_ENTRYPOINT_NOT_FOUND = 0xC0000139
+# How the backends say that the memory ran out, in small letters
+OUT_OF_MEMORY = ("out of memory", "outofdevicememory", "out_of_memory", "cudamalloc failed", "failed to allocate", "bad_alloc")
 
 i18n.register({
     "sdcpp.engine_missing": {
@@ -1063,7 +1065,7 @@ class SdCppEngine(ImageEngine):
 
     def output_path(self, progress: EngineProgress, workdir: Path, output: Path) -> Path:
         if not Path(output).is_file():
-            raise EngineError(msg("engine.no_image_written"))
+            raise EngineError(msg("engine.no_image_written"), reason="empty")
         return output
 
     def error_message(self, code: int, tail: list[str]) -> str:
@@ -1075,8 +1077,7 @@ class SdCppEngine(ImageEngine):
                 "error while loading shared libraries" in lower):
             m = re.search(r"([\w.+-]+\.(?:so[\w.]*|dll))", text)
             return msg("sdcpp.library_missing", detail=m.group(1) if m else hex(code & 0xFFFFFFFF))
-        if any(s in lower for s in ("out of memory", "outofdevicememory", "out_of_memory", "cudamalloc failed",
-                                    "failed to allocate", "bad_alloc")):
+        if any(s in lower for s in OUT_OF_MEMORY):
             return msg("sdcpp.out_of_memory")
         if any(s in lower for s in ("no vulkan devices", "vkcreateinstance", "no cuda-capable device",
                                     "cuda driver version is insufficient", "ggml_vulkan: no devices")):
@@ -1092,6 +1093,15 @@ class SdCppEngine(ImageEngine):
         if errors:
             return msg("engine.error_code_detail", code=str(code), detail=errors[0][:300])
         return _error_message(code, tail)
+
+    def error_reason(self, code: int, tail: list[str]) -> str:
+        text = "\n".join(tail).lower()
+        if any(s in text for s in OUT_OF_MEMORY):
+            return "memory"
+        started = code not in (STATUS_DLL_NOT_FOUND, STATUS_ENTRYPOINT_NOT_FOUND)
+        if started and (code > 0x7FFFFFFF or code < -0x7FFFFFFF):
+            return "crashed"
+        return super().error_reason(code, tail)
 
     # ---- one run for a workspace tool -------------------------------------------------------------
     def verify_models(self, argv: list[str], options: RunOptions) -> None:

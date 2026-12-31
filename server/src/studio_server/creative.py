@@ -59,6 +59,18 @@ i18n.register({
         "en": "Studio is busy or paused. Try again when the queue is free.",
         "de": "Studio ist beschäftigt oder pausiert. Versuche es bei freier Warteschlange erneut.",
     },
+    "creative.clip_memory": {
+        "en": "There is not enough memory for this clip. Close other programs, or choose a smaller format or the shortest length.",
+        "de": "Der Speicher reicht für diesen Clip nicht. Schließe andere Programme oder nimm ein kleineres Format oder die kürzeste Länge.",
+    },
+    "creative.clip_crashed": {
+        "en": "The video program stopped unexpectedly. Try again. If it happens again, a smaller format can help.",
+        "de": "Das Videoprogramm ist unerwartet abgebrochen. Versuch es noch einmal. Passiert es wieder, hilft vielleicht ein kleineres Format.",
+    },
+    "creative.clip_empty": {
+        "en": "The video program finished without a complete clip. Check the free space and try again.",
+        "de": "Das Videoprogramm ist fertig geworden, aber der Clip ist nicht vollständig. Prüf den freien Speicherplatz und versuch es noch einmal.",
+    },
     "creative.failed": {
         "en": "Render failed. Check under Models that the model and all its files are complete.",
         "de": "Rendern fehlgeschlagen. Prüfe unter Modelle, ob das Modell und alle seine Dateien vorhanden sind.",
@@ -414,6 +426,14 @@ class Later(HTTPException):
     def __init__(self, detail, soon=False, memory=False):
         super().__init__(409, detail)
         self.soon, self.memory = soon, memory
+
+
+class Failed(HTTPException):
+    """The engine could not make it. `why`: `EngineError.reason`, for the place that can offer a way out."""
+
+    def __init__(self, detail, why=""):
+        super().__init__(409, detail)
+        self.why = why
 
 
 def could_fit(studio, needed):
@@ -942,7 +962,8 @@ def register(app, studio):
             raise HTTPException(499) from exc
         except engine.EngineError as exc:
             log.warning("Render with %s failed: %s", item.name, engine.log_reason(exc))
-            raise HTTPException(409, str(exc) or i18n.msg("creative.failed")) from exc
+            text = i18n.msg(f"creative.clip_{exc.reason}") if exc.reason and item.kind == "video" else str(exc)
+            raise Failed(text or i18n.msg("creative.failed"), exc.reason) from exc
         finally:
             studio.workbench.release()
 

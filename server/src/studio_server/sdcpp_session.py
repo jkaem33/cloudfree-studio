@@ -127,7 +127,7 @@ def clip(folder, count, size, fps, output):
     paths = [folder/FRAME.format(i) for i in range(count)]
     there = sum(path.is_file() and not path.is_symlink() for path in paths)
     if there != count:
-        raise engine.EngineError(i18n.msg("sdcpp.frames_missing", got=there, wanted=count))
+        raise engine.EngineError(i18n.msg("sdcpp.frames_missing", got=there, wanted=count), reason="empty")
     codec, settings = platform_support.h264_encoder()
     with av.open(str(output), mode="w", format="mp4", options={"movflags": "+faststart"}) as target:
         track = target.add_stream(codec, rate=fps)

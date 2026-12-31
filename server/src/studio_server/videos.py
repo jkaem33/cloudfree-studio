@@ -39,6 +39,8 @@ from pydantic import BaseModel, Field
 from . import creative, cut_film, enterprise, film, i18n, image_tools, picture_film, platform_support, wan_clips
 from .engine import EngineCancelled
 from .i18n import msg
+from .image_sdcpp import SdCppEngine
+from .images import TRASH_NOTICE, parse_time
 from .security import PATH_BODY_LIMITS
 from .storage import filled, fitting, name_damaged, now_iso, read_json, replace, write_json
 
@@ -56,8 +58,8 @@ WAITING, RUNNING, DONE, FAILED, STOPPED = "waiting", "running", "done", "failed"
 WORKING = (WAITING, RUNNING)
 _NUMBERS = ("width", "height", "duration", "parts", "frames", "length", "seed", "strength", "seconds", "each", "tried", "expected")
 _NOTE = {
-    **dict.fromkeys(("kind", "state", "title", "prompt", "created_at", "started_at", "finished_at", "deleted_at", "model", "model_name",
-                     "size", "suffix", "error", "note", "follows"), str),
+    **dict.fromkeys(("kind", "state", "title", "prompt", "created_at", "started_at", "finished_at", "deleted_at", "noticed_at", "kept_at", "model", "model_name",
+                     "size", "suffix", "error", "why", "note", "follows", "joins"), str),
     **dict.fromkeys(_NUMBERS, (int, float)), "images": [str], "times": [(int, float)], "recipe": {},
 }
 _ID = re.compile(r"[0-9a-f]{16}")
@@ -113,6 +115,7 @@ i18n.register({
                         "de": "Die Clips dieses Films sind nicht mehr da. Mach ihn im Schnitt noch einmal."},
     "videos.cut_broken": {"en": "The film could not be ordered. Try it once more.",
                           "de": "Der Film ließ sich nicht in Auftrag geben. Versuch es noch einmal."},
+    "videos.joined": {"en": "{title} · in one piece", "de": "{title} · am Stück"},
     "videos.alone": {"en": "The video this one goes on from is not here any more.",
                      "de": "Das Video, das hier weitergeht, ist nicht mehr da."},
     "videos.idea_failed": {"en": "The idea could not be worked out. Try again.", "de": "Die Idee ließ sich nicht ausarbeiten. Versuch es noch einmal."},
@@ -122,6 +125,7 @@ i18n.register({
 
 class ClipIn(BaseModel):
     prompt: str = Field(min_length=1, max_length=3000)
+    title: str = Field(default="", max_length=200)  # what the person called it or wrote first; without it the words of the prompt count
     model: str | None = Field(default=None, max_length=61)
     size: Literal["832x512", "512x832", "512x512", "640x384", "384x640"] = "832x512"
     length: int = Field(default=2, ge=1, le=10)
@@ -186,12 +190,12 @@ def _stored(note: Path) -> dict[str, Any] | None:
     return filled(row, {"title": "", "prompt": "", "created_at": ""})
 
 
-def first_words(text: str) -> str:
+def first_words(text: str, most: int = 48) -> str:
     """A title from the description: its first few words."""
     line = " ".join(text.split())
-    if len(line) <= 48:
+    if len(line) <= most:
         return line.rstrip(".,;: ")
-    return line[:48].rsplit(" ", 1)[0].rstrip(".,;: ") + " …"
+    return line[:most].rsplit(" ", 1)[0].rstrip(".,;: ") + " …"
 
 
 class Body:
@@ -339,8 +343,8 @@ class Videos:
             "strength": None if entry and entry.backend == "sdcpp" else row.get("strength"),  # it had no effect there
             "percent": row.get("percent"), "expected": self.expected(row), "hold": row.get("hold"),
             "stopping": row["state"] == RUNNING and row["id"] in self.cancel and self.cancel[row["id"]].is_set(),
-            "cut": bool(row.get("cut")), "follows": row.get("follows"),
-            "error": " ".join(filter(None, (row.get("error"), goes_on))) or None, "note": row.get("note"),
+            "cut": bool(row.get("cut")), "follows": row.get("follows"), "joins": row.get("joins"),
+            "error": " ".join(filter(None, (row.get("error"), goes_on))) or None, "why": row.get("why"), "note": row.get("note"),
             "unfinished": bool(parts) and row["state"] == DONE, "favorite": bool(row.get("favorite")), "deleted_at": row.get("deleted_at"),
             "url": base + "/file" if path else None, "poster": base + "/poster" if poster else None,
             "type": _FILMS.get(row.get("suffix") or "") if path else None, "start": bool(row.get("start")),
@@ -454,6 +458,16 @@ class Videos:
         return {kind: {length: seconds for length, (parts, frames) in lengths.items()
                        if (seconds := clip_seconds(pace, parts, frames, kind == "picture", strength))} for kind in ("words", "picture")}
 
+    def guide(self) -> dict[str, dict[int, float]]:
+        """The same from the catalog, for each video model and before its first clip: rough, nobody measured it on this computer.
+        Draw Things gives no such times."""
+        backend = self.studio.engine
+        if not isinstance(backend, SdCppEngine):
+            return {}
+        return {e.id: {length: parts * backend.clip_seconds(e, 1, 1, frames)
+                       for length, (parts, frames) in (TEXT_LENGTHS if e.sdcpp["video"]["text_only"] else LENGTHS).items()}
+                for e in self.studio.models.cat.entries if e.role == "video" and e.backend == "sdcpp" and not e.retired}
+
     def upload(self, token: str) -> Path:
         path = self.root / f"{token}.upload"
         if not path.is_file() or path.is_symlink():
@@ -485,7 +499,7 @@ class Videos:
         if body.length not in model["lengths"]:
             raise HTTPException(422, msg("videos.length"))
         parts, frames = (TEXT_LENGTHS if model["text_only"] else LENGTHS)[body.length]
-        row = self._new("clip", first_words(body.prompt), prompt=body.prompt.strip(), model=model["id"], model_name=model["name"],
+        row = self._new("clip", first_words(body.title.strip(), 64) or first_words(body.prompt), prompt=body.prompt.strip(), model=model["id"], model_name=model["name"],
                         size=body.size, length=body.length, parts=parts, frames=frames,
                         strength=body.strength if model["template"] else None,
                         seed=body.seed if body.seed is not None else secrets.randbelow(2**32 - 100))
@@ -611,7 +625,9 @@ class Videos:
         if at > film.MAX_SECONDS:
             raise HTTPException(422, msg("videos.too_long"))
         width, height = ((chain[0].get(side) or 512) // 2 * 2 for side in ("width", "height"))
-        joined = self._cut(chain[0]["title"], cut_film.Cut(width=width, height=height, duration=at, edits=edits))
+        joined = self._cut(msg("videos.joined", title=chain[0]["title"]), cut_film.Cut(width=width, height=height, duration=at, edits=edits))
+
+        joined["joins"] = video_id
 
         def collect() -> None:
             for number, source in enumerate(sources):
@@ -650,7 +666,7 @@ class Videos:
         if old.get("cut"):  # its clips can be gigabytes: the same order gets another turn, not a copy of it
             if old["state"] == DONE:
                 raise HTTPException(409, msg("videos.cut_gone"))
-            old.update(state=WAITING, error=None, hold=None, tried=0, created_at=now_iso())
+            old.update(state=WAITING, error=None, why=None, hold=None, tried=0, created_at=now_iso())
             self.save(old)
             self.wake["film"].set()
             return self.view(old)
@@ -765,9 +781,57 @@ class Videos:
     def restore(self, video_id: str) -> dict[str, Any]:
         row = self.get(video_id)
         if row.get("deleted_at"):
+            row.pop("kept_at", None)
+            row.pop("noticed_at", None)
             self._move(row, None)
             self.tell(row)
         return self.view(row)
+
+    # ---- the deadline of the trash: like the one for pictures (images.py), a day after a notice ---------
+    def _deadline(self, row: dict[str, Any], days: int) -> tuple[datetime, datetime | None] | None:
+        """(when it may go, when the notice came); None if nobody knows how long it has been in the trash."""
+        since = parse_time(row.get("deleted_at"))
+        if since is None:
+            return None
+        since = max(since, parse_time(row.get("kept_at")) or since)
+        noticed = parse_time(row.get("noticed_at"))
+        if noticed is not None and noticed < since:
+            noticed = None
+        return max(since + timedelta(days=days), noticed + TRASH_NOTICE if noticed else since), noticed
+
+    def expire(self, days: int | None, now: datetime | None = None, at_once: bool = False) -> tuple[int, int]:
+        """Moves what is overdue to the Trash of the computer: only what was announced a day ago, or `at_once` right after
+        the person confirmed the deadline. Returns (newly announced, removed)."""
+        current, announced, removed = now or datetime.now().astimezone(), 0, 0
+        for row in [r for r in self.rows.values() if days and r.get("deleted_at")]:
+            deadline = self._deadline(row, days)
+            try:
+                if deadline is None or deadline[0] - TRASH_NOTICE > current:
+                    if row.pop("noticed_at", None):
+                        self.save(row, tell=False)
+                elif deadline[0] <= current and (at_once or deadline[1]):
+                    self.remove(row["id"], True)
+                    removed += 1
+                elif deadline[1] is None:
+                    row["noticed_at"] = current.isoformat()
+                    self.save(row, tell=False)
+                    announced += 1
+            except (HTTPException, OSError) as exc:
+                log.warning("A video could not leave the trash by itself: %s", type(exc).__name__)
+        return announced, removed
+
+    def due(self, days: int | None) -> list[datetime]:
+        """When the announced ones go."""
+        found = [d for r in self.rows.values() if days and r.get("deleted_at") and (d := self._deadline(r, days))]
+        return [at for at, noticed in found if noticed]
+
+    def keep_deleted(self) -> int:
+        """The announced ones stay: their deadline starts over."""
+        rows = [r for r in self.rows.values() if r.get("deleted_at") and r.pop("noticed_at", None)]
+        for row in rows:
+            row["kept_at"] = now_iso()
+            self.save(row, tell=False)
+        return len(rows)
 
     async def receive(self, request: Request, target: Path) -> None:
         self._tidy()
@@ -855,7 +919,7 @@ class Videos:
                 continue
             cancel = self.cancel[row["id"]] = asyncio.Event()
             started = time.monotonic()
-            row.update(state=RUNNING, percent=None, error=None, hold=None, started_at=now_iso(), tried=int(row.get("tried") or 0) + 1)
+            row.update(state=RUNNING, percent=None, error=None, why=None, hold=None, started_at=now_iso(), tried=int(row.get("tried") or 0) + 1)
             try:
                 self.save(row)
             except OSError:  # a full disk: it waits until there is space again
@@ -917,7 +981,7 @@ class Videos:
             raise
         except HTTPException as exc:
             row.update(state=STOPPED if exc.status_code == 499 else FAILED, percent=None, hold=None,
-                       error=None if exc.status_code == 499 else str(exc.detail))
+                       error=None if exc.status_code == 499 else str(exc.detail), why=getattr(exc, "why", None) or None)
         except Exception as exc:  # noqa: BLE001 - one broken order must not end the queue
             log.exception("A video could not be made (%s)", row["kind"])
             row.update(state=FAILED, percent=None, hold=None,
@@ -1050,7 +1114,7 @@ class Videos:
                 if exc.memory:
                     row["refused"] = row.get("refused", 0) + 1
                     if row["refused"] >= REFUSALS:
-                        raise HTTPException(409, exc.detail) from exc
+                        raise creative.Failed(exc.detail, "memory") from exc
                 if part == 0 or cancel.is_set():
                     raise
                 pause = RETRY[0] if exc.soon else RETRY[2]
@@ -1147,7 +1211,7 @@ def register(app: Any, studio: Any) -> Videos:
         except HTTPException as exc:
             models, blocked = [], str(exc.detail)
         # the rows last: a video that gets done while the models are looked up would come back as unfinished
-        return {"videos": rows(), "models": models, "blocked": blocked, "trash": sum(1 for r in videos.rows.values() if r.get("deleted_at"))}
+        return {"videos": rows(), "models": models, "guide": videos.guide(), "blocked": blocked, "trash": sum(1 for r in videos.rows.values() if r.get("deleted_at"))}
 
     @app.post(ENDPOINT, status_code=201)
     async def new_clip(body: ClipIn):

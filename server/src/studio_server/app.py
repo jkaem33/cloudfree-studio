@@ -91,7 +91,7 @@ from .chat_html import chat_html, file_names as html_file_names, load_image
 from .chat_meter import chat_meter
 from . import local_api as local_api_module
 from .update_check import UPDATE_REMOTES, UpdateError, UpdateLockMiddleware, UpdateManager, current_version
-from .images import ImageStore, sheet_label, sheet_number
+from .images import ImageStore, parse_time, sheet_label, sheet_number
 from .integrity import ModelManifest
 from .jobs import FAILED, MAX_SEED, JobError, JobManager
 from .logs import ErrorRing, attach, detach
@@ -949,6 +949,7 @@ class Studio:
         return removed
 
     async def purge_trash_async(self) -> int:
+        self.expire_videos(at_once=True)
         removed = await asyncio.to_thread(self.purge_trash)
         if removed:
             self.bus.publish("gallery", {"counts": self.images.counts()})
@@ -970,12 +971,28 @@ class Studio:
             log.info("Trash: %d images permanently deleted after %d days", removed, days)
         return announced, removed
 
+    def expire_videos(self, at_once: bool = False) -> int:
+        announced, removed = self.videos.expire(self.einstellungen.get("papierkorb_tage"), at_once=at_once)
+        if announced or removed:
+            log.info("Trash: %d videos announced, %d moved to the Trash of the computer", announced, removed)
+        return announced + removed
+
     async def expire_trash_async(self) -> None:
+        videos = self.expire_videos()
         announced, removed = await asyncio.to_thread(self.expire_trash)
         if removed:
             self.bus.publish("gallery", {"counts": self.images.counts()})
-        if announced or removed:
+        if announced or removed or videos:
             self.publish_status()
+
+    def trash_due(self) -> dict[str, Any] | None:
+        """What the deadline removes next: `count` pictures and `videos`, the first of them `at`."""
+        days = self.einstellungen.get("papierkorb_tage")
+        pictures, videos = self.images.trash_due(days), self.videos.due(days)
+        if not pictures and not videos:
+            return None
+        first = min(d for d in (*videos, parse_time(pictures["at"]) if pictures else None) if d)
+        return {"count": pictures["count"] if pictures else 0, "videos": len(videos), "at": first.isoformat(), "days": days}
 
     def settings_view(self) -> dict[str, Any]:
         view = self.einstellungen.view()
@@ -1400,9 +1417,9 @@ class Studio:
             "closing": closing.sentences(self),
             "estimates": self.estimates(),
             "images_total": self.images.count(),
-            # images that the trash deadline deletes next, or None
             "backup_overdue": self.backups.auto.overdue(),
-            "trash_due": self.images.trash_due(self.einstellungen.get("papierkorb_tage")),
+            # what the trash deadline removes next, or None
+            "trash_due": self.trash_due(),
             # UI language (also for the Mac app: menus and alerts follow it)
             "language": self.einstellungen.language,
             # Model manager: active chat model, downloads, first-run onboarding (models.py)
@@ -2045,6 +2062,7 @@ def create_app(
     from . import films, guided, videos
     creative.register(app, studio)
     studio.videos = videos.register(app, studio)
+    studio.expire_videos()
     guided.register(app, studio)
     films.register(app, studio)
     layers.register(app, settings)
@@ -3298,8 +3316,8 @@ def create_app(
 
     @app.post("/api/papierkorb/behalten")
     async def keep_trash():
-        """Keep the images the deadline has announced: it starts over for them."""
-        count = await asyncio.to_thread(studio.images.keep_trash)
+        """Keep the images and videos the deadline has announced: it starts over for them."""
+        count = await asyncio.to_thread(studio.images.keep_trash) + studio.videos.keep_deleted()
         studio.publish_status()
         return {"count": count}
 
@@ -3459,6 +3477,11 @@ def _validation_message(exc: RequestValidationError) -> str:
     # (e.g. an object where text belongs) is an invalid value for that field
     if kind == "json_invalid" or (kind in ("model_attributes_type", "dict_type") and not field):
         return msg("app.validation.invalid_json")
+    ctx = err.get("ctx") or {}
+    for limit, which in (("le", "too_large"), ("ge", "too_small")):
+        if field and isinstance(ctx.get(limit), int):
+            number = f"{ctx[limit]:,}"
+            return msg(f"app.validation.{which}", field=field, limit=number if i18n.current_lang() == "en" else number.replace(",", "."))
     if field:
         return msg("app.validation.invalid_value", field=field)
     return msg("app.validation.invalid")

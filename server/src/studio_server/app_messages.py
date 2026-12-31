@@ -201,6 +201,8 @@ i18n.register({
         "de": "Unbekannte Qualität. Erlaubt: entwurf.",
     },
     "app.validation.invalid_json": {"en": "Invalid JSON in the request.", "de": "Ungültiges JSON in der Anfrage."},
+    "app.validation.too_large": {"en": "“{field}” can be at most {limit}.", "de": "„{field}“ darf höchstens {limit} sein."},
+    "app.validation.too_small": {"en": "“{field}” must be at least {limit}.", "de": "„{field}“ muss mindestens {limit} sein."},
     "app.validation.invalid_value": {"en": "Invalid value for “{field}”.", "de": "Ungültiger Wert für „{field}“."},
     # Field names in validation errors
     "app.field.content": {"en": "Message", "de": "Nachricht"},
@@ -213,7 +215,7 @@ i18n.register({
     "app.field.preset": {"en": "Quality", "de": "Qualität"},
     "app.field.width": {"en": "Width", "de": "Breite"},
     "app.field.height": {"en": "Height", "de": "Höhe"},
-    "app.field.seed": {"en": "Seed", "de": "Seed"},
+    "app.field.seed": {"en": "Start number", "de": "Startzahl"},
     "app.field.parent_id": {"en": "Source job", "de": "Ausgangsauftrag"},
     "app.field.spaeter": {"en": "Render later", "de": "Später rechnen"},
     "app.field.strength": {"en": "Strength", "de": "Stärke"},

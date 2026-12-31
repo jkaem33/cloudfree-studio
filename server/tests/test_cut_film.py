@@ -254,9 +254,10 @@ def test_a_broken_order_leaves_nothing_behind(client, data):
     assert not client.get(videos.ENDPOINT).json()["videos"] and not (root.is_dir() and list(root.glob("*.*")))
 
 
-def test_the_policy_can_refuse_it(client, red, monkeypatch):
+def test_a_policy_against_video_models_leaves_the_cut(client, red, monkeypatch):
     monkeypatch.setattr(enterprise, "tool_allowed", lambda name: False)
-    assert client.post(videos.ENDPOINT + "/cut", content=body([red], edits=[edit(0, 0, 2, 0)])).status_code == 403
+    assert client.post(videos.ENDPOINT + "/cut", content=body([red], edits=[edit(0, 0, 2, 0)])).status_code == 201
+    assert client.post(videos.ENDPOINT + "/film", json={"images": ["x"]}).status_code == 403
 
 
 def test_a_clip_and_what_it_goes_on_from_become_one(client, tmp_path):
@@ -267,7 +268,7 @@ def test_a_clip_and_what_it_goes_on_from_become_one(client, tmp_path):
     for before, after in zip(kept, kept[1:]):
         rows[after["id"]]["follows"] = before["id"]
     order = client.post(f"{videos.ENDPOINT}/{kept[2]['id']}/join").json()
-    assert order["title"] == "Anfang" and order["cut"]
+    assert order["title"] == "Anfang · am Stück" and order["cut"] and order["joins"] == kept[2]["id"]
     done = one(client, order["id"], "done", "failed")
     # the first picture of what goes on is the last one of what came before: it is there once
     assert done["state"] == "done" and (done["width"], done["height"]) == (320, 180) and done["duration"] == pytest.approx(6 - 2 / 24, abs=.05)

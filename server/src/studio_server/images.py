@@ -623,7 +623,7 @@ class ImageStore:
         current = now or datetime.now(timezone.utc)
         return self._delete_for_good([
             (entry_id, meta) for entry_id, meta in self._trash_entries()
-            if (trashed := _parse_time(meta.get("trashed_at"))) is not None
+            if (trashed := parse_time(meta.get("trashed_at"))) is not None
             and (current - trashed).total_seconds() >= days * 86400
         ])
 
@@ -665,13 +665,13 @@ class ImageStore:
     def _deadline_of(self, entry_id: str, meta: dict[str, Any], days: int) -> tuple[datetime, datetime | None] | None:
         """(when it may go, when the notice came); None without a readable date."""
         state = self._load_deadlines()
-        since = _parse_time(meta.get("trashed_at"))
+        since = parse_time(meta.get("trashed_at"))
         if since is None:
             return None
-        kept = _parse_time(state["kept"].get(entry_id))
+        kept = parse_time(state["kept"].get(entry_id))
         if kept is not None and kept > since:
             since = kept
-        noticed = _parse_time(state["noticed"].get(entry_id))
+        noticed = parse_time(state["noticed"].get(entry_id))
         if noticed is not None and noticed < since:
             noticed = None  # from an earlier stay in the Trash
         due = since + timedelta(days=days)
@@ -796,7 +796,7 @@ def _thumb_name(filename: str) -> str:
     return f"{os.path.splitext(filename)[0]}.webp"
 
 
-def _parse_time(value: Any) -> datetime | None:
+def parse_time(value: Any) -> datetime | None:
     """ISO time from the metadata (with "Z" or a time zone); without a zone UTC applies."""
     if not isinstance(value, str) or not value:
         return None

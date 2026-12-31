@@ -58,7 +58,7 @@ def test_job_validation(client):
     r = client.post("/api/jobs", json={"prompt": "x", "preset": "turbo", "width": 1216, "height": 896})
     assert r.status_code == 422 and "Qualität" in r.json()["detail"]
     r = client.post("/api/jobs", json={"prompt": "x", "preset": "entwurf", "width": 1216, "height": 896, "seed": 2**32})
-    assert r.status_code == 422 and r.json()["detail"] == "Ungültiger Wert für „Seed“."
+    assert r.status_code == 422 and r.json()["detail"] == "„Startzahl“ darf höchstens 4.294.967.295 sein."
     r = client.post("/api/jobs", json={"prompt": "  ", "preset": "entwurf", "width": 1216, "height": 896})
     assert r.status_code == 422 and r.json()["detail"] == "Der Prompt ist leer."
     r = client.post("/api/jobs", content="kein json", headers={"content-type": "application/json"})
