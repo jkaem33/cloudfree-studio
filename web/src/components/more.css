@@ -304,7 +304,8 @@
   font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }
-.pk-sec > .bt-sub {
+.pk-sec > .bt-sub,
+.pk-sec > .pk-warn {
   clear: both;
 }
 .pk-text {
@@ -413,4 +414,13 @@
 }
 .pk-done p {
   margin: 0;
+}
+.pk-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pk-names {
+  display: block;
+  color: var(--ink-3);
 }

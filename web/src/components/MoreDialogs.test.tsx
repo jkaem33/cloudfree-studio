@@ -226,6 +226,44 @@ it('shows what an import would do and changes nothing before the click', async (
   expect(select.value).toBe('both')
 })
 
+it('settles a large package in one click, and names what stays out, what goes off and what was taken', async () => {
+  answers['/api/pack'] = contents
+  const skill = (n: number, more = {}) => ({ name: `Skill ${n}`, text: 'x', state: 'exists', here: 'y', on: n < 2, ...more })
+  answers['/api/pack/read'] = {
+    token: 't2', name: 'Second computer', note: '', studio: '4.0.1', created_at: null,
+    sections: [{ id: 'skills', name: 'Skills', both: true, max: 30, room: 1, items: [skill(0), skill(1), skill(2), skill(3, { state: 'new', here: null }), skill(4, { state: 'new', here: null })] }],
+    left: [{ section: 'skills', name: 'Skills', reason: 'at most 30', names: ['Offers', 'Travel'], more: 5 }],
+  }
+  answers['/api/pack/apply'] = {
+    added: 1, replaced: 3, failed: [4, 5].map((n) => ({ section: 'skills', name: `Skill ${n}`, reason: 'No room.' })),
+    done: [0, 1, 2, 3].map((n) => ({ section: 'Skills', name: `Skill ${n}`, do: n < 3 ? 'replaced' : 'added', off: true })),
+  }
+  await open('pack')
+  await click(document.querySelectorAll<HTMLElement>('.us-bar [role=radio]')[1])
+  const field = document.querySelector<HTMLInputElement>('dialog input[type=file]')!
+  Object.defineProperty(field, 'files', { value: [new File(['{}'], 'a.cfspack')] })
+  act(() => { field.dispatchEvent(new Event('change', { bubbles: true })) })
+  await settle()
+  expect(text()).toContain('at most 30Offers, Travel, 5 more')
+  expect(text()).toContain('There is room for only one more here, at most 30 in all.')
+  expect(text()).toContain('You have 3 of them already')
+  expect(text()).not.toContain('Switched on now')
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) => b.textContent === label)!
+  await click(button('Replace all of mine'))
+  expect([...document.querySelectorAll<HTMLSelectElement>('dialog select')].map((s) => s.value)).toEqual(['replace', 'replace', 'replace'])
+  expect(text()).toContain('Switched on now, off after the import until you have read the new text: Skill 0, Skill 1')
+  await click(button('Keep all of mine'))
+  expect([...document.querySelectorAll<HTMLSelectElement>('dialog select')].map((s) => s.value)).toEqual(['keep', 'keep', 'keep'])
+  await click(document.querySelector<HTMLButtonElement>('dialog .btn--primary')!)
+  // for the page that loads next
+  const result = JSON.parse(sessionStorage.getItem('studio.pack.result')!).imported
+  expect(result.mine).toEqual([0, 1, 2].map((n) => ({ section: 'Skills', name: `Skill ${n}` })))
+  expect(result.failed).toHaveLength(3)
+  act(() => root.render(null))
+  await open()
+  for (const part of ['4 entries imported.', 'NewSkills: Skill 3', 'ReplacedSkills: Skill 0, Skill 1, Skill 2', 'Switched offRead them', 'Yours keptSkills: Skill 0', 'No room.Skill 4, Skill 5', 'Offers, Travel, 5 more']) expect(text()).toContain(part)
+})
+
 it('opens with the result after the page has loaded again, and offers to take it back', async () => {
   sessionStorage.setItem('studio.pack.result', JSON.stringify({ imported: { added: 2, replaced: 1, failed: [{ name: 'Odd', reason: 'full' }] } }))
   answers['/api/pack'] = { ...contents, undo: { at: '2026-12-30T10:00:00Z', name: 'Office', count: 3 } }

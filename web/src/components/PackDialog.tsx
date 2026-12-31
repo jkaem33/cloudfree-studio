@@ -16,17 +16,22 @@ interface Contents {
   undo: Undo | null
 }
 type Choice = 'add' | 'keep' | 'replace' | 'both'
-interface PreviewItem { name: string; text: string; state: 'new' | 'same' | 'exists'; here: string | null }
+/** `on`: yours is a skill that is switched on; replacing switches it off. */
+interface PreviewItem { name: string; text: string; state: 'new' | 'same' | 'exists'; here: string | null; on?: boolean }
+/** `names`: those that found no room, `more` of them only counted. */
+interface Left { section: string; name: string; reason: string; names?: string[]; more?: number }
 export interface Preview {
   token: string
   name: string
   note: string
   studio: string
   created_at: string | null
-  sections: { id: string; name: string; both: boolean; items: PreviewItem[] }[]
-  left: { section: string; name: string; reason: string }[]
+  /** `room`: so many new ones still fit, of `max`. */
+  sections: { id: string; name: string; both: boolean; items: PreviewItem[]; max?: number; room?: number }[]
+  left: Left[]
 }
-interface Result { added: number; replaced: number; failed: { name: string; reason: string }[] }
+interface Entry { section: string; name: string; do?: 'added' | 'replaced'; off?: boolean }
+interface Result { added: number; replaced: number; failed: Left[]; done?: Entry[]; mine?: Entry[] }
 
 /** What an import or its undo did. The page loads again in between, so that every list on it is new. */
 const RESULT = 'studio.pack.result'
@@ -214,9 +219,16 @@ function Import({ undo, result, busy, run }: { undo: Undo | null; result: PackRe
 
   const apply = () => run(async () => {
     await flushed()
-    const done = (await save('/api/pack/apply', { token: preview?.token, choices, skills_on: skillsOn })) as Result
-    reloadWith({ imported: done })
+    if (!preview) return
+    const done = (await save('/api/pack/apply', { token: preview.token, choices, skills_on: skillsOn })) as Result
+    // the page is new afterwards: all that is missing is said there by name
+    const mine = preview.sections.flatMap((s) => s.items.filter((item, n) => item.state === 'exists' && choices[s.id][n] === 'keep').map(({ name }) => ({ section: s.name, name })))
+    reloadWith({ imported: { ...done, failed: [...done.failed, ...preview.left], mine } })
   })
+  const met = preview?.sections.flatMap((s) => s.items.filter((item) => item.state === 'exists')).length ?? 0
+  const chooseAll = (choice: 'keep' | 'replace') => setChoices((old) => Object.fromEntries(
+    (preview?.sections ?? []).map((s) => [s.id, s.items.map((item, n) => (item.state === 'exists' ? choice : old[s.id][n]))]),
+  ))
   const takeBack = () => run(async () => {
     await flushed()
     reloadWith((await save('/api/pack/undo', {})) as { undone: number; kept: string[] })
@@ -238,6 +250,7 @@ function Import({ undo, result, busy, run }: { undo: Undo | null; result: PackRe
           </button>
         </div>
       )}
+      {result && !preview && 'imported' in result && <Names result={result.imported} />}
       <p className="bk__text">{tr('appMore.pack.importHint')}</p>
       <FileField label={tr('appMore.pack.file')} files={[]} accept=".cfspack,application/json" disabled={busy} onFiles={(files) => void read(files[0])} />
       {busy && !preview && <p className="us-wait"><Spinner size={16} /></p>}
@@ -251,9 +264,20 @@ function Import({ undo, result, busy, run }: { undo: Undo | null; result: PackRe
             {preview.note && <blockquote>{preview.note}</blockquote>}
           </div>
           <p className="pk-warn pk-warn--box"><TriangleAlert width={16} height={16} aria-hidden /> <span>{tr('appMore.pack.foreign')}</span></p>
+          <LeftOut left={preview.left} />
+          {met > 1 && (
+            <div className="pk-undo">
+              <span>{tr('appMore.pack.exist', { count: met })}</span>
+              <span className="pk-bulk">
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => chooseAll('keep')}>{tr('appMore.pack.allMine')}</button>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => chooseAll('replace')}>{tr('appMore.pack.allTheirs')}</button>
+              </span>
+            </div>
+          )}
           {preview.sections.map((s) => (
             <fieldset key={s.id} className="pk-sec">
               <legend>{s.name}</legend>
+              <Room section={s} choices={choices[s.id]} />
               {s.id === 'instruction' && <p className="bt-sub">{tr('appMore.pack.instructionHint')}</p>}
               <ul>
                 {s.items.map((item, n) => (
@@ -266,14 +290,9 @@ function Import({ undo, result, busy, run }: { undo: Undo | null; result: PackRe
                   {tr('appMore.pack.skillsOn')}
                 </label>
               )}
+              {s.id === 'skills' && !skillsOn && <GoesOff names={s.items.filter((item, n) => item.on && choices[s.id][n] === 'replace').map((item) => item.name)} />}
             </fieldset>
           ))}
-          {preview.left.length > 0 && (
-            <section className="pk-sec">
-              <h3>{tr('appMore.pack.left')}</h3>
-              <ul>{preview.left.map((x, n) => <li key={n}>{x.name}: {x.reason}</li>)}</ul>
-            </section>
-          )}
           <button type="button" className="btn btn--primary" disabled={!count || busy} onClick={() => void apply()}>
             {busy && <Spinner size={15} />}
             {count ? tr('appMore.pack.take', { count }) : tr('appMore.pack.takeNone')}
@@ -283,6 +302,40 @@ function Import({ undo, result, busy, run }: { undo: Undo | null; result: PackRe
       )}
     </>
   )
+}
+
+/** What does not come along, by name and with the reason. */
+function LeftOut({ left }: { left: Left[] }) {
+  const tr = useT()
+  if (!left.length) return null
+  // twenty that found no room are one line with twenty names
+  const lines: { said: string; names: string[] }[] = []
+  for (const reason of new Set(left.filter((x) => !x.names).map((x) => x.reason))) {
+    const names = left.filter((x) => !x.names && x.reason === reason).map((x) => x.name)
+    lines.push(names.length > 1 ? { said: reason, names } : { said: `${names[0]}: ${reason}`, names: [] })
+  }
+  for (const { name, reason, names, more } of left) if (names) lines.push({ said: `${name}: ${reason}`, names: more ? [...names, tr('appMore.pack.more', { count: more })] : names })
+  return (
+    <section className="pk-sec">
+      <h3>{tr('appMore.pack.left')}</h3>
+      <ul>
+        {lines.map(({ said, names }) => <li key={said}>{said}{names.length > 0 && <span className="pk-names">{names.join(', ')}</span>}</li>)}
+      </ul>
+    </section>
+  )
+}
+
+/** Said before the click: the server takes the first ones that fit and names the others afterwards. */
+function Room({ section, choices }: { section: Preview['sections'][number]; choices: Choice[] }) {
+  const tr = useT()
+  const { room, max = 0 } = section
+  if (room === undefined || choices.filter((c) => c === 'add' || c === 'both').length <= room) return null
+  return <p className="pk-warn pk-warn--box"><TriangleAlert width={16} height={16} aria-hidden /> <span role="status">{room ? tr('appMore.pack.noRoom', { count: room, max }) : tr('appMore.pack.full', { max })}</span></p>
+}
+
+function GoesOff({ names }: { names: string[] }) {
+  const tr = useT()
+  return names.length ? <p className="pk-warn pk-warn--box"><TriangleAlert width={16} height={16} aria-hidden /> <span role="status">{tr('appMore.pack.goesOff', { names: names.join(', ') })}</span></p> : null
 }
 
 function dateOf(value: string | null): string {
@@ -339,11 +392,37 @@ function Done({ result }: { result: PackResult }) {
       </div>
     )
   }
-  const { added, replaced, failed } = result.imported
   return (
     <div className="pk-done" role="status">
-      <p>{tr('appMore.pack.imported', { count: added + replaced })}</p>
-      {failed.length > 0 && <ul>{failed.map((f, n) => <li key={n}>{f.name}: {f.reason}</li>)}</ul>}
+      <p>{tr('appMore.pack.imported', { count: result.imported.added + result.imported.replaced })}</p>
     </div>
+  )
+}
+
+/** Everything the import did and did not do, by name. */
+function Names({ result }: { result: Result }) {
+  const tr = useT()
+  const { failed, done = [], mine = [] } = result
+  return (
+    <>
+      <Named title={tr('appMore.pack.added')} entries={done.filter((e) => e.do === 'added')} />
+      <Named title={tr('appMore.pack.replaced')} entries={done.filter((e) => e.do === 'replaced')} />
+      <Named title={tr('appMore.pack.off')} hint={tr('appMore.pack.offHint')} entries={done.filter((e) => e.off)} />
+      <Named title={tr('appMore.pack.mine')} entries={mine} />
+      <LeftOut left={failed} />
+    </>
+  )
+}
+
+/** Names by section: "Skills: Minutes, Offers". */
+function Named({ title, hint, entries }: { title: string; hint?: string; entries: Entry[] }) {
+  if (!entries.length) return null
+  const sections = [...new Set(entries.map((e) => e.section))]
+  return (
+    <section className="pk-sec">
+      <h3>{title}</h3>
+      {hint && <p className="bt-sub">{hint}</p>}
+      <ul>{sections.map((s) => <li key={s}>{s}: {entries.filter((e) => e.section === s).map((e) => e.name).join(', ')}</li>)}</ul>
+    </section>
   )
 }

@@ -66,6 +66,7 @@ SUFFIX = ".cfspack"
 FILE_BYTES = 2 * 1024 * 1024
 NAME_MAX = 80
 NOTE_MAX = 1000
+LEFT_NAMED = 100  # so many that found no room are named, the others counted
 TITLE_MAX = 80  # shown for an entry without a name of its own
 
 READ_PATH = PREFIX + "/read"
@@ -120,7 +121,9 @@ texts({
     "pack.no_undo": {"en": "There is no import to undo.", "de": "Es gibt keinen Import zum Rückgängigmachen."},
     "pack.bad.entry": {"en": "damaged or too long", "de": "beschädigt oder zu lang"},
     "pack.bad.unknown": {"en": "this Studio does not know it", "de": "kennt dieses Studio nicht"},
-    "pack.bad.many": {"en": "more than {max} entries, the rest was left out", "de": "mehr als {max} Einträge, der Rest fehlt"},
+    "pack.bad.many": {"en": "Studio holds at most {max} of them, so these stay out", "de": "Studio fasst höchstens {max} davon, deshalb bleiben diese draußen"},
+    "pack.bad.twice": {"en": "is in it twice, only the first one counts", "de": "steht zweimal darin, nur der erste Eintrag zählt"},
+    "pack.bad.meanwhile": {"en": "is here meanwhile, with another text", "de": "gibt es hier inzwischen schon, mit anderem Text"},
     "pack.bad.full": {"en": "no room: at most {max} fit", "de": "kein Platz: höchstens {max} passen"},
 })
 
@@ -336,6 +339,14 @@ class Section:
     def own(self) -> list[_Entry]:
         raise NotImplementedError
 
+    def used(self) -> int:
+        """So many of `max` places are taken."""
+        return 0
+
+    def is_on(self, entry: _Entry) -> bool:
+        """Is the own entry it would replace switched on? Replacing a skill switches it off, so the page says so first."""
+        return False
+
     def match(self, entry: _Entry) -> _Entry | None:
         raise NotImplementedError
 
@@ -379,6 +390,9 @@ class _Store(Section):
 
     def own(self) -> list[_Entry]:
         return [e for i in self.store.list() if (e := self._entry(i))]
+
+    def used(self) -> int:
+        return len(self.store.list())
 
     def match(self, entry: _Entry) -> _Entry | None:
         item = self._find(entry.title())
@@ -436,6 +450,10 @@ class Personas(_Store):
 
 class Skills(_Store):
     id, entry, max, store_name = "skills", SkillEntry, skills.SKILLS_MAX, "skills"
+
+    def is_on(self, entry: _Entry) -> bool:
+        item = self._find(entry.title())
+        return item is not None and item["enabled"]
 
 
 class Manners(_Store):
@@ -551,6 +569,9 @@ class _Page(Section):
 
     def own(self) -> list[_Entry]:
         return [e for i in self.items if (e := self._entry(i))]
+
+    def used(self) -> int:
+        return len(self.items)
 
     def match(self, entry: _Entry) -> _Entry | None:
         at = self._at(entry)
@@ -684,7 +705,13 @@ def _no_constant(name: str) -> float:
     raise ValueError(name)  # NaN and Infinity are no JSON
 
 
-def read_pack(data: bytes) -> tuple[dict[str, Any], dict[str, list[_Entry]], list[dict[str, str]]]:
+def _named(item: Any) -> str:
+    """What the person knows an entry by that is not used: its name, else how it begins."""
+    said = (item.get("name") or item.get("text")) if isinstance(item, dict) else None
+    return _clean_line(visible(said[:1000]), 60) if isinstance(said, str) else ""
+
+
+def read_pack(data: bytes) -> tuple[dict[str, Any], dict[str, list[_Entry]], list[dict[str, Any]]]:
     """(head, entries by section, what was left out). PackError if nothing of it can be used."""
     if len(data) > FILE_BYTES:
         raise PackError(msg("pack.too_big", limit=FILE_BYTES // 2**20))
@@ -706,7 +733,7 @@ def read_pack(data: bytes) -> tuple[dict[str, Any], dict[str, list[_Entry]], lis
 
     known = {s.id: s for s in SECTIONS}
     content: dict[str, list[_Entry]] = {}
-    left: list[dict[str, str]] = []
+    left: list[dict[str, Any]] = []
     for name, raw in pack["content"].items():
         kind = known.get(name)
         if kind is None:
@@ -717,22 +744,24 @@ def read_pack(data: bytes) -> tuple[dict[str, Any], dict[str, list[_Entry]], lis
             left.append({"section": name, "name": label, "reason": msg("pack.bad.entry")})
             continue
         if len(raw) > kind.max:
-            left.append({"section": name, "name": label, "reason": msg("pack.bad.many", max=kind.max)})
+            rest = raw[kind.max:]
+            left.append({"section": name, "name": label, "reason": msg("pack.bad.many", max=kind.max),
+                         "names": [_named(i) or "?" for i in rest[:LEFT_NAMED]], "more": max(len(rest) - LEFT_NAMED, 0)})
         entries: list[_Entry] = []
-        seen: set[str] = set()
+        seen: dict[str, _Entry] = {}
         for item in raw[:kind.max]:
             try:
                 entry = kind.entry.model_validate(item)
             except ValidationError:
-                title = item.get("name") if isinstance(item, dict) else None
-                left.append({"section": name, "name": _clean_line(visible(title), 60) if isinstance(title, str) and title.strip() else label,
-                             "reason": msg("pack.bad.entry")})
+                left.append({"section": name, "name": _named(item) or label, "reason": msg("pack.bad.entry")})
                 continue
             # saved texts have no name: two may begin alike
             key = entry.text_view() if name == "prompts" else entry.title().casefold()
             if key not in seen:
-                seen.add(key)
+                seen[key] = entry
                 entries.append(entry)
+            elif seen[key].model_dump() != entry.model_dump():
+                left.append({"section": name, "name": entry.title(), "reason": msg("pack.bad.twice")})
         if entries:
             content[name] = entries
     if not content:
@@ -808,9 +837,10 @@ class Packs:
                 here = section.match(entry)
                 state = "new" if here is None else "same" if here.model_dump() == entry.model_dump() else "exists"
                 items.append({"name": entry.title(), "text": entry.text_view(), "state": state,
-                              "here": here.text_view() if here is not None and state == "exists" else None})
+                              "here": here.text_view() if here is not None and state == "exists" else None, "on": state == "exists" and section.is_on(entry)})
             if items:
-                sections.append({"id": section.id, "name": msg(f"pack.section.{section.id}"), "both": section.both, "items": items})
+                sections.append({"id": section.id, "name": msg(f"pack.section.{section.id}"), "both": section.both, "items": items,
+                                 "max": section.max, "room": max(section.max - section.used(), 0)})
         return {"token": token, **head, "sections": sections, "left": left}
 
     def apply(self, body: ApplyIn) -> dict[str, Any]:
@@ -835,8 +865,11 @@ class Packs:
                         if choice == "keep":
                             continue
                         here = section.match(entry)
-                        if here is not None and (choice == "add" or here.model_dump() == entry.model_dump()):
-                            continue  # there meanwhile: nothing is replaced without the choice for it
+                        if here is not None and here.model_dump() == entry.model_dump():
+                            continue
+                        if here is not None and choice == "add":  # there meanwhile: nothing is replaced without the choice for it
+                            failed.append({"section": section.id, "name": entry.title(), "reason": msg("pack.bad.meanwhile")})
+                            continue
                         try:
                             if here is not None and choice == "both":
                                 entry = self._renamed(section, entry)
@@ -855,11 +888,13 @@ class Packs:
                     failed.append({"section": section.id, "name": msg(f"pack.section.{section.id}"), "reason": getattr(exc, "strerror", None) or str(exc)})
             for step in steps:
                 counts[step["do"]] += 1
+            done = [{"section": msg(f"pack.section.{s['section']}"), "name": s["name"], "do": s["do"],
+                     "off": s["section"] == "skills" and not body.skills_on} for s in steps]
             if steps:
                 self._read = None
             if note is not None and note != steps:
                 self._correct_note(head["name"], steps, earlier)
-            return {**counts, "failed": failed, "undo": self.undo_view()}
+            return {**counts, "done": done, "failed": failed, "undo": self.undo_view()}
 
     def _save_note(self, name: str, steps: list[dict[str, Any]]) -> None:
         write_json(self.undo_path, {"version": NOTE_VERSION, "at": now_iso(), "name": name, "steps": steps}, mode=0o600)

@@ -136,8 +136,9 @@ def test_an_existing_entry_is_kept_replaced_or_joined(full):
     preview = read(full, data)
     assert states(preview) == {"skills": ["exists"], "workflows": ["exists"], "prompts": ["same"]}
     assert preview["sections"][0]["items"][0]["here"].endswith("Schreib ein Protokoll.")
-    # "add" is no permission to replace
-    assert apply(full, preview, {"skills": ["add"]})["added"] == 0
+    # "add" is no permission to replace, and that is said
+    result = apply(full, preview, {"skills": ["add"]})
+    assert result["added"] == 0 and [f["name"] for f in result["failed"]] == ["Protokoll"]
     assert apply(full, preview)["replaced"] == 0 and full.get("/api/pack").json()["undo"] is None
     result = apply(full, preview, {"skills": ["both"], "workflows": ["replace"], "prompts": ["add"]}, skills_on=True)
     assert (result["added"], result["replaced"]) == (1, 1)
@@ -150,8 +151,11 @@ def test_an_existing_entry_is_kept_replaced_or_joined(full):
 
 
 def test_a_replaced_skill_is_switched_off_and_undo_brings_back_text_and_switch(full):
-    preview = read(full, make({"skills": [{**SKILL, "text": "Fremd"}]}))
-    apply(full, preview, {"skills": ["replace"]})
+    preview = read(full, make({"skills": [{**SKILL, "text": "Fremd"}, {**SKILL, "name": "Neu"}], "workflows": [{"name": "Brief", "steps": "c"}]}))
+    assert [i["on"] for s in preview["sections"] for i in s["items"]] == [True, False, False]  # the page says before that it goes off
+    done = apply(full, preview, {"skills": ["replace", "add"], "workflows": ["replace"]})["done"]
+    assert done == [{"section": "Skills", "name": "Protokoll", "do": "replaced", "off": True}, {"section": "Skills", "name": "Neu", "do": "added", "off": True},
+                    {"section": "Workflows", "name": "Brief", "do": "replaced", "off": False}]
     assert full.get("/api/skills").json()["skills"][0]["enabled"] is False
     full.post("/api/pack/undo")
     skill = full.get("/api/skills").json()["skills"][0]
@@ -307,6 +311,21 @@ def test_damaged_entries_are_named_and_the_rest_can_be_used(client):
     result = apply(client, preview, {"settings": ["replace"] * 2, "skills": ["add"]})
     assert result["added"] == 1 and len(result["failed"]) == 2
     assert client.get("/api/einstellungen").json()["papierkorb_tage"] is None
+
+
+def test_what_finds_no_room_is_named_before_and_after(client):
+    for n in range(28):
+        client.post("/api/skills", json={**SKILL, "name": f"Meiner {n}"})
+    data = make({"skills": [{**SKILL, "name": f"Skill {n}"} for n in range(41)], "layouts": [{"name": "a", "tab": "overview", "split": 50, "expert": False}] * 2,
+                 "workflows": [{"name": "x", "steps": "1"}, {"name": "X", "steps": "2"}]})
+    preview = read(client, data)
+    skill = next(s for s in preview["sections"] if s["id"] == "skills")
+    assert (skill["room"], skill["max"], len(skill["items"])) == (2, 30, 30)
+    many, twice = preview["left"]
+    assert many["names"] == [f"Skill {n}" for n in range(30, 41)] and many["more"] == 0 and "30" in many["reason"]
+    assert twice["name"] == "X"  # the same layout twice is nothing to talk about
+    result = apply(client, preview, {"skills": ["add"] * 30})
+    assert [d["name"] for d in result["done"]] == ["Skill 0", "Skill 1"] and [f["name"] for f in result["failed"]] == [f"Skill {n}" for n in range(2, 30)]
 
 
 def test_characters_nobody_sees_are_taken_out(client):
