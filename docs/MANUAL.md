@@ -222,7 +222,7 @@ Switch to **Video** at the top of the sidebar (⌘3). Everything you make here i
 | Cut or add sound | opens it in the [timeline](#timeline) |
 | Save as a file | an MP4 on your computer |
 | Rename | also by a click on the name in the player |
-| Select | choose several videos, to cut them together, add them to the favorites or delete them in one go; a click with ⌘ (Ctrl on Windows and Linux) does the same |
+| Select | choose several videos, to cut them together, add them to the favorites or delete them in one go; a click with ⌘ (Ctrl on Windows and Linux) does the same. ⌘A chooses all, ⌫ deletes them, Esc ends the choice |
 | Delete | into the trash of the video area; **Undo** brings it back |
 
 **Search videos** looks through names and descriptions, and so does ⌘K. **Stop** ends a running order. If one did not work, it says why, and **Try again** starts it once more. If the memory was not enough, **Try smaller** chooses a smaller format or a shorter length. One click removes everything that failed or was stopped. **Remove for good** and **Empty the trash** move the files to the Trash of your computer; the trash can also [empty itself](#settings). **Add your own video** takes an MP4 or WebM file with up to 1 GB into the list, so that you can go on from it or cut it.

@@ -28,13 +28,34 @@ export async function videoFile(video: Video, signal?: AbortSignal) {
   return new File([blob], `${video.title || 'Video'}.${video.type === 'video/webm' ? 'webm' : 'mp4'}`, { type: video.type ?? 'video/mp4' })
 }
 
+/**
+ * A button that goes away takes the focus with it. Called before that; the answer brings the focus back to the card of
+ * this video, or to the one in its place when it is gone. Nothing happens if there was none (WebKit gives a clicked
+ * button no focus) or if it is somewhere else by then.
+ */
+export function cardFocus(id: string) {
+  const cards = () => [...document.querySelectorAll<HTMLElement>('[data-card]')]
+  const order = cards().map((card) => card.dataset.card)
+  const at = order.indexOf(id)
+  const nowhere = () => !document.activeElement || document.activeElement === document.body
+  if (at < 0 || nowhere()) return () => {}
+  return () => requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!nowhere() && !document.activeElement!.closest('[inert]')) return
+    const left = new Map(cards().map((card) => [card.dataset.card, card]))
+    const card = left.get([...order.slice(at), ...order.slice(0, at).reverse()].find((one) => left.has(one)))
+    const to = ['.video-card__pick', '[aria-haspopup="menu"]', 'button'].map((what) => card?.querySelector<HTMLElement>(what)).find((el) => el)
+    ;(to ?? document.getElementById('video-main'))?.focus({ preventScroll: true })
+  }))
+}
+
 /** Everything that can be done with a video, the same in the list, in the player and in the trash. */
 export function useVideoActions() {
   const t = useT()
   const toast = useToast()
   return useMemo(() => {
     const ordering = new Set<string>()
-    const attempt = async (work: () => Promise<unknown>) => {
+    const attempt = async (work: () => Promise<unknown>, video?: Video) => {
+      const back = video && cardFocus(video.id)
       try {
         await work()
         return true
@@ -42,6 +63,8 @@ export function useVideoActions() {
         toast(errorText(err), 'error')
         void loadVideos()
         return false
+      } finally {
+        back?.()
       }
     }
     /** One after the other. What is through when one of them fails counts, and is said by `then`. */
@@ -56,13 +79,13 @@ export function useVideoActions() {
         if (through.length) then(through)
         void loadVideos()
       }
-    })
+    }, videos.at(-1))
     const say = (what: 'removed' | 'restored' | 'purged', videos: Video[]) =>
       videos.length > 1 ? t(`video.act.${what}Many`, { count: videos.length }) : t(`video.act.${what}`, { title: videos[0].title })
     const restore = (...videos: Video[]) => each(videos, async (v) => putVideo(await videosApi.restore(v.id)), (back) => toast(say('restored', back)))
     return {
       restore,
-      stop: (video: Video) => attempt(async () => putVideo(await videosApi.stop(video.id))),
+      stop: (video: Video) => attempt(async () => putVideo(await videosApi.stop(video.id)), video),
       again: (video: Video, finish = false) => attempt(async () => {
         if (ordering.has(video.id)) return // a double click
         ordering.add(video.id)
@@ -72,8 +95,8 @@ export function useVideoActions() {
         else if (finish) putVideo({ ...video, unfinished: false })
         putVideo(next)
         toast(t('video.act.ordered'))
-      }),
-      change: (video: Video, change: { title?: string; favorite?: boolean }) => attempt(async () => putVideo(await videosApi.change(video.id, change))),
+      }, video),
+      change: (video: Video, change: { title?: string; favorite?: boolean }) => attempt(async () => putVideo(await videosApi.change(video.id, change)), video),
       remove: (...videos: Video[]) => each(videos, async (v) => { await videosApi.remove(v.id); dropVideo(v.id) },
         (gone) => toast(say('removed', gone) + undoHint(), 'neutral', { label: t('video.act.undo'), undo: true, onClick: () => void restore(...gone) })),
       purge: (...videos: Video[]) => each(videos, (v) => videosApi.purge(v.id), (gone) => toast(say('purged', gone))),
@@ -81,7 +104,7 @@ export function useVideoActions() {
       join: (video: Video) => attempt(async () => {
         putVideo(await videosApi.join(video.id))
         toast(t('video.act.joining'))
-      }),
+      }, video),
       /** Into the cutting room of the workspace. */
       cut: async (...videos: Video[]) => {
         try {

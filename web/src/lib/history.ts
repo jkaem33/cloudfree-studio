@@ -54,6 +54,15 @@ export function keepPage(event: { key: string; target: EventTarget | null; preve
   if ((event.key === 'Backspace' || event.key === 'Delete') && !isTextField(event.target)) event.preventDefault()
 }
 
+/** The same for the whole page, after every other listener: a selection that listens for these keys gets them unused. */
+export function guardPage() {
+  window.addEventListener('keydown', () => {
+    // to the end of the line again, behind whoever began to listen in the meantime
+    window.removeEventListener('keydown', keepPage)
+    window.addEventListener('keydown', keepPage)
+  }, true)
+}
+
 /** Cmd+Z and Shift+Cmd+Z (Ctrl on a PC) of an editor. True when the key was used. */
 export function undoKeys(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'target' | 'preventDefault'>, undo: () => void, redo: () => void) {
   const key = event.key.toLowerCase()

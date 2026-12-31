@@ -4,10 +4,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Video, VideoList } from '../api/videos'
 import { setLang } from '../i18n'
+import { guardPage } from '../lib/history'
 import { setShortcut } from '../lib/shortcuts'
 import { anyUnsaved } from '../lib/unsaved'
 import { VIDEO_EVENT, loadVideos, showShelf } from '../state/videos'
-import { filmSeconds, guessClip, sizeFor } from '../lib/videoDraft'
+import { filmSeconds, guessClip, nameWith, nextPart, sizeFor } from '../lib/videoDraft'
 import { VideoMode, type VideoModeProps } from './VideoMode'
 import { VideoNav } from './VideoNav'
 import { ToastProvider } from './ui'
@@ -77,9 +78,11 @@ beforeEach(() => {
   }))
   showShelf('all')
 })
-afterEach(() => {
+afterEach(async () => {
   for (const { root, box } of roots) { act(() => root.unmount()); box.remove() }
   roots = []
+  // where the focus goes is decided two frames later: not on the page of the next test
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
   vi.unstubAllGlobals()
 })
 
@@ -496,6 +499,68 @@ it('finds videos, chooses several and removes what did not work in one go', asyn
   expect(document.body.textContent).toContain('2 selected')
   await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
   expect(document.querySelector('.select-bar')).toBeNull()
+})
+
+const press = async (key: string) => {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  await act(async () => { document.activeElement!.dispatchEvent(event) })
+  return event
+}
+
+it('moves the chosen videos to the trash with Delete and Backspace', async () => {
+  guardPage() // as Studio does before it draws anything
+  list.videos = three()
+  await page()
+  // without a choice the keys do nothing, also not what the browser would do with them
+  expect((await press('Backspace')).defaultPrevented).toBe(true)
+  const gone = () => calls.filter((c) => c.method === 'DELETE').map((c) => c.path.at(-1))
+  expect(gone()).toEqual([])
+  await openMenu('Wind', 'Select')
+  await until(() => document.activeElement === get('button', 'Wind'))
+  list.videos = three().filter((v) => v.title !== 'Wind')
+  await press('Delete')
+  await press('Delete') // still held
+  await until(() => document.querySelector('.select-bar') === null)
+  expect(gone()).toEqual(['2'])
+  // the focus goes on with the card that took the place
+  await until(() => document.activeElement === get('button', 'More for “Harbor”'))
+  await openMenu('Harbor', 'Select')
+  await click(get('button', 'Boat'))
+  await press('Backspace')
+  await until(() => gone().length === 3)
+})
+
+it('keeps the focus with a video after its name or the choice was finished', async () => {
+  list.videos = three()
+  await page()
+  const more = () => document.activeElement === get('button', 'More for “Boat”')
+  for (const key of ['Escape', 'Enter']) {
+    await openMenu('Boat', 'Rename')
+    await until(() => document.activeElement === field('Name of the video'))
+    await press(key)
+    await until(more)
+  }
+  expect(calls.some((c) => c.method === 'PATCH')).toBe(false)
+  for (const end of ['key', 'button']) {
+    await openMenu('Boat', 'Select')
+    await until(() => document.activeElement === get('button', 'Boat'))
+    if (end === 'key') await press('Escape')
+    else {
+      const x = get('button', /^Clear selection/)
+      x.focus()
+      await click(x)
+    }
+    await until(more)
+  }
+})
+
+it('shortens only the name, never what says which part it is', () => {
+  expect([nextPart('Boat'), nextPart('Boat · part 2'), nextPart('Boot · Teil 9')]).toEqual(['Boat · part 2', 'Boat · part 3', 'Boot · part 10'])
+  const own = 'The great leap over the very high fence of the neighbors in spring'
+  expect(nextPart(own)).toBe('The great leap over the very high … · part 2')
+  expect(nextPart(nextPart(own))).toBe('The great leap over the very high … · part 3')
+  expect(nextPart(own + ' · in one piece')).toBe('The great leap over … · in one piece · part 2')
+  expect(nameWith((title) => title + ' (cut)', 'x'.repeat(130))).toBe('x'.repeat(40) + ' … (cut)')
 })
 
 it('puts a scene together that was made in two clips', async () => {

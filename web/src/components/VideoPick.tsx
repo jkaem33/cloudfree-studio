@@ -17,7 +17,7 @@ export function VideoPick({ most, onTake, onClose }: { most: number; onTake: (vi
   const [chosen, setChosen] = useState<string[]>([])
   const videos = useMemo(() => findVideos(all.filter((v) => v.state === 'done' && v.url), query), [all, query])
   useToastHost(ref, true)
-  // closed before it leaves the page: only then the focus goes back to where it was opened
+  // closed before it leaves the page and before anything runs: only then the focus goes back to where it was opened
   useLayoutEffect(() => {
     const d = ref.current
     if (d && !d.open) d.showModal()
@@ -77,7 +77,7 @@ export function VideoPick({ most, onTake, onClose }: { most: number; onTake: (vi
         </div>
         <footer className="picture-pick__foot">
           <button type="button" className="btn btn--secondary" onClick={onClose}>{t('common.action.cancel')}</button>
-          <button type="button" className="btn btn--primary" disabled={!taken.length} onClick={() => onTake(taken)}>
+          <button type="button" className="btn btn--primary" disabled={!taken.length} onClick={() => { ref.current?.close(); onTake(taken) }}>
             {taken.length ? t('video.pick.takeVideos', { count: taken.length }) : t('video.pick.takeNoVideo', { count: most })}
           </button>
         </footer>

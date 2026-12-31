@@ -5,7 +5,7 @@ import { useT } from '../i18n'
 import { nextSelection } from '../lib/palette'
 import { isTypingTarget, pressed } from '../lib/shortcuts'
 import { isWorking } from '../state/videos'
-import type { VideoActions } from './videoActions'
+import { cardFocus, type VideoActions } from './videoActions'
 import { IconButton, cx } from './ui'
 
 const ICON = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
@@ -52,6 +52,8 @@ export interface VideoSelection {
   pick: (id: string, keys: { toggle?: boolean; range?: boolean }) => boolean
   all: () => void
   clear: () => void
+  /** All of them into the trash. */
+  remove: () => Promise<void>
 }
 
 /** Several videos at once, with the keys the pictures have: Ctrl or ⇧ and a click, Ctrl A, Delete, Esc. */
@@ -60,13 +62,26 @@ export function useVideoSelection(videos: Video[], active: boolean, does: VideoA
   const anchor = useRef<string | null>(null)
   const choice = useMemo(() => videos.filter((v) => !isWorking(v)), [videos])
   const selected = useMemo(() => [...ids].map((id) => choice.find((v) => v.id === id)).filter((v) => v != null), [ids, choice])
-  const clear = () => { anchor.current = null; setIds((all) => (all.size ? new Set() : all)) }
+  const none = () => { anchor.current = null; setIds((all) => (all.size ? new Set() : all)) }
+  const clear = () => {
+    // the buttons that choose and the bar are gone in a moment
+    const from = selected.length ? document.activeElement?.closest<HTMLElement>('[data-card], .select-dock') : null
+    if (from) cardFocus(from.dataset.card ?? selected[0].id)()
+    none()
+  }
+  const removing = useRef(false)
+  const remove = async () => {
+    if (removing.current) return // the key is still held
+    removing.current = true
+    await does.remove(...selected)
+    removing.current = false
+    clear()
+  }
   const all = () => setIds(new Set(choice.map((v) => v.id)))
 
-  useEffect(() => { if (!active) clear() }, [active])
+  useEffect(() => { if (!active) none() }, [active])
   useEffect(() => {
     if (!active) return
-    const remove = () => void does.remove(...selected).then(clear)
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTypingTarget(e.target) || document.querySelector('dialog[open]')) return
       const act = pressed(e, 'image.selectAll') ? choice.length > 0 && all
@@ -81,11 +96,12 @@ export function useVideoSelection(videos: Video[], active: boolean, does: VideoA
   }, [active, choice, selected, does]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
-    videos: selected, all, clear,
+    videos: selected, all, clear, remove,
     has: (id) => ids.has(id),
     pick: (id, { toggle = false, range = false }) => {
       const next = nextSelection(new Set(selected.map((v) => v.id)), choice.map((v) => v.id), anchor.current, id, { toggle, range })
       if (!next) return false
+      if (!selected.length || !next.size) cardFocus(id)()
       if (!range || !anchor.current) anchor.current = id
       setIds(next)
       return true
@@ -119,7 +135,7 @@ export function VideoSelectionBar({ selection, total, does }: { selection: Video
           {starred ? <StarOff {...ICON} /> : <Star {...ICON} />}
           {t(starred ? 'image.gallery.noFavorite' : 'image.gallery.favorite')}
         </button>
-        <button type="button" className="btn btn--ghost-danger btn--sm" disabled={busy} onClick={() => void run(() => does.remove(...videos)).then(clear)}>
+        <button type="button" className="btn btn--ghost-danger btn--sm" disabled={busy} onClick={() => void run(selection.remove)}>
           <Trash2 {...ICON} />
           {t('image.gallery.toTrash')}
         </button>

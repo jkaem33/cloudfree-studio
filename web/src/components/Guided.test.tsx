@@ -146,21 +146,28 @@ it('asks before a new result replaces unsaved layers on a saved picture or on a 
   expect([question.mock.calls.length,sent.length]).toEqual([3,3])
 })
 it('takes one of the own videos in place of a file',async()=>{
-  HTMLDialogElement.prototype.showModal=function(){this.open=true}
-  HTMLDialogElement.prototype.close=function(){this.open=false}
+  // as in a browser: closing gives the focus back
+  let from:HTMLElement|null
+  HTMLDialogElement.prototype.showModal=function(){from=document.activeElement as HTMLElement;this.open=true}
+  HTMLDialogElement.prototype.close=function(){if(this.open)from?.focus();this.open=false}
   Element.prototype.scrollTo=()=>{}
   expect(button('From your videos')).toBeUndefined()
   const own=(id:string,title:string)=>({id,title,state:'done',created_at:'2026-12-30T01:00:00Z',prompt:'',duration:2,type:'video/mp4',url:`/api/videos/${id}/file`,poster:`/${id}.jpg`}) as unknown as Video
   act(()=>{putVideo(own('a','Waves'));putVideo(own('b','Dunes'))})
   try{
+    button('From your videos').focus()
     await press('From your videos')
     const dialog=host.querySelector('dialog')!, item=(name:string)=>dialog.querySelector<HTMLButtonElement>(`[aria-label^="${name}"]`)!
     expect(dialog.querySelector('h2')!.textContent).toBe('Choose a video')
     act(()=>item('Waves').click());act(()=>item('Dunes').click())
     expect([item('Waves'),item('Dunes')].map(i=>i.getAttribute('aria-pressed'))).toEqual(['false','true'])
-    const loaded=vi.fn(async()=>new Response('film'))
+    let at:Element|null=null
+    const loaded=vi.fn(async()=>{at=document.activeElement;return new Response('film')})
     vi.stubGlobal('fetch',loaded)
+    act(()=>button('Take 1 video').focus())
     await press('Take 1 video')
+    // what runs next remembers where the focus was, to bring it back there
+    expect(at).toBe(button('From your videos'))
     expect(loaded.mock.calls[0]).toContain('/api/videos/b/file')
     expect(host.querySelector('dialog')).toBeNull()
     expect(host.querySelector('.file-field')!.textContent).toContain('Dunes.mp4')

@@ -4,7 +4,7 @@ import App from './App'
 import { Crash } from './components/Crash'
 import { useLang } from './i18n'
 import { applyTheme, printLight } from './lib/theme'
-import { keepPage } from './lib/history'
+import { guardPage } from './lib/history'
 
 /** Re-renders the app when the UI language changes (memoised parts update through useT/useLang). */
 function I18nRoot() {
@@ -19,8 +19,7 @@ export function start() {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme)
   window.addEventListener('beforeprint', printLight)
   window.addEventListener('afterprint', applyTheme)
-  // After every other listener, so that Backspace still works where it has a meaning
-  window.addEventListener('keydown', keepPage)
+  guardPage()
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <Crash>

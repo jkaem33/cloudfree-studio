@@ -7,7 +7,7 @@ import { smaller } from '../lib/videoDraft'
 import { errorText } from '../state/studio'
 import { hasVideo, isWorking, loadVideos, newVideo, useVideos } from '../state/videos'
 import { MenuButton } from './ChatExtras'
-import { useVideoActions, videoMenu, type VideoActions } from './videoActions'
+import { cardFocus, useVideoActions, videoMenu, type VideoActions } from './videoActions'
 import type { VideoSelection } from './VideoSelect'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, cx, useMediaQuery, useNow } from './ui'
 
@@ -121,7 +121,7 @@ function Rename({ video, onDone }: { video: Video; onDone: (title: string) => vo
   const t = useT()
   const field = useRef<HTMLInputElement>(null)
   // the menu it was chosen from still gives its focus back
-  useEffect(() => { requestAnimationFrame(() => field.current?.select()) }, [])
+  useEffect(() => { requestAnimationFrame(() => { field.current?.focus(); field.current?.select() }) }, [])
   return (
     <input
       ref={field}
@@ -131,8 +131,10 @@ function Rename({ video, onDone }: { video: Video; onDone: (title: string) => vo
       defaultValue={video.title}
       onBlur={(e) => onDone(e.target.value.trim())}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur()
-        if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.value = ''; e.currentTarget.blur() }
+        if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.value = '' }
+        else if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+        cardFocus(video.id)()
+        e.currentTarget.blur()
       }}
     />
   )
@@ -156,13 +158,13 @@ const Card = memo(function Card({ video, does, more, picked, joined, onOpen, onP
   const working = isWorking(video)
   const choosing = picked !== null && !working
   return (
-    <li className={cx('video-card', picked && 'is-picked')}>
+    <li className={cx('video-card', picked && 'is-picked')} data-card={video.id}>
       <div className="video-card__pic">
         <div inert={choosing}>
           {done ? <Finished video={video} onOpen={onOpen} onPick={onPick} /> : working ? <Working video={video} does={does} /> : <Broken video={video} does={does} />}
         </div>
         {choosing && (
-          <button type="button" className="video-card__pick" data-pick-id={video.id} aria-pressed={picked} aria-label={video.title} onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }} onClick={(e) => onPick(video.id, { toggle: true, range: e.shiftKey })}>
+          <button type="button" className="video-card__pick" aria-pressed={picked} aria-label={video.title} onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }} onClick={(e) => onPick(video.id, { toggle: true, range: e.shiftKey })}>
             <span className={cx('tile__check', picked && 'is-on')} aria-hidden>{picked && <Check width={14} height={14} strokeWidth={2.5} />}</span>
           </button>
         )}
@@ -179,10 +181,7 @@ const Card = memo(function Card({ video, does, more, picked, joined, onOpen, onP
           <MenuButton float label={t('video.list.more', { title: video.title })} className="icon-btn icon-btn--sm" items={videoMenu(video, does, t, more, {
             open: done ? () => onOpen(video.id) : undefined,
             rename: () => setNaming(true),
-            select: () => {
-              onPick(video.id, { toggle: true })
-              requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pick-id="${video.id}"]`)?.focus({ preventScroll: true })))
-            },
+            select: () => onPick(video.id, { toggle: true }),
           })}>
             <Ellipsis width={16} height={16} strokeWidth={1.75} aria-hidden />
           </MenuButton>
@@ -299,7 +298,7 @@ export function VideoTrash() {
       </ConfirmDialog>
       <ul className="video-grid">
         {videos.map((video) => (
-          <li key={video.id} className="video-card">
+          <li key={video.id} className="video-card" data-card={video.id}>
             <div className={cx('video-tile', isWide(video) && 'video-tile--wide')}>
               {video.poster ? <img src={video.poster} alt="" loading="lazy" decoding="async" /> : <span className="video-work"><Clapperboard width={22} height={22} strokeWidth={1.5} aria-hidden /></span>}
               {video.duration > 0 && <span className="video-tile__time">{clock(video.duration)}</span>}
