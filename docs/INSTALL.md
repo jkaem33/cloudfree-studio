@@ -126,7 +126,7 @@ winget install --id=Git.Git -e
 
 Then open a **new** PowerShell window, so the new programs are on the `PATH`.
 
-**Linux:** install uv from [its website](https://docs.astral.sh/uv/getting-started/installation/), Node.js 20 or later from your package manager or [nodejs.org](https://nodejs.org), and git. For graphics cards, also the Vulkan loader (`sudo apt install libvulkan1` on Debian/Ubuntu).
+**Linux:** install uv from [its website](https://docs.astral.sh/uv/getting-started/installation/), Node.js 20 or later from [nodejs.org](https://nodejs.org/en/download) (package managers often have an older version), and git. For graphics cards, also the Vulkan loader (`sudo apt install libvulkan1` on Debian/Ubuntu).
 
 You don't need to install Python yourself: uv fetches the right version (`server/.python-version`). `setup.sh`, `setup.ps1` and the one-line installer check the tools first and print the install command if one is missing; they never install system tools by themselves.
 
@@ -416,7 +416,7 @@ To remove only a model, use **Move to Trash** on the Models page. On Windows, it
 
 | Message | Fix |
 |---|---|
-| `uv missing` / `Node.js/npm missing` | Mac: `brew install uv node`; Windows: the `winget` commands in step 2, then a new PowerShell window; Linux: see step 2 |
+| `uv missing` / `Node.js/npm missing` | Mac: `brew install uv node`; Windows: the `winget` commands in step 2, then a new PowerShell window; Linux: uv and Node.js from their websites, see step 2 |
 | Windows: "running scripts is disabled on this system" | start with `powershell -ExecutionPolicy Bypass -File .\setup.ps1` (or `.\start.ps1`) |
 | Windows: SmartScreen blocks the desktop app installer | "More info" › "Run anyway" (the installer is not code-signed); compare it with `SHA256SUMS.txt` first |
 | checksum mismatch | run setup again; the broken part is discarded and downloaded again. If it persists, do not work around it: report it as an issue |

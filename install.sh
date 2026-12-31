@@ -56,7 +56,7 @@ node_major="$(node --version 2>/dev/null | sed 's/^v//; s/\..*//')"
 case "$node_major" in ''|*[!0-9]*) node_major=0 ;; esac
 if [ "$node_major" -lt 20 ] || ! command -v npm >/dev/null 2>&1; then
     if [ "$os" = Darwin ]; then hint="brew install node (or the installer from https://nodejs.org)"
-    else hint="with the package manager of your system, or from https://nodejs.org"; fi
+    else hint="from https://nodejs.org/en/download (package managers often have an older version)"; fi
     missing="$missing
   Node.js 20 or later: $hint"
 fi
@@ -134,7 +134,8 @@ else
     ./setup.sh "$@"
 fi
 say ""
-say "Start Cloudfree Studio:  cd \"$target\" && ./start.sh   (then open http://localhost:8790)"
+with=""; [ "${home%/}" = "$default_home" ] || with="STUDIO_HOME=\"$home\" "   # without it, a second, empty Studio would start
+say "Start Cloudfree Studio:  cd \"$target\" && $with./start.sh   (then open http://localhost:${STUDIO_PORT:-8790})"
 case "$os" in Darwin) say "Mac app (optional):      ./mac-app/build.sh --install" ;; esac
 if [ -d "$target/.git" ]; then
     say "Update later:            ./setup.sh --update   (or Settings > About & updates in the app)"

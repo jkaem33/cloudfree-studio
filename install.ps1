@@ -146,6 +146,9 @@ $setupCode = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($setupCode -ne 0) { Stop-Install "setup.ps1 ended with exit code $setupCode." }
 Write-Host ''
+if ($StudioHome.TrimEnd('\', '/') -ne (Join-Path $env:LOCALAPPDATA 'CloudfreeStudio')) {
+    Write-Host "Your own folder:         `$env:STUDIO_HOME = '$StudioHome'   (before every start; without it, a second, empty Studio starts)"
+}
 Write-Host "Start Cloudfree Studio:  powershell -ExecutionPolicy Bypass -File `"$(Join-Path $Target 'start.ps1')`""
 Write-Host '                         (then open http://localhost:8790), or install the desktop app from the GitHub release.'
 if (Test-Path (Join-Path $Target '.git')) {

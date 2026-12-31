@@ -616,7 +616,7 @@ else {
 $ramGB = 0
 try {
     $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
-    $ramGB = [int][math]::Floor([double]$cs.TotalPhysicalMemory / 1GB)
+    $ramGB = [int][math]::Round([double]$cs.TotalPhysicalMemory / 1GB)
 } catch { }
 if ($ramGB -ge 32) { Write-Ok "$ramGB GB of memory" }
 elseif ($ramGB -gt 0) { Write-Note "$ramGB GB of memory: the recommendations pick smaller models (see .\setup.ps1 -List)." }
@@ -812,6 +812,7 @@ if (-not $Verify) {
     if ($envPort) { $portText = $envPort }
     Write-Host ''
     Write-Host 'Start:'
+    if ($StudioHome.TrimEnd('\', '/') -ne (Get-DefaultHome)) { Write-Host "  `$env:STUDIO_HOME = '$StudioHome'" }
     Write-Host "  .\start.ps1                    -> http://localhost:$portText in your browser"
     Write-Host '  or the Cloudfree Studio desktop app (installer from the GitHub release, see docs\INSTALL.md)'
     if ($ModelSpec -eq 'none') {
@@ -820,7 +821,7 @@ if (-not $Verify) {
     }
     if ($StudioHome.TrimEnd('\', '/') -ne (Get-DefaultHome)) {
         Write-Host ''
-        Write-Host 'Important: STUDIO_HOME must be set when starting too. To keep it for your user account:'
+        Write-Host "Without STUDIO_HOME, Studio starts empty in $(Get-DefaultHome). To set it for good for your user account:"
         Write-Host "  [Environment]::SetEnvironmentVariable('STUDIO_HOME', '$StudioHome', 'User')"
     }
 }

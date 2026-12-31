@@ -31,6 +31,17 @@ set -euo pipefail
 cd "$(dirname "$0")"
 REPO="$(pwd)"
 
+# What a Mac gets from Homebrew comes from elsewhere on Linux, where package managers often have an older Node.js
+if [ "$(uname -s)" = Darwin ]; then
+  UV_HINT="brew install uv (or https://docs.astral.sh/uv/)"
+  UV_UPDATE="brew upgrade uv, or uv self update"
+  NODE_HINT="brew install node"
+else
+  UV_HINT="see https://docs.astral.sh/uv/getting-started/installation/"
+  UV_UPDATE="uv self update (or, if a package manager installed it, update it there)"
+  NODE_HINT="get it from https://nodejs.org/en/download (package managers often have an older version)"
+fi
+
 # install.sh puts uv into ~/.local/bin without changing the shell profile, so a new terminal may not find it
 if ! command -v uv >/dev/null 2>&1; then
   export PATH="$PATH:${XDG_BIN_HOME:-$HOME/.local/bin}:$HOME/.cargo/bin"
@@ -251,7 +262,7 @@ run_update() {
 
   # uv refuses an older version only after the checkout, and Studio would then not start
   answer="$(uv_too_old "$(git -C "$REPO" show "refs/tags/$target:server/pyproject.toml" 2>/dev/null || true)")"
-  [ -z "$answer" ] || update_fail 7 "uv $answer. Nothing was changed. Update uv first: brew upgrade uv, or uv self update."
+  [ -z "$answer" ] || update_fail 7 "uv $answer. Nothing was changed. Update uv first: $UV_UPDATE."
 
   # 4. the release itself. A checkout that files stand in the way of fails without touching anything.
   marker "::step checkout"
@@ -301,11 +312,11 @@ case "$OS" in
       [ "${MACOS%%.*}" -ge 26 ] || note "Images and video need macOS 26 on an Intel Mac. Chat, knowledge and dictation work with this version."
     fi
     [ "$ARCH" != "arm64" ] || [ "${MACOS%%.*}" -ge 15 ] || echo "  Note: one library (OpenCV) has no ready-made package for macOS 14. It is built here, which takes long and may fail. macOS 15 avoids that."
-    RAM_GB=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+    RAM_GB=$(( ($(sysctl -n hw.memsize) + 536870912) / 1073741824 ))
     ;;
   Linux)
     ok "Linux ($ARCH)"
-    RAM_GB=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1048576 ))
+    RAM_GB=$(( ($(awk '/^MemTotal:/ {print $2}' /proc/meminfo) + 524288) / 1048576 ))   # the system reports a little less than is built in
     case "$ARCH" in
       x86_64|amd64)
         note "On Linux, chat and knowledge run on llama.cpp, images on stable-diffusion.cpp and dictation on the processor."
@@ -333,15 +344,14 @@ missing=0
 if [ "$OS" = "Darwin" ]; then
   if xcode-select -p >/dev/null 2>&1; then ok "Xcode Command Line Tools"; else fail "Xcode Command Line Tools missing: xcode-select --install"; missing=1; fi
 fi
-if [ "$OS" = "Darwin" ]; then UV_HINT="brew install uv (or https://docs.astral.sh/uv/)"; else UV_HINT="see https://docs.astral.sh/uv/getting-started/installation/"; fi
 if command -v uv >/dev/null 2>&1; then
   UV_OLD="$(uv_too_old "$(cat "$REPO/server/pyproject.toml")")"
-  if [ -z "$UV_OLD" ]; then ok "uv $(uv --version | cut -d' ' -f2)"; else fail "uv $UV_OLD: brew upgrade uv, or uv self update"; missing=1; fi
+  if [ -z "$UV_OLD" ]; then ok "uv $(uv --version | cut -d' ' -f2)"; else fail "uv $UV_OLD: $UV_UPDATE"; missing=1; fi
 else fail "uv missing: $UV_HINT"; missing=1; fi
 if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
   NODE_MAJOR="$(node --version | sed 's/^v//; s/\..*//')"
-  if [ "$NODE_MAJOR" -ge 20 ]; then ok "Node.js $(node --version)"; else fail "Node.js 20 or later required (found $(node --version)): brew install node"; missing=1; fi
-else fail "Node.js/npm missing: brew install node (Linux: your package manager or https://nodejs.org)"; missing=1; fi
+  if [ "$NODE_MAJOR" -ge 20 ]; then ok "Node.js $(node --version)"; else fail "Node.js 20 or later required (found $(node --version)): $NODE_HINT"; missing=1; fi
+else fail "Node.js 20 or later missing: $NODE_HINT"; missing=1; fi
 if [ "$missing" != 0 ]; then
   again="./setup.sh${CALLED_WITH:+ $CALLED_WITH}"
   [ "$STUDIO_HOME" = "$DEFAULT_HOME" ] || again="STUDIO_HOME=\"$STUDIO_HOME\" $again"
@@ -410,8 +420,11 @@ if [ "$ERRORS" -gt 0 ]; then
 fi
 printf '%sDone.%s Data and models are in %s\n\n' "$G" "$N" "$STUDIO_HOME"
 if [ "$VERIFY_ONLY" = 0 ]; then
+  own_home=0
+  [ "${STUDIO_HOME%/}" = "$DEFAULT_HOME" ] || own_home=1
   echo "Start:"
-  echo "  ./start.sh                     → http://localhost:8790 in your browser"
+  if [ "$own_home" = 0 ]; then echo "  ./start.sh                     → http://localhost:${STUDIO_PORT:-8790} in your browser"
+  else echo "  STUDIO_HOME=\"$STUDIO_HOME\" ./start.sh   → http://localhost:${STUDIO_PORT:-8790} in your browser"; fi
   if [ "$OS" = "Darwin" ]; then
     echo "  ./mac-app/build.sh --install   → Mac app \"Cloudfree\" in /Applications (optional)"
   else
@@ -421,10 +434,10 @@ if [ "$VERIFY_ONLY" = 0 ]; then
     echo
     echo "No models yet: the app suggests models for this computer on first start (Models)."
   fi
-  if [ "${STUDIO_HOME%/}" != "$DEFAULT_HOME" ]; then
+  if [ "$own_home" = 1 ]; then
     case "$OS" in Darwin) profile="~/.zprofile" ;; *) profile="~/.bashrc" ;; esac
     echo
-    echo "Important: STUDIO_HOME must be set when starting too. To keep it, add this line to $profile:"
+    echo "Without STUDIO_HOME, Studio starts empty in $DEFAULT_HOME. To set it for good, add this line to $profile:"
     echo "  export STUDIO_HOME=\"$STUDIO_HOME\""
   fi
 fi

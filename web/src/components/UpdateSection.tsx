@@ -176,6 +176,12 @@ export function UpdateSection({
   const releaseUrl = safeReleaseUrl(check_?.url, releases)
   const install = view?.install
   const run = view?.apply
+  // the "::" lines are marks for Studio itself; the steps among them are said in words
+  const log = (run?.log_tail ?? []).flatMap((line) => {
+    if (!line.startsWith('::')) return line
+    const step = STEP[line.replace('::step ', '') as UpdateStep]
+    return step ? tr(step) : []
+  })
   const latest = plainVersion(check_?.latest)
   const busyApplying = run?.state === 'running'
   const canOffer = !!install?.can_apply && check_?.state === 'ok' && check_.newer && !!check_.tag && check_.tag !== run?.retry
@@ -356,9 +362,9 @@ export function UpdateSection({
                 </div>
               </ErrorNote>
             )}
-            {run.log_tail.length > 0 && (
+            {log.length > 0 && (
               <pre className="upd__log" role="log" aria-label={tr('shell.settings.about.log')} tabIndex={0} ref={logRef}>
-                {run.log_tail.join('\n')}
+                {log.join('\n')}
               </pre>
             )}
           </div>

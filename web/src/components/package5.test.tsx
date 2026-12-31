@@ -231,7 +231,7 @@ describe('UpdateSection', () => {
       return { json: state }
     }
     routes['POST /api/update/apply'] = () => {
-      state = { ...state, apply: { ...state.apply, state: 'running', target: 'v2.1.1', previous: 'v2.1.0', step: 'python', log_tail: ['::step fetch', 'Resolved 40 packages'] } }
+      state = { ...state, apply: { ...state.apply, state: 'running', target: 'v2.1.1', previous: 'v2.1.0', step: 'python', log_tail: ['::previous v2.1.0', '::step fetch', 'Resolved 40 packages'] } }
       return { status: 202, json: state }
     }
     routes['POST /api/update/restart'] = () => ({ status: 202, json: { restarting: true, mode: 'manual' } })
@@ -257,7 +257,7 @@ describe('UpdateSection', () => {
     await settle()
     expect(calls.find((c) => c.url === '/api/update/apply')?.body).toEqual({ tag: 'v2.1.1', confirm: true })
     expect(host.textContent).toContain('Step 3 of 4: loading the packages')
-    expect(host.querySelector('[role="log"]')?.textContent).toContain('Resolved 40 packages')
+    expect(host.querySelector('[role="log"]')?.textContent).toBe('Step 1 of 4: fetching the new version\nResolved 40 packages')
 
     // the server finishes: the poll (GET once a second) sees it
     state = { ...state, apply: { ...state.apply, state: 'done', step: 'web', restart_needed: true } }

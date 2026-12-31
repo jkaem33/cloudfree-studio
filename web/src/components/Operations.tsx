@@ -457,15 +457,15 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
                   </div>
                 ))}
               </dl>
-              <p className="bt-sub bt-update">
-                {withNode(tr('shell.ops.update'), 'cmd', <code>scripts/verify-engine.sh &lt;version&gt; --release</code>)}
-                {data.engine.installed.length > 1 &&
-                  ` ${tr('shell.ops.installed', {
+              {data.engine.installed.length > 1 && (
+                <p className="bt-sub">
+                  {tr('shell.ops.installed', {
                     list: data.engine.installed
                       .map((v) => (v.released ? v.version : tr('shell.ops.unchecked', { version: v.version })))
                       .join(', '),
-                  })}`}
-              </p>
+                  })}
+                </p>
+              )}
             </section>
           )}
 
@@ -584,17 +584,5 @@ export function AkkuDialog() {
         </div>
       </div>
     </dialog>
-  )
-}
-
-/** A translated sentence with one React node in place of `{name}` (e.g. a <code> command). */
-function withNode(text: string, name: string, node: React.ReactNode): React.ReactNode {
-  const [before, after = ''] = text.split(`{${name}}`)
-  return (
-    <>
-      {before}
-      {node}
-      {after}
-    </>
   )
 }

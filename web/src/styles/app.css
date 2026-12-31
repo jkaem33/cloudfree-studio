@@ -4626,13 +4626,6 @@ textarea {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.bt-update code {
-  /* the command may break on a narrow phone instead of running past the dialog's edge */
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
-  color: var(--ink-2);
-}
 .bt-export {
   display: flex;
   flex-direction: column;
@@ -4784,6 +4777,11 @@ textarea {
 }
 .toast--action {
   padding-right: 6px;
+}
+.toast__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere; /* a file name is one word and longer than a phone is wide */
 }
 .toast__btn {
   flex: none;
@@ -5230,6 +5228,14 @@ textarea {
   .toasts {
     top: calc(var(--header-h) + env(safe-area-inset-top) + var(--s-2));
     bottom: auto;
+  }
+  /* a button beside a long text leaves it no room */
+  .toast--action {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .toast--error.toast--action .toast__text {
+    flex-basis: 70%; /* the warning sign stays beside it */
   }
   .viewer .toasts {
     top: auto;
