@@ -43,6 +43,8 @@ export function GetModel({ ids, catalog: { list, reload }, purpose, children }: 
   const fraction = setProgress(all, all.map((m) => m.id)).fraction
   const free = list?.disk_free_bytes
   const noSpace = !working && lacksSpace({ missing_bytes: size }, free)
+  // It would load for nothing: the Models page still has it
+  const hopeless = missing.some((m) => m.fit?.fit === 'too_large' || m.fit?.fit === 'unsupported')
   const heavy = missing.find((m) => ['wait', 'err'].includes(fitTone(m.fit?.fit)))
   const problem = error ?? all.map((m) => jobErrorText(m.job?.error)).find(Boolean)
 
@@ -80,13 +82,13 @@ export function GetModel({ ids, catalog: { list, reload }, purpose, children }: 
       )}
       {problem && !working && <ErrorNote>{problem}</ErrorNote>}
       <div className="get-model__ways">
-        {!managed && !working && (
+        {!managed && !working && !hopeless && (
           <button type="button" className="btn btn--secondary btn--sm" disabled={busy || noSpace} onClick={() => void load([])}>
             {busy ? <Spinner size={14} /> : <Download width={14} height={14} strokeWidth={1.75} aria-hidden />}
             {stopped ? t('models.get.resume') : t('models.get.load', { size: formatBytes(size) })}
           </button>
         )}
-        {(managed || working || noSpace) && <ModelsButton purpose={purpose} />}
+        {(managed || working || noSpace || hopeless) && <ModelsButton purpose={purpose} />}
       </div>
       <LicenseDialog
         model={ask?.model ?? null}

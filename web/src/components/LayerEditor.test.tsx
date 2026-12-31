@@ -107,6 +107,33 @@ it('cuts out on Windows and Linux too and says what the numbers mean there', asy
   }
 })
 
+it('says before the click what cutting out still needs on a PC, and loads nothing that cannot run', async () => {
+  const model = (more: object) => ({ id: 'birefnet-lite', name: 'BiRefNet lite', state: 'not_installed', size_bytes: 115e6, missing_bytes: 115e6, requires: [],
+    license: { id: 'mit', name: 'MIT', url: 'https://example.org', requires_acceptance: false, accepted: true }, fit: { fit: 'tight', reason: 'close_other_apps', needed_bytes: 11 * 1024 ** 3 }, ...more })
+  const show = async (more: object, os = 'windows') => {
+    vi.stubGlobal('fetch', async (path: string) => path.startsWith('/media/') ? new Response('x') : Response.json({ models: [model(more)], active: {}, jobs: [], disk_free_bytes: 1e12 }))
+    computer.status = { features: { platform: { os, apple_silicon: os === 'macos' } } }
+    reactAct(() => root.unmount())
+    root = createRoot(host)
+    await act(async () => root.render(<LayerEditor url="/media/one.png" />))
+    await act(async () => host.querySelector('button')!.click())
+  }
+  const load = () => Array.from(editor().querySelectorAll('.get-model__ways button')).map(b => b.textContent)
+  try {
+    await show({})
+    expect(editor().textContent).toContain('needs a model of its own')
+    expect(load()).toEqual(['Download 115 MB'])
+    expect(button('Remove background').disabled).toBe(true)
+    await show({ fit: { fit: 'too_large', reason: 'not_enough_memory', needed_bytes: 11 * 1024 ** 3 } })
+    expect(load()).toEqual(['Open Models'])
+    await show({ state: 'installed' })
+    expect([editor().querySelector('.get-model'), button('Remove background').disabled]).toEqual([null, false])
+    expect(editor().textContent).toContain('needs about 11 GB of free memory for a moment')
+    await show({}, 'macos')
+    expect([editor().querySelector('.get-model'), button('Remove background').disabled]).toEqual([null, false])
+  } finally { computer.status = {} }
+})
+
 it('does not unpack a picture that says it has hundreds of megapixels, but takes the photo of a phone', async () => {
   unpacked.mockClear()
   size = { width: 20000, height: 20000 }

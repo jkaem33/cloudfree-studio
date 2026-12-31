@@ -21,6 +21,7 @@ from studio_server import (catalog, compatibility, documents, enterprise, i18n, 
                            platform_support, workflows)
 from conftest import process_gone
 from studio_server import onnx_vision_worker as worker
+from studio_server.workbench import Holder
 
 PC = {"linux-x64", "windows-x64", "linux-arm64", "windows-arm64"}
 
@@ -780,6 +781,31 @@ def test_too_little_memory_and_a_policy_stop_it(pc, monkeypatch):
     with pytest.raises(HTTPException) as caught:
         onnx_vision.command(pc.models, "ocr")
     assert caught.value.status_code == 409 and caught.value.detail == "not approved"
+
+
+def test_an_idle_chat_model_makes_room_and_a_busy_one_stays(client, scripted, monkeypatch):
+    studio, unloaded = scripted, []
+    monkeypatch.setattr(studio.betrieb, "memory_gate", lambda *a: None if unloaded else ("memory", "Not enough memory"))
+
+    async def unload(reason=None):
+        assert studio.workbench.holder is not None  # no answer loads it again meanwhile
+        unloaded.append(reason)
+        return True
+    monkeypatch.setattr(studio.llm, "unload", unload)
+    ask = lambda: client.post("/api/workspace/vision/ocr", content=b"text")  # noqa: E731
+    # Somebody waits for an answer or a picture
+    assert studio.workbench.try_acquire(Holder("text", "chat"))
+    assert (ask().status_code, ask().json()["detail"], unloaded) == (409, "Not enough memory", [])
+    studio.workbench.release()
+    # Unloading would not be enough
+    monkeypatch.setattr(workflows, "could_fit", lambda *a: False)
+    assert (ask().status_code, unloaded) == (409, [])
+    monkeypatch.setattr(workflows, "could_fit", lambda *a: True)
+    assert ask().json() == {"text": "Grüße"} and unloaded == ["bild"] and studio.workbench.holder is None
+    # The next part of a cut-out finds the model still loaded
+    unloaded.append("still short")
+    monkeypatch.setattr(studio.betrieb, "memory_gate", lambda *a: ("memory", "Not enough memory"))
+    assert ask().json() == {"text": "Grüße"} and len(unloaded) == 2
 
 
 # ---- lip sync ---------------------------------------------------------------------------------------

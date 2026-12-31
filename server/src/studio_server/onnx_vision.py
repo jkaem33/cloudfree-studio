@@ -209,6 +209,12 @@ def close(expected=None):
             _drop()
 
 
+def waiting(kind):
+    """The process for this work still runs and has its model in memory."""
+    worker = _worker
+    return worker is not None and worker.kind == kind and worker.proc.poll() is None
+
+
 # The waiting process has a folder of its own that has to go before the server does
 atexit.register(close)
 

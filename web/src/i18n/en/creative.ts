@@ -25,6 +25,8 @@ export const creative = {
     light: 'Light and color',
     order: 'Position and order',
     subject: 'Cut out the subject',
+    cutNeeds: 'To cut out, Studio needs a model of its own on this computer. You download it once, then it works without the internet.',
+    cutTight: 'Cutting out needs about {need} of free memory for a moment. Close large apps first. The chat model makes room by itself.',
     whole: 'Whole picture',
     later: 'Keep the layers for later',
     laterWhy: 'A saved picture is flat. The layers stay movable only in this file.',

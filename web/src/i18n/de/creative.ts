@@ -28,6 +28,8 @@ export const creative: Shape<typeof en> = {
     light: 'Licht und Farbe',
     order: 'Lage und Reihenfolge',
     subject: 'Motiv freistellen',
+    cutNeeds: 'Zum Freistellen braucht Studio auf diesem Computer ein eigenes Modell. Du lädst es einmal, danach geht es ohne Internet.',
+    cutTight: 'Beim Freistellen müssen kurz etwa {need} Arbeitsspeicher frei sein. Schließ vorher große Programme. Das Chatmodell macht von selbst Platz.',
     whole: 'Ganzes Bild',
     later: 'Ebenen für später speichern',
     laterWhy: 'Ein gespeichertes Bild hat keine Ebenen mehr. Nur in dieser Datei bleiben sie beweglich.',

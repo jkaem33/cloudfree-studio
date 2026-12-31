@@ -376,7 +376,7 @@ In the workspace, **Start a new picture** opens another photo and **Add as a lay
 - Move, scale, rotate and mirror layers; opacity, blend mode, brightness, contrast, saturation, warmth and tone curve.
 - **Crop** lays a frame over the picture. Drag it or its handles with the mouse or a finger, or move them with the arrow keys (hold Shift for 10 pixels). Fixed shapes: square, 4:3, 16:9 and a photo of 10 × 15, across or upright. The four fields take exact numbers.
 - Brush, eraser, clone stamp, text, soft masks as a rectangle or ellipse.
-- Remove the background, or keep or erase a single object. On Windows and Linux this needs the model **BiRefNet lite** from Models. It finds one main subject; the numbers 1 to 8 then stand for its separate parts, the largest first. Objects that touch stay together.
+- Remove the background, or keep or erase a single object. On Windows and Linux this needs the model **BiRefNet lite** (115 MB), which the editor offers right there, and about 11 GB of free memory for a moment. An idle chat model makes room by itself; on a computer with 16 GB, close other large apps first. It finds one main subject; the numbers 1 to 8 then stand for its separate parts, the largest first. Objects that touch stay together.
 - **Change layer with AI** sends the layer to an installed editing model such as FLUX.2 Klein. The result is a new layer.
 - **Save PNG** makes one flat picture. **Save layers** keeps everything editable in a `.cloudfree` file.
 

@@ -382,6 +382,16 @@ def test_sdcpp_fit_uses_vram_bytes(cat):
     assert catalog_mod.entry_fit(q8, mac(64))["fit"] == "unsupported"
 
 
+def test_a_model_that_looks_at_pictures_is_measured_against_the_main_memory(cat):
+    cutout = cat.get("birefnet-lite")
+    fits = {gb: catalog_mod.entry_fit(cutout, pc("windows", ram_gb=gb))["fit"] for gb in (8, 16, 24, 32)}
+    assert fits == {8: "too_large", 16: "tight", 24: "good", 32: "good"}
+    assert catalog_mod.entry_fit(cutout, pc("windows", ram_gb=16))["needed_bytes"] == cutout.memory_bytes  # as the start asks for
+    # It never runs on the graphics card
+    assert catalog_mod.entry_fit(cutout, pc("windows", ram_gb=8, vram_gb=24))["fit"] == "too_large"
+    assert cutout.min_ram_gb == 16 and cutout.min_ram_gb * GiB >= cutout.memory_bytes
+
+
 def test_one_image_model_per_backend(cat):
     data = {"schema": 1, "hosts": list(cat.hosts), "redirect_hosts": list(cat.redirect_hosts),
             "models": [dict(e.raw) for e in cat.entries]}

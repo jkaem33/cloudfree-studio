@@ -187,7 +187,7 @@ Before a job starts, Studio checks that this much memory is available. The value
 | SeedVR2 3B | 4.5 GB | 10 GiB |
 | Wav2Lip, singing voice, Spleeter | up to 0.4 GB | 2 GiB |
 | Piper voices, speaker turns, Whisper Tiny | up to 0.1 GB | 1 GiB |
-| BiRefNet lite (cut-outs, Windows and Linux) | 0.1 GB | 11 GiB (measured 10.5 GB for a moment) |
+| BiRefNet lite (cut-outs, Windows and Linux) | 0.1 GB | 11 GiB (measured 10.5 GB for a moment). A computer with 16 GB is tight: close other large apps; 24 GB is comfortable |
 | DWPose, Depth Anything V2 Small (Windows and Linux) | up to 0.4 GB | 2 GiB |
 | PP-OCRv6, YuNet (Windows and Linux) | up to 0.04 GB | up to 1 GiB |
 

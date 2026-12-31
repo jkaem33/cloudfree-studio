@@ -4,7 +4,7 @@ import re
 import subprocess
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -26,7 +26,9 @@ from . import (
     schedules,
 )
 from .models import fmt_bytes
+from .creative import could_fit
 from .security import PATH_BODY_LIMITS
+from .workbench import Holder
 
 VISION = "/api/workspace/vision/"
 VISION_BYTES = 20 * 1024**2
@@ -168,6 +170,27 @@ def elsewhere(data, action, manager, cancel, progress):
     return {"text": text}
 
 
+@asynccontextmanager
+async def _room(studio, action):
+    """A model that needs more memory than is free: an idle chat model makes room and comes back with the next
+    question. If somebody waits for an answer or a picture, nothing is unloaded, and the start says what is missing."""
+    held, kind = False, onnx_vision.kind_of(action)
+    if not platform_support.IS_MACOS and not onnx_vision.waiting(kind):
+        entry = onnx_vision.ready(studio.models, kind)
+        short = await asyncio.to_thread(studio.betrieb.memory_gate, "entwurf", entry.memory_bytes, False)
+        if short and could_fit(studio, entry.memory_bytes):
+            await studio.assistant.preload_ended()
+            held = studio.workbench.try_acquire(Holder("text", entry.name))
+    try:
+        if held:
+            await studio.llm.unload(reason="bild")
+            await studio._free_small_models()
+        yield
+    finally:
+        if held:
+            studio.workbench.release()
+
+
 async def watched(request, studio, data, action, progress=None):
     """25 scanned pages can take minutes. Stop when the person has left."""
     cancel = threading.Event()
@@ -223,7 +246,7 @@ async def read_scan(request, studio, name, data, id):
         def progress(page):
             loop.call_soon_threadsafe(studio.bus.publish, "recognition", {"id": id, "page": page, "pages": pages})
 
-        async with studio.vision_lock:
+        async with studio.vision_lock, _room(studio, "ocr"):
             found = await watched(request, studio, data, "ocr", progress)
         doc = documents.from_scan(name, data, found["text"], pages)
     await asyncio.to_thread(studio.prune_documents)
@@ -241,7 +264,7 @@ def register(app, studio):
 
     @app.post(VISION + "{action}")
     async def process(action: Literal["ocr", "foreground", "pose", "subject1", "subject2", "subject3", "subject4", "subject5", "subject6", "subject7", "subject8"], request: Request):
-        async with processing:
+        async with processing, _room(studio, action):
             return await watched(request, studio, await request.body(), action)
 
     @app.post("/api/workspace/step")

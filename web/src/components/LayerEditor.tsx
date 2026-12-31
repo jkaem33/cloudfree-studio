@@ -6,6 +6,7 @@ import {buffer,subject,redraw,widen,workingEdge} from '../lib/retouch'
 import { formatNumber, useT } from '../i18n'
 import { isMacUI } from '../lib/platform'
 import { errorText, useStudio } from '../state/studio'
+import { formatMemory } from '../lib/models'
 import { keepPage, undoKeys, useHistory } from '../lib/history'
 import { useDraft } from '../lib/drafts'
 import { earlierLayers, hasLayers, keepLayers, layerMark, loadLayers, putAside, removeEarlier, type Earlier } from '../lib/layerDrafts'
@@ -14,6 +15,7 @@ import { markUnsaved } from '../lib/unsaved'
 import { CropFrame } from './CropFrame'
 import { EarlierLayers } from './EarlierLayers'
 import { FileField } from './FileField'
+import { GetModel } from './GetModel'
 import {ModelsButton} from './ModelsButton'
 import { NumberField } from './NumberField'
 import { neutral, toneTable, pixelAt, trimCanvas, deserialize, draw, emptyProject, fitLayer, makeLayer, pixelsOf, sameContent, serialize,
@@ -97,10 +99,12 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
   const [sample,offset]=useState({x:-40,y:0})
   const [opened,visible]=useState(false)
   useToastHost(dialog, opened)
-  const {list}=useModelList(opened)
+  const catalog=useModelList(opened), {list}=catalog
   const engines=list?.models.filter(m=>m.state==='installed'&&m.verified&&m.license.accepted&&m.supported&&m.requires.every(d=>d.installed)
     && m.compatibility?.level!=='incompatible'
     && ['flux2-klein-4b','flux2-klein-4b-mlx','flux2-klein-base-4b-mlx','seedvr2-3b'].includes(m.compatibility?.architecture||m.id))??[]
+  // A Mac cuts out by itself
+  const cutter=isMacUI(status)?undefined:list?.models.find(m=>m.id==='birefnet-lite'), cannotCut=!!cutter&&cutter.state!=='installed'
   const [model,choose]=useState('')
   const [prompt,describe]=useDraft('layer')
   const [seed,random]=useState(42)
@@ -730,8 +734,10 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
                   </select>
                 </label>
                 {!isMacUI(status) && <p>{t('models.workspace.partsHint')}</p>}
-                <button className="btn btn--secondary btn--sm" onClick={()=>void retouch('keep')}>{t(object?'models.workspace.isolate':'models.workspace.cut')}</button>
-                <button className="btn btn--secondary btn--sm" onClick={()=>void retouch('erase')}>{t('models.workspace.removeSubject')}</button>
+                {cannotCut ? <GetModel ids={[cutter.id]} catalog={catalog} purpose="image">{t('creative.layers.cutNeeds')}</GetModel>
+                  : cutter?.fit?.fit==='tight' && <p>{t('creative.layers.cutTight', { need: formatMemory(cutter.fit.needed_bytes) })}</p>}
+                <button className="btn btn--secondary btn--sm" disabled={cannotCut} onClick={()=>void retouch('keep')}>{t(object?'models.workspace.isolate':'models.workspace.cut')}</button>
+                <button className="btn btn--secondary btn--sm" disabled={cannotCut} onClick={()=>void retouch('erase')}>{t('models.workspace.removeSubject')}</button>
               </details>
               <details onToggle={e=>showGrading(e.currentTarget.open)}>
                 <summary>{t('models.workspace.curves')}</summary>
