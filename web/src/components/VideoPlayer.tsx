@@ -87,7 +87,7 @@ export function VideoPlayer({ videos, id, onId, onClose }: { videos: Video[]; id
     ...(video.model_name ? [[t('video.player.model'), video.model_name] as [string, string]] : []),
     ...(video.seed != null ? [[t('video.player.seed'), String(video.seed)] as [string, string]] : []),
     ...(video.pictures ? [[t('video.player.pictures'), String(video.pictures)] as [string, string]] : []),
-    ...(video.seconds ? [[t('video.player.took'), duration(video.seconds < 60 ? Math.round(video.seconds) : video.seconds)] as [string, string]] : []),
+    ...((video.seconds ?? 0) >= 1 ? [[t('video.player.took'), duration(video.seconds! < 60 ? Math.round(video.seconds!) : video.seconds)] as [string, string]] : []),
     ...(video.bytes ? [[t('video.player.file'), formatBytes(video.bytes)] as [string, string]] : []),
   ]
   /** An action leads away from the player: to the field, the editor or the list. */

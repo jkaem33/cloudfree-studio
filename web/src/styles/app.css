@@ -3732,7 +3732,8 @@ textarea {
   padding: 0;
   justify-content: center;
 }
-.composer__bar--image[data-tight] .chip--collapse .chip-label {
+.composer__bar--image[data-tight] .chip--collapse .chip-label,
+.composer__bar--image[data-tight] .chip--collapse .chip__chev {
   display: none;
 }
 .composer__bar--image[data-tight] .chip--collapse .chip__dot {
@@ -3932,7 +3933,8 @@ textarea {
     padding: 0;
     justify-content: center;
   }
-  .composer__bar .chip--collapse .chip-label {
+  .composer__bar .chip--collapse .chip-label,
+  .composer__bar .chip--collapse .chip__chev {
     display: none;
   }
   .composer__bar .chip--collapse .chip__dot {
@@ -5318,7 +5320,8 @@ textarea {
     height: 40px;
   }
   .chip--icon,
-  .composer__bar .chip--collapse {
+  .composer__bar .chip--collapse,
+  .composer__bar--image[data-tight] .chip--collapse {
     width: 40px;
   }
   .composer__bar .seg--sm .seg__opt {
