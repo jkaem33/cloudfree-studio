@@ -337,7 +337,7 @@ Studio never uses a `llama-server` or `sd-cli` from your `PATH` by itself.
 
 ## Updating
 
-Studio never looks for updates by itself. **Settings › About & updates › Check for updates** asks GitHub once and shows the notes of the latest release. If nobody has looked for two months, Studio reminds you once; it asks GitHub only when you click **Look now**.
+Studio never looks for updates by itself. **Settings › About & updates › Check for updates** asks GitHub once and shows the notes of the latest release. If nobody has looked for two months, Studio reminds you once; it asks GitHub only when you click **Look now**. If an update did not work and Studio went back to the version before, a notice says so at the next start.
 
 ### Mac app and desktop app
 

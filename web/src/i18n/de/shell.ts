@@ -402,7 +402,7 @@ export const shell: Shape<typeof en> = {
       done: '{version} ist installiert. Starte Cloudfree Studio neu, um sie zu nutzen.',
       failed: 'Das Update wurde nicht fertig.',
       failedHint: 'Cloudfree Studio läuft mit der bisherigen Version weiter. Die ganze Ausgabe steht in der Logdatei update.log.',
-      lockedNote: 'Bis Cloudfree Studio neu startet, beginnt es keine neuen Antworten, Bildaufträge oder Downloads: Seine Dateien gehören schon zur neuen Version.',
+      lockedNote: 'Bis Cloudfree Studio neu startet, beginnt es keine neuen Antworten, Bildaufträge oder Downloads: Seine Dateien wurden gerade ausgetauscht.',
       lockedFailedNote: 'Ein Teil der Dateien ist schon neu, daher beginnt Studio gerade nichts Neues. Versuch es noch einmal oder geh zurück. Du kannst auch neu starten: Dann holt Studio beim Start nach, was fehlt, oder geht von selbst zur vorigen Version zurück.',
       unfinishedNote: 'Versuch es noch einmal, sobald das Internet wieder da ist, oder geh zurück zur vorigen Version.',
       retry: 'Noch einmal versuchen',

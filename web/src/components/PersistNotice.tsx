@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { CircleAlert, CircleCheck, Info } from 'lucide-react'
 import { backupApi, type RestoreResult } from '../api/backup'
 import { api } from '../api/client'
+import type { Status } from '../api/types'
 import { useT } from '../i18n'
 import { fullDate, imagesAndVideos } from '../lib/format'
 import { onPersistProblem, persistProblem } from '../lib/persist'
@@ -57,7 +58,8 @@ function Notice({ tone, title, children, action, onAction, second, onSecond }: {
 /**
  * What a person must know about their saved content: it arrived late, it was replaced by a
  * restore, a change is not saved, how the restore at the last start went, that the trash
- * deadline is about to remove images and videos, or that nobody has looked for a new version for long.
+ * deadline is about to remove images and videos, that an update did not get to its end, or that nobody
+ * has looked for a new version for long.
  */
 export function PersistNotice() {
   const t = useT()
@@ -114,15 +116,17 @@ export function PersistNotice() {
           )}
         </Notice>
       )}
-      {!problem && !restored && (status?.trash_due ? <TrashNotice due={status.trash_due} /> : status?.update?.remind && <UpdateNotice />)}
+      {!problem && !restored && (status?.update?.news ? <UpdateNews news={status.update.news} /> : (
+        <TrashNotice due={status?.trash_due ?? null}>{status?.update?.remind && <UpdateNotice />}</TrashNotice>
+      ))}
     </>
   )
 }
 
 const TRASH_SEEN = 'studio.papierkorbHinweis.v1'
 
-/** The trash deadline takes things away: say so a day ahead, with a way to keep them. */
-function TrashNotice({ due }: { due: { count: number; videos?: number; at: string; days: number } | null }) {
+/** The trash deadline takes things away: say so a day ahead, with a way to keep them. `children`: what comes when there is nothing to say. */
+function TrashNotice({ due, children }: { due: { count: number; videos?: number; at: string; days: number } | null; children: ReactNode }) {
   const t = useT()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
@@ -137,7 +141,7 @@ function TrashNotice({ due }: { due: { count: number; videos?: number; at: strin
   const count = (due?.count ?? 0) + videos
   // more of them or another day is news: then the notice comes back
   const key = due ? `${due.at}|${count}` : ''
-  if (!due || seen === key) return null
+  if (!due || seen === key) return children
   const what = imagesAndVideos(due.count, videos)
   return (
     <Notice
@@ -167,6 +171,32 @@ function TrashNotice({ due }: { due: { count: number; videos?: number; at: strin
       }}
     >
       <p>{t(!videos ? 'backup.notice.trashText' : due.count ? 'backup.notice.trashBoth' : 'backup.notice.trashVideos', { date: fullDate(due.at) })}</p>
+    </Notice>
+  )
+}
+
+/** Whoever restarted for an update believes that the new version runs: say once that it does not. */
+function UpdateNews({ news }: { news: NonNullable<NonNullable<Status['update']>['news']> }) {
+  const t = useT()
+  const [gone, setGone] = useState(false)
+  if (gone) return null
+  const close = () => {
+    setGone(true)
+    void api.updateLater().catch(() => undefined) // shown again at the next start then
+  }
+  return (
+    <Notice
+      tone="warn"
+      title={t('backup.notice.updateNewsTitle', { version: news.version })}
+      action={t('backup.notice.updateSettings')}
+      onAction={() => {
+        close()
+        openSettingsAt(t('shell.settings.about.title'))
+      }}
+      second={t('backup.notice.ok')}
+      onSecond={close}
+    >
+      <p>{t(news.how === 'back' ? 'backup.notice.updateBack' : 'backup.notice.updateUnfinished', { previous: news.previous })}</p>
     </Notice>
   )
 }

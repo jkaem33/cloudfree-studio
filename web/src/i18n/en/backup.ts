@@ -136,6 +136,10 @@ export const backup = {
     updateText: 'You have not looked for more than two months. Studio never looks by itself: one click asks GitHub once.',
     updateLook: 'Look now',
     updateLater: 'Later',
+    updateNewsTitle: 'The update to version {version} did not work',
+    updateBack: 'Studio went back to version {previous} by itself. You can try again in Settings.',
+    updateUnfinished: 'A part of it is still missing. In Settings you can try again or go back to version {previous}.',
+    updateSettings: 'Open Settings',
   },
   files: {
     row: 'Damaged files',

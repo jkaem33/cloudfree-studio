@@ -196,6 +196,34 @@ it('reminds quietly of a new version after two months, and asks GitHub only on t
   expect(document.querySelector('.notice')).toBeNull()
 })
 
+it('says once that an update went back by itself, and leads to the settings', async () => {
+  const update = { apply: 'failed', remind: false, news: { how: 'back', version: '4.1.0', previous: '4.0.1' } }
+  studio.value = { connection: 'online', status: { update } }
+  await show(<PersistNotice />)
+  const notice = document.querySelector('.notice')!
+  expect(notice.textContent).toContain('The update to version 4.1.0 did not work')
+  expect(notice.textContent).toContain('Studio went back to version 4.0.1 by itself')
+  const opened = vi.fn()
+  window.addEventListener(SETTINGS_EVENT, opened)
+  await click('Open Settings')
+  window.removeEventListener(SETTINGS_EVENT, opened)
+  expect(opened).toHaveBeenCalledOnce()
+  expect(calls.at(-1)!.url).toBe('/api/update/later')
+  expect(document.querySelector('.notice')).toBeNull()
+  studio.value = { connection: 'online', status: { update: { ...update, news: { ...update.news, how: 'unfinished' } } } }
+  await show(<PersistNotice key="again" />)
+  expect(document.querySelector('.notice')!.textContent).toContain('go back to version 4.0.1')
+})
+
+it('a closed notice about the trash does not hide the one about a new version', async () => {
+  const trash_due = { count: 1, at: '2026-12-30T10:00:00Z', days: 30 }
+  studio.value = { connection: 'online', status: { trash_due, update: { apply: 'idle', remind: true } } }
+  await show(<ToastProvider><PersistNotice /></ToastProvider>)
+  expect(document.querySelector('.notice')!.textContent).toContain('1 image')
+  await click('OK')
+  expect(document.querySelector('.notice')!.textContent).toContain('You have not looked for more than two months')
+})
+
 it('shows a damaged schedule with its content and offers only to remove it', async () => {
   answers['/api/workspace/schedules'] = [{ id: 'x', name: 'Odd', steps: [], text: '', minutes: 60, enabled: false, running: false, next: 0, history: [], damaged: { foo: 'bar' } }]
   const Cards = () => <ScheduleCards schedules={useSchedules(true)} tools={{} as ScheduleTools} busy={false} />

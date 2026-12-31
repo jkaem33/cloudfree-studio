@@ -522,6 +522,7 @@ class Studio:
         self.workbench = Workbench(on_change=self.publish_status)
         # Workspace render or audio job outside the image queue: {name, done, total} (creative.Progress)
         self.media_job: dict[str, Any] | None = None
+        self.media_reports: list[creative.Progress] = []  # everything of that kind that runs now, the newest last
         # Idle time without an own setting (STUDIO_LLM_IDLE_MINUTES or test value)
         self.idle_default = settings.llm_idle_minutes if llm_idle_minutes is None else llm_idle_minutes
         self.llm = LLMService(
@@ -2120,8 +2121,9 @@ def create_app(
 
     @app.post("/api/update/later", status_code=204)
     async def remind_later():
-        """The notice "nobody has looked for a new version for two months" was closed."""
+        """A notice was closed: nobody has looked for a new version for two months, or an update went back."""
         studio.updates.later()
+        studio.publish_status()
 
     @app.post("/api/update/apply", status_code=202)
     async def apply_update(body: UpdateApplyIn):

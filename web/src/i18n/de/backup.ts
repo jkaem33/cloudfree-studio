@@ -139,6 +139,10 @@ export const backup: Shape<typeof en> = {
     updateText: 'Du hast seit über zwei Monaten nicht nachgesehen. Studio sucht nie von selbst: Ein Klick fragt einmal bei GitHub nach.',
     updateLook: 'Jetzt nachsehen',
     updateLater: 'Später',
+    updateNewsTitle: 'Das Update auf Version {version} hat nicht geklappt',
+    updateBack: 'Studio ist von selbst zu Version {previous} zurückgegangen. In den Einstellungen kannst du es noch einmal versuchen.',
+    updateUnfinished: 'Ein Teil davon fehlt noch. In den Einstellungen kannst du es noch einmal versuchen oder zu Version {previous} zurückgehen.',
+    updateSettings: 'Zu den Einstellungen',
   },
   files: {
     row: 'Beschädigte Dateien',

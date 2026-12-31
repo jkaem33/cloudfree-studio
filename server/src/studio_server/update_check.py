@@ -31,7 +31,8 @@ comes from marker lines (`::step fetch|checkout|python|web`, `::previous <ref>`,
 
 While the script exchanges the files, `.git/studio-update` says so (see setup.sh). After a failure the page
 offers the same version again, the one before it, and the restart: the start script completes the update or
-goes back. If it went back, or could not do either, the file is still there and this module reports it.
+goes back. If it went back, or could not do either, the file is still there and this module reports it, once
+also outside the settings (`news()`).
 """
 
 from __future__ import annotations
@@ -369,6 +370,7 @@ class UpdateManager:
         self.store = store
         self._since = _now_iso()        # when this version first ran
         self._asked_at: str | None = None  # the last check that worked, or "Later"
+        self._told: str | None = None      # the update that did not get to its end and that the person knows about
         self._quiet = False             # a check failed: enough for this run
         self._load()
         self._install: dict[str, Any] | None = None
@@ -388,6 +390,7 @@ class UpdateManager:
                 and _past(check.get("checked_at")):
             self.check = {**check, "newer": self._newer(check["tag"]), "file": self._own_file(check.get("file"))}
         self._asked_at = data.get("asked_at") if _past(data.get("asked_at")) else None
+        self._told = data.get("told")
         if data.get("version") == self.version and _past(data.get("since")):
             self._since = data["since"]
         elif self.store is not None:
@@ -398,7 +401,8 @@ class UpdateManager:
             return
         check = self.check if self.check and self.check["state"] == "ok" else None
         try:
-            write_json(self.store, {"version": self.version, "since": self._since, "asked_at": self._asked_at, "check": check})
+            write_json(self.store, {"version": self.version, "since": self._since, "asked_at": self._asked_at,
+                                    "told": self._told, "check": check})
         except OSError:
             log.warning("The result of the update check could not be saved")
 
@@ -424,23 +428,47 @@ class UpdateManager:
     def remind(self) -> bool:
         """Nobody has looked for a new version for a long time (or this one is that old). No network."""
         from . import enterprise
-        if enterprise.enabled() or self._quiet or self.apply_state["state"] != "idle":
+        settled = self.apply_state["state"] == "idle" or self.apply_state["open"] == "back"
+        if enterprise.enabled() or self._quiet or not settled:
             return False
         last = max((m for m in (_past(self._since), _past(self._asked_at)) if m), default=None)
         return last is not None and datetime.now(timezone.utc) - last > REMIND_AFTER
 
     def later(self) -> None:
+        """The person looked, or closed one of the two notices (`remind`, `news`)."""
         self._asked_at = _now_iso()
+        self._told = self._open_key() or self._told
         self._save()
 
     # ---- an update that did not get to its end -------------------------------------------------
-    def _read_open_update(self) -> None:
+    def _open_note(self) -> list[str] | None:
         """`<release> <last complete release> [failed|ready]`, left by setup and the start script."""
         try:
             words = (self.repo / ".git" / "studio-update").read_text(encoding="utf-8").split()
         except (OSError, UnicodeDecodeError):  # none, or .git is a file (a second checkout)
-            return
-        if len(words) < 2 or not all(is_release_tag(tag) for tag in words[:2]):
+            return None
+        return words if len(words) >= 2 and all(is_release_tag(tag) for tag in words[:2]) else None
+
+    def _open_key(self) -> str | None:
+        state = self.apply_state
+        return f"{state['target']} {state['open']}" if state["open"] else None
+
+    def news(self) -> dict[str, str] | None:
+        """At the start an update was not complete, and nobody has been told yet: `how` is "back" or "unfinished"."""
+        state = self.apply_state
+        if self._open_key() in (None, self._told):
+            return None
+        return {"how": state["open"], "version": state["target"][1:], "previous": state["previous"][1:]}
+
+    @property
+    def goes_on(self) -> bool:
+        """While an update runs: would the next start complete it? Not before the files are exchanged."""
+        note = self._open_note()
+        return self.apply_state["step"] in STEPS[1:] or note is not None and "failed" not in note
+
+    def _read_open_update(self) -> None:
+        words = self._open_note()
+        if words is None:
             return
         went_back = words[2:] == ["failed"]
         if went_back and not self._newer(words[0]):
@@ -531,7 +559,7 @@ class UpdateManager:
 
     def status_view(self) -> dict[str, Any]:
         """Cheap block for /api/status (no git, no network)."""
-        return {"apply": self.apply_state["state"], "locked": self.locked, "remind": self.remind()}
+        return {"apply": self.apply_state["state"], "locked": self.locked, "remind": self.remind(), "news": self.news()}
 
     def _check_view(self) -> dict[str, Any] | None:
         if self.check is None:
@@ -732,6 +760,9 @@ class UpdateManager:
         if self.busy is not None and self.busy():
             raise UpdateError(409, "update.busy")
         self._tail.clear()
+        if self._told:
+            self._told = None  # how this try ends is news again
+            self._save()
         self.apply_state = {**self._idle_apply(), "state": "running", "target": tag,
                             "previous": install.get("head"), "started_at": _now_iso()}
         self._task = asyncio.create_task(self._apply(tag), name="studio-update")

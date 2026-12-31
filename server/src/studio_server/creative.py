@@ -461,10 +461,15 @@ class Progress:
         self.status.update(more if done is None else dict(more, done=done, total=total))
         self.job.update(done=self.status["done"], total=self.status["total"])
         self.studio.media_job = self.job
+        if self not in self.studio.media_reports:
+            self.studio.media_reports.append(self)
 
     def close(self):
+        others = self.studio.media_reports
+        if self in others:
+            others.remove(self)
         if self.studio.media_job is self.job:
-            self.studio.media_job = None
+            self.studio.media_job = others[-1].job if others else None
 
 
 class JobStream(Response):

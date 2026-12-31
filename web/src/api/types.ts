@@ -351,7 +351,14 @@ export interface Status {
   /** Programs connected over MCP: how many, and the names of those that run. */
   connections?: { enabled: boolean; servers: number; running: string[] }
   /** State of an update being applied (2.1). Cheap, never touches the network. */
-  update?: { apply: UpdateApplyState; locked?: boolean; /** nobody looked for a new version for two months */ remind?: boolean }
+  update?: {
+    apply: UpdateApplyState
+    locked?: boolean
+    /** nobody looked for a new version for two months */
+    remind?: boolean
+    /** the last start found an update that was not complete and went back, or could not do that either; until the person has seen it */
+    news?: { how: 'back' | 'unfinished'; version: string; previous: string } | null
+  }
 }
 
 /**

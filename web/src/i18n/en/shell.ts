@@ -412,7 +412,7 @@ export const shell = {
       done: '{version} is installed. Restart Cloudfree Studio to use it.',
       failed: 'The update did not finish.',
       failedHint: 'Cloudfree Studio keeps running with the version it had. The full output is in the log file update.log.',
-      lockedNote: 'Until Cloudfree Studio restarts, it starts no new answers, image jobs or downloads: its files on disk already belong to the new version.',
+      lockedNote: 'Until Cloudfree Studio restarts, it starts no new answers, image jobs or downloads: its files have just been exchanged.',
       lockedFailedNote: 'Some of the files are already new, so Studio starts nothing new right now. Try again or go back. You can also restart: Studio then gets what is missing when it starts, or goes back to the previous version by itself.',
       unfinishedNote: 'Try again as soon as the internet is back, or go back to the previous version.',
       retry: 'Try again',

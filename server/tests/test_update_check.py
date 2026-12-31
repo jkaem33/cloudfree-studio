@@ -356,7 +356,7 @@ def test_apply_runs_the_setup_script_and_reports_progress(make_app, tmp_path, se
     with client_for(app) as c:
         view = c.get("/api/update").json()
         assert view["check"] is None and view["install"]["can_apply"] is True and api.requests == []
-        assert c.get("/api/status").json()["update"] == {"apply": "idle", "locked": False, "remind": False}
+        assert c.get("/api/status").json()["update"] == {"apply": "idle", "locked": False, "remind": False, "news": None}
         # apply needs a check that found exactly this newer version
         r = c.post("/api/update/apply", json={"tag": "v2.1.0", "confirm": True})
         assert r.status_code == 409 and r.json()["code"] == "update.check_first"
@@ -379,7 +379,7 @@ def test_apply_runs_the_setup_script_and_reports_progress(make_app, tmp_path, se
         assert "::done v2.1.0" in apply["log_tail"] and "working on python" in apply["log_tail"]
         log_text = (tmp_path / "logs" / "update.log").read_text()
         assert "update to v2.1.0" in log_text and "::step fetch" in log_text
-        assert c.get("/api/status").json()["update"] == {"apply": "done", "locked": True, "remind": False}
+        assert c.get("/api/status").json()["update"] == {"apply": "done", "locked": True, "remind": False, "news": None}
         # still only the one request of the click
         assert len(api.requests) == 1
 
@@ -451,6 +451,35 @@ def test_a_start_after_an_update_that_stopped_says_so(tmp_path, note, version, t
     assert (apply["state"] == "failed") is bool(text) and (text or "") in (apply["error"] or "")
     assert apply["retry"] == ("v2.1.0" if text else None) and apply["back"] == back
     assert apply["locked"] is False  # Studio did start: what is there fits together
+
+
+@needs_git
+def test_the_page_says_once_that_an_update_went_back_and_the_reminder_comes_again(make_app, tmp_path, setup_script):
+    repo, store = make_repo(tmp_path), tmp_path / "update-check.json"
+    note = repo / ".git" / "studio-update"
+    def start():
+        return manager(tmp_path, Api(), repo=repo, store=store)
+
+    note.write_text("v2.1.0 v2.0.0\n")
+    assert start().status_view()["news"] == {"how": "unfinished", "version": "2.1.0", "previous": "2.0.0"}
+    note.write_text("v2.1.0 v2.0.0 failed\n")
+    m = start()
+    assert m.status_view() == {"apply": "failed", "locked": False, "remind": False,
+                               "news": {"how": "back", "version": "2.1.0", "previous": "2.0.0"}}
+    m.later()  # seen: not again, also not after the next start
+    assert m.news() is None and start().news() is None
+    aged(store, 61, "since", "asked_at")
+    assert start().remind() is True
+    # a second try that ends the same way is news again
+    app, m = app_with(make_app, tmp_path, repo=repo, setup_script=setup_script)
+    m.store = store
+    m._load()
+    with client_for(app) as c:
+        assert c.post("/api/update/check").status_code == 200
+        assert c.post("/api/update/apply", json={"tag": "v2.1.0", "confirm": True}).status_code == 202
+        assert c.get("/api/status").json()["update"]["news"] is None
+        wait_for(lambda: c.get("/api/update").json()["apply"]["state"] == "done", 20)
+    assert start().news() is not None
 
 
 # ---- the last check, the reminder and the file for a ready-made app -------------------------------

@@ -627,7 +627,7 @@ def test_real_lsof_sees_no_external_sockets_in_this_process():
 
 def test_status_reports_version_update_and_local_api_without_network(client):
     s = client.get("/api/status").json()
-    assert s["version"] and s["update"] == {"apply": "idle", "locked": False, "remind": False}
+    assert s["version"] and s["update"] == {"apply": "idle", "locked": False, "remind": False, "news": None}
     assert s["local_api"] == {"enabled": False, "active": 0}
     assert s["security"]["network"]["update_active"] is False
 

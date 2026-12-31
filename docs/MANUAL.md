@@ -19,7 +19,7 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 
 **Tour.** As long as Studio is empty, it offers once to show you around; the offer goes away when you start to write. The tour points at the real buttons in six steps: ask, attach, draw, note, workspace, settings. Do what the card says or choose **Next**; Esc ends it, and everything stays usable meanwhile. Start it again under Settings › **Help and overview**, in the list of shortcuts or with ⌘K.
 
-**Stop:** quit the app with ⌘Q (on Windows and Linux, close its window), or press Ctrl+C in the terminal. If Studio is still working, the app asks first and says what becomes of it: images in the queue go on with the next start (one that was begun starts from the beginning), a video goes on after its last finished part, a download pauses. An answer and a tool of the workspace stop for good. Only one Studio can use a data folder at a time.
+**Stop:** quit the app with ⌘Q (on Windows and Linux, close its window), or press Ctrl+C in the terminal. If Studio is still working, the app asks first and says what becomes of it: images in the queue go on with the next start (one that was begun starts from the beginning), a video goes on after its last finished part, a download pauses. An answer, a tool of the workspace and a model file that is being copied stop for good. Only one Studio can use a data folder at a time.
 
 ## Chat
 
