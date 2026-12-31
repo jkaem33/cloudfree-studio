@@ -322,7 +322,7 @@ def test_a_short_answer_with_a_footnote_keeps_its_text_on_a_slide(before, source
     slides = pptx_text.slides(data)["slides"]
     assert [s["title"] for s in slides] == ["Kaution", "Kaution", *(["Quellen"] if sources else [])]
     text = pptx_text.slide_text(slides[1])
-    assert "drei Monatsmieten" in text and text.index("Fußnoten") < text.index("§ 551 BGB.") and not any(s["notes"] for s in slides)
+    assert "drei Monatsmieten betragen.¹" in text and text.index("Fußnoten") < text.index("§ 551 BGB.") and not any(s["notes"] for s in slides)
 
 
 def test_footnotes_change_nothing_on_the_other_slides():

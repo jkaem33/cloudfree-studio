@@ -32,6 +32,7 @@ CELL = 8  # characters an empty cell or row of a table counts: it costs the page
 VIEW_TIMEOUT = 60.0
 SKIPPED = {"sldNum", "dt", "ftr", "hdr"}  # placeholders that repeat on every slide
 TITLES = {"title", "ctrTitle"}
+RAISED = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 
 i18n.register({
     # stands before the notes, in the text the chat model gets
@@ -83,10 +84,10 @@ class _Reader:
         paragraph: dict[str, Any] | None = None
         table: list[list[str]] | None = None
         skipped = 0
-        in_text = in_cell = False
+        in_text = in_cell = raised = False
 
         def start(tag: str, attrs: dict[str, str]) -> None:
-            nonlocal paragraph, table, skipped, in_text, in_cell
+            nonlocal paragraph, table, skipped, in_text, in_cell, raised
             if tag == "Fallback":  # the same content once more, for old programs
                 skipped += 1
             if skipped:
@@ -117,6 +118,10 @@ class _Reader:
                 paragraph = {"text": [], "level": 0, "bullet": not in_cell and kind in ("body", "obj") and not notes}
             elif paragraph is None:
                 return
+            elif tag == "r":
+                raised = False
+            elif tag == "rPr":
+                raised = attrs.get("baseline", "").strip("0%").isdigit()
             elif tag == "pPr":
                 level = attrs.get("lvl", "0")
                 paragraph["level"] = min(int(level), 8) if level.isdigit() else 0
@@ -156,7 +161,11 @@ class _Reader:
             elif tag == "sp" and shape:
                 shape.pop()
 
-        self.archive.parse(part, start, end, lambda text: paragraph["text"].append(text) if in_text and paragraph else None)
+        def words(text: str) -> None:
+            if in_text and paragraph:
+                paragraph["text"].append(text.translate(RAISED) if raised else text)
+
+        self.archive.parse(part, start, end, words)
         return out
 
     def chart(self, part: str) -> list[dict[str, Any]]:
