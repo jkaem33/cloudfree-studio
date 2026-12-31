@@ -277,7 +277,7 @@ def test_the_list_of_closed_routes_names_real_ones(client):
 # What stays open when this computer cannot say whose program asks. Whole groups work only with what is in Studio's folder
 OPEN = """bookmarks chat-import chatbilder chats diagnose diktat dokumente einstellungen events export figuren grundanweisung hardware images
     jobs llm manners models nachtschicht notizen pack papierkorb personas presets preview projekte prompt-helper self-check sicherheit skills
-    speicher status storyboards usage videos vorlagen warteschlange workspace/adapter workspace/audio workspace/films workspace/layers
+    speicher status storyboards usage videos vorlagen warteschlange workspace/adapter workspace/audio workspace/earlier-layers workspace/films workspace/layers
     workspace/picture workspace/render workspace/state workspace/step workspace/transform workspace/vision""".split()
 # and in the groups that have closed routes, these. `app`: only for the desktop app, with a token of its own or as a wish it decides on
 OPEN_ROUTES = {

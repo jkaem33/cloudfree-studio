@@ -4,30 +4,44 @@
 picture the layers lie on, or `workspace` for the editor in the workspace. The page writes a picture
 once and the small project after every change (web/src/lib/layerDrafts.ts), and it checks everything
 again when it opens the project, as with a file.
+
+A new picture in the workspace puts the one before aside: `data/layers/earlier-<time>-<x>.zip` with the
+same files. One file each, because older versions clear away every folder here they do not know.
 """
+import io
+import os
+import re
+import secrets
 import shutil
 import threading
 import time
+import zipfile
+from datetime import datetime, timezone
 from typing import Annotated, Any
 
 from fastapi import HTTPException, Path as PathParam, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import i18n
 from .security import PATH_BODY_LIMITS
-from .storage import read_json, replace, write_json
+from .storage import parse_json, read_json, replace, write_json
 
 ENDPOINT = "/api/workspace/layers"
+EARLIER = "/api/workspace/earlier-layers"
 WORKSPACE = "workspace"
 PROJECT = "project.json"
+PREVIEW = "preview.jpg"
 LAYERS = 12  # as in layerProject.ts
 PICTURE_BYTES = 100 * 1024 * 1024  # 18 megapixels that do not compress at all, and some room
 UNSAVED_SECONDS = 24 * 3600
 _PICTURE = r"^[0-9a-f]{32}$"
+_EARLIER = r"^earlier-(\d{8}-\d{6})-[0-9a-f]{4}$"
 Name = Annotated[str, PathParam(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$")]
 Picture = Annotated[str, PathParam(pattern=_PICTURE)]
+Before = Annotated[str, PathParam(pattern=_EARLIER)]
 if not any(prefix == ENDPOINT for prefix, _ in PATH_BODY_LIMITS):
     PATH_BODY_LIMITS.append((ENDPOINT, PICTURE_BYTES))
 
@@ -35,6 +49,7 @@ i18n.register({
     "layers.gone": {"en": "These layers are not saved here.", "de": "Diese Ebenen sind hier nicht gespeichert."},
     "layers.no_png": {"en": "This is not a PNG picture.", "de": "Das ist kein PNG-Bild."},
     "layers.incomplete": {"en": "A picture of these layers is missing.", "de": "Ein Bild dieser Ebenen fehlt."},
+    "layers.damaged": {"en": "This earlier picture is damaged and cannot be opened.", "de": "Dieses frühere Bild ist beschädigt und lässt sich nicht öffnen."},
 })
 
 
@@ -70,6 +85,78 @@ def prune(settings, exists) -> int:
     return len(gone)
 
 
+def _preview(folder, data) -> bytes | None:
+    """The lowest layer, small: it is the photo somebody began with."""
+    try:
+        png = Project.model_validate(data).layers[0].png
+        with Image.open(folder / f"{png}.png") as image:
+            small = ImageOps.contain(image.convert("RGBA"), (256, 256))
+        ground = Image.new("RGB", small.size, "white")
+        ground.paste(small, mask=small.getchannel("A"))
+        out = io.BytesIO()
+        ground.save(out, "JPEG", quality=85)
+        return out.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+
+
+def put_aside(root) -> bool:
+    """The picture in the workspace becomes an earlier one. False: there is none."""
+    folder = root / WORKSPACE
+    data = read_json(folder / PROJECT)
+    if not isinstance(data, dict):
+        return False
+    changed = datetime.fromtimestamp((folder / PROJECT).stat().st_mtime, timezone.utc)
+    name = f"earlier-{changed:%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
+    part = root / f".{name}.tmp"
+    try:
+        with zipfile.ZipFile(part, "w") as box:  # stored as they are: a PNG does not get smaller
+            for path in (folder / PROJECT, *sorted(folder.glob("*.png"))):
+                box.write(path, path.name)
+            if preview := _preview(folder, data):
+                box.writestr(PREVIEW, preview)
+        part.chmod(0o600)
+        replace(part, root / f"{name}.zip")
+    finally:
+        part.unlink(missing_ok=True)
+    shutil.rmtree(folder)
+    return True
+
+
+def bring_back(root, name: str) -> None:
+    """An earlier picture goes into the workspace, the one there is put aside."""
+    with zipfile.ZipFile(root / f"{name}.zip") as box:
+        data = parse_json(box.read(PROJECT))
+        wanted = {f"{layer.png}.png" for layer in Project.model_validate(data).layers}
+        if box.testzip() or not wanted <= set(box.namelist()):
+            raise zipfile.BadZipFile
+        put_aside(root)
+        folder = root / WORKSPACE
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for file in wanted:
+            with box.open(file) as source, open(folder / file, "wb", opener=lambda path, flags: os.open(path, flags, 0o600)) as target:
+                shutil.copyfileobj(source, target)
+        write_json(folder / PROJECT, data, mode=0o600)  # last: without it the pictures count as nothing
+    (root / f"{name}.zip").unlink()
+
+
+def earlier(root) -> list[dict[str, Any]]:
+    """What was put aside, the newest first."""
+    found = []
+    for path in root.glob("earlier-*.zip"):
+        match = re.fullmatch(_EARLIER, path.stem)
+        try:
+            with zipfile.ZipFile(path) as box:
+                data = parse_json(box.read(PROJECT))
+            if match:
+                found.append({"id": path.stem, "at": datetime.strptime(match[1], "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc).isoformat(),
+                              "name": str(data["layers"][0].get("name", "")), "layers": len(data["layers"]),
+                              "width": data["width"], "height": data["height"]})
+        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, zipfile.BadZipFile):
+            continue  # damaged: it stays on the disk, but there is nothing to open
+    return sorted(found, key=lambda entry: entry["id"], reverse=True)
+
+
 def register(app, settings):
     root = settings.data_path("layers")
     lock = threading.Lock()
@@ -79,6 +166,45 @@ def register(app, settings):
         if path.is_symlink() or not path.is_file():
             raise HTTPException(404, i18n.msg("layers.gone"))
         return path
+
+    def put_away(name: str):
+        path = root / f"{name}.zip"
+        if path.is_symlink() or not path.is_file():
+            raise HTTPException(404, i18n.msg("layers.gone"))
+        return path
+
+    @app.get(EARLIER)
+    def listing_earlier():
+        return {"earlier": earlier(root)}
+
+    @app.post(EARLIER)
+    def aside():
+        with lock:
+            return {"kept": put_aside(root)}
+
+    @app.get(EARLIER + "/{name}")
+    def preview_earlier(name: Before):
+        try:
+            with zipfile.ZipFile(put_away(name)) as box:
+                return Response(box.read(PREVIEW), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        except (KeyError, OSError, zipfile.BadZipFile):
+            raise HTTPException(404, i18n.msg("layers.gone")) from None
+
+    @app.post(EARLIER + "/{name}")
+    def go_on(name: Before):
+        with lock:
+            put_away(name)
+            try:
+                bring_back(root, name)
+            except (KeyError, ValueError, zipfile.BadZipFile):
+                raise HTTPException(422, i18n.msg("layers.damaged")) from None
+        return {"opened": True}
+
+    @app.delete(EARLIER + "/{name}")
+    def remove_earlier(name: Before):
+        with lock:
+            put_away(name).unlink()
+        return {"removed": True}
 
     @app.get(ENDPOINT)
     def listing():

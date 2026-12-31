@@ -369,10 +369,13 @@ For files, use the [agent for a folder](#agent-for-a-folder) under **Texts and c
 
 ## Image editor
 
-Open it from the viewer, under **Workspace › Image and video › Edit a picture** or from a result. You can use up to 12 layers; the first one sets the size.
+Open it from the viewer, under **Workspace › Image and video › Edit a picture** or from a result. You can use up to 12 layers; the first one sets the size. If a picture you add is larger, Studio offers to enlarge the picture area or to fit the picture in.
+
+In the workspace, **Start a new picture** opens another photo and **Add as a layer** puts one on the picture you are at. What you had started is not lost: it waits with all its layers under **Earlier pictures**, where you go on with it or delete it.
 
 - Move, scale, rotate and mirror layers; opacity, blend mode, brightness, contrast, saturation, warmth and tone curve.
-- Brush, eraser, clone stamp, text, crop, soft masks as a rectangle or ellipse.
+- **Crop** lays a frame over the picture. Drag it or its handles with the mouse or a finger, or move them with the arrow keys (hold Shift for 10 pixels). Fixed shapes: square, 4:3, 16:9 and a photo of 10 × 15, across or upright. The four fields take exact numbers.
+- Brush, eraser, clone stamp, text, soft masks as a rectangle or ellipse.
 - Remove the background, or keep or erase a single object. On Windows and Linux this needs the model **BiRefNet lite** from Models. It finds one main subject; the numbers 1 to 8 then stand for its separate parts, the largest first. Objects that touch stay together.
 - **Change layer with AI** sends the layer to an installed editing model such as FLUX.2 Klein. The result is a new layer.
 - **Save PNG** makes one flat picture. **Save layers** keeps everything editable in a `.cloudfree` file.

@@ -269,3 +269,130 @@ it('keeps its layers across a quit, and lets nothing take their place while they
   await later()
   expect(calls).toEqual(['DELETE /kept'])
 }, 15_000)
+
+const field = (label: string) => Array.from(editor().querySelectorAll('.layer-crop label')).find(l => l.textContent!.startsWith(label))!.querySelector('input')!
+const named = (label: string) => editor().querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+const cropSize = () => editor().querySelector('.layer-crop [role=status]')!.textContent
+
+it('crops with a frame: by keyboard, in a fixed shape or with numbers, as one step', async () => {
+  await act(async () => button('Crop').click())
+  expect(button('Save PNG')).toBeUndefined() // the frame is no part of the picture yet
+  await key(named('Bottom right corner'), 'ArrowLeft', { shiftKey: true })
+  await key(named('Move the part that stays'), 'ArrowRight')
+  expect(['Left', 'Top', 'Right', 'Bottom'].map(edge => field(edge).value)).toEqual(['1', '0', '9', '0'])
+  expect(cropSize()).toBe('40 × 30 becomes 30 × 30')
+  await act(async () => button('4:3').click())
+  expect(cropSize()).toBe('40 × 30')
+  await key(named('Left edge'), 'ArrowRight', { shiftKey: true })
+  expect(cropSize()).toBe('40 × 30 becomes 30 × 23')
+  await act(async () => button('Upright').click())
+  expect(button('3:4').getAttribute('aria-pressed')).toBe('true')
+  // Numbers count as they are typed, also against the shape
+  await set(field('Bottom'), '20')
+  expect(button('Free').getAttribute('aria-pressed')).toBe('true')
+  expect(cropSize()).toContain('× 10')
+  await set(field('Left'), '39')
+  await set(field('Right'), '1')
+  expect([cropSize(), Array.from(editor().querySelectorAll<HTMLButtonElement>('.layer-crop button')).find(b => b.textContent === 'Crop')!.disabled]).toEqual(['Nothing would be left of the picture.', true])
+  await act(async () => button('Square').click())
+  await act(async () => Array.from(editor().querySelectorAll<HTMLButtonElement>('.layer-crop button')).find(b => b.textContent === 'Crop')!.click())
+  expect(editor().querySelector('.crop-frame')).toBeNull()
+  expect([editor().querySelector('canvas')!.width, editor().querySelector('canvas')!.height]).toEqual([30, 30])
+  await act(async () => button('Undo').click())
+  expect(editor().querySelector('canvas')!.width).toBe(40)
+  // the frame is there again, to be corrected
+  await act(async () => button('Crop').click())
+  expect([cropSize(), button('Square').getAttribute('aria-pressed')]).toEqual(['40 × 30 becomes 30 × 30', 'true'])
+})
+
+it('pulls the frame with the mouse or a finger and goes back with Escape', async () => {
+  HTMLElement.prototype.setPointerCapture = () => {}
+  await act(async () => button('Crop').click())
+  const hold = named('Right edge')
+  // the picture is shown at half its size
+  hold.closest<HTMLElement>('.layer-sheet')!.getBoundingClientRect = () => ({ width: 20, height: 15 }) as DOMRect
+  const pointer = (type: string, clientX: number) => act(async () => { hold.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, clientX }), { pointerId: 1, isPrimary: true })) })
+  await pointer('pointerdown', 20)
+  await pointer('pointermove', 15)
+  expect(cropSize()).toBe('40 × 30 becomes 30 × 30')
+  expect((await key(hold, 'Escape')).defaultPrevented).toBe(true)
+  expect(cropSize()).toBe('40 × 30')
+})
+
+it('offers room for a picture that is larger than the area', async () => {
+  size = { width: 80, height: 20 }
+  await add('wide.png')
+  const area = () => [editor().querySelector('canvas')!.width, editor().querySelector('canvas')!.height]
+  expect(editor().textContent).toContain('“wide.png” is larger than the picture area (40 × 30)')
+  await act(async () => button('Enlarge the picture area').click())
+  expect(area()).toEqual([80, 30])
+  expect(editor().textContent).not.toContain('is larger than')
+  await act(async () => button('Undo').click())
+  await act(async () => button('Fit the picture in').click())
+  expect([area(), slider('Size').value, slider('Y').value]).toEqual([[40, 30], '0.5', '10'])
+  expect(editor().textContent).not.toContain('is larger than')
+})
+
+it('begins a new picture in the workspace and keeps the one before, also when that fails', async () => {
+  const png = new Uint8Array(33), view = new DataView(png.buffer)
+  ;[[0, 0x89504e47], [12, 0x49484452], [16, 40], [20, 30]].forEach(([at, value]) => view.setUint32(at, value))
+  HTMLCanvasElement.prototype.toBlob = ok => ok(new Blob([png], { type: 'image/png' }))
+  type Kept = { layers: { name: string }[] }
+  let now: string | undefined, before: { id: string; json: string }[] = [], down = false, count = 0
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
+    const method = init.method ?? 'GET', [, id] = path.split('/api/workspace/earlier-layers/')
+    if (down) return Response.json({ detail: 'The disk is full.' }, { status: 507 })
+    const aside = () => { if (now) before.unshift({ id: `earlier-${++count}`, json: now }); now = undefined }
+    if (path === '/api/workspace/earlier-layers') {
+      if (method === 'GET') return Response.json({ earlier: before.map(b => ({ id: b.id, at: new Date().toISOString(), name: (JSON.parse(b.json) as Kept).layers[0].name, layers: 1, width: 40, height: 30 })) })
+      const kept = !!now
+      aside()
+      return Response.json({ kept })
+    }
+    if (id && method === 'POST') {
+      const wanted = before.find(b => b.id === id)!
+      aside()
+      before = before.filter(b => b !== wanted)
+      now = wanted.json
+    }
+    if (path === '/api/workspace/layers') return Response.json({ names: now ? ['workspace'] : [] })
+    if (path === '/api/workspace/layers/workspace') {
+      if (method === 'PUT') now = String(init.body)
+      else if (method === 'DELETE') now = undefined
+      else return new Response(now)
+    }
+    if (/workspace\/[0-9a-f]{32}$/.test(path) && method === 'GET') return new Response(png)
+    return Response.json({ models: [], active: {}, jobs: [] })
+  })
+  const place = () => <LayerEditor draft="workspace" place />
+  await act(async () => root.render(place()))
+  const choose = async (input: Element, name: string) => {
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], name)] })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+  }
+  const names = () => Array.from(Array.from(editor().querySelectorAll('label')).find(l => l.textContent!.startsWith('Selected layer'))!.querySelector('select')!.children).map(o => o.textContent)
+  const outside = (text: string) => Array.from(host.querySelectorAll('button')).filter(b => !editor().contains(b)).find(b => b.textContent!.startsWith(text))!
+  expect(outside('Start with an empty page')).toBeTruthy()
+  await choose(host.querySelector('.file-field input')!, 'one.png')
+  expect(names()).toEqual(['1 · one.png'])
+  // Before the first picture is written: it goes to the disk first, then makes room
+  size = { width: 60, height: 90 }
+  await choose(button('Start a new picture').nextElementSibling!, 'two.png')
+  expect([names(), editor().querySelector('canvas')!.height]).toEqual([['1 · two.png'], 90])
+  expect(before.map(b => (JSON.parse(b.json) as Kept).layers[0].name)).toEqual(['one.png'])
+  expect(host.textContent).toContain('Earlier pictures')
+  // Out of reach: nothing is replaced
+  down = true
+  await choose(button('Start a new picture').nextElementSibling!, 'three.png')
+  expect([names(), alert()]).toEqual([['1 · two.png'], 'The disk is full.'])
+  down = false
+  // And back again, the present one waits in turn. Nothing is removed by it later
+  await act(async () => editor().close())
+  size = { width: 40, height: 30 }
+  await act(async () => outside('Go on').ownerDocument.querySelector<HTMLElement>('[aria-label="Go on with “one.png”"]')!.click())
+  expect([names(), editor().querySelector('canvas')!.height]).toEqual([['1 · one.png'], 30])
+  await act(async () => { await new Promise(ok => setTimeout(ok, 900)) })
+  expect([(JSON.parse(now!) as Kept).layers[0].name, before.map(b => (JSON.parse(b.json) as Kept).layers[0].name)]).toEqual(['one.png', ['two.png']])
+  vi.stubGlobal('confirm', () => true)
+  markUnsaved('layers:workspace', false)
+}, 15_000)

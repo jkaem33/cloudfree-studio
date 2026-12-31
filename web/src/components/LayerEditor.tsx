@@ -8,8 +8,11 @@ import { isMacUI } from '../lib/platform'
 import { errorText, useStudio } from '../state/studio'
 import { keepPage, undoKeys, useHistory } from '../lib/history'
 import { useDraft } from '../lib/drafts'
-import { hasLayers, keepLayers, layerMark, loadLayers } from '../lib/layerDrafts'
+import { earlierLayers, hasLayers, keepLayers, layerMark, loadLayers, putAside, removeEarlier, type Earlier } from '../lib/layerDrafts'
+import { shapeBox, toBox, toTrim, type Trim } from '../lib/crop'
 import { markUnsaved } from '../lib/unsaved'
+import { CropFrame } from './CropFrame'
+import { EarlierLayers } from './EarlierLayers'
 import { FileField } from './FileField'
 import {ModelsButton} from './ModelsButton'
 import { NumberField } from './NumberField'
@@ -17,9 +20,14 @@ import { neutral, toneTable, pixelAt, trimCanvas, deserialize, draw, emptyProjec
   LAYERS, LAYER_PIXELS, SIDE, TOTAL_PIXELS, type Layer, type Project } from '../lib/layerProject'
 import { downloadText } from '../lib/chatExport'
 import { ToGallery } from './ToGallery'
-import { useToastHost } from './ui'
+import { cx, useToast, useToastHost } from './ui'
 import './creative.css'
 
+const PICTURES = 'image/png,image/jpeg,image/webp'
+const UNCUT: Trim = [0, 0, 0, 0]
+/** Fixed shapes for cropping, long side to short side. */
+const SHAPES = { square: 1, '4:3': 4 / 3, '16:9': 16 / 9, photo: 3 / 2 }
+type Shape = 'free' | keyof typeof SHAPES
 const clamp = (x: number) => Math.max(-SIDE, Math.min(SIDE, Math.round(x)))
 const megapixels = (pixels: number) => formatNumber(pixels / 1e6)
 /** The largest picture that is read at all: the photos of today's phones fit, and it takes 800 MB. */
@@ -72,6 +80,7 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
 }) {
   const t = useT()
   const { status } = useStudio()
+  const toast = useToast()
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const { now: project, past, future, change: record, replace, undo, redo, settle, events } =
@@ -84,7 +93,7 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
   const [font, setFont] = useState(48)
   const [color, setColor] = useState('#ffffff')
   const [zoom, setZoom] = useState(100)
-  const [tool, setTool] = useState<'panLayer'|'brush'|'eraser'|'clone'>('panLayer')
+  const [tool, setTool] = useState<'panLayer'|'brush'|'eraser'|'clone'|'cropping'>('panLayer')
   const [sample,offset]=useState({x:-40,y:0})
   const [opened,visible]=useState(false)
   useToastHost(dialog, opened)
@@ -100,8 +109,15 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
   const engine=engines.find(m=>m.id===model)??engines[0]
   const restore=(engine?.compatibility?.architecture||engine?.id)==='seedvr2-3b'
   const [diameter, setDiameter] = useState(30)
-  const [trim, setTrim] = useState<[number,number,number,number]>([0,0,0,0])
+  // The frame belongs to a picture of this size: after a crop it begins anew, and one step back it is there again
+  const area = `${project.width} × ${project.height}`
+  const [cut, setCut] = useState<{ trim: Trim; shape: Shape; area: string }>()
+  const { trim, shape } = cut?.area === area ? cut : { trim: UNCUT, shape: 'free' as const }
+  const setTrim = (trim: Trim, as: Shape = shape) => setCut({ trim, shape: as, area })
   const cropped = trimCanvas(project, ...trim)
+  const [upright, setUpright] = useState<boolean>()
+  const tall = upright ?? project.height > project.width
+  const cropping = tool === 'cropping' && layers.length > 0
   const paint = useRef<{ctx: CanvasRenderingContext2D; x: number; y: number; frame: number} | null>(null)
   const drag = useRef<{start: Project; x: number; y: number} | null>(null)
   const [busy, setBusy] = useState(false)
@@ -109,10 +125,19 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
   const [notice, setNotice] = useState('')
   const mark = useRef(draft ?? crypto.randomUUID())
   const selected = layers[index]
+  /** A picture that was added although it is larger than the area. The offer goes when it fits or something else is selected. */
+  const [large, setLarge] = useState<ImageBitmap>()
+  const beyond = !!selected && selected.image === large && !selected.locked &&
+    (selected.image.width * selected.scale > project.width + .5 || selected.image.height * selected.scale > project.height + .5)
+  const wider = { width: Math.max(project.width, selected?.image.width ?? 0), height: Math.max(project.height, selected?.image.height ?? 0) }
   const g = selected?.grade ?? neutral
   useEffect(() => {
     if (canvas.current) draw(canvas.current, project)
   }, [project])
+  const [earlier, setEarlier] = useState<Earlier[]>([])
+  const look = async () => { if (place) setEarlier(await earlierLayers().catch(() => undefined) ?? []) }
+  const lookFirst = useEffectEvent(look)
+  useEffect(() => void lookFirst(), [])
   /** Are there layers from before a quit? They are opened with the editor. */
   const [waits, setWaits] = useState(false)
   const stored = useRef<Promise<boolean>>(undefined)
@@ -276,7 +301,13 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
     image.close()
     return createImageBitmap(c)
   }
+  /** Layers from before a quit that could not be read come first: nothing may take their place. */
+  async function ready() {
+    if (stored.current) await start()
+    return !stored.current
+  }
   async function addText() {
+    if (!await ready()) return
     setBusy(true)
     try {
       const c = document.createElement('canvas'), ctx = c.getContext('2d')!
@@ -291,7 +322,7 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
     finally { setBusy(false) }
   }
   async function open(file: File) {
-    if (dirty && !confirm(t('models.workspace.replaceProject'))) return
+    if (!await ready() || dirty && !confirm(t('models.workspace.replaceProject'))) return
     setBusy(true)
     setError('')
     setNotice('')
@@ -305,14 +336,65 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
   }
 
   async function add(file: File) {
+    if (!await ready()) return
     const problem = full(0)
     if (problem) return setError(problem)
     setError('')
     setNotice('')
     setBusy(true)
-    try { append(makeLayer(await decode(file, file.name), file.name)) }
-    catch (e) { setError(errorText(e)) }
+    try {
+      const image = await decode(file, file.name)
+      append(makeLayer(image, file.name))
+      setLarge(image)
+    } catch (e) { setError(errorText(e)) }
     finally { setBusy(false) }
+  }
+  /** In the workspace: the layers there now make room and stay among the earlier pictures. False: there were none. */
+  async function makeRoom(next?: string) {
+    if (!layers.length && !stored.current && !next) return false
+    const kept = await putAside(draft!, layers.length && project !== safe ? { project, clean: !dirty } : undefined, next)
+    void look()
+    return kept
+  }
+  /** A new picture of its own, not one more layer on the one before. */
+  async function startNew(file: File) {
+    setError('')
+    setNotice('')
+    setBusy(true)
+    try {
+      const image = await decode(file, file.name)
+      const before = await makeRoom()
+      stored.current = undefined
+      setWaits(false)
+      setSaved(emptyProject)
+      setSafe(undefined)
+      replace(() => ({ ...emptyProject, layers: [makeLayer(image, file.name)], width: image.width, height: image.height }), true)
+      if (before) toast(t('creative.layers.aside'))
+    } catch (e) { setError(errorText(e)) }
+    finally { setBusy(false) }
+  }
+  async function goOnWith({ id }: Earlier) {
+    setNotice('')
+    setBusy(true)
+    try { await makeRoom(id) }
+    catch (e) { setBusy(false); return toast(errorText(e), 'error') }
+    // From here on it is as after a quit: they lie on the disk and only have to be read
+    written.current = false
+    stored.current = Promise.resolve(true)
+    setWaits(true)
+    replace(() => emptyProject, true)
+    openWindow()
+    await start()
+  }
+  function applyShape(shape: Shape, tall: boolean) {
+    setUpright(tall)
+    setTrim(shape === 'free' ? trim : toTrim(shapeBox(toBox(trim, project), tall ? 1 / SHAPES[shape] : SHAPES[shape], project), project), shape)
+  }
+  function crop() {
+    if (!cropped) return
+    change(cropped)
+    setTool('panLayer')
+    canvas.current?.focus({ preventScroll: true })
   }
   /** Opens the editor with the layers from before a quit, else with its picture. */
   async function start() {
@@ -340,14 +422,17 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
     }
     await begin()
   }
-  function show() {
+  function openWindow() {
     visible(true)
     dialog.current?.showModal()
+  }
+  function show() {
+    openWindow()
     if (!layers.length) void start()
   }
   /** A picture chosen before the window was open: it joins the layers from before a quit once those are there. */
   const [coming, bring] = useState<File>()
-  const arrive = useEffectEvent((file: File) => { bring(undefined); if (!error) void add(file) })
+  const arrive = useEffectEvent((file: File) => { bring(undefined); void add(file) })
   useEffect(() => { if (coming && !busy) arrive(coming) }, [coming, busy])
   /** The picture the editor was opened for: the beginning, not a step that Undo takes away. */
   async function begin() {
@@ -445,10 +530,21 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
     </label>
   }
 
+  const going = place && (layers.length > 0 || waits)
+  const opener = <button type="button" className={going ? 'btn btn--primary' : 'btn btn--secondary btn--sm'} disabled={disabled} onClick={show}>{icon}{t(!place ? 'creative.layers.title' : going ? 'creative.layers.goOn' : 'creative.layers.empty')}{render ? ' · ' + t('creative.layers.working') : (dirty || waits) && ' · ' + t(waits || project === safe ? 'creative.layers.started' : 'creative.unsaved')}</button>
+  const begins = (label: string) => <FileField label={label} files={[]} accept={PICTURES} disabled={disabled || busy} onFiles={([file]) => { openWindow(); void startNew(file) }}/>
   return <>
-    {place && <FileField label={t(layers.length || waits ? 'creative.layers.addOne' : 'creative.layers.pick')} files={[]} accept="image/png,image/jpeg,image/webp" disabled={disabled || layers.length >= LAYERS}
-      onFiles={([file]) => { show(); bring(file) }}/>}
-    <button type="button" className={place && (layers.length || waits) ? 'btn btn--primary' : 'btn btn--secondary btn--sm'} disabled={disabled} onClick={show}>{icon}{t(!place ? 'creative.layers.title' : layers.length || waits ? 'creative.layers.goOn' : 'creative.layers.empty')}{render ? ' · ' + t('creative.layers.working') : (dirty || waits) && ' · ' + t(waits || project === safe ? 'creative.layers.started' : 'creative.unsaved')}</button>
+    {!place ? opener : <>
+      {going ? <>
+        <div className="tool-row">{opener}
+          <FileField label={t('creative.layers.addOne')} accept={PICTURES} disabled={disabled || busy || layers.length >= LAYERS}
+            className="btn btn--secondary" onFiles={([file]) => { show(); bring(file) }}/>
+        </div>
+        <div className="layers-new">{begins(t('creative.layers.startNew'))}<p>{t('creative.layers.startNewWhy')}</p></div>
+      </> : <>{begins(t('creative.layers.pick'))}{opener}</>}
+      <EarlierLayers items={earlier} disabled={disabled || busy} onOpen={one => void goOnWith(one)}
+        onRemove={one => void removeEarlier(one.id).catch(e => toast(errorText(e), 'error')).then(look)}/>
+    </>}
     {/* React hands 'close' and 'cancel' on to the viewer or the workspace around it, also those of a
         cancelled file panel: without stopPropagation they close as well and drop everything */}
     <dialog className="workspace layer-editor" aria-label={t('creative.layers.title')} ref={dialog} {...events}
@@ -472,6 +568,14 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
         <p role="status" className={render ? 'is-working' : undefined}>{notice || (!dirty ? '' : unsafe ? t('creative.layers.notKept', { reason: unsafe }) : t(draft ? 'creative.layers.kept' : 'creative.layers.keptHere'))}</p>
         {render && <button className="btn btn--secondary btn--sm" onClick={()=>render.abort()}>{t('models.workspace.cancel')}</button>}
         {error && <p role="alert">{error}</p>}
+        {beyond && <div className="layer-row" role="group" aria-labelledby={mark.current + 'beyond'}>
+          <p role="status" id={mark.current + 'beyond'}>{t('creative.layers.beyond', { name: selected.name, size: area })}</p>
+          {wider.width * wider.height <= LAYER_PIXELS && <button className="btn btn--secondary btn--sm" disabled={busy} onClick={() => change(wider)}>{t('creative.layers.grow')}</button>}
+          <button className="btn btn--secondary btn--sm" disabled={busy} onClick={() => {
+            const { width, height } = selected.image, scale = Math.min(project.width / width, project.height / height)
+            adjust({ scale, x: Math.round((project.width - width * scale) / 2), y: Math.round((project.height - height * scale) / 2) })
+          }}>{t('creative.layers.fit')}</button>
+        </div>}
       </div>
       <div className="workspace-grid">
         <section>
@@ -481,22 +585,30 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
             <label>{t('models.workspace.zoom')} {zoom}% <input type="range" min={25} max={300} value={zoom} onChange={e => setZoom(+e.target.value)} /></label>
           </div>
           <div className="library-tools">
-            {(['panLayer','brush','eraser','clone'] as const).map(mode => <button key={mode} disabled={busy}
+            {(['panLayer','brush','eraser','clone','cropping'] as const).map(mode => <button key={mode} disabled={busy || mode === 'cropping' && !selected}
               aria-pressed={tool === mode} className="btn btn--secondary btn--sm" onClick={() => setTool(mode)}>
-              {t(`models.workspace.${mode}`)}</button>)}
+              {t(mode === 'cropping' ? 'models.workspace.crop' : `models.workspace.${mode}`)}</button>)}
             {tool==='clone' && (['x','y'] as const).map(k=><label key={k}>
               {t(k==='x'?'models.workspace.sampleX':'models.workspace.sampleY')}
               <NumberField min={-SIDE} max={SIDE} value={sample[k]} onValue={v=>offset({...sample,[k]:v})}/>
             </label>)}
             {tool === 'brush' && <input type="color" aria-label={t('models.workspace.ink')} value={color} onChange={e => setColor(e.target.value)}/>}
-            {tool !== 'panLayer' && <label>{diameter} px <input aria-label={t('models.workspace.diameter')} type="range"
+            {!cropping && tool !== 'panLayer' && <label>{diameter} px <input aria-label={t('models.workspace.diameter')} type="range"
               min={1} max={250} value={diameter} onChange={e => setDiameter(+e.target.value)}/></label>}
           </div>
-          <div className="layer-stage" onDragOver={e=>e.preventDefault()} onDrop={e=>{
+          {cropping && <div className="library-tools" role="group" aria-label={t('creative.crop.shape')}>
+            {(['free', 'square', '4:3', '16:9', 'photo'] as const).map(one => <button key={one} disabled={busy} aria-pressed={shape === one} className="btn btn--secondary btn--sm"
+              onClick={() => applyShape(one, tall)}>
+              {one === '4:3' || one === '16:9' ? tall ? one.split(':').reverse().join(':') : one : t(`creative.crop.${one}`)}</button>)}
+            {shape !== 'free' && shape !== 'square' && <button disabled={busy} aria-pressed={tall} className="btn btn--ghost btn--sm" onClick={() => applyShape(shape, !tall)}>{t('creative.crop.upright')}</button>}
+          </div>}
+          <div className={cx('layer-stage', cropping && 'layer-stage--crop')} onDragOver={e=>e.preventDefault()} onDrop={e=>{
             e.preventDefault();const file=e.dataTransfer.files[0]
             if(!busy && file && /^image\/(jpeg|png|webp)$/.test(file.type))void add(file)
           }}>
-            <canvas key={project.colorSpace??'srgb'} ref={canvas} tabIndex={0} style={{width: zoom + '%', cursor: tool === 'panLayer' ? 'move' : 'crosshair'}} aria-label={t('models.workspace.preview')}
+            {/* 100 %: the whole picture is in view, whatever its shape */}
+            <div className="layer-sheet" style={{ '--shape': (project.width + 2 * border) / (project.height + 2 * border), '--zoom': zoom / 100 } as React.CSSProperties}>
+            <canvas key={project.colorSpace??'srgb'} ref={canvas} tabIndex={0} style={{cursor: tool === 'panLayer' ? 'move' : 'crosshair'}} aria-label={t('models.workspace.preview')}
               onKeyDown={nudge}
               onPointerDown={e => {
                 if (!selected || !selected.scale || selected.locked || busy || !e.isPrimary) return
@@ -522,26 +634,31 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
                 drag.current = null
                 settle()
               }}/>
+            {cropping && <CropFrame box={toBox(trim, project)} size={project} border={border} disabled={busy}
+              ratio={shape === 'free' ? undefined : tall ? 1 / SHAPES[shape] : SHAPES[shape]} onBox={box => setTrim(toTrim(box, project))}/>}
+            </div>
           </div>
           {tool === 'panLayer' && <p>{t('models.workspace.drag')}</p>}
-          <details>
-            <summary>{t('models.workspace.crop')} · {project.width} × {project.height}</summary>
+          {cropping && <div className="layer-crop">
+            <div className="layer-row">
+              <button className="btn btn--primary" disabled={!cropped || !trim.some(Boolean) || busy} onClick={crop}>{t('creative.crop.apply')}</button>
+              <button className="btn btn--ghost" disabled={busy} onClick={() => { setCut(undefined); setTool('panLayer') }}>{t('common.action.cancel')}</button>
+              <p role="status">{!cropped ? t('creative.crop.tooMuch') : trim.some(Boolean) ? t('creative.crop.size', { from: area, to: `${cropped.width} × ${cropped.height}` }) : area}</p>
+            </div>
+            <p>{t('creative.crop.hint')}</p>
             <div className="layer-row">
               {(['leftEdge','topEdge','rightEdge','bottomEdge'] as const).map((edge,i) =>
                 <label key={edge}>{t(`models.workspace.${edge}`)} <NumberField min={0} max={SIDE}
-                  value={trim[i]} onValue={v => setTrim(old => old.map((edge, j) => i === j ? v : edge) as typeof trim)}/></label>)}
-              <button className="btn btn--secondary" disabled={!selected || !cropped || !trim.some(Boolean) || busy}
-                onClick={() => { if (cropped) change(cropped); setTrim([0,0,0,0]) }}>
-                {t('models.workspace.crop')} {cropped && cropped.width + ' × ' + cropped.height}
-              </button>
+                  value={trim[i]} onValue={v => setTrim(trim.map((edge, j) => i === j ? v : edge) as Trim, 'free')}/></label>)}
             </div>
-          </details>
-          <div className="layer-row layer-save">
+          </div>}
+          {/* Not while cropping: the frame is no part of the picture yet, and it would be saved whole */}
+          {!cropping && <div className="layer-row layer-save">
             <button className="btn btn--primary" disabled={busy || !selected} onClick={download}>{t('models.workspace.saveImage')}</button>
             <ToGallery source={source} disabled={busy || !selected} onSaved={() => setSaved(project)}
               picture={() => new Promise<Blob | null>(ok => canvas.current!.toBlob(ok))}/>
             {onApply && <button className="btn btn--secondary" disabled={busy || !selected} onClick={() => void apply()}>{t('models.workspace.editAgain')}</button>}
-          </div>
+          </div>}
           <details>
             <summary>{t('creative.layers.later')}</summary>
             <p>{t('creative.layers.laterWhy')}</p>
@@ -559,8 +676,11 @@ export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_
           }}>{t('creative.layers.restart')}</button>}
         </section>
         <fieldset className="layer-tools" disabled={busy}>
-          <FileField className="btn btn--secondary" label={t('models.workspace.layer')} accept="image/png,image/jpeg,image/webp"
-            disabled={layers.length >= LAYERS} onFiles={([file]) => void add(file)}/>
+          <div className="layer-row">
+            <FileField className="btn btn--secondary" label={t('models.workspace.layer')} accept={PICTURES}
+              disabled={layers.length >= LAYERS} onFiles={([file]) => void add(file)}/>
+            {place && selected && <FileField className="btn btn--ghost" label={t('creative.layers.startNew')} title={t('creative.layers.startNewWhy')} accept={PICTURES} onFiles={([file]) => void startNew(file)}/>}
+          </div>
           <details>
             <summary>{t('models.workspace.textLayer')}</summary>
             <input maxLength={200} aria-label={t('models.workspace.textLayer')} value={title} onChange={e => setTitle(e.target.value)}/>

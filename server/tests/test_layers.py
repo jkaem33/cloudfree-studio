@@ -1,7 +1,9 @@
 """Unfinished layers of the image editor on the disk (layers.py)."""
 import io
+import json
 import os
 import time
+import zipfile
 
 import pytest
 from PIL import Image
@@ -86,3 +88,50 @@ def test_pictures_without_a_project_go_after_a_day(client, settings):
     os.utime(folder, (time.time() - 2 * 86400,) * 2)
     assert studio.prune_layers() == 1
     assert [p.name for p in settings.data_path("layers").iterdir()] == ["new"]
+
+
+def test_a_new_picture_puts_the_one_before_aside(client, settings):
+    path, root = layers.EARLIER, settings.data_path("layers")
+    assert client.post(path).json() == {"kept": False} and client.get(path).json() == {"earlier": []}
+    put(client, "workspace", A, png("red"))
+    client.put(f"{PATH}/workspace", json=project(A, colorSpace="display-p3"))
+    assert client.post(path).json() == {"kept": True}
+    assert client.get(PATH).json() == {"names": []} and not (root / "workspace").exists()
+    first, = client.get(path).json()["earlier"]
+    assert (first["name"], first["layers"], first["width"], first["height"]) == ("Layer", 1, 4, 3)
+    assert client.get(f"{path}/{first['id']}").content.startswith(b"\xff\xd8")
+    # Going on with it puts the present one aside in turn
+    put(client, "workspace", B, png("blue"))
+    client.put(f"{PATH}/workspace", json=project(B))
+    assert client.post(f"{path}/{first['id']}").json() == {"opened": True}
+    assert client.get(f"{PATH}/workspace").json() == project(A, colorSpace="display-p3")
+    assert client.get(f"{PATH}/workspace/{A}").content == png("red")
+    second, = client.get(path).json()["earlier"]
+    assert second["id"] != first["id"] and client.post(f"{path}/{first['id']}").status_code == 404
+    # The daily cleaning keeps it, also that of an older version, which removes only folders
+    client.app.state.studio.images.save(png(), {}, "B-1")
+    client.app.state.studio.prune_layers()
+    assert [entry["id"] for entry in client.get(path).json()["earlier"]] == [second["id"]]
+    assert not any(entry.is_dir() for entry in root.iterdir() if entry.name != "workspace")
+    assert client.delete(f"{path}/{second['id']}").json() == {"removed": True}
+    assert client.get(path).json() == {"earlier": []}
+
+
+def test_a_damaged_earlier_picture_leaves_the_present_one_alone(client, settings):
+    path, root = layers.EARLIER, settings.data_path("layers")
+    put(client, "workspace", A)
+    client.put(f"{PATH}/workspace", json=project(A))
+    client.post(path)
+    name = client.get(path).json()["earlier"][0]["id"]
+    with zipfile.ZipFile(root / f"{name}.zip", "w") as box:
+        box.writestr("project.json", json.dumps(project(A)))
+        box.writestr(f"../{A}.png", png())
+    put(client, "workspace", B)
+    client.put(f"{PATH}/workspace", json=project(B))
+    assert client.post(f"{path}/{name}").status_code == 422
+    assert client.get(f"{PATH}/workspace").json()["layers"][0]["png"] == B
+    assert client.get(f"{path}/{name}").status_code == 404  # no picture of it either
+    (root / f"{name}.zip").write_bytes(b"x")
+    assert client.get(path).json() == {"earlier": []}
+    for odd in ("..", "earlier-1", "workspace", "earlier-20261231-120000-abcd%2F.."):
+        assert client.delete(f"{path}/{odd}").status_code in (404, 405, 422)
