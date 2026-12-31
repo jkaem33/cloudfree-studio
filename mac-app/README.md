@@ -11,9 +11,9 @@ There are two builds of it:
 - **Open:** starts the server with `../start.sh` (just like the terminal) and shows `http://localhost:8790`
   as soon as `/api/status` answers. If a Studio is already running (from the terminal, say), the app only
   attaches to it.
-- **⌘Q:** stops the server cleanly (SIGINT, like Ctrl+C), which unloads the chat model. If an image is rendering
-  or jobs are waiting, it asks first. A Studio it did not start itself keeps running. `kill <pid>` (SIGTERM) quits
-  the same way.
+- **⌘Q:** stops the server cleanly (SIGINT, like Ctrl+C), which unloads the chat model. If something would
+  be cut off, or the page holds work that is not saved, it asks first, with the sentences `/api/status` gives in
+  `closing`. A Studio it did not start itself keeps running. `kill <pid>` (SIGTERM) quits the same way.
 - **Dock icon:** a bar shows the progress of the running image. The page reports only the number (`DockProgress.swift`, `web/src/lib/dock.ts`).
 - **⌘W:** only hides the window; clicking the Dock icon brings it back.
 - **If the server does not start:** a recovery screen instead of a bare error. It says what failed, shows the

@@ -314,7 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let details = windowController?.recoveryDetails { lines.append("== details"); lines.append(details) }
         lines.append("== quit alert")
         lines.append(Text.quitAnywayTitle)
-        lines.append(Text.quitAnywayDetail(Text.busyDescription(llmState: "idle", model: nil, imageRunning: true, jobsWaiting: 2) ?? ""))
+        lines.append(Text.stillWorking)
         lines.append("\(Text.quit) / \(Text.cancel)")
         try? (lines.joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
     }
@@ -338,9 +338,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Unsaved text and layouts reach the server before it stops, also when the workspace locks itself.
             await windowController?.flush()
             let owns = server.ownsServer // a server that somebody else started goes on
-            let busy = owns ? await StudioStatus.fetch(config: config)?.busyDescription : nil
-            let unsaved = await windowController?.hasUnsavedWork() == true
-            let reasons = [busy.map(Text.quitAnywayDetail), unsaved ? Text.unsavedWork : nil].compactMap { $0 }
+            var reasons: [String] = []
+            if owns { reasons = await StudioStatus.fetch(config: config)?.losses ?? [] }
+            if await windowController?.hasUnsavedWork() == true { reasons.append(Text.unsavedWork) }
             // The workspace can lock itself while the question is open; then it is no longer a question.
             if !forced, !reasons.isEmpty,
                !WebWindowController.confirm(Text.quitAnywayTitle, reasons.joined(separator: "\n\n"), Text.quit), !forced {

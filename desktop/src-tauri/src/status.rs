@@ -308,9 +308,8 @@ pub struct Status {
     pub llm_state: String,
     pub model: Option<String>,
     pub job_running: bool,
-    pub jobs_waiting: u64,
-    /// A video or a tool of the workspace (film, voice, song) is working. It is not in the image queue.
-    pub media_running: bool,
+    /// What would stop with the server, one sentence each in the language of the interface.
+    pub closing: Vec<String>,
     pub language: Option<Lang>,
 }
 
@@ -333,25 +332,25 @@ impl Status {
             .and_then(|q| q.get("running"))
             .map(|r| !r.is_null())
             .unwrap_or(false);
-        // `waiting` already counts the jobs marked "later" (jobs.queue_status), so it is not added again.
-        let jobs_waiting = queue.and_then(|q| q.get("waiting")).and_then(Value::as_u64).unwrap_or(0);
-        let media_running = value.get("media_job").map(|job| !job.is_null()).unwrap_or(false);
+        let closing = match value.get("closing").and_then(Value::as_array) {
+            Some(sentences) => sentences.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+            // A server from source that is older than this app
+            None => {
+                let media_running = value.get("media_job").map(|job| !job.is_null()).unwrap_or(false);
+                let waiting = queue.and_then(|q| q.get("waiting")).and_then(Value::as_u64).unwrap_or(0);
+                if job_running || media_running || waiting > 0 || llm_state == "generating" {
+                    vec![l10n::still_working()]
+                } else {
+                    Vec::new()
+                }
+            }
+        };
         let language = value.get("language").and_then(Value::as_str).and_then(Lang::parse);
-        Status { llm_state, model, job_running, jobs_waiting, media_running, language }
+        Status { llm_state, model, job_running, closing, language }
     }
 
     pub fn summary(&self) -> String {
         l10n::status_summary(&self.llm_state, self.model.as_deref(), self.job_running)
-    }
-
-    pub fn busy_description(&self) -> Option<String> {
-        l10n::busy_description(
-            &self.llm_state,
-            self.model.as_deref(),
-            self.job_running,
-            self.jobs_waiting,
-            self.media_running,
-        )
     }
 
     pub fn chat_model_loaded(&self) -> bool {
@@ -412,15 +411,26 @@ mod tests {
         assert_eq!(status.llm_state, "ready");
         assert_eq!(status.model.as_deref(), Some("Qwen3.6"));
         assert!(status.job_running);
-        assert_eq!(status.jobs_waiting, 3);
         assert_eq!(status.language, Some(Lang::De));
         let idle: Value =
             serde_json::from_str(r#"{"engine":{},"queue":{"running":null},"media_job":null}"#).unwrap();
         let idle = Status::from_json(&idle);
         assert!(!idle.job_running);
-        assert!(idle.busy_description().is_none());
-        let clip: Value =
-            serde_json::from_str(r#"{"engine":{},"media_job":{"name":"Waves","done":40,"total":100}}"#).unwrap();
-        assert!(Status::from_json(&clip).busy_description().is_some(), "closing the window would end the clip");
+    }
+
+    #[test]
+    fn what_closing_would_stop() {
+        let closing = |text: &str| Status::from_json(&serde_json::from_str::<Value>(text).unwrap()).closing;
+        assert_eq!(
+            closing(r#"{"engine":{},"media_job":{"name":"Waves"},"closing":["“Waves” is not finished yet.","A download pauses."]}"#),
+            ["“Waves” is not finished yet.", "A download pauses."],
+            "the words of the server"
+        );
+        // the model only loads, or a clip waits between two parts: the server knows that nothing is lost
+        assert!(closing(r#"{"engine":{},"llm":{"state":"loading"},"closing":[]}"#).is_empty());
+        // an older server says nothing: closing the window would still end its clip
+        assert_eq!(closing(r#"{"engine":{},"media_job":{"name":"Waves","done":40,"total":100}}"#).len(), 1);
+        assert_eq!(closing(r#"{"engine":{},"queue":{"running":null,"waiting":2}}"#).len(), 1);
+        assert!(closing(r#"{"engine":{},"queue":{"running":null,"waiting":0},"media_job":null}"#).is_empty());
     }
 }

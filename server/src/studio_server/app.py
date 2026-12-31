@@ -114,7 +114,7 @@ from .image_engines import create_image_engine
 from . import catalog, hardware
 from . import knowledge as knowledge_module
 from . import audio_tools, creative, layers, note_tool, peer, platform_support, research, sources, workflows, workspace_state
-from . import answer_manners, chat_flow, chat_hints, chat_shelf, condense
+from . import answer_manners, chat_flow, chat_hints, chat_shelf, closing, condense
 from . import folder_agent, html_run
 from .chat_sources import quote_chats
 from .netwatch import NetWatch
@@ -1396,6 +1396,8 @@ class Studio:
             "workbench": self.workbench.state,
             "workbench_clip": self.workbench.holder is not None and self.workbench.holder.clip,
             "media_job": self.media_job or self.videos.job(),
+            # What an app says before it quits, one sentence each; empty: closing costs nothing
+            "closing": closing.sentences(self),
             "estimates": self.estimates(),
             "images_total": self.images.count(),
             # images that the trash deadline deletes next, or None

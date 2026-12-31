@@ -446,6 +446,10 @@ class FolderAgent:
                 job.log.close()
             self._tell(job, ended=True)
 
+    def busy(self) -> bool:
+        """Is a run at work? Reads no kept runs for it."""
+        return self._jobs is not None and self.working is not None
+
     async def shutdown(self) -> None:
         job = self.working if self._jobs is not None else None
         if job is not None and job.task is not None:

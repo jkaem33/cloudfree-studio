@@ -24,8 +24,8 @@ final class LockWarning {
             .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
         Task { @MainActor in
-            let busy = await StudioStatus.fetch(config: config)?.busyDescription
-            let lost = [busy.map(Text.lockInterrupts), await unsaved() ? Text.unsavedWork : nil].compactMap { $0 }
+            var lost = await StudioStatus.fetch(config: config)?.losses ?? []
+            if await unsaved() { lost.append(Text.unsavedWork) }
             guard !lost.isEmpty, self.panel === panel else { return }
             detail.stringValue = ([Text.lockWarningDetail] + lost).joined(separator: "\n\n")
             panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)

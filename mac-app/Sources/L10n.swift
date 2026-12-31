@@ -71,7 +71,6 @@ enum Text {
     }
     static var lockWarningDetail: String { t("Nothing was entered for a while. Move the pointer or press a key to stay in the workspace.",
                                              "Es gab länger keine Eingabe. Bewege den Zeiger oder drück eine Taste, um im Arbeitsbereich zu bleiben.") }
-    static func lockInterrupts(_ busy: String) -> String { t("\(busy) Locking stops this work.", "\(busy) Das Sperren bricht diese Arbeit ab.") }
     static var stayUnlocked: String { t("Stay Unlocked", "Entsperrt bleiben") }
     static var lockNow: String { t("Lock Now", "Jetzt sperren") }
     static var backupWorkspace: String { t("Save Encrypted Backup …", "Verschlüsselte Sicherung anlegen …") }
@@ -353,31 +352,14 @@ enum Text {
 
     static var downloadRunning: String { t("A model is downloading.", "Ein Modell wird geladen.") }
 
-    /// Plain words if quitting would interrupt something; otherwise nil.
-    static func busyDescription(llmState: String, model: String?, imageRunning: Bool, jobsWaiting: Int) -> String? {
-        if imageRunning && jobsWaiting == 1 {
-            return t("An image is rendering and 1 more is waiting.", "Ein Bild wird gerade gerechnet, 1 weiteres wartet.")
-        }
-        if imageRunning && jobsWaiting > 1 {
-            return t("An image is rendering and \(jobsWaiting) more are waiting.",
-                     "Ein Bild wird gerade gerechnet, \(jobsWaiting) weitere warten.")
-        }
-        if imageRunning { return t("An image is rendering.", "Ein Bild wird gerade gerechnet.") }
-        if jobsWaiting == 1 { return t("1 image job is still waiting.", "1 Bildauftrag wartet noch.") }
-        if jobsWaiting > 1 { return t("\(jobsWaiting) image jobs are still waiting.", "\(jobsWaiting) Bildaufträge warten noch.") }
-        if llmState == "generating" {
-            if let model { return t("\(model) is writing an answer.", "\(model) schreibt gerade eine Antwort.") }
-            return t("The chat model is writing an answer.", "Das Chatmodell schreibt gerade eine Antwort.")
-        }
-        return nil
+    /// An older server that says nothing about its work in `closing`.
+    static var stillWorking: String {
+        t("Studio is still working. Quitting stops that; images that wait are kept.",
+          "Studio arbeitet noch. Beim Beenden hört das auf; Bilder, die warten, bleiben erhalten.")
     }
 
     // MARK: Quit
     static var quitAnywayTitle: String { t("Quit Cloudfree Studio anyway?", "Cloudfree Studio trotzdem beenden?") }
-    static func quitAnywayDetail(_ busy: String) -> String {
-        t("\(busy) Quitting stops the server and cancels this work.",
-          "\(busy) Beim Beenden wird der Server gestoppt und die Arbeit abgebrochen.")
-    }
     static var reloadAnywayTitle: String { t("Reload the page anyway?", "Seite trotzdem neu laden?") }
     static var unsavedWork: String {
         t("Something you made or typed is not saved yet, for example layers, a timeline, a recording or a form you have open. It will be lost.",

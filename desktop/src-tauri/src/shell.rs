@@ -761,12 +761,8 @@ pub fn request_switch(app: &AppHandle, action: &'static str) {
         return;
     }
     let mut detail = l10n::switch_detail(action, modes::enterprise());
-    let (busy, unsaved) = concerns(app, &s);
-    if let Some(busy) = busy {
-        detail = format!("{detail}\n\n{}", l10n::quit_anyway_detail(&busy));
-    }
-    if unsaved {
-        detail = format!("{detail}\n\n{}", l10n::unsaved_work());
+    for reason in concerns(app, &s) {
+        detail = format!("{detail}\n\n{reason}");
     }
     if ask(app, &l10n::switch_title(), &detail, l10n::restart()) {
         end(app, &s, Some(action), false);
@@ -832,14 +828,7 @@ pub fn request_quit(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         let s = shared(&app);
-        let (busy, unsaved) = concerns(&app, &s);
-        let mut reasons = Vec::new();
-        if let Some(busy) = busy {
-            reasons.push(l10n::quit_anyway_detail(&busy));
-        }
-        if unsaved {
-            reasons.push(l10n::unsaved_work());
-        }
+        let reasons = concerns(&app, &s);
         if !reasons.is_empty() && !ask(&app, &l10n::quit_anyway_title(), &reasons.join("\n\n"), l10n::quit()) {
             s.log.line("Quit cancelled.");
             s.quitting.store(false, Ordering::SeqCst);
@@ -850,20 +839,23 @@ pub fn request_quit(app: &AppHandle) {
     });
 }
 
-/// What an end now would cost: work of the server this app started, and work only the page holds.
-fn concerns(app: &AppHandle, s: &Shared) -> (Option<String>, bool) {
+/// What an end now would cost, one sentence each: work of the server this app started, and work only the page holds.
+fn concerns(app: &AppHandle, s: &Shared) -> Vec<String> {
+    let mut reasons = Vec::new();
     if lock(&s.owned).is_none() {
-        return (None, false);
+        return reasons;
     }
-    let mut busy = None;
     if let Probe::Studio(value) = status::probe(s.port()) {
         let st = Status::from_json(&value);
         if let Some(lang) = st.language {
             adopt_language(app, s, lang);
         }
-        busy = st.busy_description();
+        reasons = st.closing;
     }
-    (busy, ask_page(app, s, "!!(window.studioUnsaved && window.studioUnsaved())", 2.0))
+    if ask_page(app, s, "!!(window.studioUnsaved && window.studioUnsaved())", 2.0) {
+        reasons.push(l10n::unsaved_work());
+    }
+    reasons
 }
 
 fn ask(app: &AppHandle, title: &str, detail: &str, yes: String) -> bool {

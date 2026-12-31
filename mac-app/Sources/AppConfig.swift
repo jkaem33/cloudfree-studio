@@ -155,18 +155,21 @@ struct StudioStatus: Sendable {
     /// Display name of the chat model (`llm.model`), if the server reports one.
     let model: String?
     let jobRunning: Bool
-    let jobsWaiting: Int
     /// A video or a tool of the workspace is working (film, voice, song, picture tool). It is not in the image queue.
     let mediaRunning: Bool
     /// A model or engine is being downloaded or checked.
     let downloading: Bool
+    /// Images wait for their turn.
+    let waiting: Bool
+    /// What would stop with the server, one sentence each in the language of the interface. nil: the server is older than this app.
+    let closing: [String]?
     /// The Studio language setting (`language`), if the server reports one.
     let language: AppLanguage?
 
-    /// Plain words if quitting would interrupt something; otherwise nil.
-    @MainActor var busyDescription: String? {
-        Text.busyDescription(llmState: llmState, model: model, imageRunning: jobRunning, jobsWaiting: jobsWaiting)
-            ?? (mediaRunning ? Text.mediaRunning : downloading ? Text.downloadRunning : nil)
+    /// What the app says before the server ends; empty: nothing is lost.
+    @MainActor var losses: [String] {
+        let busy = jobRunning || waiting || mediaRunning || downloading || llmState == "generating"
+        return closing ?? (busy ? [Text.stillWorking] : [])
     }
 
     @MainActor var summary: String {
@@ -194,9 +197,9 @@ struct StudioStatus: Sendable {
         let running = !(queue["running"] is NSNull) && queue["running"] != nil
         let media = !(json["media_job"] is NSNull) && json["media_job"] != nil
         let downloading = transfers.contains { ["queued","running"].contains($0["state"] as? String ?? "") }
-        let waiting = (queue["waiting"] as? Int ?? 0) + (queue["later"] as? Int ?? 0)
+        let waiting = (queue["waiting"] as? Int ?? 0) > 0
         let language = AppLanguage.parse(json["language"] as? String)
-        return StudioStatus(llmState: state, model: model, jobRunning: running, jobsWaiting: waiting, mediaRunning: media,
-                            downloading: downloading, language: language)
+        return StudioStatus(llmState: state, model: model, jobRunning: running, mediaRunning: media,
+                            downloading: downloading, waiting: waiting, closing: json["closing"] as? [String], language: language)
     }
 }

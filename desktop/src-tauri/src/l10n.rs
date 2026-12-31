@@ -145,69 +145,18 @@ pub fn status_summary(llm_state: &str, model: Option<&str>, image_running: bool)
     }
 }
 
-/// Plain words if quitting would interrupt something; otherwise None.
-pub fn busy_description(
-    llm_state: &str,
-    model: Option<&str>,
-    image_running: bool,
-    jobs_waiting: u64,
-    media_running: bool,
-) -> Option<String> {
-    if image_running && jobs_waiting == 1 {
-        return Some(t(
-            "An image is rendering and 1 more is waiting.",
-            "Ein Bild wird gerade gerechnet, 1 weiteres wartet.",
-        ));
-    }
-    if image_running && jobs_waiting > 1 {
-        return Some(tf(
-            format!("An image is rendering and {jobs_waiting} more are waiting."),
-            format!("Ein Bild wird gerade gerechnet, {jobs_waiting} weitere warten."),
-        ));
-    }
-    if image_running {
-        return Some(t("An image is rendering.", "Ein Bild wird gerade gerechnet."));
-    }
-    if jobs_waiting == 1 {
-        return Some(t("1 image job is still waiting.", "1 Bildauftrag wartet noch."));
-    }
-    if jobs_waiting > 1 {
-        return Some(tf(
-            format!("{jobs_waiting} image jobs are still waiting."),
-            format!("{jobs_waiting} Bildaufträge warten noch."),
-        ));
-    }
-    if llm_state == "generating" {
-        return Some(match model {
-            Some(m) => tf(format!("{m} is writing an answer."), format!("{m} schreibt gerade eine Antwort.")),
-            None => t("The chat model is writing an answer.", "Das Chatmodell schreibt gerade eine Antwort."),
-        });
-    }
-    if llm_state == "loading" {
-        return Some(match model {
-            Some(m) => tf(format!("{m} is loading."), format!("{m} wird gerade geladen.")),
-            None => t("The chat model is loading.", "Das Chatmodell wird gerade geladen."),
-        });
-    }
-    if media_running {
-        return Some(t(
-            "A video or a tool of the workspace is still working.",
-            "Ein Video oder ein Werkzeug im Arbeitsbereich arbeitet noch.",
-        ));
-    }
-    None
+/// An older server that says nothing about its work in `closing`.
+pub fn still_working() -> String {
+    t(
+        "Studio is still working. Quitting stops that; images that wait are kept.",
+        "Studio arbeitet noch. Beim Beenden hört das auf; Bilder, die warten, bleiben erhalten.",
+    )
 }
 
 // ---- Quit ---------------------------------------------------------------------------------------
 
 pub fn quit_anyway_title() -> String {
     t("Quit Cloudfree Studio anyway?", "Cloudfree Studio trotzdem beenden?")
-}
-pub fn quit_anyway_detail(busy: &str) -> String {
-    tf(
-        format!("{busy} Quitting stops the server and cancels this work."),
-        format!("{busy} Beim Beenden wird der Server gestoppt und die Arbeit abgebrochen."),
-    )
 }
 pub fn quit() -> String {
     t("Quit", "Beenden")

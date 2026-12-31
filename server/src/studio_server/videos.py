@@ -353,10 +353,18 @@ class Videos:
     def working(self) -> bool:
         return any(r["state"] == RUNNING for r in self.rows.values())
 
-    def job(self) -> dict[str, Any] | None:
+    def _cut_off(self) -> dict[str, Any] | None:
         """What would be cut off now, also between two parts of a clip. One that waits there has kept them."""
-        row = next((r for r in self.rows.values() if r["state"] == RUNNING and not r.get("hold")), None)
+        return next((r for r in self.rows.values() if r["state"] == RUNNING and not r.get("hold")), None)
+
+    def job(self) -> dict[str, Any] | None:
+        row = self._cut_off()
         return row and {"name": row.get("title") or "", "done": row.get("percent") or 0, "total": 100}
+
+    def unfinished(self) -> tuple[str, int, int] | None:
+        """The same for the question before Studio closes: title, finished parts, all parts."""
+        row = self._cut_off()
+        return row and (row.get("title") or "", len(self._parts(row)), row.get("parts") or 1)
 
     # ---- orders -----------------------------------------------------------------------------------
     async def models(self) -> list[dict[str, Any]]:

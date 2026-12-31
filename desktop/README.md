@@ -11,8 +11,9 @@ Python and the interface (`scripts/portable.py`); a repo and setup are not neede
   `/api/status` answers. The first start may build the interface, so it waits up to 4 minutes. If a
   Studio is already running (from a terminal, say), the app only attaches to it.
 - **Close the window or Quit (tray, File menu, Ctrl+Q):** stops the server cleanly, which unloads the
-  chat model. If an image is rendering, jobs are waiting or the chat model is writing or loading, it
-  asks first. A Studio the app did not start keeps running.
+  chat model. If something would be cut off, or the page holds work that is not saved, it asks first,
+  with the sentences `/api/status` gives in `closing` (what goes on with the next start, what is lost).
+  A Studio the app did not start keeps running.
   - The app asks the server to stop with `POST /api/app/shutdown` and a token only it knows
     (`STUDIO_SHUTDOWN_TOKEN`, 32 random bytes, passed to the server it starts), then waits up to 20 s.
   - If that does not work: Linux sends SIGINT to the server's process group, SIGTERM after 15 s and
