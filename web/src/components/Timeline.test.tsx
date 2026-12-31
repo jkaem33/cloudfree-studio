@@ -122,6 +122,12 @@ describe('a film', () => {
     expect(places()).toEqual([[0, 100]])
   })
 
+  it('shows its parts as large as before under a song that is much longer', async () => {
+    length = 200
+    await add(sound())
+    expect(places().slice(0, 2)).toEqual([[0, 67], [67, 33]])
+  })
+
   it('is written by the server as large as its videos, and stands in the place of the preview when it is ready', async () => {
     await act(async () => named('Create the film').click())
     await later()

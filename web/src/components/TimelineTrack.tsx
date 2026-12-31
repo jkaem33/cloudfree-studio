@@ -4,7 +4,8 @@ import type {Clip} from '../lib/timeline'
 
 type Edge='start'|'end'
 /**
- * The place of a clip in the film. Both ends can be dragged; the fields "From" and "To" do the same with the keyboard.
+ * The place of a clip in the film; a clip that goes on after the film has a longer track. Both ends can be dragged;
+ * the fields "From" and "To" do the same with the keyboard.
  * While an end is held the scale stays as it was, so that the end stays under the pointer.
  */
 export function TimelineTrack({clip,length,onTrim,onDone}:{clip:Clip;length:number;onTrim:(edge:Edge,seconds:number)=>void;onDone:()=>void}) {

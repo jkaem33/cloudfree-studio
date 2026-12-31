@@ -453,7 +453,7 @@ export function Timeline({busy,cpu,perform,active,noCaptions,canInstall,newClip,
             <button type="button" className="btn btn--ghost btn--sm" onClick={()=>edit(closeGap(clips,clips.filter(x=>x!==c),c.id))}>{t('models.library.remove')}</button>
           </div>
           {!c.audio && <p>{t('models.workspace.silent')}</p>}
-          <TimelineTrack clip={c} length={span(clips)} onTrim={(edge,value)=>drag(c,edge,value)} onDone={()=>drop(c.id)}/>
+          <TimelineTrack clip={c} length={Math.max(duration,span([c]))} onTrim={(edge,value)=>drag(c,edge,value)} onDone={()=>drop(c.id)}/>
           {c.audio && <Wave clip={c}/>}
           <div className="form-row form-row--numbers">{numbers(['start','end','at','gain'])}</div>
           <More title="creative.timeline.more" state={motion.keys.length?`${t('models.workspace.motionKeys')} (${motion.keys.length})`:undefined}>
