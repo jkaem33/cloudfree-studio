@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from . import i18n
+from . import i18n, platform_support
 from .chat_images import message_image_ids
 from .storage import filled, fitting, now_iso, parse_json, unique_target, write_json
 
@@ -98,8 +98,9 @@ def last_message_id(chat: dict[str, Any], generating: bool = False) -> str | Non
     return next((m["id"] for m in shown if m.get("id")), None)
 
 
-# Fields of a message with text the person did not write
-FOREIGN_FIELDS = ("documents", "wissen", "images", "chat_sources", "calls")
+# Fields of a message with text the person did not write. Pictures apart: `foreign` is "images" while there was nothing else
+TEXT_FIELDS = ("documents", "wissen", "chat_sources", "calls")
+FOREIGN_FIELDS = (*TEXT_FIELDS, "images")
 
 
 def has_foreign_text(chat: dict[str, Any]) -> bool:
@@ -111,7 +112,12 @@ def has_foreign_text(chat: dict[str, Any]) -> bool:
     good. Messages in `replaced` may come back and count too. Continued chats from before that field
     count as foreign.
     """
-    return (chat.get("foreign", "summary_of" in chat) or _any_message_with(chat, FOREIGN_FIELDS)
+    return has_text_of_others(chat) or bool(chat.get("foreign")) or _any_message_with(chat, FOREIGN_FIELDS)
+
+
+def has_text_of_others(chat: dict[str, Any]) -> bool:
+    """The same without the pictures, for what the person has to confirm anyway (note_tool.py)."""
+    return (chat.get("foreign", "summary_of" in chat) not in (False, None, "images") or _any_message_with(chat, TEXT_FIELDS)
             or any(_read_files(m.get("research")) for m in _all_messages(chat)))
 
 
@@ -283,6 +289,10 @@ class ChatStore:
         self._rows: dict[str, tuple[tuple[int, int, int], dict[str, Any]]] = {}
         # temporary chats, only here: id -> chat
         self.temp: dict[str, dict[str, Any]] = {}
+        # chats with an answer a full disk did not take: id -> chat, as it is until it can be saved (`save_unsaved`)
+        self.unsaved: dict[str, dict[str, Any]] = {}
+        # is an answer being written in this chat? (set by the assistant)
+        self.answering: Callable[[str], bool] = lambda _chat_id: False
         # brings waiting image cards up to date when a chat is read (big_ideas_api.py)
         self.refresh: Callable[[dict[str, Any]], None] | None = None
 
@@ -352,7 +362,7 @@ class ChatStore:
 
     def _write(self, chat: dict[str, Any]) -> None:
         if has_foreign_text(chat):
-            chat["foreign"] = True
+            chat["foreign"] = True if has_text_of_others(chat) else "images"
         if has_skill_text(chat):
             chat["skilled"] = True
         if chat.get("temporary"):
@@ -360,7 +370,29 @@ class ChatStore:
             return
         path = self._path(chat["id"])
         assert path is not None
-        write_json(path, chat)
+        try:
+            write_json(path, chat)
+        except OSError as exc:
+            # An answer cannot be asked for again just like that; for anything else the person hears at once that it did not work
+            if not platform_support.disk_full(exc) or not self.answering(chat["id"]):
+                raise
+            if chat["id"] not in self.unsaved:
+                log.error("The disk is full: the answer in chat %s waits in memory", chat["id"])
+            self.unsaved[chat["id"]] = copy.deepcopy(chat)
+        else:
+            self.unsaved.pop(chat["id"], None)
+
+    def save_unsaved(self) -> list[str]:
+        """Try again to save what a full disk did not take. Returns the ids of the chats that are saved now."""
+        saved = []
+        for chat_id, chat in list(self.unsaved.items()):
+            try:
+                self._write(chat)
+            except OSError:
+                continue
+            if chat_id not in self.unsaved:
+                saved.append(chat_id)
+        return saved
 
     def create(
         self,
@@ -494,8 +526,8 @@ class ChatStore:
         path = self._path(chat_id)
         if path is None:
             return None
-        if chat_id in self.temp:
-            chat = copy.deepcopy(self.temp[chat_id])
+        if chat_id in self.temp or chat_id in self.unsaved:
+            chat = copy.deepcopy(self.temp.get(chat_id) or self.unsaved[chat_id])
             if chat.get("auto_title", True):
                 chat["title"] = display_title(chat.get("title"))
         else:
@@ -511,6 +543,9 @@ class ChatStore:
             if not ID_RE.match(path.stem):
                 continue  # not a Studio chat file
             seen.add(path.name)
+            if path.stem in self.unsaved:
+                out.append(_row(self.unsaved[path.stem]))
+                continue
             try:
                 st = path.stat()
             except OSError:
@@ -779,6 +814,8 @@ class ChatStore:
         path = self._path(chat_id)
         if path is None or not path.exists():
             return False
+        self.save_unsaved()
+        self.unsaved.pop(chat_id, None)
         self.trash.mkdir(parents=True, exist_ok=True)
         target = unique_target(self.trash, path.name)
         shutil.move(str(path), str(target))

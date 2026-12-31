@@ -12,6 +12,7 @@ from types import ModuleType, SimpleNamespace
 
 import httpx
 import pytest
+from conftest import fake_mlx_vlm
 from tokenizers import AddedToken, Tokenizer, models
 
 from studio_server import helper_worker, llm, llm_llamacpp, platform_support, tokenizer_check, visible_text
@@ -224,12 +225,13 @@ def mlx(monkeypatch):
         asked.append((prompt, options["max_tokens"]))
         yield SimpleNamespace(text="a", token=1, generation_tokens=1, generation_tps=1.0, prompt_tokens=len(prompt), finish_reason="stop")
 
-    names = {"mlx_lm": {"stream_generate": generate}, "mlx_vlm": {"stream_generate": generate},
+    names = {"mlx_lm": {"stream_generate": generate},
              "mlx_lm.sample_utils": {"make_sampler": lambda **_: None, "make_logits_processors": lambda **_: []}}
     for name, content in names.items():
         module = ModuleType(name)
         vars(module).update(content)
         monkeypatch.setitem(sys.modules, name, module)
+    fake_mlx_vlm(monkeypatch, generate)
     monkeypatch.setattr(llm, "CONTEXT_LIMIT", 1000)
     return asked
 
@@ -466,3 +468,56 @@ def test_the_check_of_a_large_file_is_quick():
     began = time.monotonic()
     assert not tokenizer_check.harmless({"normalizer": sequence(*[replace("a", "aa")] * 1_000_000)})
     assert time.monotonic() - began < 5
+
+
+# ---- Pictures on a Mac: what was read stays read ---------------------------------------------
+def test_a_question_after_a_picture_goes_on_from_there(letters, mlx):
+    letters.mode, letters.model = "vision", SimpleNamespace(language_model=None)
+    question = llm.IM_END + append_suffix("Und?", False, closed=True)
+
+    def ask(prompt, key, images=("a.png",)):
+        list(letters.stream(prompt, 50, images=list(images), cache=CacheUse("c1", key, "Und?")))
+        return mlx[-1][0]
+
+    assert ask("FOTO", None) == "FOTO"
+    assert not letters.commit_cache("c2", "k1") and letters.commit_cache("c1", "k1")
+    # the answer and what the model thought before it stay as they were read
+    assert ask("ALLES" + question, "k1") == "FOTO" + "a" + question
+    # not confirmed (stopped, a call of a tool), another history, another picture, or a prompt that ends differently: all of it
+    assert ask("ALLES" + question, "k1") == "ALLES" + question
+    for prompt, key, images in (("ALLES" + question, "k2", ("a.png",)), ("ALLES" + question, "k1", ("b.png",)), ("ALLES", "k1", ("a.png",))):
+        ask("FOTO", None)
+        letters.commit_cache("c1", "k1")
+        assert ask(prompt, key, images) == prompt
+    letters.commit_cache("c1", "k1")
+    letters.drop_cache()
+    assert letters.seen is None
+
+
+def test_stop_ends_the_reading_of_a_picture_after_a_part(letters, mlx, monkeypatch):
+    stop, parts = threading.Event(), []
+
+    def reads(model, processor, prompt, prompt_cache, **_):
+        for part in range(5):
+            parts.append(part)
+            [layer for layer in prompt_cache]  # as after each part of 2048 tokens
+            if part == 1:
+                stop.set()
+        yield SimpleNamespace(text="a", token=1, generation_tokens=1, generation_tps=1.0, prompt_tokens=9, finish_reason="stop")
+
+    fake_mlx_vlm(monkeypatch, reads)
+    letters.mode, letters.model = "vision", SimpleNamespace(language_model=None)
+    assert list(letters.stream("FOTO", 50, images=["a.png"], cache=CacheUse("c1", None, "Und?"), stop=stop)) == []
+    assert parts == [0, 1, 2] and letters.seen is None
+
+
+def test_the_image_mode_of_a_mac_hands_over_the_tools(letters, monkeypatch):
+    got = {}
+    fake_mlx_vlm(monkeypatch, None, apply_chat_template=lambda processor, config, messages, **more: got.update(more, messages=messages) or "P")
+    letters.mode, letters.model, letters.processor = "vision", SimpleNamespace(config=None), object()
+    call = {"type": "function", "function": {"name": "f", "arguments": {}}}
+    messages = [{"role": "user", "content": "Was?", "images": ["a.png"]}, {"role": "assistant", "content": "", "tool_calls": [call]},
+                {"role": "tool", "content": "Ja"}]
+    assert letters.vision_tools and letters.render_prompt(messages, False, [{"type": "function"}]) == "P"
+    assert got["tools"] == [{"type": "function"}] and got["num_images"] == 1
+    assert [m["role"] for m in got["messages"]] == ["user", "assistant", "tool"] and got["messages"][1]["tool_calls"]

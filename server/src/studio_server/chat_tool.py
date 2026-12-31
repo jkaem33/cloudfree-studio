@@ -16,8 +16,8 @@ of its own that stays visible when decoding). `ToolCallFilter` keeps these block
 the text stream, `parse_calls` reads them. Studio orders an image for each of them.
 
 In the history a job appears as `tool_calls` on the answer, followed by a `tool` message
-with the result (`tool_result`). In image mode (mlx-vlm) there is no tool; then the job is
-a short note in the text (`auftrag_note`).
+with the result (`tool_result`). A chat without the tool gets the job as a short note in the text
+(`auftrag_note`).
 
 The tool name, the format keys and the states stay German (stored data). Descriptions
 and results for Qwen and the reasons shown on a card follow the UI language (`tool.*`).
@@ -33,7 +33,7 @@ from . import i18n
 from .api_tools import BEGINNING_CHARS, CLOSE_TAG, OPEN_TAG, call_begins, copied
 from .engine import SIZES
 from .i18n import msg
-from .visible_text import own_marks
+from .visible_text import own_marks, visible
 
 i18n.register({
     "tool.description": {
@@ -62,8 +62,12 @@ i18n.register({
         "en": "quer 4:3 landscape (default), hoch 3:4 portrait, quadrat 1:1 square, breit 16:9 wide, story 9:16",
         "de": "quer 4:3 (Standard), hoch 3:4, quadrat 1:1, breit 16:9, story 9:16",
     },
-    # Reasons shown on a card when a call could not become an image
-    "tool.unknown_tool": {"en": "Unknown tool “{name}”.", "de": "Unbekanntes Werkzeug „{name}“."},
+    # For a model that calls a tool it was not offered
+    "tool.unknown_tool": {
+        "en": "There is no tool “{name}”. Tools here: {tools}. Use one of them if it helps, or answer without a tool.",
+        "de": "Ein Werkzeug „{name}“ gibt es nicht. Hier gibt es: {tools}. Nimm eins davon, wenn es hilft, oder antworte ohne Werkzeug.",
+    },
+    # Reason shown on a card when a call could not become an image
     "tool.empty_prompt": {"en": "The prompt was empty.", "de": "Der Prompt war leer."},
     # Results for Qwen (in the history as tool messages)
     "tool.no_sheet": {"en": "without sheet", "de": "ohne Blatt"},
@@ -269,10 +273,17 @@ def parse_calls(raw: str) -> list[dict[str, Any]]:
     return calls
 
 
+def no_such_tool(called: list[str], offered: list[str]) -> list[dict[str, Any]]:
+    """Calls of tools that do not exist: the messages for one more round, so that the model can still answer."""
+    names = [visible(name)[:100] for name in called[:MAX_CALLS]]
+    return [
+        {"role": "assistant", "content": "", "tool_calls": [{"type": "function", "function": {"name": n, "arguments": {}}} for n in names]},
+        *({"role": "tool", "content": msg("tool.unknown_tool", name=n, tools=", ".join(offered) or "–")} for n in names),
+    ]
+
+
 def clean_call(call: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
-    """Check a call: ({prompt, format}, None) or (None, reason in the UI language)."""
-    if call.get("name") != TOOL_NAME:
-        return None, msg("tool.unknown_tool", name=str(call.get("name")))
+    """Check a call of the tool for images: ({prompt, format}, None) or (None, reason in the UI language)."""
     args = call.get("arguments") or {}
     prompt = re.sub(r"\s+", " ", str(args.get("prompt") or "")).strip()
     if len(prompt) >= 2 and prompt[0] == prompt[-1] and prompt[0] in "\"'“”":

@@ -5,14 +5,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 import textwrap
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from studio_server import chat_context
 from studio_server.chat_context import (
     DEFAULT_SYSTEM_PROMPTS,
     LEGACY_DEFAULT_SYSTEM_PROMPTS,
@@ -20,6 +22,7 @@ from studio_server.chat_context import (
     history_key,
     render_template,
 )
+from studio_server.engine import EngineStatus
 from studio_server.helper import HelperError, HelperService, SubprocessHelper, TitleWriter, clean_title
 from studio_server.llm import (
     CONTEXT_LIMIT,
@@ -33,6 +36,9 @@ from studio_server.llm import (
 )
 
 from conftest import read_sse, wait_for, helper_pipes
+
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def open_client(app):
@@ -129,6 +135,84 @@ def test_every_earlier_default_reads_as_the_neutral_one(tmp_path, old):
 
 
 # ---- Answer length, answer style, "Continue" ----------------------------------------------
+def test_the_base_instruction_names_every_area(tmp_path):
+    """The model answers "can you also ...?" and "where do I find ...?" from this text. A new area belongs into both languages of it."""
+    web = ROOT / "web/src"
+    mode = re.search(r"export type Mode = (.+)", (web / "components/Sidebar.tsx").read_text("utf-8"))
+    tabs = re.search(r"export const TABS = \[(.+)\]", (web / "lib/workspaceTools.ts").read_text("utf-8"))
+    assert re.findall(r"'(\w+)'", mode[1]) == ["chat", "bild", "video"]
+    assert re.findall(r"'(\w+)'", tabs[1]) == ["overview", "workflowTab", "soundTab", "visualTab", "timeline", "textTab", "learnTab"]
+    for lang, names in {
+        "de": ("Chat", "Bild", "Video", "Arbeitsbereich", "Abläufe", "Vorlesen", "Musik", "Filme", "Texte und Code", "Lernen"),
+        "en": ("Chat", "Image", "Video", "Workspace", "workflows", "reading aloud", "music", "films", "texts and code", "learning"),
+    }.items():
+        line = next(line for line in DEFAULT_SYSTEM_PROMPTS[lang].splitlines() if "Cloudfree Studio ha" in line)
+        assert all(name in line for name in names), lang
+
+
+def test_a_way_to_a_picture_is_named_once(tmp_path):
+    """Either the tool or a prompt to copy, never both. An own instruction stays as the person wrote it."""
+    ctx = ChatContext(tmp_path)
+    ctx.makes_images = lambda chat: True
+    with_tool, key = ctx.build({"messages": []})
+    ctx.makes_images = lambda chat: False
+    without, other = ctx.build({"messages": []})
+    assert "Bild-Prompt" not in with_tool and "englischen Bild-Prompt in einen Codeblock" in without and key != other
+    ctx.system.write("Sei nett.")
+    assert "Bild-Prompt" not in ctx.build({"messages": []})[0]
+
+
+def test_without_an_image_model_the_chat_offers_no_tool_for_images(client, fake_llm):
+    chat = client.post("/api/chats").json()["id"]
+    send(client, chat, "Mal mir ein rotes Fahrrad")
+    assert "bild_erzeugen" in [t["function"]["name"] for t in fake_llm.tools[-1]]
+    assert "Bild-Prompt" not in fake_llm.messages[-1][0]["content"]
+    jobs = client.app.state.studio.jobs
+    jobs.engine_status = EngineStatus(ready=False, detail="", problems={"_engine": "Kein Bildmodell"})
+    send(client, chat, "Mal mir ein rotes Fahrrad")
+    assert "bild_erzeugen" not in [t["function"]["name"] for t in fake_llm.tools[-1] or []]
+    assert "Bild-Prompt" in fake_llm.messages[-1][0]["content"]
+
+
+# ---- The clock: the prompt begins with the same characters from one question to the next -----------------------------
+def asked(*times):
+    return {"messages": [{"id": f"m{n}", "role": "user", "content": "x", "created_at": t} for n, t in enumerate(times)]}
+
+
+def test_the_time_does_not_change_what_was_read_already(tmp_path):
+    ctx = ChatContext(tmp_path)
+    ctx.system.write("Heute ist {datum}, {uhrzeit} Uhr.")
+    day = "2026-12-17T"
+    first, *_ = {ctx.build(asked(f"{day}14:32:10"), datetime(2026, 12, 17, 14, minute))[0] for minute in (32, 33, 59)}
+    assert "14:32 Uhr" in first
+    chat = asked(f"{day}14:32:10", f"{day}14:40:00", f"{day}14:50:00", f"{day}14:59:00", f"{day}18:05:00")
+    now = datetime(2026, 12, 17, 18, 6)
+    assert ctx.build(chat, now)[0] == first
+    # said again only after a while, and always for the same questions
+    assert ctx.clock(chat, now)[1] == {"m2": "[Cloudfree Studio: Es ist jetzt 14:50 Uhr.]", "m4": "[Cloudfree Studio: Es ist jetzt 18:05 Uhr.]"}
+    # a chat from yesterday: the time of today's first question
+    later = asked("2026-12-16T09:00:00", f"{day}14:32:10")
+    assert "14:32 Uhr" in ctx.build(later, now)[0] and ctx.clock(later, now)[1] == {}
+    # answered again: `asked_at` counts, not when the question was written first
+    later["messages"][1]["asked_at"] = f"{day}18:05:00"
+    assert ctx.clock(later, now)[1] == {"m1": "[Cloudfree Studio: Es ist jetzt 18:05 Uhr.]"}
+    # an instruction without the time stays without it
+    ctx.system.write("Heute ist {datum}.")
+    assert ctx.clock(chat, now)[1] == {}
+
+
+def test_the_next_prompt_begins_with_the_one_before(client, fake_llm, monkeypatch):
+    """What a backend with a cache of its own compares (llama.cpp): character by character."""
+    monkeypatch.setattr(chat_context, "CLOCK_AGAIN", timedelta(0))
+    chat = client.post("/api/chats").json()["id"]
+    for question in ("Eins", "Zwei", "Drei"):
+        send(client, chat, question)
+    first, second, third = fake_llm.prompts
+    assert "Es ist jetzt" not in first and second.count("Es ist jetzt") == 1 and third.count("Es ist jetzt") == 2
+    for before, after in ((first, second), (second, third)):
+        assert after.startswith(before[: before.rindex("<assistant>")])
+
+
 def test_max_tokens_and_sampler_profiles(client, fake_llm):
     chat = client.post("/api/chats").json()
     send(client, chat["id"], "Kurz", thinking=False)
@@ -177,6 +261,24 @@ def test_length_finish_shows_cut_and_continue_appends(client, fake_llm):
     assert len(msgs) == 2 and msgs[1]["content"] == "Erster Teil und Schluss."
     # nothing truncated any more: no "Continue"
     assert client.post(f"/api/chats/{chat['id']}/continue").status_code == 409
+
+
+def test_a_stopped_answer_can_go_on(client, fake_llm):
+    chat = client.post("/api/chats").json()["id"]
+    store = client.app.state.studio.chats
+    send(client, chat, "Schreib lang")
+    for state in ({"stopped": True}, {"interrupted": True, "error": "Abgestürzt"}):
+        answer = store.get(chat)["messages"][-1]
+        store.update_message(chat, answer["id"], {"content": "Erster Teil", "stats": {"finish_reason": "stopped", "tokens": 2}, **state})
+        fake_llm.script = [" und ", "Schluss."]
+        message = stream(client, f"/api/chats/{chat}/continue")[-1][1]["message"]
+        assert fake_llm.calls[-1]["prompt"].endswith("</think>\n\nErster Teil")
+        assert message["id"] == answer["id"] and message["content"] == "Erster Teil und Schluss."
+        assert not message["stopped"] and "interrupted" not in message and "error" not in message
+        assert client.post(f"/api/chats/{chat}/continue").status_code == 409
+    # the results of a program would be missing
+    store.update_message(chat, answer["id"], {"stopped": True, "calls": [{"id": "1", "state": "done"}]})
+    assert client.post(f"/api/chats/{chat}/continue").status_code == 409
 
 
 def test_continue_inside_thinking_keeps_thinking_separate(client, fake_llm):

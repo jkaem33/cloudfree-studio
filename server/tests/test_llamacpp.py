@@ -20,8 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from studio_server import hardware, i18n, llm_llamacpp
-from studio_server.llm import CONTEXT_LIMIT, ContextFull, LLMService, MlxBackend
+from studio_server import hardware, i18n, llm, llm_llamacpp
+from studio_server.llm import CONTEXT_LIMIT, ContextFull, LLMService, MlxBackend, Unresponsive
 from studio_server.llm_backends import backend_info, choose_backend, create_llm_backend, detect_format, normalize_backend
 from studio_server.llm_llamacpp import (
     MEDIA_MARKER,
@@ -383,6 +383,93 @@ async def test_stop_while_prompt_is_processed(setup):
     chunks = list(backend.stream("<|im_start|>user\nHi", 10, stop=stop))
     assert chunks == [] and time.monotonic() - started < 1.8
     backend.unload()
+
+
+@pytest.fixture
+def soon(monkeypatch):
+    """A server that hangs is noticed after a moment instead of half a minute."""
+    for name, value in {"QUIET_SECONDS": 0.4, "PROBE_SECONDS": 0.2, "HUNG_GRACE_SECONDS": 0.2}.items():
+        monkeypatch.setattr(llm_llamacpp, name, value)
+    # a stopped process still accepts connections, so asking it takes its whole time
+    monkeypatch.setattr(llm_llamacpp, "answers", lambda port, ask=llm_llamacpp.answers: ask(port, 0.3))
+
+
+@pytest.mark.anyio
+async def test_a_server_that_hangs_is_ended_and_the_next_question_works(setup, soon):
+    make, exe, log_path = setup
+    configure(exe, log=str(log_path))
+    svc = LLMService(make(), idle_minutes=0)
+    try:
+        await svc.ensure_loaded()
+        proc = svc.backend.proc
+        os.kill(proc.pid, signal.SIGSTOP)
+        started = time.monotonic()
+        with pytest.raises(Unresponsive, match="beendet"):
+            await collect(svc, MESSAGES)
+        assert time.monotonic() - started < 6
+        await until(lambda: not alive(proc.pid))
+        assert svc.loaded is False
+        await svc.ensure_loaded()
+        assert (await collect(svc, MESSAGES))[-1][1]["finish_reason"] == "stop"
+    finally:
+        svc.shutdown()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("words", [0, 2])
+async def test_stop_frees_the_chat_from_a_server_that_hangs(setup, soon, monkeypatch, words):
+    make, exe, log_path = setup
+    monkeypatch.setattr(llm_llamacpp, "QUIET_SECONDS", 60)
+    configure(exe, log=str(log_path), token_delay=0.05, script=[f" w{i}" for i in range(400)])
+    svc = LLMService(make(), idle_minutes=0)
+    stop = threading.Event()
+    try:
+        await svc.ensure_loaded()
+        proc = svc.backend.proc
+        if not words:
+            os.kill(proc.pid, signal.SIGSTOP)
+        threading.Timer(1.0, stop.set).start()
+        events = []
+        async for kind, data in svc.generate(MESSAGES, False, stop):
+            events.append((kind, data))
+            if words and len(events) == words:
+                os.kill(proc.pid, signal.SIGSTOP)
+        assert events[-1][1]["finish_reason"] == "stopped" and not svc.busy
+        await until(lambda: not alive(proc.pid))
+        configure(exe, log=str(log_path))
+        await svc.ensure_loaded()
+        assert (await collect(svc, MESSAGES))[-1][1]["finish_reason"] == "stop"
+    finally:
+        svc.shutdown()
+
+
+@pytest.mark.anyio
+async def test_a_server_that_reads_for_long_is_left_alone(setup, soon):
+    make, exe, log_path = setup
+    configure(exe, log=str(log_path), prompt_seconds=2.0, script=["Ja."])
+    svc = LLMService(make(), idle_minutes=0)
+    try:
+        await svc.ensure_loaded()
+        assert (await collect(svc, MESSAGES, thinking=False))[0] == ("token", "Ja.")
+    finally:
+        svc.shutdown()
+
+
+@pytest.mark.anyio
+async def test_a_long_prompt_tells_how_far_it_is_read(setup, monkeypatch):
+    make, exe, log_path = setup
+    monkeypatch.setattr(llm, "READING_SECONDS", 0.05)
+    configure(exe, log=str(log_path), prompt_seconds=0.6, prompt_parts=4, script=["Ja."])
+    svc = LLMService(make(), idle_minutes=0)
+    try:
+        await svc.ensure_loaded()
+        long = [{"role": "user", "content": "Wort " * 2000}]
+        kinds = await collect(svc, long, thinking=False)
+        shares = [round(d["done"] / d["total"], 2) for k, d in kinds if k == "reading"]
+        assert shares == [0.25, 0.5, 0.75]
+        assert not any(k == "reading" for k, _ in await collect(svc, MESSAGES, thinking=False))
+    finally:
+        svc.shutdown()
 
 
 @pytest.mark.anyio

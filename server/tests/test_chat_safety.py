@@ -3,6 +3,8 @@ back, one room check for every way to ask, and foreign text stays marked in a co
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 import threading
 
@@ -177,23 +179,28 @@ def disk(monkeypatch):
     """`disk(n)`: n more chat writes fit, then the disk is full; `disk(None)`: there is space again."""
     from studio_server import chats
 
-    write, left = chats.write_json, [None]
+    write, left, why = chats.write_json, [None], [errno.ENOSPC]
 
     def write_json(path, data, *args, **kwargs):
         if left[0] is not None:
             if left[0] == 0:
-                raise OSError(28, "No space left on device")
+                raise OSError(why[0], os.strerror(why[0]))
             left[0] -= 1
         return write(path, data, *args, **kwargs)
 
     monkeypatch.setattr(chats, "write_json", write_json)
-    return lambda n: left.__setitem__(0, n)
+
+    def set_disk(n, error=errno.ENOSPC):
+        left[0], why[0] = n, error
+
+    return set_disk
 
 
-def cut_by_full_disk(client, fake_llm, disk):
-    """A chat whose later messages could not be put back after a failed "Edit"."""
+def cut_by_broken_disk(client, fake_llm, disk):
+    """A chat whose later messages could not be put back after a failed "Edit". A full disk alone does not do that:
+    then the answer waits in memory (see below)."""
     chat = talk(client, fake_llm, ("Eins", "A1"), ("Zwei", "A2"), ("Drei", "A3"))
-    disk(1)
+    disk(1, errno.EIO)
     fake_llm.script = ["Neu"]
     first = messages(client, chat)[0]["id"]
     assert post(client, f"/api/chats/{chat}/messages/{first}/edit", {"content": "Eins neu"})[-1][0] == "error"
@@ -204,8 +211,60 @@ def cut_by_full_disk(client, fake_llm, disk):
 OLD = ["Eins", "A1", "Zwei", "A2", "Drei", "A3"]
 
 
-def test_messages_kept_back_by_a_full_disk_survive_the_next_message(client, fake_llm, disk, settings):
-    chat = cut_by_full_disk(client, fake_llm, disk)
+# ---- The disk is full ----------------------------------------------------------------------
+def stored(client, chat):
+    return json.loads((client.app.state.studio.chats.dir / f"{chat}.json").read_text("utf-8"))["messages"]
+
+
+def test_an_answer_the_full_disk_did_not_take_stays_until_it_is_saved(client, fake_llm, disk):
+    chat = talk(client, fake_llm, ("Eins", "A1"))
+    disk(1)  # the question still fits
+    fake_llm.script = ["Lange ", "Antwort"]
+    event, data = send(client, chat, "Zwei")[-1]
+    assert event == "done" and data["message"]["content"] == "Lange Antwort"
+    view = client.get(f"/api/chats/{chat}").json()
+    assert view["unsaved"] is True and view["messages"][-1]["content"] == "Lange Antwort"
+    assert next(c for c in client.get("/api/chats").json() if c["id"] == chat)["message_count"] == 4
+    assert [m["content"] for m in stored(client, chat)] == ["Eins", "A1", "Zwei"]
+
+    # a new question is refused with the reason, and nothing of the chat is lost for it
+    r = client.post(f"/api/chats/{chat}/messages", json={"content": "Drei"})
+    assert r.status_code == 507 and r.json()["code"] == "disk_full" and "Speicherplatz ist voll" in r.json()["detail"]
+    assert client.app.state.studio.chats.save_unsaved() == []
+    assert contents(client, chat) == ["Eins", "A1", "Zwei", "Lange Antwort"]
+
+    disk(None)
+    assert client.app.state.studio.chats.save_unsaved() == [chat]
+    assert client.get(f"/api/chats/{chat}").json()["unsaved"] is False
+    assert [m["content"] for m in stored(client, chat)] == ["Eins", "A1", "Zwei", "Lange Antwort"]
+
+
+def test_a_stopped_or_edited_answer_on_a_full_disk_is_whole_as_well(client, fake_llm, disk):
+    chat = talk(client, fake_llm, ("Eins", "A1"), ("Zwei", "A2"))
+    disk(1)
+    fake_llm.script = ["Neu"]
+    first = messages(client, chat)[0]["id"]
+    assert post(client, f"/api/chats/{chat}/messages/{first}/edit", {"content": "Eins neu"})[-1][0] == "done"
+    assert contents(client, chat) == ["Eins neu", "Neu"]
+    # Studio ends before there is space again: at the next start the chat is as it was before the edit
+    disk(None)
+    again = ChatStore(client.app.state.studio.chats.dir, client.app.state.studio.chats.trash)
+    again.recover_interrupted()
+    assert [m["content"] for m in again.get(chat)["messages"]] == ["Eins", "A1", "Zwei", "A2"]
+
+
+def test_a_full_disk_is_named_everywhere(client, monkeypatch):
+    def full(*_a, **_k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(client.app.state.studio.chats, "create", full)
+    r = client.post("/api/chats")
+    assert r.status_code == 507 and r.json() == {"detail": "Dein Speicherplatz ist voll. Mach etwas Platz frei und versuch es dann noch einmal.",
+                                                "code": "disk_full"}
+
+
+def test_messages_kept_back_by_a_broken_disk_survive_the_next_message(client, fake_llm, disk, settings):
+    chat = cut_by_broken_disk(client, fake_llm, disk)
     r = client.post(f"/api/chats/{chat}/messages", json={"content": "Weiter"})
     assert r.status_code == 507 and "Speicherplatz" in r.json()["detail"]
     disk(None)
@@ -217,7 +276,7 @@ def test_messages_kept_back_by_a_full_disk_survive_the_next_message(client, fake
 
 
 def test_a_failing_next_message_keeps_its_question(client, fake_llm, disk):
-    chat = cut_by_full_disk(client, fake_llm, disk)
+    chat = cut_by_broken_disk(client, fake_llm, disk)
     disk(None)
     cannot_load(client, fake_llm)
     assert send(client, chat, "Weiter")[-1][0] == "error"
@@ -225,19 +284,19 @@ def test_a_failing_next_message_keeps_its_question(client, fake_llm, disk):
 
 
 def test_messages_kept_back_come_back_when_the_chat_is_opened(client, fake_llm, disk):
-    chat = cut_by_full_disk(client, fake_llm, disk)
+    chat = cut_by_broken_disk(client, fake_llm, disk)
     disk(None)
     assert contents(client, chat) == OLD
 
 
 def test_regenerate_and_use_version_show_the_returned_messages_first(client, fake_llm, disk):
-    chat = cut_by_full_disk(client, fake_llm, disk)
+    chat = cut_by_broken_disk(client, fake_llm, disk)
     disk(None)
     # the page showed only the edited question: answering "Drei" again is not what was asked for
     r = client.post(f"/api/chats/{chat}/regenerate", json={})
     assert r.status_code == 409 and "wieder da" in r.json()["detail"]
     assert contents(client, chat) == OLD
-    chat = cut_by_full_disk(client, fake_llm, disk)
+    chat = cut_by_broken_disk(client, fake_llm, disk)
     disk(None)
     first = client.app.state.studio.chats.get(chat)["messages"][0]
     assert client.post(f"/api/chats/{chat}/messages/{first['id']}/versions/0/use").status_code == 409
@@ -245,11 +304,11 @@ def test_regenerate_and_use_version_show_the_returned_messages_first(client, fak
 
 
 def test_summary_and_edit_see_the_returned_messages(client, fake_llm, disk):
-    chat = cut_by_full_disk(client, fake_llm, disk)
+    chat = cut_by_broken_disk(client, fake_llm, disk)
     disk(None)
     summarize(client, fake_llm, chat)
     assert "A3" in fake_llm.prompts[-1] and contents(client, chat) == OLD
-    chat = cut_by_full_disk(client, fake_llm, disk)
+    chat = cut_by_broken_disk(client, fake_llm, disk)
     disk(None)
     first = client.app.state.studio.chats.get(chat)["messages"][0]["id"]
     cannot_load(client, fake_llm)

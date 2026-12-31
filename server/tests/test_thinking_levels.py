@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from conftest import read_sse
+from conftest import fake_mlx_vlm, read_sse
 from fake_llama_server import SPECIAL as FAKE_SPECIAL
 from studio_server import skills
 from studio_server.assistant import AssistantError, _join_stats
@@ -452,12 +452,13 @@ async def test_only_the_token_ends_the_thinking(monkeypatch, images):
                                   finish_reason="stop" if n == len(written) else None)
 
     for name, module in {
-        "mlx_lm": SimpleNamespace(stream_generate=generate), "mlx_vlm": SimpleNamespace(stream_generate=generate),
+        "mlx_lm": SimpleNamespace(stream_generate=generate),
         "mlx_lm.sample_utils": SimpleNamespace(make_sampler=lambda **_: None, make_logits_processors=lambda **_: []),
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
+    fake_mlx_vlm(monkeypatch, generate)
     b = MlxBackend(Path("model"))
-    b.tokenizer, b.model, b.mode = Letters(), object(), "vision" if images else "text"
+    b.tokenizer, b.model, b.mode = Letters(), SimpleNamespace(language_model=None), "vision" if images else "text"
     b.processor = object()
     open_ = [c.thinking_open for c in b.stream("x", 50, images=images)]
     assert open_ == [True] * 5 + [False] * 3

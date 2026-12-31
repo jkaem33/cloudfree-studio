@@ -142,11 +142,11 @@ def test_chat_events_carry_run_and_sequence(client):
     chat = client.post("/api/chats").json()
     with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Hi"}) as r:
         events = read_sse_ids(r)
-    assert [e[1] for e in events] == ["loading", "token", "token", "token", "done"]
+    assert [e[1] for e in events] == ["loading", "reading", "token", "token", "token", "done"]
     ids = [split_id(e[0]) for e in events]
     runs = {run for run, _ in ids}
     assert len(runs) == 1 and len(runs.pop()) == 12
-    assert [seq for _, seq in ids] == [1, 2, 3, 4, 5]
+    assert [seq for _, seq in ids] == [1, 2, 3, 4, 5, 6]
 
 
 def test_resume_after_finished_answer_replays_the_tail(client):
@@ -154,17 +154,17 @@ def test_resume_after_finished_answer_replays_the_tail(client):
     with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Hi"}) as r:
         events = read_sse_ids(r)
     run, _ = split_id(events[0][0])
-    with client.stream("GET", f"/api/chats/{chat['id']}/stream?run={run}&after=2") as r:
+    with client.stream("GET", f"/api/chats/{chat['id']}/stream?run={run}&after=3") as r:
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/event-stream")
         tail = read_sse_ids(r)
-    assert [(split_id(i)[1], ev) for i, ev, _ in tail] == [(3, "token"), (4, "token"), (5, "done")]
+    assert [(split_id(i)[1], ev) for i, ev, _ in tail] == [(4, "token"), (5, "token"), (6, "done")]
     assert tail[-1][2]["message"]["content"] == "Hallo Welt!"
     # without a run parameter: the last finished run of this chat
-    with client.stream("GET", f"/api/chats/{chat['id']}/stream?after=4") as r:
+    with client.stream("GET", f"/api/chats/{chat['id']}/stream?after=5") as r:
         assert [ev for _, ev, _ in read_sse_ids(r)] == ["done"]
     # after the last event: empty, the stream ends at once
-    with client.stream("GET", f"/api/chats/{chat['id']}/stream?run={run}&after=5") as r:
+    with client.stream("GET", f"/api/chats/{chat['id']}/stream?run={run}&after=6") as r:
         assert read_sse_ids(r) == []
 
 
@@ -175,15 +175,15 @@ def test_resume_mid_answer_after_the_connection_dropped(make_app, fake_llm, sett
     with open_client(app) as client:
         chat = client.post("/api/chats").json()
         with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Erzähl"}) as r:
-            first = read_sse_ids(r, stop_after=4)  # loading + 3 tokens, then the connection breaks
+            first = read_sse_ids(r, stop_after=5)  # loading, reading and 3 tokens, then the connection breaks
         run, last = split_id(first[-1][0])
-        assert last == 4
+        assert last == 5
         # the answer keeps running on the Mac
         assert client.get(f"/api/chats/{chat['id']}").json()["generating"] is True
         with client.stream("GET", f"/api/chats/{chat['id']}/stream?run={run}&after={last}") as r:
             rest = read_sse_ids(r)
         seqs = [split_id(i)[1] for i, _, _ in rest]
-        assert seqs == list(range(5, 5 + len(rest)))  # without gaps, without duplicates
+        assert seqs == list(range(6, 6 + len(rest)))  # without gaps, without duplicates
         assert rest[-1][1] == "done"
         text = "".join(d["text"] for _, ev, d in first + rest if ev == "token")
         assert text == "".join(fake_llm.script)

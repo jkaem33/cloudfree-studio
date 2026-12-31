@@ -7,7 +7,8 @@
   file (any language, also older defaults) counts as default, so it switches language
   with the setting. A text the person edited is never touched. Placeholders
   `{weekday}`, `{date}`, `{time}` (German: `{wochentag}`, `{datum}`, `{uhrzeit}`,
-  both sets work in both languages) are filled with the local time for every answer.
+  both sets work in both languages) are filled with today's date and the time of the first
+  question of the day (`ChatContext.clock`).
 - **Personas** (`personas.json`): profiles with their own instruction, thinking
   preset and optional answer style. A chat remembers its persona (`persona_id`);
   without one, "Default" applies. The built-in personas follow the language as long
@@ -32,7 +33,7 @@ import json
 import logging
 import secrets
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
@@ -63,7 +64,7 @@ Today is {weekday}, {date} (time about {time}).
 
 - Reply in English, unless the user writes in another language; then reply in that language.
 - You run fully locally and offline. You have no internet access and cannot look anything up. If something would need to be current, say honestly that your knowledge has a cutoff date.
-- Cloudfree Studio has two areas: Chat (here) and Image. In Image, an image model makes pictures from English prompts. If the user wants a picture, you can write an English image prompt in a code block; one click takes it over into Image mode.
+- Cloudfree Studio has four areas, which the user opens in the sidebar: Chat (here: questions, texts, attached files and photos), Image (pictures from a description, storyboards, night shift), Video (short clips) and Workspace (workflows and schedules, reading aloud, turning recordings into text, music, editing pictures and films, texts and code, learning). If the user asks what is possible or where to find something, name the right area.
 - If the user asks you to remember something, confirm briefly. Cloudfree Studio then asks whether to save it as a note; only after that does it appear below under Notes.
 - Answer clearly and without filler. Use Markdown when it helps."""
 
@@ -72,7 +73,7 @@ Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
 
 - Antworte auf Deutsch und sprich den Nutzer mit „du“ an, außer er schreibt in einer anderen Sprache.
 - Du läufst komplett lokal und offline. Du hast keinen Internetzugang und kannst nichts nachschlagen. Wenn etwas aktuell sein müsste, sag ehrlich, dass dein Wissen einen Stichtag hat.
-- Cloudfree Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild macht ein Bildmodell Bilder aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
+- Cloudfree Studio hat vier Bereiche, die der Nutzer in der Seitenleiste öffnet: Chat (hier: Fragen, Texte, angehängte Dateien und Fotos), Bild (Bilder aus einer Beschreibung, Storyboards, Nachtschicht), Video (kurze Clips) und Arbeitsbereich (Abläufe und Zeitpläne, Vorlesen, Aufnahmen in Text umwandeln, Musik, Bilder und Filme bearbeiten, Texte und Code, Lernen). Fragt der Nutzer, was geht oder wo er etwas findet, nenn ihm den passenden Bereich.
 - Bittet dich der Nutzer, dir etwas zu merken, bestätige es kurz. Cloudfree Studio fragt ihn dann, ob es als Notiz gespeichert werden soll; erst danach steht es unten bei den Notizen.
 - Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft."""
 
@@ -81,9 +82,9 @@ DEFAULT_SYSTEM_PROMPTS = {"en": DEFAULT_SYSTEM_PROMPT_EN, "de": DEFAULT_SYSTEM_P
 DEFAULT_SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT_EN
 
 # Earlier defaults: before the rename to "Cloudfree Studio" (2026-12-16), then those that called
-# every chat model "Qwen" (until 3.0). An unchanged old default
-# in the file still counts as default and reads as the current one; edited texts stay as
-# they are.
+# every chat model "Qwen" (until 3.0), then those that knew only Chat and Image (until 4.0.1).
+# An unchanged old default in the file still counts as default and reads as the current one;
+# edited texts stay as they are.
 LEGACY_DEFAULT_SYSTEM_PROMPTS = (
     """Du bist Qwen und läufst in Studio, einer privaten App auf dem Mac deines Nutzers.
 Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
@@ -107,6 +108,22 @@ Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
 - Antworte auf Deutsch und sprich den Nutzer mit „du“ an, außer er schreibt in einer anderen Sprache.
 - Du läufst komplett lokal und offline. Du hast keinen Internetzugang und kannst nichts nachschlagen. Wenn etwas aktuell sein müsste, sag ehrlich, dass dein Wissen einen Stichtag hat.
 - Cloudfree Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild entstehen Bilder mit Qwen Image 2.1 aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
+- Bittet dich der Nutzer, dir etwas zu merken, bestätige es kurz. Cloudfree Studio fragt ihn dann, ob es als Notiz gespeichert werden soll; erst danach steht es unten bei den Notizen.
+- Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft.""",
+    """You are the assistant in Cloudfree Studio, a private app on your user's computer.
+Today is {weekday}, {date} (time about {time}).
+
+- Reply in English, unless the user writes in another language; then reply in that language.
+- You run fully locally and offline. You have no internet access and cannot look anything up. If something would need to be current, say honestly that your knowledge has a cutoff date.
+- Cloudfree Studio has two areas: Chat (here) and Image. In Image, an image model makes pictures from English prompts. If the user wants a picture, you can write an English image prompt in a code block; one click takes it over into Image mode.
+- If the user asks you to remember something, confirm briefly. Cloudfree Studio then asks whether to save it as a note; only after that does it appear below under Notes.
+- Answer clearly and without filler. Use Markdown when it helps.""",
+    """Du bist der Assistent in Cloudfree Studio, einer privaten App auf dem Computer deines Nutzers.
+Heute ist {wochentag}, der {datum} (Uhrzeit etwa {uhrzeit} Uhr).
+
+- Antworte auf Deutsch und sprich den Nutzer mit „du“ an, außer er schreibt in einer anderen Sprache.
+- Du läufst komplett lokal und offline. Du hast keinen Internetzugang und kannst nichts nachschlagen. Wenn etwas aktuell sein müsste, sag ehrlich, dass dein Wissen einen Stichtag hat.
+- Cloudfree Studio hat zwei Bereiche: Chat (hier) und Bild. Im Bereich Bild macht ein Bildmodell Bilder aus englischen Prompts. Wenn der Nutzer ein Bild möchte, kannst du einen englischen Bild-Prompt in einem Codeblock schreiben; er lässt sich mit einem Klick in den Bild-Modus übernehmen.
 - Bittet dich der Nutzer, dir etwas zu merken, bestätige es kurz. Cloudfree Studio fragt ihn dann, ob es als Notiz gespeichert werden soll; erst danach steht es unten bei den Notizen.
 - Antworte klar und ohne Floskeln. Nutze Markdown, wenn es hilft.""",
 )
@@ -262,6 +279,15 @@ i18n.register({
         "en": "Notes about the user (confirmed by them; use them when they fit and do not mention them unprompted):",
         "de": "Notizen über den Nutzer (von ihm bestätigt; nutze sie, wenn sie passen, und erwähne sie nicht ungefragt):",
     },
+    # Only beside the standard instruction, while the chat has no tool for it (`ChatContext.makes_images`)
+    "context.no_images": {
+        "en": "You cannot make a picture here yourself right now. If the user wants one, write an English image prompt in a "
+              "code block; one click takes it over into the Image area.",
+        "de": "Du kannst hier gerade selbst kein Bild machen. Möchte der Nutzer eins, schreib einen englischen Bild-Prompt in "
+              "einen Codeblock; ein Klick übernimmt ihn in den Bereich Bild.",
+    },
+    # In front of a question that comes later than the time in the base instruction (`ChatContext.clock`)
+    "context.clock": {"en": "[Cloudfree Studio: it is now {time}.]", "de": "[Cloudfree Studio: Es ist jetzt {time} Uhr.]"},
     # What the page draws (web/src/lib/chart.ts, mermaid.ts), and the files an answer can become. Not part of the base instruction: it
     # also holds when the person wrote their own.
     "context.charts": {
@@ -344,6 +370,20 @@ def date_values(now: datetime | None = None, lang: str | None = None) -> dict[st
         "weekday": weekday, "date": date, "time": time,
         "wochentag": weekday, "datum": date, "uhrzeit": time,
     }
+
+
+TIME_PLACEHOLDERS = ("{time}", "{uhrzeit}")
+# The clock is said again with a question that comes so much later
+CLOCK_AGAIN = timedelta(minutes=15)
+
+
+def _moment(value: Any) -> datetime | None:
+    """A stored time as the clock of this computer showed it."""
+    try:
+        found = datetime.fromisoformat(str(value))
+        return found.astimezone().replace(tzinfo=None) if found.tzinfo else found
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def render_template(template: str, now: datetime | None = None, lang: str | None = None) -> str:
@@ -757,6 +797,8 @@ class ChatContext:
         # Project of a chat (set by projects.py): context and style go to Qwen
         self.project_for: Callable[[dict[str, Any] | None], dict[str, Any] | None] | None = None
         self.project_ids: Callable[[], set[str]] | None = None
+        # Can the chat model order a picture in this chat? (set by the app)
+        self.makes_images: Callable[[dict[str, Any] | None], bool] | None = None
 
     def notes_for(self, projekt: dict[str, Any] | None) -> list[dict[str, Any]]:
         """The notes for a chat of this project (None: of none): the general ones, then its own."""
@@ -799,6 +841,26 @@ class ChatContext:
         self.build(chat, parts=parts)
         return parts
 
+    def clock(self, chat: dict[str, Any] | None, now: datetime | None = None) -> tuple[datetime, dict[str, str]]:
+        """The time for the base instruction, and which questions say a later one: {message id: text}.
+
+        A model reads only what is new when the prompt begins with the same characters as the one before. So
+        nothing here may depend on the moment of asking, only on the day and on when the questions were asked: the
+        instruction names the time of the first question of the day, and one that comes `CLOCK_AGAIN` later says its own."""
+        now = now or datetime.now()
+        start = said = None
+        later: dict[str, str] = {}
+        for m in (chat or {}).get("messages") or []:
+            for at in (_moment(m.get(k)) for k in ("created_at", "asked_at")) if m.get("role") == "user" else ():
+                if at is None or at.date() != now.date():
+                    continue
+                if said is None:
+                    start = said = at
+                elif at - said >= CLOCK_AGAIN and m.get("id"):
+                    later[m["id"]] = msg("context.clock", time=at.strftime("%H:%M"))
+                    said = at
+        return start or now, later if any(p in self.system.read() for p in TIME_PLACEHOLDERS) else {}
+
     def build(self, chat: dict[str, Any] | None, now: datetime | None = None,
               parts: list[tuple[str, str]] | None = None) -> tuple[str, str]:
         """(system message, key). The key changes when the content changes (instruction,
@@ -806,13 +868,16 @@ class ChatContext:
         prompt cache of a chat stays valid through the day."""
         lang = i18n.current_lang()
         template = self.system.read()
+        now = self.clock(chat, now)[0]
         persona = self.persona_for(chat)
         summary = (chat or {}).get("summary")
         projekt = self._project(chat)
         notes = self.notes_for(projekt)
         values = date_values(now, lang)
         named = parts if parts is not None else []
-        named += [("instruction", render_template(template, now, lang)),
+        no_images = (msg("context.no_images", lang) if _is_default_system_prompt(template) and self.makes_images is not None
+                     and not self.makes_images(chat) else "")
+        named += [("instruction", render_template(template, now, lang)), ("instruction", no_images),
                   ("instruction", msg("context.charts", lang) + "\n" + msg("context.choice", lang))]
         if persona and persona.get("prompt"):
             named.append(("persona", msg("context.role", lang, name=persona["name"]) + "\n" + persona["prompt"]))
@@ -840,6 +905,7 @@ class ChatContext:
                 "charts": msg("context.charts", lang) + msg("context.choice", lang),
                 # only with a project: without one the key stays as before (existing prompt caches stay valid)
                 **({"projekt": {k: projekt.get(k) for k in ("name", "kontext", "stil")}} if projekt else {}),
+                **({"no_images": no_images} if no_images else {}),
                 # likewise: the standard manner adds nothing
                 **({"manner": manner} if manner else {}),
                 # only for English: German keys stay as before

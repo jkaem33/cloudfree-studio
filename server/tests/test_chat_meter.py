@@ -13,7 +13,7 @@ import pytest
 from studio_server.chat_meter import chat_meter
 from studio_server.llm import CONTEXT_LIMIT, LLMService, MlxBackend
 
-from conftest import read_sse
+from conftest import fake_mlx_vlm, read_sse
 
 
 def stream(client, path, body=None):
@@ -150,11 +150,9 @@ def fake_mlx(monkeypatch):
     sample_utils = types.ModuleType("mlx_lm.sample_utils")
     sample_utils.make_sampler = lambda **kw: object()
     sample_utils.make_logits_processors = lambda **kw: []
-    mlx_vlm = types.ModuleType("mlx_vlm")
-    mlx_vlm.stream_generate = vlm_stream
     monkeypatch.setitem(sys.modules, "mlx_lm", mlx_lm)
     monkeypatch.setitem(sys.modules, "mlx_lm.sample_utils", sample_utils)
-    monkeypatch.setitem(sys.modules, "mlx_vlm", mlx_vlm)
+    fake_mlx_vlm(monkeypatch, vlm_stream)
 
 
 async def _stats(backend) -> dict:
@@ -172,7 +170,7 @@ async def _stats(backend) -> dict:
 @pytest.mark.parametrize("mode", ["text", "vision"])
 async def test_mlx_backend_stores_speed_and_context(fake_mlx, mode):
     backend = MlxBackend(Path("/nowhere"))
-    backend.model, backend.tokenizer, backend.mode = object(), _Tok(), mode
+    backend.model, backend.tokenizer, backend.mode = types.SimpleNamespace(language_model=None), _Tok(), mode
     backend.processor = object() if mode == "vision" else None
     backend.render_prompt = lambda messages, thinking, tools=None: "PROMPT"
     stats = await _stats(backend)

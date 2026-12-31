@@ -9,6 +9,7 @@ import stat
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 from typing import Any
 
@@ -528,6 +529,18 @@ def read_sse(response) -> list[tuple[str, Any]]:
     if event is not None or data:
         events.append((event or "message", json.loads("\n".join(data)) if data else None))
     return events
+
+
+def fake_mlx_vlm(monkeypatch, stream_generate: Any, **more: Any) -> None:
+    """What the image mode asks of mlx-vlm, also where MLX does not exist."""
+    state = type("PromptCacheState", (), {"cache": None})
+    for name, content in {
+        "mlx_vlm": {"stream_generate": stream_generate, "PromptCacheState": state, **more},
+        "mlx_vlm.models": {}, "mlx_vlm.models.cache": {"make_prompt_cache": lambda _model: ["layer"]},
+    }.items():
+        module = types.ModuleType(name)
+        vars(module).update(content)
+        monkeypatch.setitem(sys.modules, name, module)
 
 
 def wait_for(predicate, timeout: float = 5.0, interval: float = 0.02):

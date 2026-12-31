@@ -21,7 +21,11 @@ How it works (one process per loaded model, like the image engine):
   `cache_prompt: true` (llama.cpp reuses the longest matching prefix on its own, so
   `CacheUse` is not needed). Text arrives as server-sent events; the last event has
   `stop: true` with `stop_type` ("limit" = cut off), token counts and timings.
-  Stop closes the HTTP stream; llama-server then cancels the generation.
+  Stop closes the connection, also before the first byte of the answer (`_Guard`); llama-server then
+  cancels the generation.
+- A server that does not react any more is ended, so the next question finds a new one: while an answer is
+  awaited, when `GET /health` stays silent (`_Guard`), and after a Stop, when it does not take another task
+  (`_check_after_stop`). A long prompt is no reason: `/health` answers while the model computes.
 - Short thinking takes two such requests: llama-server's own reasoning budget starts only at a
   `<think>` that the model writes itself, and Studio's prompt already ends with it. The first
   request ends at the budget, the second one goes on behind the closing text.
@@ -58,6 +62,7 @@ import sys
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Sequence
@@ -65,6 +70,7 @@ from typing import Any, Callable, Iterable, Iterator, Sequence
 import httpx
 
 from . import i18n, listener, platform_support
+from .chat_template import Stopped
 from .i18n import msg
 from .llm import (
     CONTEXT_LIMIT,
@@ -73,10 +79,12 @@ from .llm import (
     THINKING_CLOSING,
     THINKING_CLOSING_TOKENS,
     TOOL_CALL,
+    BackendGone,
     CacheUse,
     Chunk,
     ContextFull,
     ThinkParser,
+    Unresponsive,
     sampling_for,
     unplanned_tools,
 )
@@ -110,8 +118,8 @@ i18n.register({
         "de": "llama-server hat auf diesem Computer keinen freien Port gefunden.",
     },
     "llm.llama.crashed": {
-        "en": "llama-server stopped unexpectedly. Send the message again to reload the model.",
-        "de": "llama-server wurde unerwartet beendet. Schick die Nachricht noch einmal, dann lädt das Modell neu.",
+        "en": "The chat model stopped unexpectedly. With the next try it loads again.",
+        "de": "Das Chatmodell ist unerwartet ausgestiegen. Beim nächsten Versuch lädt es neu.",
     },
     "llm.llama.error": {
         "en": "llama-server reported an error: {detail}",
@@ -326,9 +334,9 @@ def free_port(host: str = HOST) -> int:
         return int(s.getsockname()[1])
 
 
-def answers(port: int) -> bool:
+def answers(port: int, timeout: float = 2.0) -> bool:
     """`GET /health` says 200. Without the key and on a connection of its own: whose port this is, is still open."""
-    connection = http.client.HTTPConnection(HOST, port, timeout=2)
+    connection = http.client.HTTPConnection(HOST, port, timeout=timeout)
     try:
         connection.request("GET", "/health")
         return connection.getresponse().status == 200
@@ -336,6 +344,69 @@ def answers(port: int) -> bool:
         return False
     finally:
         connection.close()
+
+
+# So long nothing may arrive before `/health` is asked, and so often in a row it may stay silent then
+QUIET_SECONDS = 15.0
+PROBE_SECONDS = 3.0
+PROBES = 3
+# After a Stop: until then the server must take another task. The part it computes at that moment runs to its end.
+FREE_SECONDS = 60.0
+# It does not react, so it hardly ends by itself
+HUNG_GRACE_SECONDS = 1.0
+
+
+class _Guard:
+    """Watches one request from a second thread: Stop ends it at once, and so does a server that hangs."""
+
+    def __init__(self, backend: "LlamaCppBackend", stop: threading.Event | None) -> None:
+        self._backend, self._proc, self._port, self._stop = backend, backend.proc, backend.port, stop
+        self._stream: Any = None  # the connection (httpcore); known before the first byte of the answer
+        self._last = time.monotonic()
+        self._done = threading.Event()
+
+    def __enter__(self) -> "_Guard":
+        threading.Thread(target=self._watch, daemon=True, name="llama-guard").start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._done.set()
+
+    def trace(self, name: str, info: dict[str, Any]) -> None:
+        if name == "connection.connect_tcp.complete":
+            self._stream = info["return_value"]
+
+    def blocks(self, resp: httpx.Response) -> Iterator[bytes]:
+        for block in resp.iter_bytes():
+            self._last = self._backend.heard = time.monotonic()
+            yield block
+
+    def cut(self) -> bool:
+        """Shut the socket down, so a read blocked in another thread returns at once (close() would not wake it)."""
+        try:
+            self._stream.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+        except Exception:  # noqa: BLE001 - not connected yet, or closed already
+            return False
+        return True
+
+    def _watch(self) -> None:
+        silent = 0
+        while not self._done.wait(0.1):
+            if self._stop is not None and self._stop.is_set():
+                if self.cut():
+                    return
+                continue
+            asked = time.monotonic()
+            if asked - self._last < QUIET_SECONDS + silent * PROBE_SECONDS:
+                continue
+            if answers(self._port) or self._last > asked:
+                silent = 0
+                self._last = max(self._last, asked)
+                continue
+            silent += 1
+            if silent >= PROBES and not self._done.is_set():
+                self._backend.end_hung(self._proc)
+                return
 
 
 # CUDA runtime libraries of the cudart-* archives (the Linux ones unpack into a folder next to the build)
@@ -545,6 +616,9 @@ class LlamaCppBackend:
 
     backend_id = "llamacpp"
     accepts_stop = True
+    render_stops = True
+    tells_reading = True
+    vision_tools = True  # the chat template gets both, and the images only go along with the finished prompt
     thinking_first = True
 
     def __init__(
@@ -582,7 +656,9 @@ class LlamaCppBackend:
         self._tail: deque[str] = deque(maxlen=TAIL_LINES)
         self._reader: threading.Thread | None = None
         self._lock = threading.RLock()
-        self._response: httpx.Response | None = None
+        self._guard: _Guard | None = None
+        self._hung: subprocess.Popen | None = None  # ended because it did not react any more
+        self.heard = 0.0  # when the last part of an answer arrived (monotonic)
         self._loaded_mmproj: Path | None = None
         self._closing = False
         # Filled from /props after loading (for the UI and diagnostics)
@@ -752,6 +828,7 @@ class LlamaCppBackend:
                     base_url=self.base_url,
                     headers={"Authorization": f"Bearer {self._api_key}"},
                     timeout=httpx.Timeout(connect=5.0, read=None, write=60.0, pool=5.0),
+                    limits=httpx.Limits(max_keepalive_connections=0),  # a new connection each time: `_Guard` sees it begin
                     trust_env=False,  # never through a proxy: it is our own child on loopback
                 )
                 if self._is_ours(model, whose == listener.OWN):
@@ -803,12 +880,9 @@ class LlamaCppBackend:
     def close(self) -> None:
         """Server shutdown: stop the child. Called from any thread, also while loading."""
         self._closing = True
-        resp = self._response
-        if resp is not None:
-            try:
-                resp.close()
-            except Exception:  # noqa: BLE001
-                pass
+        guard = self._guard
+        if guard is not None:
+            guard.cut()
         proc = self.proc
         if proc is not None:
             # Without the lock: a load in progress sees the exit and gives up
@@ -922,8 +996,54 @@ class LlamaCppBackend:
     def _require(self) -> httpx.Client:
         client = self._client
         if client is None or not self.alive():
-            raise RuntimeError(msg("llm.llama.crashed") if client is not None else msg("llm.not_loaded"))
+            raise self._gone() if client is not None else RuntimeError(msg("llm.not_loaded"))
         return client
+
+    def _gone(self) -> RuntimeError:
+        """Why the server is not there any more."""
+        if self._hung is not None and self._hung is self.proc:
+            return Unresponsive(msg("llm.unresponsive"))
+        return BackendGone(msg("llm.llama.crashed"))
+
+    def end_hung(self, proc: subprocess.Popen | None) -> None:
+        """From any thread. A request that waits for this server ends with `_gone()`."""
+        if proc is None or proc is not self.proc or proc.poll() is not None:
+            return
+        log.warning("llama-server (PID %s) does not react any more, ending it", proc.pid)
+        self._hung = proc
+        _terminate(proc, HUNG_GRACE_SECONDS)
+
+    @contextmanager
+    def _guarded(self, stop: threading.Event | None) -> Iterator[_Guard]:
+        with _Guard(self, stop) as guard:
+            self._guard = guard
+            try:
+                yield guard
+            finally:
+                self._guard = None
+
+    def _check_after_stop(self) -> None:
+        """Stop closed the connection. The server must be free for the next question: if it hangs, it goes."""
+        proc, port, client = self.proc, self.port, self._client
+
+        def work() -> None:
+            began = time.monotonic()
+            silent = 0
+            while self.proc is proc and proc.poll() is None and self.heard < began:
+                try:
+                    client.get("/slots", timeout=PROBE_SECONDS)  # waits for the model; whatever it says, it lives
+                    return
+                except httpx.TransportError:
+                    pass
+                except RuntimeError:
+                    return  # the client was closed: the model is being unloaded
+                silent = 0 if answers(port) else silent + 1
+                if silent >= PROBES - 1 or time.monotonic() > began + FREE_SECONDS and self.heard < began:
+                    self.end_hung(proc)
+                    return
+
+        if proc is not None and port is not None and client is not None:
+            threading.Thread(target=work, daemon=True, name="llama-after-stop").start()
 
     def _own_marks(self) -> Marks:
         if self._marks is None:
@@ -944,7 +1064,8 @@ class LlamaCppBackend:
         return self._own_marks().changed
 
     def render_prompt(
-        self, messages: list[dict[str, Any]], enable_thinking: bool, tools: list[dict[str, Any]] | None = None
+        self, messages: list[dict[str, Any]], enable_thinking: bool, tools: list[dict[str, Any]] | None = None,
+        stop: threading.Event | None = None,
     ) -> str:
         client = self._require()
         marks = self._own_marks()
@@ -956,10 +1077,14 @@ class LlamaCppBackend:
         }
         if tools:
             body["tools"] = marks.within(tools)
-        try:
-            r = client.post("/apply-template", json=body, timeout=60.0)
-        except httpx.TransportError as exc:
-            raise RuntimeError(msg("llm.llama.crashed")) from exc
+        with self._guarded(stop) as guard:
+            try:
+                r = client.post("/apply-template", json=body, timeout=60.0, extensions={"trace": guard.trace})
+            except httpx.TransportError as exc:
+                if stop is not None and stop.is_set():
+                    self._check_after_stop()
+                    raise Stopped from exc
+                raise self._gone() from exc
         _raise_for(r)
         prompt = r.json().get("prompt")
         if not isinstance(prompt, str):
@@ -979,6 +1104,7 @@ class LlamaCppBackend:
         thinking_budget: int | None = None,
         tool_names: Sequence[str] = (),
         in_thinking: bool = False,
+        on_read: Callable[[int, int], None] | None = None,
     ) -> Iterator[Chunk]:
         """`in_thinking`: the prompt ends inside the thinking, as it does with a `thinking_budget` too. Then a second
         request can follow: when the budget is used up, or when the model ended its turn before it answered."""
@@ -990,14 +1116,14 @@ class LlamaCppBackend:
                 raise RuntimeError(msg("llm.no_vision"))
             payload = {"prompt_string": prompt, "multimodal_data": [_b64(p) for p in images]}
         if thinking_budget is None and not in_thinking:
-            yield from self._complete(payload, max_tokens, cfg, stop)
+            yield from self._complete(payload, max_tokens, cfg, stop, on_read=on_read)
             return
         text = ""
         ids = _Ids()
         end: Chunk | None = None
         thought = ThinkParser(thinking=True)
         first = max_tokens if thinking_budget is None else min(thinking_budget, max_tokens)
-        for chunk in self._complete(payload, first, cfg, stop, ids, end=self._token("</think>")):
+        for chunk in self._complete(payload, first, cfg, stop, ids, end=self._token("</think>"), on_read=on_read):
             text += chunk.text
             thought.feed(chunk.text, chunk.thinking_open)
             if chunk.finish_reason is None:
@@ -1052,9 +1178,10 @@ class LlamaCppBackend:
     def _complete(
         self, payload: Any, max_tokens: int, cfg: dict[str, float], stop: threading.Event | None,
         ids: _Ids | None = None, block: int | None = None, end: int | None = None,
+        on_read: Callable[[int, int], None] | None = None,
     ) -> Iterator[Chunk]:
         """One `/completion` request. `ids` collects the ids of the written tokens, `block` is a token that must not come,
-        `end` is the one that ends the thinking the prompt is in."""
+        `end` is the one that ends the thinking the prompt is in, `on_read` hears how much of the prompt is read."""
         client = self._require()
         body = {
             "prompt": payload,
@@ -1074,89 +1201,63 @@ class LlamaCppBackend:
             body["return_tokens"] = True
         if block is not None:
             body["logit_bias"] = [[block, False]]
+        if on_read is not None:
+            body["return_progress"] = True
         started = time.monotonic()
-        done = threading.Event()
-        watcher: threading.Thread | None = None
-        try:
-            with client.stream("POST", "/completion", json=body) as resp:
-                self._response = resp
-                if stop is not None:
-                    watcher = threading.Thread(target=self._watch_stop, args=(stop, done, resp), daemon=True,
-                                               name="llama-stop")
-                    watcher.start()
-                if resp.status_code != 200:
-                    resp.read()
-                    _raise_for(resp)
-                n = 0
-                finished = False
-                for data in _sse_events(resp.iter_bytes()):
-                    if "error" in data and not data.get("content"):
-                        raise _error(data["error"])
-                    text = str(data.get("content") or "")
-                    final = bool(data.get("stop"))
-                    new = data.get("tokens") or []
-                    if ids is not None:
-                        ids.extend(new)
-                        ids.of_turn = 0 if text else ids.of_turn + len(new)
-                    if end in new or text and not new:
-                        end = None  # over, or a server that does not tell
-                    if text:
-                        n += 1
-                    timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
-                    tokens = int(data.get("tokens_predicted") or timings.get("predicted_n") or n)
-                    prompt_tokens = int(data.get("tokens_evaluated") or (timings.get("prompt_n", 0) + timings.get("cache_n", 0)) or 0)
-                    tps = float(timings.get("predicted_per_second") or 0.0)
-                    if not tps and tokens:
-                        tps = tokens / max(time.monotonic() - started, 1e-6)
-                    finish = None
-                    if final:
-                        finished = True
-                        finish = "length" if data.get("stop_type") == "limit" else "stop"
-                    if stop is not None and stop.is_set():
-                        break  # stopped while this event was on its way: drop it
-                    if text or final:
-                        yield Chunk(
-                            text=text, tokens=tokens, tps=tps, prompt_tokens=prompt_tokens, finish_reason=finish,
-                            context_tokens=(prompt_tokens + tokens) or None, thinking_open=end is not None,
-                        )
-                    if final:
-                        break
-                if not finished and not (stop is not None and stop.is_set()):
-                    raise RuntimeError(msg("llm.llama.crashed"))
-        except Exception as exc:
-            if stop is not None and stop.is_set():
-                return  # Stop closed the stream: a normal end
-            if isinstance(exc, (httpx.TransportError, httpx.StreamError)):
-                raise RuntimeError(msg("llm.llama.crashed")) from exc
-            raise
-        finally:
-            done.set()
-            self._response = None
-
-    @staticmethod
-    def _watch_stop(stop: threading.Event, done: threading.Event, resp: httpx.Response) -> None:
-        while not done.is_set():
-            if stop.wait(0.1):
-                if not done.is_set():
-                    # On Linux, close() from another thread does not wake a blocking recv(); a socket
-                    # shutdown does. llama-server cancels the task when the client goes away.
-                    _shutdown_socket(resp)
-                    try:
-                        resp.close()
-                    except Exception:  # noqa: BLE001
-                        pass
-                return
-
-
-def _shutdown_socket(resp: httpx.Response) -> None:
-    """Shut the response's socket down so a read blocked in another thread returns at once."""
-    try:
-        stream = resp.extensions.get("network_stream")
-        sock = stream.get_extra_info("socket") if stream is not None else None
-        if sock is not None:
-            sock.shutdown(socket.SHUT_RDWR)
-    except Exception:  # noqa: BLE001 - already closed, or a transport without a socket
-        pass
+        with self._guarded(stop) as guard:
+            try:
+                with client.stream("POST", "/completion", json=body, extensions={"trace": guard.trace}) as resp:
+                    if resp.status_code != 200:
+                        resp.read()
+                        _raise_for(resp)
+                    n = 0
+                    finished = False
+                    for data in _sse_events(guard.blocks(resp)):
+                        if "error" in data and not data.get("content"):
+                            raise _error(data["error"])
+                        reading = data.get("prompt_progress")
+                        if on_read is not None and isinstance(reading, dict) and reading.get("total"):
+                            on_read(int(reading.get("processed") or 0), int(reading["total"]))
+                        text = str(data.get("content") or "")
+                        final = bool(data.get("stop"))
+                        new = data.get("tokens") or []
+                        if ids is not None:
+                            ids.extend(new)
+                            ids.of_turn = 0 if text else ids.of_turn + len(new)
+                        if end in new or text and not new:
+                            end = None  # over, or a server that does not tell
+                        if text:
+                            n += 1
+                        timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
+                        tokens = int(data.get("tokens_predicted") or timings.get("predicted_n") or n)
+                        prompt_tokens = int(data.get("tokens_evaluated") or (timings.get("prompt_n", 0) + timings.get("cache_n", 0)) or 0)
+                        tps = float(timings.get("predicted_per_second") or 0.0)
+                        if not tps and tokens:
+                            tps = tokens / max(time.monotonic() - started, 1e-6)
+                        finish = None
+                        if final:
+                            finished = True
+                            finish = "length" if data.get("stop_type") == "limit" else "stop"
+                        if stop is not None and stop.is_set():
+                            break  # stopped while this event was on its way: drop it
+                        if text or final:
+                            yield Chunk(
+                                text=text, tokens=tokens, tps=tps, prompt_tokens=prompt_tokens, finish_reason=finish,
+                                context_tokens=(prompt_tokens + tokens) or None, thinking_open=end is not None,
+                            )
+                        if final:
+                            break
+                    if not finished and not (stop is not None and stop.is_set()):
+                        raise httpx.RemoteProtocolError("the stream ended before the answer")
+            except Exception as exc:
+                if stop is not None and stop.is_set():
+                    return  # Stop closed the stream: a normal end
+                if isinstance(exc, (httpx.TransportError, httpx.StreamError)):
+                    raise self._gone() from exc
+                raise
+            finally:
+                if stop is not None and stop.is_set():
+                    self._check_after_stop()
 
 
 # ---- Helpers -----------------------------------------------------------------------------

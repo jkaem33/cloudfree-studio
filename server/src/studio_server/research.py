@@ -417,7 +417,7 @@ class Research:
                 if event in ("waiting", "loading"):
                     held = True
                     run.emit(event, data)
-                elif event in ("token", "thinking"):
+                elif event in ("reading", "token", "thinking"):
                     if held:  # the page shows the step again instead of the wait
                         held = False
                         show()

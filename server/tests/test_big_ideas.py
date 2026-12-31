@@ -11,6 +11,8 @@ from studio_server import chat_tool
 from studio_server.storyboard import drop_invented_mentions, parse_plan, shot_prompt
 
 from conftest import read_sse, wait_for, mode_is
+from test_chats_33 import Rounds
+from test_knowledge import vision_app  # noqa: F401 - fixture
 
 CALL = (
     "<tool_call>\n<function=bild_erzeugen>\n<parameter=prompt>\nA red fox in fresh snow, morning light\n"
@@ -481,6 +483,57 @@ def test_vision_mode_summary_and_chat_get_no_tool_but_the_instruction(make_app, 
         sent = llm.messages[-1]
         assert llm.tools[-1] is None and sent[-1] == {"role": "user", "content": SUMMARY_INSTRUCTION}
         assert [m["role"] for m in sent][-3:] == ["user", "assistant", "user"]
+
+
+def test_tools_go_on_working_with_a_picture_in_the_chat(vision_app):  # noqa: F811
+    """Both engines can do it (`vision_tools`). A picture can carry words of somebody else, so an image is only proposed."""
+    from test_knowledge import png_bytes, upload_image
+
+    llm = vision_app.llm
+    llm.vision_tools = True
+    with open_client(vision_app()) as c:
+        picture = upload_image(c, png_bytes()).json()["id"]
+        chat = c.post("/api/chats").json()["id"]
+        send(c, chat, "Was siehst du?", images=[picture])
+        assert [t["function"]["name"] for t in llm.tools[-1]] == ["bild_erzeugen", "suggest_note"]
+        assert "Bild-Prompt" not in llm.messages[-1][0]["content"]
+        committed = llm.commits[-1][1]
+        llm.script = ["Gern.", CALL]
+        answer = send(c, chat, "Mach mir ein Bild davon im Winter")[-1][1]["message"]
+        assert answer["auftraege"][0]["state"] == "vorschlag"
+        assert llm.calls[-1]["images"] and llm.calls[-1]["cache"].key == committed  # what was read stays read
+        llm.script = ["Mach ich.\n\n", "<tool_call>\n<function=suggest_note>\n<parameter=text>\nIch mag Schnee.\n</parameter>\n</function>\n</tool_call>"]
+        answer = send(c, chat, "Merk dir, dass ich Schnee mag")[-1][1]["message"]
+        assert answer["note_suggestions"][0]["text"] == "Ich mag Schnee."
+        history = llm.messages[-1]
+        assert [m["role"] for m in history[1:]] == ["user", "assistant", "user", "assistant", "tool", "user"]
+        assert history[1]["images"] and history[5]["content"].startswith("Bild vorgeschlagen")
+        # with a document in the chat a note could be somebody else's idea
+        store = c.app.state.studio.chats
+        assert store.get(chat)["foreign"] == "images"
+        store.update_message(chat, store.get(chat)["messages"][0]["id"], {"chat_sources": [{"id": "x"}]})
+        assert store.get(chat)["foreign"] is True
+        llm.script = ["Gut.", *llm.script[1:]]
+        assert "note_suggestions" not in send(c, chat, "Merk dir, dass ich Eis mag")[-1][1]["message"]
+
+
+def test_a_tool_that_does_not_exist_is_answered_to_the_model(client, fake_llm):
+    wrong = "<tool_call>\n<function=echo>\n<parameter=text>\nHallo\n</parameter>\n</function>\n</tool_call>"
+    chat = client.post("/api/chats").json()["id"]
+    Rounds(fake_llm, [wrong, "Hier ist deine Antwort."])
+    answer = send(client, chat, "Wiederhole das")[-1][1]["message"]
+    assert answer["content"] == "Hier ist deine Antwort." and "auftraege" not in answer
+    call, told = fake_llm.messages[-1][-2:]
+    assert call["tool_calls"][0]["function"]["name"] == "echo"
+    assert told["role"] == "tool" and told["content"].startswith("Ein Werkzeug „echo“ gibt es nicht. Hier gibt es: bild_erzeugen,")
+    # the held prompt of this chat has that round in it, the next question must not go on from there
+    assert len(fake_llm.commits) == 0
+    # again and again: a sentence without a picture card
+    fake_llm.stream = fake_llm.stream.stream
+    Rounds(fake_llm, [wrong] * 5)
+    event, data = send(client, chat, "Noch einmal")[-1]
+    assert event == "error" and data["detail"].startswith("Das Chatmodell wollte ein Werkzeug benutzen, das es nicht gibt.")
+    assert "Bild" not in data["detail"] and len(fake_llm.calls) == 4
 
 
 def test_duplicate_shot_ids_become_separate_shots(client, fake_llm):

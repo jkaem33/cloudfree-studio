@@ -155,8 +155,8 @@ class Gross:
 
     # ---- Images in the chat -----------------------------------------------
     def image_tool(self) -> dict[str, Any] | None:
-        if not self.studio.einstellungen.get("bilder_im_chat"):
-            return None
+        if not self.studio.einstellungen.get("bilder_im_chat") or self.studio.jobs.engine_status.blocking("entwurf"):
+            return None  # without an image model the base instruction offers a prompt to copy (chat_context.py)
         try:
             names = [str(f["name"]) for f in self.studio.figuren.list()][:20]
         except OSError:

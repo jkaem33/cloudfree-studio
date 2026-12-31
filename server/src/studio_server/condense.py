@@ -391,7 +391,7 @@ class Condenser:
             async for _, event, data in inner.follow():
                 if event in ("waiting", "loading"):
                     run.emit(event, data)
-                elif event == "token" and "shown" not in out:
+                elif event in ("reading", "token") and "shown" not in out:
                     out["shown"] = "1"
                     run.emit("condense", {"state": "running", "messages": span[1] - span[0] + 1})
                 elif event == "error":

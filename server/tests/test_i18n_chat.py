@@ -17,7 +17,7 @@ import pytest
 
 from studio_server import i18n
 from studio_server.chats import ChatStore, default_title, display_title
-from studio_server.chat_tool import clean_call, tool_result, tool_spec
+from studio_server.chat_tool import clean_call, no_such_tool, tool_result, tool_spec
 from studio_server.dictation import DiktatError, read_wav
 from studio_server.documents import DocumentError, extract, extract_isolated, render_for_prompt
 from studio_server.helper import HelperError, SubprocessHelper
@@ -198,7 +198,9 @@ def test_image_tool_texts_follow_the_language(english):
     desc = spec["function"]["description"]
     assert desc.startswith("Creates an image in Cloudfree Studio") and "@Mia" in desc
     assert spec["function"]["name"] == "bild_erzeugen"  # stored identifier, never translated
-    assert clean_call({"name": "web_search", "arguments": {}}) == (None, "Unknown tool “web_search”.")
+    asked, told = no_such_tool(["web_search"], ["bild_erzeugen", "suggest_note"])
+    assert asked["tool_calls"][0]["function"] == {"name": "web_search", "arguments": {}}
+    assert told["content"].startswith("There is no tool “web_search”. Tools here: bild_erzeugen, suggest_note.")
     assert clean_call({"name": "bild_erzeugen", "arguments": {"prompt": " "}}) == (None, "The prompt was empty.")
     done = {"sheet": "C-3", "state": "fertig", "width": 1024, "height": 768}
     assert tool_result(done).startswith("Image C-3 is done (1024×768)")
@@ -238,7 +240,7 @@ def test_assistant_errors_in_the_request_language(client):
     assert r.status_code == 409
     assert r.json()["detail"] == "There is no question in this chat yet that could be answered again."
     r = client.post(f"/api/chats/{chat['id']}/continue", headers={"X-Cloudfree-Lang": "en"})
-    assert r.json()["detail"] == "There is no shortened answer here that could be continued."
+    assert r.json()["detail"] == "There is no unfinished answer here that could be continued."
     r = client.post(f"/api/chats/{chat['id']}/summarize", headers={"X-Cloudfree-Lang": "de"})
     assert r.json()["detail"] == "Hier gibt es noch nichts zusammenzufassen."
     r = client.post("/api/dokumente", params={"name": "a.exe"}, content=b"MZ", headers={"X-Cloudfree-Lang": "en"})

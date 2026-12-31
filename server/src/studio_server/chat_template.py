@@ -112,7 +112,8 @@ def renderer(folder, mode):
 
         def render(messages, thinking, tools):
             prompt, total = vision_messages(messages)
-            return apply_chat_template(processor, config, prompt, num_images=total, enable_thinking=thinking)
+            return apply_chat_template(processor, config, prompt, num_images=total, enable_thinking=thinking,
+                                       **({"tools": tools} if tools else {}))
         return render, getattr(processor, "tokenizer", processor)
     from mlx_lm.utils import load_tokenizer
 

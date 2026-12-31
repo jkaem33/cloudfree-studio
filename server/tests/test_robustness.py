@@ -11,7 +11,8 @@ from fastapi.testclient import TestClient
 from studio_server.assistant import Assistant
 from studio_server.chats import ChatStore
 from studio_server.images import ImageStore
-from studio_server.llm import LLMService
+from studio_server.i18n import msg
+from studio_server.llm import Chunk, LLMService, Unresponsive
 from studio_server.workbench import Holder, Workbench
 
 from conftest import PNG
@@ -116,6 +117,45 @@ async def test_stop_while_generating_keeps_run_until_saved(settings, fake_llm):
     events = await drain(run)
     assert events[-1][0] == "done" and events[-1][1]["message"]["stopped"] is True
     assert not assistant.is_generating(chat["id"])
+
+
+class Hangs:
+    """`stream` of a backend that hangs `times` times, after `words`, and is ended for it."""
+
+    def __init__(self, fake, times, words=()):
+        self.fake, self.times, self.words, self.stream = fake, times, words, fake.stream
+        fake.stream, fake.alive = self, lambda: fake.loaded
+
+    def __call__(self, prompt, max_tokens, **opts):
+        if not self.times:
+            yield from self.stream(prompt, max_tokens, **opts)
+            return
+        self.times -= 1
+        for n, text in enumerate(self.words, 1):
+            yield Chunk(text=text, tokens=n)
+        self.fake.loaded = False
+        raise Unresponsive(msg("llm.unresponsive"))
+
+
+async def test_a_model_that_hung_before_the_first_word_starts_again_by_itself(settings, fake_llm, log):
+    assistant, wb, llm, chats = make_assistant(settings, fake_llm)
+    Hangs(fake_llm, 1)
+    chat = chats.create(None)["id"]
+    events = await drain(assistant.start_chat(chat, "Hallo", False), 5)
+    assert [e for e, _ in events if e != "token"] == ["loading", "reading", "loading", "reading", "done"]
+    assert events[-1][1]["message"]["content"] == "Hallo Welt!" and log.count("llm.load") == 2
+
+
+@pytest.mark.parametrize("times, words", [(2, ()), (1, ("Es war ",))])
+async def test_a_model_that_hangs_again_or_in_the_middle_ends_with_a_reason(settings, fake_llm, times, words):
+    assistant, wb, llm, chats = make_assistant(settings, fake_llm)
+    Hangs(fake_llm, times, words)
+    chat = chats.create(None)["id"]
+    event, data = (await drain(assistant.start_chat(chat, "Hallo", False), 5))[-1]
+    assert event == "error" and data["detail"].startswith("Das Chatmodell hat nicht mehr reagiert, deshalb hat Studio es beendet.")
+    assert not assistant.is_generating(chat) and wb.state == "frei"
+    last = chats.get(chat)["messages"][-1]
+    assert (last["content"], last["error"]) == ("Es war ", data["detail"]) if words else last["answer_error"] == data["detail"]
 
 
 # ---- The image worker does not die --------------------------------------------

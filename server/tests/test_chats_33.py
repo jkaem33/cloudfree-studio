@@ -325,8 +325,9 @@ def test_a_confused_model_cannot_fetch_forever(client, fake_llm):
     client.post("/api/skills", json=SKILL)
     Rounds(fake_llm, [call("Unsinn")] * 9)
     events = send(client, new_chat(client, temporary=True), "Hallo")
-    assert events[-1][0] == "done"
-    assert len(fake_llm.calls) == skills.ROUNDS_MAX + 1
+    # once more it is told that there is no such tool, then the person hears what happened
+    assert events[-1][0] == "error" and "Werkzeug" in events[-1][1]["detail"]
+    assert len(fake_llm.calls) == skills.ROUNDS_MAX + 2
     assert not any(e == "token" for e, _ in events)  # the last call is not shown as text either
 
 

@@ -51,6 +51,10 @@ DISK_FULL = tuple(getattr(errno, name) for name in ("ENOSPC", "EDQUOT") if hasat
 GiB = 1024**3
 
 
+def disk_full(exc: BaseException) -> bool:
+    return isinstance(exc, OSError) and exc.errno in DISK_FULL
+
+
 def _detect_os(plat: str | None = None) -> str:
     p = sys.platform if plat is None else plat
     if p == "darwin":

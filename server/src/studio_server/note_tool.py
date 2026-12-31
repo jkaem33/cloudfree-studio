@@ -7,8 +7,8 @@ The call never shows in the text. `finish` in `Assistant._start_chat_run` turns 
 
 - The tool is always offered while the setting `suggest_notes` is on (not in a temporary chat):
   taking it away in the middle of a chat would change the system message and with it the prompt cache.
-  What counts is checked afterwards (`suggestion`): no suggestion once foreign text is in the chat
-  (documents, passages, images, other chats), none that says what a note says already, and none that
+  What counts is checked afterwards (`suggestion`): no suggestion once text of others is in the chat
+  (documents, passages, other chats; a picture does not count, the person sees what is saved), none that says what a note says already, and none that
   came before in this chat. A refused one is kept in the chat (`refused_notes`), also after its answer went.
 - The history does not repeat the call: other models' templates want a result after a call. The held
   cache of the chat keeps it, which only tells the model that it has asked already (`only`).
@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from . import chat_tool, i18n
 from .chat_context import NOTE_MAX, _clean_line
 from .chat_search import _stems
-from .chats import has_foreign_text
+from .chats import has_text_of_others
 from .i18n import msg
 from .visible_text import own_marks, visible
 
@@ -128,7 +128,7 @@ def _covers(old: str, new: str) -> bool:
 
 def suggestion(text: str | None, chat: dict[str, Any], notes: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The suggestion for the answer, or None. `notes`: those the model gets in this chat."""
-    if not text or len(text) > NOTE_MAX or has_foreign_text(chat):
+    if not text or len(text) > NOTE_MAX or has_text_of_others(chat):
         return None
     earlier = [str(s.get("text") or "") for m in chat.get("messages") or [] for s in m.get("note_suggestions") or [] if isinstance(s, dict)]
     known = [*earlier, *(str(n.get("text") or "") for n in notes), *(str(r) for r in chat.get("refused_notes") or [])]

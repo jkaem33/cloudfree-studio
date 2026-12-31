@@ -1635,7 +1635,7 @@ class Studio:
             generating = self.assistant.is_generating(chat_id)
             self.bus.publish("chat", {
                 "id": chat_id, "generating": generating, "run": run_id,
-                "last_message_id": last_message_id(chat, generating),
+                "last_message_id": last_message_id(chat, generating), "unsaved": chat_id in self.chats.unsaved,
             })
 
     def _resources_changed(self) -> None:
@@ -1691,6 +1691,8 @@ class Studio:
                 if self.jobs.worker_state == "idle" and self.jobs.waiting():
                     log.warning("Image worker was idle although jobs are waiting: woken")
                     self.jobs.wake()
+                for chat_id in self.chats.save_unsaved():
+                    self.publish_chat(chat_id)
                 await self.watch_models_drive()
             except Exception:  # noqa: BLE001
                 log.exception("Health check failed")
@@ -1762,6 +1764,7 @@ class Studio:
         if hasattr(self, "folder_agent"):
             await self.folder_agent.shutdown()
         await self.assistant.shutdown()
+        self.chats.save_unsaved()
         if self.assistant.connections is not None:
             await self.assistant.connections.shutdown()
         self.llm.shutdown()
@@ -1950,6 +1953,15 @@ def create_app(
             return JSONResponse(api_error_payload(exc.status_code, str(detail)), status_code=exc.status_code,
                                 headers=getattr(exc, "headers", None))
         return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
+
+    @app.exception_handler(OSError)
+    async def disk_error(request: Request, exc: OSError):
+        if not platform_support.disk_full(exc):
+            raise exc
+        log.error("The disk is full: %s %s", request.method, request.url.path)
+        if is_api_path(request.url.path):
+            return JSONResponse(api_error_payload(507, msg("assistant.disk_full"), "disk_full"), status_code=507)
+        return JSONResponse({"detail": msg("assistant.disk_full"), "code": "disk_full"}, status_code=507)
 
     @app.exception_handler(UpdateError)
     async def update_error(_request: Request, exc: UpdateError):
@@ -2266,6 +2278,7 @@ def create_app(
             "messages": [public_message(m, studio.documents.has_original) for m in messages],
             "pinned": bool(chat.get("pinned")),
             "generating": generating,
+            "unsaved": chat["id"] in studio.chats.unsaved,
             "summarizing": studio.assistant.is_summarizing(chat["id"]),
             "persona_id": chat.get("persona_id"),
             "context": studio.chat_context_info(chat),

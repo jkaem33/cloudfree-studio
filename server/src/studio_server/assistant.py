@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, ContextManager
 
-from . import chat_tool, condense, connections, i18n, note_tool, skills, talk
+from . import chat_tool, condense, connections, i18n, note_tool, platform_support, skills, talk
 from .api_tools import ToolsUnsupported
 from .i18n import msg
 from .chat_images import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
@@ -38,10 +38,14 @@ from .documents import estimate_tokens, message_text, prompt_tokens, text_tokens
 from .config import MODEL_NAME
 from .events import sse
 from .helper import PROMPT_MAX_TOKENS, HelperService
-from .llm import CONTEXT_LIMIT, CONTEXT_WARN, PROMPT_HELPER_SYSTEM, CacheUse, ContextFull, LLMService, flat_images, max_tokens_for, thinking_level
+from .llm import (
+    CONTEXT_LIMIT, CONTEXT_WARN, PROMPT_HELPER_SYSTEM, BackendGone, CacheUse, ContextFull, LLMService, Unresponsive, flat_images,
+    max_tokens_for, thinking_level,
+)
 from .workbench import Holder, Workbench
 from .knowledge import render_passages
 from .research import render as render_research
+from .storage import now_iso
 
 # Text chat while Qwen is loaded in image mode (mlx-vlm, without prompt cache): from this
 # much history on, reloading to mlx-lm (5–15 s) pays off more than recomputing everything.
@@ -171,10 +175,18 @@ i18n.register({
         "en": "There is no question in this chat yet that could be answered again.",
         "de": "In diesem Chat gibt es noch keine Frage, die sich neu beantworten ließe.",
     },
+    "assistant.disk_full": {
+        "en": "Your disk is full. Free up some space, then try it again.",
+        "de": "Dein Speicherplatz ist voll. Mach etwas Platz frei und versuch es dann noch einmal.",
+    },
     "assistant.message_gone": {"en": "This message does not exist (anymore).", "de": "Diese Nachricht gibt es nicht (mehr)."},
     "assistant.nothing_to_continue": {
-        "en": "There is no shortened answer here that could be continued.",
-        "de": "Hier gibt es keine gekürzte Antwort, die sich fortsetzen ließe.",
+        "en": "There is no unfinished answer here that could be continued.",
+        "de": "Hier gibt es keine angefangene Antwort, die sich fortsetzen ließe.",
+    },
+    "assistant.wrong_tool": {
+        "en": "The chat model wanted to use a tool that does not exist. Try it once more or choose another chat model.",
+        "de": "Das Chatmodell wollte ein Werkzeug benutzen, das es nicht gibt. Versuch es noch einmal oder nimm ein anderes Chatmodell.",
     },
     "assistant.nothing_to_summarize": {
         "en": "There is nothing to summarize here yet.",
@@ -197,6 +209,10 @@ i18n.register({
     },
     "assistant.prompt_helper_failed": {"en": "The prompt helper failed: {error}", "de": "Der Prompt-Helfer ist fehlgeschlagen: {error}"},
     "assistant.other_answer": {"en": "Another answer is being generated right now.", "de": "Eine andere Antwort wird gerade erzeugt."},
+    "assistant.own_work": {
+        "en": "Studio is just finishing a small task of its own.",
+        "de": "Studio macht gerade noch eine Kleinigkeit fertig.",
+    },
     "assistant.waiting_image_job": {"en": "Waiting until the image job is done.", "de": "Wartet, bis der Bildauftrag fertig ist."},
     # Appended to the waiting reason while an image job holds the workbench: "<reason> · <then>"
     "assistant.then.prompt": {"en": "Improving starts afterwards", "de": "Verbessern startet danach"},
@@ -252,7 +268,7 @@ class Run:
     _changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     _reader: RunReader | None = field(default=None, repr=False)
     task: asyncio.Task | None = None
-    # "waiting" (for the workbench) -> "loading" (model) -> "generating"
+    # "waiting" (for the workbench) -> "loading" (model) -> "generating" (reading the prompt, then writing)
     phase: str = "waiting"
     finished: bool = False
     finished_at: float | None = None
@@ -264,6 +280,8 @@ class Run:
     # note about the person the model suggested (note_tool.py), and whether it had to be asked for its answer after it
     noted: str | None = None
     noted_first: bool = False
+    # calls of tools this answer does not have; the model was told so once
+    wrong_tools: bool = False
     # calls of connected programs with their results (connections.py)
     calls: list[dict[str, Any]] = field(default_factory=list)
     # was it asked for from the own account? (connections.py; None: not known)
@@ -343,10 +361,25 @@ class LoadBlocked(Exception):
     """Qwen may not be loaded right now (engine check running, for example)."""
 
 
+def can_continue(answer: dict[str, Any]) -> bool:
+    """Is this an answer the model did not get to finish? Not one with calls of programs: it would go on without their results."""
+    if answer.get("role") != "assistant" or not (answer.get("content") or answer.get("thinking")):
+        return False
+    if (answer.get("stats") or {}).get("finish_reason") == "length":
+        return True
+    return bool(answer.get("stopped") or answer.get("interrupted")) and not answer.get("calls")
+
+
+class WrongTool(Exception):
+    """All the model did was to call a tool that it was not offered, twice."""
+
+
 def _error_text(exc: BaseException) -> str:
     """Error of a run for the person, in the current language."""
-    if isinstance(exc, (LoadBlocked, ToolsUnsupported)):
+    if isinstance(exc, (LoadBlocked, ToolsUnsupported, BackendGone, WrongTool)):
         return str(exc)
+    if platform_support.disk_full(exc):
+        return msg("assistant.disk_full")
     if isinstance(exc, FileNotFoundError):
         return msg("assistant.model_not_found", error=str(exc))
     if isinstance(exc, MemoryError):
@@ -451,6 +484,9 @@ class Assistant:
         self.chat_extras: Callable[[dict[str, Any]], dict[str, Any]] | None = None
         # an answer in a chat started or ended: (chat id, run id), for the other open windows
         self.on_chat: Callable[[str, str], None] | None = None
+        chats.answering = lambda chat_id: chat_id in self.chat_runs
+        if context is not None:
+            context.makes_images = self.makes_images
         # a skill was used: (chat id, skill id, "model" or "hand"); see skills_api.py
         self.on_skill: Callable[[str | None, str, str], None] | None = None
         # connected programs (connections.py), set when the routes are registered
@@ -543,20 +579,22 @@ class Assistant:
                 del self._recent[rid]
 
     # ---- History for Qwen ---------------------------------------------------
-    @staticmethod
-    def _history(chat: dict[str, Any]) -> list[dict[str, Any]]:
+    def _history(self, chat: dict[str, Any]) -> list[dict[str, Any]]:
         # attached documents come before the own question (with page markers);
         # attached images as `images` (id and name), resolved in `_vision_history`.
         # Answers with image jobs (tool "bild_erzeugen") carry `auftraege`; `_with_tools`
         # turns them into tool calls with results, otherwise into notes in the text
         # Condensed parts (condense.py) stand there as one exchange
         out: list[dict[str, Any]] = []
+        clock = self.context.clock(chat)[1] if self.context is not None else {}
         for m in condense.for_model(chat):
             auftraege = [a for a in (m.get("auftraege") or []) if isinstance(a, dict)] if m.get("role") == "assistant" else []
             calls = m.get("calls") if m.get("role") == "assistant" else None
             if m.get("role") not in ("user", "assistant") or (not m.get("content") and not auftraege and not calls):
                 continue
             item: dict[str, Any] = {"role": m["role"], "content": message_text(m) or ""}
+            if m["role"] == "user" and m.get("id") in clock:
+                item["content"] = f"{clock[m['id']]}\n\n{item['content']}"
             images = [i for i in (m.get("images") or []) if isinstance(i, dict) and i.get("id")]
             if images and m["role"] == "user":
                 item["images"] = images
@@ -670,6 +708,16 @@ class Assistant:
             marks["unconfirmed"] = sorted(known | texts)
         return self.chats.patch(chat["id"], marks) or chat if marks else chat
 
+    def makes_images(self, chat: dict[str, Any] | None) -> bool:
+        """Does the model get the tool for images in this chat? The same conditions as in `_chat_prompt`."""
+        from . import enterprise
+        chat = chat or {}
+        if chat.get("temporary") or enterprise.managed() and has_foreign_text(chat):
+            return False
+        if not self.llm.vision_tools and self._load_mode(chat.get("messages") or [])[0]:
+            return False
+        return self._tool() is not None
+
     def _tool(self) -> dict[str, Any] | None:
         """Tool "bild_erzeugen" if images in the chat are on (else None)."""
         from . import enterprise
@@ -701,12 +749,12 @@ class Assistant:
                 out.append(m)
         return out
 
-    def _vision_history(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _vision_history(self, history: list[dict[str, Any]], keep_auftraege: bool = False) -> list[dict[str, Any]]:
         """Resolve images to file paths: Qwen sees the newest `MAX_IMAGES_IN_CONTEXT`, older or
-        missing ones only appear as a note in the text."""
+        missing ones only appear as a note in the text. `keep_auftraege` as in `_as_text`."""
         budget = MAX_IMAGES_IN_CONTEXT
         out: list[dict[str, Any]] = []
-        for m in reversed(self._auftrag_notes(history)):
+        for m in reversed(history if keep_auftraege else self._auftrag_notes(history)):
             images = m.get("images") or []
             if not images:
                 out.append(m)
@@ -723,7 +771,8 @@ class Assistant:
             content = m["content"]
             if notes:
                 content = f"{self._image_note(notes, msg('assistant.image_note_out_of_view'))}\n\n{content}"
-            item: dict[str, Any] = {"role": m["role"], "content": content}
+            item: dict[str, Any] = {**m, "content": content}
+            item.pop("images")
             if paths:
                 item["images"] = paths
             out.append(item)
@@ -918,9 +967,10 @@ class Assistant:
         question = dict(last_user)
         self._check_room(chat, msgs[:at], question, level)
         self.chats.truncate_after_last_user(chat_id)
-        if question.get("wissen") != last_user.get("wissen"):
-            self.chats.update_message(chat_id, last_user["id"],
-                                      {k: question[k] for k in ("wissen", "wissen_hinweis")})
+        self.chats.update_message(chat_id, last_user["id"], {
+            "asked_at": now_iso(),
+            **({k: question[k] for k in ("wissen", "wissen_hinweis")} if question.get("wissen") != last_user.get("wissen") else {}),
+        })
         return self._start_chat_run(chat_id, level, profile, replaces=True, guest=guest)
 
     def start_edit(
@@ -946,7 +996,7 @@ class Assistant:
         level = thinking_level(thinking, level) or _stored_level(old)
         if profile is None:
             profile = old.get("profile")
-        extra: dict[str, Any] = _asked_thinking(level)
+        extra: dict[str, Any] = {"asked_at": now_iso(), **_asked_thinking(level)}
         if profile:
             extra["profile"] = profile
         if old.get("spoken"):
@@ -968,11 +1018,11 @@ class Assistant:
         return run
 
     def start_continue(self, chat_id: str) -> Run:
-        """"Continue": continue a last answer cut at the length limit."""
+        """"Continue": go on with a last answer that is not finished: cut at the length limit, stopped or broken off."""
         chat = self.check_can_start(chat_id, as_shown=True)
         msgs = chat["messages"]
         last = msgs[-1] if msgs else None
-        if last is None or last.get("role") != "assistant" or (last.get("stats") or {}).get("finish_reason") != "length":
+        if last is None or not can_continue(last):
             raise AssistantError(409, msg("assistant.nothing_to_continue"))
         self._check_room(chat, msgs, {}, "off")
         last_user = next((m for m in reversed(msgs[:-1]) if m.get("role") == "user"), None)
@@ -1053,7 +1103,7 @@ class Assistant:
         cache: CacheUse | None = None
         if cont is not None and history and history[-1]["role"] == "assistant" and history[-1]["content"] == cont.get("content"):
             history = history[:-1]
-        # tools: "bild_erzeugen" and the skills (not for "continue", not in image mode)
+        # tools: "bild_erzeugen" and the skills (not for "continue")
         from . import enterprise
         tools = self._tools(chat, images=not (enterprise.managed() and has_foreign_text(chat))) if cont is None else []
         fallback: list[dict[str, Any]] | None = None
@@ -1061,12 +1111,14 @@ class Assistant:
         if not vision and any(m.get("images") for m in history):
             # images, but no image mode (any more): Qwen only gets a note in the text
             history = self._as_text(history)
-        if vision:
+        if vision and not self.llm.vision_tools:
             tools = []
             history = self._vision_history(history)
         else:
+            if vision:
+                history = self._vision_history(history, keep_auftraege=True)
             if tools:
-                # if Qwen is still in image mode at the start, this version applies (without tool)
+                # if the model is still in an image mode that knows no tools at the start, this version applies
                 fallback = [*system, *self._auftrag_notes(history)]
                 history = self._with_tools(history)
                 system_key = self._tool_key(system_key, tools)
@@ -1125,8 +1177,8 @@ class Assistant:
         images = flat_images(messages) if vision else []
         run = run or Run(kind="chat", chat_id=chat_id)
         run.own = self.connections.whose(chat) if self.connections is not None else None
-        self.mark(chat, tools)
         self.chat_runs[chat_id] = run
+        self.mark(chat, tools)
         partial_id: str | None = cont.get("id") if cont else None
         old_answer = (cont.get("content") or "") if cont else ""
         old_thought = (cont.get("thinking") or "") if cont else ""
@@ -1196,8 +1248,7 @@ class Assistant:
             become proposals that you order with one click. Text pasted into your message counts as yours.
             Returns the cards and the number of calls dropped beyond that."""
             out: list[dict[str, Any]] = []
-            calls = [c for c in chat_tool.parse_calls(raw) if c.get("name") not in (skills.TOOL_NAME, note_tool.TOOL_NAME)
-                     and not connections.is_call(c.get("name"))]
+            calls = [c for c in chat_tool.parse_calls(raw) if c.get("name") == chat_tool.TOOL_NAME]
             dropped = max(0, len(calls) - chat_tool.MAX_CALLS)
             if dropped:
                 log.info("Qwen wanted %d drafts in one answer; %d dropped", len(calls), dropped)
@@ -1216,7 +1267,7 @@ class Assistant:
                 except Exception as exc:  # noqa: BLE001 - the answer itself stays
                     log.exception("Could not create the draft from the chat")
                     out.append({"job_id": None, "sheet": None, **clean, "state": "fehler",
-                                "error": msg("assistant.draft_failed", error=str(exc))})
+                                "error": _error_text(exc) if platform_support.disk_full(exc) else msg("assistant.draft_failed", error=str(exc))})
             return out, dropped
 
         def finish(answer: str, thought: str, stats: dict[str, Any]) -> dict[str, Any]:
@@ -1234,6 +1285,8 @@ class Assistant:
                 # shortened: keep trailing whitespace, otherwise "continue" glues words together
                 answer = answer.lstrip() if cut else answer.strip()
                 thought = thought.strip()
+                if run.wrong_tools and not answer and not auftraege and not run.calls and stats.get("finish_reason") != "stopped":
+                    raise WrongTool(msg("assistant.wrong_tool"))
                 if not answer and not thought and not auftraege and not run.calls:
                     if partial_id is not None:
                         self.chats.remove_message(chat_id, partial_id)
@@ -1280,13 +1333,14 @@ class Assistant:
                     fields["note_suggestions"] = [note]
             saved = None
             if partial_id is not None:
-                saved = self.chats.update_message(chat_id, partial_id, fields, drop=("partial", "interrupted"))
+                saved = self.chats.update_message(chat_id, partial_id, fields, drop=("partial", "interrupted", "error"))
             if saved is None:
                 saved = self.chats.append(chat_id, {"role": "assistant", **fields})
             if replaced is not None:
                 self.chats.keep_new(chat_id, replaced)
             if (cache is not None and saved is not None and answer and stats.get("finish_reason") != "stopped"
-                    and (not run.tool_raw or note_tool.only(run.tool_raw)) and not run.skills and not run.calls and not run.noted_first):
+                    and (not run.tool_raw or note_tool.only(run.tool_raw))
+                    and not (run.skills or run.calls or run.noted_first or run.wrong_tools)):
                 # the cache now holds history + this answer: confirm it for the next message.
                 # Not after "stop": the backend may then have seen more tokens than were saved;
                 # the next message rather computes cold. Likewise after a tool call: its tokens
@@ -1596,10 +1650,10 @@ class Assistant:
             # still waiting for the workbench or loading the model: this answer saves nothing
             # more, the chat is free again at once. Otherwise every new message would get
             # 409 until the image job is done.
-            del self.chat_runs[chat_id]
             if run.replaced is not None:
                 # now, not when the task ends: the next message must land after the old ones
                 self.chats.put_back(chat_id, run.replaced)
+            del self.chat_runs[chat_id]
             self._chat_changed(run)
         return True
 
@@ -1705,7 +1759,7 @@ class Assistant:
             return  # Studio suggests a summary: the chat hardly goes on
         question = {"role": "user", "content": "?"}
         prompt = self._chat_prompt({**chat, "messages": [*chat["messages"], question]}, False)
-        if prompt.cache is None or prompt.cache.key is None:
+        if prompt.vision or prompt.cache is None or prompt.cache.key is None:
             return
         holder.give_way = stop.set
         self._reading = True
@@ -1793,7 +1847,8 @@ class Assistant:
         vision: bool = False,
         **gen: Any,
     ) -> None:
-        holder = Holder(kind="text", label=msg("assistant.other_answer"))
+        # nobody asked for a title or a hint: whoever waits for it did not start "another answer"
+        holder = Holder(kind="text", label=msg("assistant.own_work" if run.kind in ("titel", "hint") else "assistant.other_answer"))
         refresher: asyncio.Task | None = None
         acquired = False
         loader: asyncio.Future | None = None
@@ -1843,6 +1898,52 @@ class Assistant:
             stopped = {"finish_reason": "stopped", "tokens": 0}
             run.emit("done", {"stats": stopped, **finish("", "", stopped)})
 
+        async def load() -> bool:
+            """Load the model if it is not there as this answer needs it. False: stopped meanwhile, the answer has ended."""
+            nonlocal loaded_now, load_seconds, loader
+            # text chat with prompt cache, but Qwen is still in image mode (no cache): with a
+            # longer history back to mlx-lm, otherwise every message recomputes everything
+            to_text = not vision and gen.get("cache") is not None and self._load_mode(messages)[1]
+            to_text = to_text or own_filter is not None and self.llm.text_reload
+            # A title is not worth sending a borrowed model away: it waits like for an unloaded one
+            if self.llm.loaded and not (vision and self.llm.mode != "vision") and not to_text and not (only_loaded and self.llm.guest_id):
+                return True
+            if only_loaded:
+                raise LoadBlocked(msg("assistant.qwen_unloaded"))
+            blocked = self.load_gate() if self.load_gate is not None else None
+            if blocked:
+                raise LoadBlocked(blocked)
+            if self.before_load is not None:
+                try:
+                    await self.before_load()
+                except Exception:  # noqa: BLE001 - cleaning up is optional, loading works anyway
+                    log.exception("Could not unload the small models before loading")
+            loaded_now = True
+            load_started = time.monotonic()
+            run.phase = "loading"
+            # image mode: Qwen is (re)loaded through mlx-vlm, a text Qwen is unloaded first
+            run.emit("loading", {"model": self.llm.live_name or MODEL_NAME, **({"vision": True} if vision else {})})
+            loader = asyncio.ensure_future(self.llm.ensure_loaded(vision=vision, text=to_text))
+            stopper = asyncio.ensure_future(run.stop_async.wait())
+            try:
+                await asyncio.wait({loader, stopper}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                stopper.cancel()
+            if not loader.done():
+                # stop while loading: end the client at once, the loading itself runs to
+                # its end in the worker thread. Only then the workbench becomes free
+                # (memory rule).
+                end_stopped()
+                run.close()
+                try:
+                    await loader
+                except Exception:  # noqa: BLE001
+                    pass
+                return False
+            loader.result()
+            load_seconds += time.monotonic() - load_started
+            return True
+
         try:
             if give_way:
                 acquired = self.workbench.holder is None and self.workbench.try_acquire(holder)
@@ -1861,58 +1962,20 @@ class Assistant:
                     log.exception("caffeinate for the answer failed")
             if not (only_loaded and self.llm.guest_id):
                 await self.llm.borrow(guest)
-            # text chat with prompt cache, but Qwen is still in image mode (no cache): with a
-            # longer history back to mlx-lm, otherwise every message recomputes everything
-            to_text = not vision and gen.get("cache") is not None and self._load_mode(messages)[1]
-            to_text = to_text or own_filter is not None and self.llm.text_reload
-            # A title is not worth sending a borrowed model away: it waits like for an unloaded one
-            if not self.llm.loaded or (vision and self.llm.mode != "vision") or to_text or (only_loaded and self.llm.guest_id):
-                if only_loaded:
-                    raise LoadBlocked(msg("assistant.qwen_unloaded"))
-                blocked = self.load_gate() if self.load_gate is not None else None
-                if blocked:
-                    raise LoadBlocked(blocked)
-                if self.before_load is not None:
-                    try:
-                        await self.before_load()
-                    except Exception:  # noqa: BLE001 - cleaning up is optional, loading works anyway
-                        log.exception("Could not unload the small models before loading")
-                loaded_now = True
-                load_started = time.monotonic()
-                run.phase = "loading"
-                # image mode: Qwen is (re)loaded through mlx-vlm, a text Qwen is unloaded first
-                run.emit("loading", {"model": self.llm.live_name or MODEL_NAME, **({"vision": True} if vision else {})})
-                loader = asyncio.ensure_future(self.llm.ensure_loaded(vision=vision, text=to_text))
-                stopper = asyncio.ensure_future(run.stop_async.wait())
-                try:
-                    await asyncio.wait({loader, stopper}, return_when=asyncio.FIRST_COMPLETED)
-                finally:
-                    stopper.cancel()
-                if not loader.done():
-                    # stop while loading: end the client at once, the loading itself runs to
-                    # its end in the worker thread. Only then the workbench becomes free
-                    # (memory rule).
-                    end_stopped()
-                    run.close()
-                    try:
-                        await loader
-                    except Exception:  # noqa: BLE001
-                        pass
-                    return
-                loader.result()
-                load_seconds = time.monotonic() - load_started
+            if not await load():
+                return
             if run.stop.is_set():
                 end_stopped()
                 return
             if own_filter is not None and self.llm.mode == "vision":
                 raise ToolsUnsupported(msg("localapi.tools.none"))  # a model that only exists in image mode
-            if gen.get("tools") and self.llm.mode == "vision":
-                # Qwen is still in image mode (short text chat): there is no tool there
+            if gen.get("tools") and self.llm.mode == "vision" and not self.llm.vision_tools:
+                # still in image mode (short text chat), and there is no tool there
                 gen["tools"] = None
                 gen["cache"] = None
                 if fallback_messages is not None:
                     messages = fallback_messages
-            announced = False
+            announced = started_again = False
             run.phase = "generating"
             stats: dict[str, Any] = {}
             last_save = time.monotonic()
@@ -1932,25 +1995,39 @@ class Assistant:
             tool_names = [t["function"]["name"] for t in gen.get("tools") or []]
             while True:
                 tool_filter = own_filter or (chat_tool.ToolCallFilter(tool_names) if tool_names else None)
-                said = len(answer)
-                async for kind, data in self.llm.generate(messages, thinking, run.stop, tool_filter=tool_filter, **gen):
-                    if kind == "thinking":
-                        thought.append(data)
-                        run.emit("thinking", {"text": data})
-                        dirty = True
-                    elif kind == "token":
-                        show(data)
-                        if (tool_filter is not None and not announced and run.kind == "chat" and offered(chat_tool.TOOL_NAME)
-                                and chat_tool.TOOL_NAME in tool_filter.raw):
-                            announced = True
-                            # the interface shows "Ordering a draft …" until the answer ends
-                            run.emit("werkzeug", {"name": chat_tool.TOOL_NAME})
-                    elif kind == "stats":
-                        stats = _join_stats(stats, data)
-                    if save_partial is not None and dirty and time.monotonic() - last_save >= self.partial_save_seconds:
-                        save_partial("".join(answer), "".join(thought))
-                        last_save = time.monotonic()
-                        dirty = False
+                said, pondered = len(answer), len(thought)
+                run.emit("reading", {})
+                try:
+                    async for kind, data in self.llm.generate(messages, thinking, run.stop, tool_filter=tool_filter, **gen):
+                        if kind == "thinking":
+                            thought.append(data)
+                            run.emit("thinking", {"text": data})
+                            dirty = True
+                        elif kind == "token":
+                            show(data)
+                            if (tool_filter is not None and not announced and run.kind == "chat" and offered(chat_tool.TOOL_NAME)
+                                    and chat_tool.TOOL_NAME in tool_filter.raw):
+                                announced = True
+                                # the interface shows "Ordering a draft …" until the answer ends
+                                run.emit("werkzeug", {"name": chat_tool.TOOL_NAME})
+                        elif kind == "reading":
+                            run.emit("reading", data)
+                        elif kind == "stats":
+                            stats = _join_stats(stats, data)
+                        if save_partial is not None and dirty and time.monotonic() - last_save >= self.partial_save_seconds:
+                            save_partial("".join(answer), "".join(thought))
+                            last_save = time.monotonic()
+                            dirty = False
+                except Unresponsive:
+                    if started_again or only_loaded or len(answer) > said or len(thought) > pondered or run.stop_async.is_set():
+                        raise
+                    # it hung before the first word: nobody needs to ask again for that, once
+                    started_again = True
+                    run.stop.clear()  # `generate` sets it when it ends
+                    if not await load():
+                        return
+                    run.phase = "generating"
+                    continue
                 if tool_filter is None:
                     break
                 run.tool_raw = tool_filter.raw
@@ -1965,6 +2042,13 @@ class Assistant:
                         gen["tools"] = [t for t in gen["tools"] if t["function"]["name"] != note_tool.TOOL_NAME] or None
                     elif not fetched and (behind := note_tool.text_after(run.tool_raw)):
                         show(("\n\n" if answer else "") + behind)
+                if not fetched and run.kind == "chat" and not run.stop_async.is_set():
+                    called = [str(c.get("name") or "") for c in chat_tool.parse_calls(run.tool_raw)]
+                    if called and not any(offered(name) for name in called):
+                        if run.wrong_tools:
+                            break
+                        run.wrong_tools = True
+                        fetched = chat_tool.no_such_tool(called, [t["function"]["name"] for t in gen.get("tools") or []])
                 if not fetched:
                     break
                 text = "".join(answer[said:])
@@ -1980,7 +2064,7 @@ class Assistant:
                 if gen.get("cache") is not None:
                     gen["cache"] = CacheUse(chat_id=run.chat_id or "", key=None, thinking=thinking)
                 if len(run.skills) >= skills.ROUNDS_MAX:
-                    gen["tools"] = [t for t in gen["tools"] if t["function"]["name"] != skills.TOOL_NAME] or None
+                    gen["tools"] = [t for t in gen["tools"] or [] if t["function"]["name"] != skills.TOOL_NAME] or None
                 if len(run.calls) >= connections.CALLS_MAX:
                     gen["tools"] = [t for t in gen["tools"] or [] if not connections.is_call(t["function"]["name"])] or None
             result = finish("".join(answer), "".join(thought), stats)

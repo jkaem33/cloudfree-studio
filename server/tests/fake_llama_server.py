@@ -11,6 +11,7 @@ starts llama-server with a filtered environment. Keys (all optional):
 - turn_id: the token that ends the turn arrives too, without a text, and counts
 - token_delay: seconds between streamed pieces
 - prompt_seconds: /completion sends nothing at all this long (reading the prompt or a picture)
+- prompt_parts: with `return_progress`, it tells instead how far it is after each of so many parts
 - crash_after: exit the whole process (code 3) after this many pieces
 - fail_start: print this text and exit 1 before binding
 - model_path_override: /props reports this model path (a "foreign" server)
@@ -293,7 +294,10 @@ class Handler(BaseHTTPRequestHandler):
         if 0 <= limit < len(script):
             script = script[:limit]
             stop_type = "limit"
-        time.sleep(float(CONFIG.get("prompt_seconds") or 0))
+        reading = float(CONFIG.get("prompt_seconds") or 0)
+        parts = int(CONFIG.get("prompt_parts") or 0) if body.get("return_progress") else 0
+        if not parts:
+            time.sleep(reading)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
@@ -301,6 +305,12 @@ class Handler(BaseHTTPRequestHandler):
         delay = float(CONFIG.get("token_delay") or 0)
         crash_after = CONFIG.get("crash_after")
         try:
+            for part in range(parts):
+                told = {"content": "", "stop": False, "tokens": [], "prompt_progress": {
+                    "total": n_prompt, "cache": 0, "processed": n_prompt * part // parts, "time_ms": int(reading * 1000 * part / parts)}}
+                self.wfile.write(f"data: {json.dumps(told)}\n\n".encode())
+                self.wfile.flush()
+                time.sleep(reading / parts)
             for i, text in enumerate(script, 1):
                 if delay:
                     time.sleep(delay)
