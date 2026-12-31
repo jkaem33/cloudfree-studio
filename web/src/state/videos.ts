@@ -26,6 +26,13 @@ export interface VideoStart {
 
 export const newVideo = (start?: VideoStart) => window.dispatchEvent(new CustomEvent(VIDEO_NEW_EVENT, { detail: start }))
 
+/** Shows one video in its player, from anywhere. */
+export const VIDEO_OPEN_EVENT = 'studio:open-video'
+export const openVideo = (id: string) => {
+  showShelf('all')
+  window.dispatchEvent(new CustomEvent(VIDEO_OPEN_EVENT, { detail: id }))
+}
+
 /** What the page shows: everything, the favorites or the trash. */
 export type VideoShelf = 'all' | 'favorites' | 'trash'
 
@@ -69,14 +76,18 @@ export function loadVideos(): Promise<void> {
   return loading
 }
 
-/** Puts one video into the list (new, changed, or gone into the trash). */
+/** Puts one video into the list (new, changed, or gone into the trash). An answer that was overtaken by a newer event is left out. */
 export function putVideo(video: Video) {
+  if ((video.rev ?? 0) < (state.videos.find((v) => v.id === video.id)?.rev ?? 0)) return
   const rest = state.videos.filter((v) => v.id !== video.id)
   set({ videos: video.deleted_at ? rest : [...rest, video].sort(newest) })
 }
 
 export const dropVideo = (id: string) => set({ videos: state.videos.filter((v) => v.id !== id) })
 export const showShelf = (shelf: VideoShelf) => { if (state.shelf !== shelf) set({ shelf }) }
+
+/** Videos whose progress is on the screen somewhere else than in the video area: no message covers them. */
+export const followed = new Set<string>()
 
 /** Told when an order of this window or another one is through: `was` is the video before the change. */
 type Watcher = (video: Video, was: Video) => void

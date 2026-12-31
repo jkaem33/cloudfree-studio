@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 import { useToast } from '../components/ui'
 import { t } from '../i18n'
 import { notifyMac, studioInBackground } from '../lib/notify'
-import { isWorking, watchVideos } from './videos'
+import { followed, isWorking, watchVideos } from './videos'
 
 /** `here`: is the list of videos on the screen? It shows the new video itself, so no message covers it. */
 export function useVideoNotice(here: () => boolean, open: (id: string | null) => void) {
@@ -16,7 +16,7 @@ export function useVideoNotice(here: () => boolean, open: (id: string | null) =>
     const show = () => now.current.open(done ? video.id : null)
     // the text for the computer names no title: macOS keeps notifications in its history
     if (studioInBackground()) notifyMac(t(done ? 'video.act.doneAway' : 'video.act.failedAway'), t('video.act.notice'), { tag: `video-${video.id}`, onOpen: show })
-    if (now.current.here()) return
+    if (now.current.here() || followed.has(video.id)) return
     now.current.toast(t(done ? 'video.act.done' : 'video.act.failed', { title: video.title }), done ? 'neutral' : 'error', { label: t('video.act.show'), onClick: show })
   }), [])
 }

@@ -590,6 +590,20 @@
   overflow: hidden;
   background: var(--bg-muted);
 }
+.picture-pick__grid--videos {
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: var(--s-3);
+}
+.picture-pick__grid--videos .picture-pick__item {
+  aspect-ratio: 16 / 10;
+}
+.picture-pick__name {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.picture-pick__item video,
 .picture-pick__item img {
   width: 100%;
   height: 100%;

@@ -23,8 +23,14 @@
 .media-track__name {flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
 .media-track__name strong {font-weight:600}
 .form-row--numbers {grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))}
+.timeline-side label small {display:block;font-size:var(--fs-sm);color:var(--ink-2)}
 .timeline-transport {display:flex;flex-wrap:wrap;align-items:end;gap:8px 16px}
 .timeline-transport label {flex:1 1 16rem;font-variant-numeric:tabular-nums}
+.timeline-made {scroll-margin-top:96px;display:grid;gap:8px;padding:12px 14px;border-radius:var(--r-md);background:var(--bg-inset)}
+.timeline-made:focus {outline:none}
+.timeline-made:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+.timeline-made > * {margin:0}
+.media-track .icon-btn[aria-disabled=true] {opacity:.45;cursor:not-allowed}
 .timeline-captions h4 {font-size:var(--fs-md);font-weight:600}
 .timeline-cue {display:grid;grid-template-columns:7rem 7rem minmax(10rem,1fr) auto;gap:8px;align-items:end;margin-block:8px}
 .timeline-cue textarea {min-height:3rem}

@@ -2,7 +2,10 @@ import {geometry,wrapText,type Clip,type Cue} from './timeline'
 import {lookPainter} from './looks'
 import {wholeLength} from './mediaLength'
 
-export type Scene={clips:Clip[]; filter:string; edge:number; cues:Cue[]}
+/** `size`: of the film that is made of it. */
+export type Scene={clips:Clip[]; filter:string; size:[number,number]; cues:Cue[]}
+/** The preview is never larger than this: a film in 4K would only keep the computer busy. */
+const PREVIEW=1280
 
 /**
  * How much earlier a video starts than its clip, in seconds. Browsers need 40 to 150 ms from play()
@@ -29,18 +32,34 @@ function loadVideo(url:string,signal?:AbortSignal) {
     video.src=url
   })
 }
-export async function videoLength(url:string) {
+export async function videoFacts(url:string) {
   const video=await loadVideo(url)
   const duration=await wholeLength(video)
+  const {videoWidth:width,videoHeight:height}=video
   video.removeAttribute('src')
   video.load()
-  return duration
+  return {duration,width,height}
 }
 
-/**
- * Draws the timeline on a canvas. The preview and the export both use it, so that the film looks
- * like what was seen before.
- */
+/** A caption as it stands in a film of this size, and how far below the upper edge. The preview shows this very picture smaller. */
+export function captionPicture([w,h]:[number,number],text:string) {
+  const canvas=document.createElement('canvas'),size=Math.max(14,Math.round(Math.min(w,h)/18)),line=size*1.3
+  const measure=canvas.getContext('2d')!
+  measure.font=size+'px sans-serif'
+  const lines=wrapText(text,w*.88,part=>measure.measureText(part).width)
+  // Of a text that does not fit, the film shows the end
+  const height=Math.min(h,Math.ceil(lines.length*line+size*.4)), top=Math.max(0,Math.round(h-h*.05-height))
+  Object.assign(canvas,{width:w,height})
+  // A new size empties the canvas and its settings
+  const ctx=canvas.getContext('2d')!
+  ctx.fillStyle='#000b';ctx.fillRect(0,0,w,height)
+  ctx.font=size+'px sans-serif'
+  ctx.fillStyle='white';ctx.textAlign='center';ctx.textBaseline='middle'
+  lines.forEach((part,i)=>ctx.fillText(part,w/2,height-size*.2-line*(lines.length-i-.5),w*.96))
+  return {canvas,top}
+}
+
+/** Draws the timeline on a canvas: the preview. The server writes the film with the same places, looks and transitions (cut_film.py). */
 export function openStage(surface:HTMLCanvasElement) {
   const videos=new Map<number,Item>()
   // Used canvases, for the next picture of any video. `held`: the pixels of these and of all that wait
@@ -81,10 +100,9 @@ export function openStage(surface:HTMLCanvasElement) {
     })
   }
   const painter=lookPainter()
-  // Without `alpha`, Chrome describes the colours of a recorded film the same way from the first picture to the last.
-  // With it, only the first one is described right, and the film gets too much contrast (measured in Chrome 159).
   const ctx=surface.getContext('2d',{alpha:false})!
-  let scene:Scene={clips:[],filter:'none',edge:1280,cues:[]}
+  let scene:Scene={clips:[],filter:'none',size:[1280,720],cues:[]}
+  let caption:{key:string;canvas:HTMLCanvasElement;top:number}|undefined
   // A clip that is enlarged needs the full detail of its video
   let zoomed=false
   const release=(id:number)=>{
@@ -112,10 +130,9 @@ export function openStage(surface:HTMLCanvasElement) {
       }
       scene=next
       zoomed=film.some(c=>c.motion?.keys.some(k=>k.zoom>1))
-      const first=videos.get(film[0]?.id)?.video
-      if(!first)return
-      const scale=Math.min(1,next.edge/Math.max(first.videoWidth,first.videoHeight))
-      const width=Math.max(2,Math.round(first.videoWidth*scale/2)*2), height=Math.max(2,Math.round(first.videoHeight*scale/2)*2)
+      if(!film.length)return
+      const scale=Math.min(1,PREVIEW/Math.max(...next.size))
+      const [width,height]=next.size.map(side=>Math.max(2,Math.round(side*scale/2)*2))
       if(surface.width!==width || surface.height!==height)Object.assign(surface,{width,height})
     },
     /** One picture. While playing, the videos run by themselves. */
@@ -156,13 +173,10 @@ export function openStage(surface:HTMLCanvasElement) {
       }
       const cue=scene.cues.find(c=>c.from<=at && at<c.to)
       if(!cue)return
-      const size=Math.max(14,Math.round(Math.min(w,h)/18)), line=size*1.3
-      ctx.font=size+'px sans-serif'
-      const lines=wrapText(cue.text,w*.88,text=>ctx.measureText(text).width)
-      const top=h-h*.05-lines.length*line-size*.4
-      ctx.fillStyle='#000b';ctx.fillRect(0,top,w,lines.length*line+size*.4)
-      ctx.fillStyle='white';ctx.textAlign='center';ctx.textBaseline='middle'
-      lines.forEach((text,i)=>ctx.fillText(text,w/2,top+size*.2+line*(i+.5),w*.96))
+      const key=[...scene.size,cue.text].join()
+      if(caption?.key!==key)caption={key,...captionPicture(scene.size,cue.text)}
+      const scale=h/scene.size[1]
+      ctx.drawImage(caption.canvas,0,caption.top*scale,w,caption.canvas.height*scale)
     },
     /** Starts the videos visible at this moment and waits until their pictures move. */
     async start(at:number) {

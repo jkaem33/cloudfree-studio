@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { anyUnsaved } from '../lib/unsaved'
+import type { Video } from '../api/videos'
+import { putVideo } from '../state/videos'
 import { Timeline } from './Timeline'
+
+vi.mock('../lib/timelineStage', async original => ({
+  ...await original<object>(),
+  videoFacts: async () => ({ duration: length, width: 1920, height: 1080 }),
+  openStage: () => ({ setup: async () => {}, seek: async () => {}, start: async () => {}, draw: () => {}, pause: () => {}, close: () => {} }),
+}))
 
 let host: HTMLElement, root: ReturnType<typeof createRoot>, failed: string, length: number, decoded: number
 const perform = async (work: (signal: AbortSignal) => Promise<void>) => {
@@ -78,4 +86,57 @@ it('says that it has taken a clip, but not when it refused it', async () => {
   await offer()
   expect(failed).toContain('12')
   expect(taken).toHaveBeenCalledTimes(12)
+})
+
+describe('a film', () => {
+  const clip = (name: string) => new File(['picture'], name, { type: 'video/mp4' })
+  const places = () => [...host.querySelectorAll<HTMLElement>('.timeline-track span')].map(s => [s.style.marginLeft, s.style.width].map(parseFloat).map(Math.round))
+  let orders: { head: { title: string; cut: { width: number; height: number; duration: number; edits: { start: number; end: number; at: number }[] } } }[]
+  const film = (more: Partial<Video>) => ({ id: 'f'.repeat(16), rev: 1, state: 'running', kind: 'film', cut: true, title: 'Beach (cut)', created_at: '2026-01-01T00:00:00Z', percent: 40, url: null, ...more }) as Video
+
+  beforeEach(async () => {
+    orders = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/api/videos/cut')) {
+        const body = init!.body as Blob, size = new DataView(await body.slice(0, 4).arrayBuffer()).getUint32(0, true)
+        orders.push({ head: JSON.parse(await body.slice(4, 4 + size).text()) })
+        return Response.json(film({}), { status: 201 })
+      }
+      return Response.json({ videos: [], models: [], blocked: null, trash: 0 })
+    })
+    length = 8
+    await add(clip('Beach.mp4'))
+    length = 4
+    await add(clip('Hills.mp4'))
+  })
+
+  it('has no black gap after a clip was shortened or removed', async () => {
+    expect(places()).toEqual([[0, 67], [67, 33]])
+    const to = [...host.querySelectorAll<HTMLInputElement>('.media-track input')].find(i => i.closest('label')?.textContent?.startsWith('To'))!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(to, '4')
+      to.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(places()).toEqual([[0, 50], [50, 50]])
+    await act(async () => named('Remove').click())
+    expect(places()).toEqual([[0, 100]])
+  })
+
+  it('is written by the server as large as its videos, and stands in the place of the preview when it is ready', async () => {
+    await act(async () => named('Create the film').click())
+    await later()
+    expect(failed).toBe('')
+    expect(orders[0].head).toMatchObject({ title: 'Beach (cut)', cut: { width: 1920, height: 1080, duration: 12, edits: [{ start: 0, end: 8, at: 0 }, { start: 0, end: 4, at: 8 }] } })
+    // it goes on while this window does something else
+    expect(host.textContent).toContain('Being made: 40')
+    expect(host.querySelector('canvas.timeline-view')!.hasAttribute('hidden')).toBe(false)
+    await act(async () => putVideo(film({ rev: 2, state: 'done', url: '/api/videos/f/file' })))
+    expect(host.querySelector('video.timeline-view')).not.toBeNull()
+    expect(host.querySelector('canvas.timeline-view')!.hasAttribute('hidden')).toBe(true)
+    // the next change shows the preview again, and the finished film stays with the videos
+    await act(async () => named('Remove').click())
+    expect(host.querySelector('video.timeline-view')).toBeNull()
+    expect(host.querySelector('canvas.timeline-view')!.hasAttribute('hidden')).toBe(false)
+    expect(host.textContent).toContain('is ready and with your videos')
+  })
 })

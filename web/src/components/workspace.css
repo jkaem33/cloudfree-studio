@@ -328,8 +328,14 @@ dialog.workspace-wide:has(> .workspace-bar) { width: calc(100vw - 16px); height:
 .flow-node .tool-more__body { padding-block: 10px 0; }
 .flow-node input, .media-track input { max-width: 100%; }
 .workspace .timeline-wave { width:100%; height:58px; display:block; border-radius:var(--r-sm); color:var(--accent-ink); }
-.workspace .timeline-track { display:flex; align-items:center; height:24px; background:var(--bg-muted); border-radius:var(--r-sm); }
-.timeline-track span {background:var(--accent-ink);height:12px;border-radius:4px;}
+.workspace .timeline-track { display:flex; align-items:center; height:30px; background:var(--bg-muted); border-radius:var(--r-sm); }
+.timeline-track span { position:relative; flex:none; background:var(--accent-ink); height:12px; border-radius:4px; }
+/* the grip is small, what can be held is not */
+.timeline-track i { position:absolute; top:-9px; width:24px; height:30px; cursor:ew-resize; touch-action:none; }
+.timeline-track i::after { content:''; position:absolute; inset:4px 7px; border:2px solid var(--accent-ink); border-radius:4px; background:var(--bg-raised); }
+.timeline-track i:hover::after { background:var(--accent-ink); }
+.timeline-track i[data-edge=start] { left:-12px; }
+.timeline-track i[data-edge=end] { right:-12px; }
 .timeline-view { max-height:40vh; width:100%; object-fit:contain; background:#141414; }
 .flow-map {overflow:auto;max-height:380px;border:1px solid var(--line);border-radius:var(--r-md);margin-top:12px;background:radial-gradient(var(--line-control) 1px, transparent 1px) 0 0/18px 18px var(--bg-inset)}
 .flow-map button.btn {position:absolute;width:168px;height:60px;padding:0 10px;gap:8px;justify-content:start;touch-action:none;white-space:normal;text-align:start;cursor:grab}

@@ -45,15 +45,15 @@ it('uses source time for motion after cuts and preserves picture aspect ratio',(
   expect(splitClip(clip,1,2)![1].motion).toEqual({...clip.motion,seconds:0})
 })
 it('saves 4K motion and rejects untrusted CSS and duplicate keyframes',async()=>{
-  const saved=saveCut([clip],[],'none',3840)
+  const saved=saveCut({clips:[clip],cues:[],filter:'none',edge:3840})
   const decode=async()=>clip
   const loaded=await readCut(saved,decode,signal)
   expect(loaded.edge).toBe(3840)
   expect(loaded.clips[0].motion).toEqual(clip.motion)
   for(const motion of [{...plain,effect:'url(input)'},{...plain,keys:[...keys,...keys]},{...plain,seconds:-5}]){
-    await expect(readCut(saveCut([{...clip,motion}],[],'none'),decode,signal)).rejects.toThrow()
+    await expect(readCut(saveCut({clips:[{...clip,motion}],cues:[],filter:'none'}),decode,signal)).rejects.toThrow()
   }
-  await expect(readCut(saveCut([clip],[],'none',12800),decode,signal)).rejects.toThrow()
+  await expect(readCut(saveCut({clips:[clip],cues:[],filter:'none',edge:12800}),decode,signal)).rejects.toThrow()
 })
 
 it('compares medians only for compatible variants, sizes and power modes and ignores broken data',()=>{

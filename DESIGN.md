@@ -629,7 +629,7 @@ Steps are a numbered list (`StepList.tsx`): Enter begins the next one, pasted li
 
 Removing or replacing a saved layout, workflow, fact or note, clearing a text and closing a changed file happen at once and show a toast with "Undo" inside the window; the focus moves to the nearest control that is left. Arrangement, width and own layouts are behind one button in the bar ("View"); a layout brings its tool along.
 
-Layer masks and tone controls stay editable. Histograms accompany the preview. The timeline pairs source names with waveforms, placement bars and labeled numeric controls in seconds. Balance ranges from left to right with zero centered. Opening another cut asks before replacing current clips. Saving a project explicitly mentions original media. Separate output controls provide a playable export and a download link.
+Layer masks and tone controls stay editable. Histograms accompany the preview. The timeline pairs source names with waveforms, placement bars and labeled numeric controls in seconds. Balance ranges from left to right with zero centered. Opening another cut asks before replacing current clips. Saving a project explicitly mentions original media. The ends of a placement bar can be dragged; the number fields do the same with the keyboard. Beside "Create the film" stand the length and the size it gets. While it is made, a bar with "Stop" stands below the button and everything stays usable; the finished film takes the place of the preview, with "Watch in Videos", saving and "Keep cutting". The next change shows the preview again.
 
 ### Agent for a folder
 

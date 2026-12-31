@@ -17,11 +17,68 @@ export function geometry(w:number,h:number,sw:number,sh:number,clip:Clip,time:nu
     alpha:p.opacity*(motion.transition==='fade'?fraction:1),wipe:motion.transition==='wipe'?fraction:1}
 }
 export type Clip = { motion?:Motion; id: number; file:File; url:string; audio?:AudioBuffer; duration:number; start:number; end:number; at:number; gain:number; pan:number; fade:number; video:boolean;
+  /** Pixels of a video as it is shown. */
+  width?:number; height?:number;
   /** This end was made by a split: the sound goes on in the next part, so it must not fade there. */
   cutIn?:boolean; cutOut?:boolean }
 export const sampleRate = 24000
 export function span(clips:Clip[]) {
   return Math.max(0,...clips.map(c=>c.at+c.end-c.start))
+}
+/** The film ends with its last picture, or with `whole` when the last sound is over. Sound alone is heard to its end. */
+export function filmLength(clips:Clip[],whole=false) {
+  const pictures=clips.filter(c=>c.video)
+  return span(whole || !pictures.length ? clips : pictures)
+}
+/**
+ * How large the film gets: the shape of its first video and the size of the largest one, so that nothing gets smaller
+ * by cutting. `edge` is another long side, 0: none. Never more than 4K.
+ */
+export function filmSize(clips:Clip[],edge=0):[number,number] {
+  const videos=clips.filter(c=>c.video && c.width && c.height)
+  if(!videos.length)return [1280,720]
+  const width=videos[0].width!,height=videos[0].height!
+  const long=Math.min(edge||3840,3840,Math.max(...videos.map(c=>Math.max(c.width!,c.height!))))
+  const scale=Math.min(long/Math.max(width,height),Math.sqrt(3840*2160/(width*height)))
+  const even=(side:number)=>Math.max(2,Math.floor(side*scale/2+.001)*2)
+  return [even(width),even(height)]
+}
+const over=(c:Clip)=>c.at+c.end-c.start
+/**
+ * After a video clip got shorter, longer or was taken out: what comes behind it moves along, so that no black gap is left.
+ * Sound that begins with those clips or later goes with them. What overlapped before still does.
+ */
+export function closeGap(before:Clip[],after:Clip[],id:number):Clip[] {
+  const old=before.find(c=>c.id===id)
+  if(!old?.video)return after
+  const now=after.find(c=>c.id===id)
+  const behind=(c:Clip)=>c.video && c.id!==id && c.at>old.at && over(c)>over(old)
+  const followers=before.filter(behind)
+  if(!followers.length)return after
+  const stay=before.filter(c=>c.video && c.id!==id && !behind(c)).map(over)
+  const by=Math.max(old.at,...stay,...(now?[over(now)]:[]))-Math.max(over(old),...stay)
+  const first=Math.min(...followers.map(c=>c.at))
+  if(!by)return after
+  return after.map(c=>followers.some(f=>f.id===c.id) || !c.video && c.at>=first-.001 ? {...c,at:Math.max(0,c.at+by)} : c)
+}
+/** The video clip before (-1) or behind (1) this one. */
+export function neighbour(clips:Clip[],clip:Clip,by:-1|1) {
+  const row=clips.filter(c=>c.video).sort((a,b)=>a.at-b.at)
+  return clip.video ? row[row.indexOf(clip)+by] : undefined
+}
+/** Two neighbouring videos change places. The film stays as long as it was; a transition stays where it is. */
+export function swapClips(clips:Clip[],clip:Clip,by:-1|1):Clip[] {
+  const other=neighbour(clips,clip,by)
+  if(!other)return clips
+  const [a,b]=by<0?[other,clip]:[clip,other]
+  const gap=b.at-over(a)
+  const fades=(to:Clip,from:Clip)=>{
+    const {seconds,transition}=from.motion??plain
+    return to.motion || seconds ? {motion:{...(to.motion??plain),seconds,transition}} : {}
+  }
+  const first={...b,at:a.at,...fades(b,a)}
+  const second={...a,at:Math.max(a.at,over(first)+gap),...fades(a,b)}
+  return clips.map(c=>c===a?first:c===b?second:c)
 }
 export function splitClip(c:Clip, time:number, id:number) {
   const pos=c.start+time-c.at
@@ -29,8 +86,9 @@ export function splitClip(c:Clip, time:number, id:number) {
   // One clip before, two parts after: together they must look and sound as before
   return [{...c,end:pos,cutOut:true},{...c,start:pos,at:time,id,cutIn:true,motion:c.motion&&{...c.motion,seconds:0}}]
 }
-export function stereo(clips:Clip[]) {
-  const seconds=span(clips)
+/** So long a song that is longer than the film gets quiet at its end, in seconds. The server does the same (cut_film.py). */
+const OUT=1.5
+export function stereo(clips:Clip[],seconds=span(clips)) {
   if (!(seconds>0 && seconds<=600)) throw RangeError()
   const track=new Float32Array(Math.ceil(seconds*sampleRate))
   const right=new Float32Array(track.length)
@@ -41,8 +99,9 @@ export function stereo(clips:Clip[]) {
     const l=channels[0],r=channels[1]??l
     const offset=Math.round(c.at*sampleRate), length=Math.round((c.end-c.start)*sampleRate)
     const begin=Math.round(c.start*sampleRate), fade=c.fade*sampleRate
-    for (let j=0;j<length && j+offset<track.length;j++) {
-      const gain=c.gain*(fade ? Math.min(1,c.cutIn?1:j/fade,c.cutOut?1:(length-j-1)/fade):1)
+    const left=track.length-offset, tail=!c.video && length>left+sampleRate/100 ? Math.min(left,OUT*sampleRate) : 0
+    for (let j=0;j<length && j<left;j++) {
+      const gain=c.gain*(fade ? Math.min(1,c.cutIn?1:j/fade,c.cutOut?1:(length-j-1)/fade):1)*(tail ? Math.min(1,(left-j)/tail)**1.5 : 1)
       track[j+offset]+=(l[begin+j]||0)*gain*Math.min(1,1-pan)
       right[j+offset]+=(r[begin+j]||0)*gain*Math.min(1,1+pan)
     }
@@ -52,8 +111,8 @@ export function stereo(clips:Clip[]) {
   if (peak>1) for (const ch of [track,right]) for (let i=0;i<ch.length;i++) ch[i]/=peak
   return [track,right] as const
 }
-export function mix(clips:Clip[]) {
-  const [left,right]=stereo(clips)
+export function mix(clips:Clip[],seconds?:number) {
+  const [left,right]=stereo(clips,seconds)
   for(let i=0;i<left.length;i++)left[i]=(left[i]+right[i])/2
   return left
 }

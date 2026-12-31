@@ -140,6 +140,9 @@ export const video: Shape<typeof en> = {
   },
   pick: {
     title: 'Bild wählen',
+    titleVideos: 'Videos wählen',
+    takeVideos: { one: '{count} Video nehmen', other: '{count} Videos nehmen' },
+    takeNoVideo: 'Videos nehmen',
     titleMany: 'Bilder wählen',
     search: 'Deine Bilder durchsuchen',
     take: { one: '{count} Bild nehmen', other: '{count} Bilder nehmen' },
@@ -154,6 +157,7 @@ export const video: Shape<typeof en> = {
   list: {
     loading: 'Videos werden geladen',
     failed: 'Die Videos ließen sich nicht laden.',
+    search: 'Deine Videos durchsuchen',
     emptyFavorites: 'Noch keine Favoriten',
     emptyFavoritesText: 'Klick bei einem Video auf den Stern. Deine Favoriten sammeln sich hier.',
     emptyTrash: 'Der Papierkorb ist leer',
@@ -172,6 +176,7 @@ export const video: Shape<typeof en> = {
     running: 'Entsteht gerade: {percent} %',
     left: 'noch etwa {time}',
     failed: 'Hat nicht geklappt',
+    stopping: 'Wird angehalten …',
     stopped: 'Angehalten',
   },
   act: {

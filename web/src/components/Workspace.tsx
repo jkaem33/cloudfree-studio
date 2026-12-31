@@ -62,6 +62,7 @@ import { formatNumber, getLang, useT } from '../i18n'
 import { downloadText } from '../lib/chatExport'
 import { canRender, featureReason } from '../lib/platform'
 import { fileKind, textOf, writeDown } from '../lib/readFiles'
+import { openVideo } from '../state/videos'
 import { areaOf, FIRST, openTool, TABS, toolFor, WORKSPACE_TOOL_EVENT, type Area, type Tab, type Tool } from '../lib/workspaceTools'
 import { errorText, useStudio } from '../state/studio'
 import './workspace.css'
@@ -325,7 +326,7 @@ export function Workspace() {
     speak: !voice, transcribe: !canTranscribe, talk: !voice || !canTranscribe || canInstall, split: !stemModel,
   } as Partial<Record<Tool, boolean>>)[id] === true
 
-  async function perform(task: (signal: AbortSignal) => Promise<void>, result: boolean | 'own' = false) {
+  async function perform(task: (signal: AbortSignal) => Promise<void>, result: boolean | 'own' | 'goes on' = false) {
     const current = new AbortController()
     opener.current = document.activeElement as HTMLElement | null
     setController(current)
@@ -340,7 +341,7 @@ export function Workspace() {
     try {
       await task(current.signal)
       // what was there at once, like an opened file, needs no message
-      if (!current.signal.aborted) finish(result === 'own' ? 'own' : result ? 'result' : Date.now() - began > AT_ONCE ? 'done' : '')
+      if (!current.signal.aborted) finish(result === 'goes on' ? '' : result === 'own' ? 'own' : result ? 'result' : Date.now() - began > AT_ONCE ? 'done' : '')
     } catch (e) {
       if (!current.signal.aborted) setError(errorText(e))
     } finally {
@@ -678,7 +679,7 @@ export function Workspace() {
           <div {...area('timeline')}>
             <div className="tool-pane">
               <ToolWindow title={t('work.tool.film.name')} hint={t('work.tool.film.how')} open={open} id="cut" reveal={() => visit('timeline')} run={running} onDetached={separateCut}>
-                <Crash tool={t('models.workspace.timeline')}><Timeline busy={busy} perform={perform} progress={setProgress} cpu={cpu} newClip={canRender(status) ? () => go('clip') : undefined} active={open && (cutWindow || tab === 'timeline')}
+                <Crash tool={t('models.workspace.timeline')}><Timeline busy={busy} perform={perform} progress={setProgress} cpu={cpu} newClip={canRender(status) ? () => go('clip') : undefined} noFilm={status?.protection?.profile === 'high' ? t('models.workspace.toolBlocked') : undefined} onShow={id => { dialog.current?.close(); openVideo(id) }} active={open && (cutWindow || tab === 'timeline')}
                   noCaptions={noAudio ?? (canTranscribe ? null : t('work.talk.noCaptions'))} canInstall={!noAudio} /></Crash>
               </ToolWindow>
             </div>

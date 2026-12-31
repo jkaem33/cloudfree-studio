@@ -22,6 +22,12 @@ export function downloadVideo(video: Video) {
   link.remove()
 }
 
+/** The video as a file with its name, for a tool that works with files. */
+export async function videoFile(video: Video, signal?: AbortSignal) {
+  const blob = await (await request(video.url!, { signal })).blob()
+  return new File([blob], `${video.title || 'Video'}.${video.type === 'video/webm' ? 'webm' : 'mp4'}`, { type: video.type ?? 'video/mp4' })
+}
+
 /** Everything that can be done with a video, the same in the list, in the player and in the trash. */
 export function useVideoActions() {
   const t = useT()
@@ -69,13 +75,13 @@ export function useVideoActions() {
         void loadVideos()
       }),
       /** Into the cutting room of the workspace. */
-      cut: async (video: Video) => {
+      cut: async (...videos: Video[]) => {
         try {
-          const blob = await (await request(video.url!)).blob()
-          const file = new File([blob], `${video.title || 'Video'}.${video.type === 'video/webm' ? 'webm' : 'mp4'}`, { type: video.type ?? 'video/mp4' })
-          // the cutting room has to be open to take the clip
+          const files: File[] = []
+          for (const video of videos) files.push(await videoFile(video))
+          // the cutting room has to be open to take the clips
           openTool('film')
-          requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('studio:clip', { detail: { file } })))
+          requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('studio:clip', { detail: { files } })))
         } catch {
           toast(t('video.act.cutFailed'), 'error')
         }

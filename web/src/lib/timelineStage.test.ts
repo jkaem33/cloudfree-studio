@@ -15,10 +15,9 @@ it('keeps the last picture of a video that ends a moment before its clip',async(
   const context=new Proxy({drawImage:pictures} as Record<string,unknown>,{get:(own,key:string)=>own[key]??(()=>{}),set:()=>true})
   const asked=vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context as never)
   const stage=openStage(make('canvas') as HTMLCanvasElement)
-  // With transparency, the film Chrome records from it gets too much contrast
   expect(asked).toHaveBeenCalledWith('2d',{alpha:false})
   const clip={id:1,url:'blob:a',video:true,start:0,end:2.3,at:0,duration:2.3,gain:1,fade:0,pan:0} as Clip
-  await stage.setup({clips:[clip],filter:'none',edge:1280,cues:[]})
+  await stage.setup({clips:[clip],filter:'none',size:[1280,720],cues:[]})
   stage.draw(1.9,true)
   Object.assign(state,{paused:true,currentTime:1.95})
   stage.draw(1.97,true)
@@ -54,7 +53,7 @@ it('shows the picture that belongs to the sound, not the one that came last',asy
   })
   const stage=openStage(surface)
   const clip=(id:number,at:number)=>({id,url:'blob:a',video:true,start:0,end:4,at,duration:9,gain:1,fade:0,pan:0}) as Clip
-  await stage.setup({clips:[clip(1,2)],filter:'none',edge:1280,cues:[]})
+  await stage.setup({clips:[clip(1,2)],filter:'none',size:[1280,720],cues:[]})
   // Started before its clip begins, so its pictures are early
   state.paused=true
   stage.draw(1.7,true)
@@ -89,8 +88,12 @@ it('keeps the waiting pictures of all videos together within one limit',async()=
   const context=new Proxy({} as Record<string,unknown>,{get:()=>()=>{},set:()=>true})
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context as never)
   const surface=make('canvas') as HTMLCanvasElement, stage=openStage(surface)
-  const clips=Array.from({length:12},(_,i)=>({id:i+1,url:'blob:a',video:true,start:0,end:4,at:0,duration:9,gain:1,fade:0,pan:0}) as Clip)
-  await stage.setup({clips,filter:'none',edge:3840,cues:[]})
+  // Enlarged clips: they need all the detail of their videos
+  const motion={keys:[{time:0,x:0,y:0,zoom:2,opacity:1}],transition:'fade' as const,seconds:0,effect:'none'}
+  const clips=Array.from({length:12},(_,i)=>({id:i+1,url:'blob:a',video:true,start:0,end:4,at:0,duration:9,gain:1,fade:0,pan:0,motion}) as Clip)
+  await stage.setup({clips,filter:'none',size:[3840,2160],cues:[]})
+  // The preview of a film in 4K is smaller: it is only looked at here
+  expect([surface.width,surface.height]).toEqual([1280,720])
   canvases.length=0 // that of the painter for the looks
   const held=()=>canvases.reduce((n,c)=>n+c.width*c.height,0)/(3840*2160)
   const play=(id:number)=>{for(let i=0;i<20;i++)arrive.get(id)!(0,{mediaTime:i/60} as VideoFrameCallbackMetadata)}

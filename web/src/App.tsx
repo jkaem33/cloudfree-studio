@@ -13,7 +13,7 @@ import { Sidebar, type Mode } from './components/Sidebar'
 import { ChatView } from './components/ChatView'
 import { ImageMode } from './components/ImageMode'
 import { VideoMode } from './components/VideoMode'
-import { VIDEO_NEW_EVENT, isWorking, useVideos, type VideoStart } from './state/videos'
+import { VIDEO_NEW_EVENT, VIDEO_OPEN_EVENT, isWorking, useVideos, type VideoStart } from './state/videos'
 import { Viewer } from './components/Viewer'
 import { ENGINE_SETTINGS_EVENT, PALETTE_EVENT, PHONE_QUERY, SETTINGS_EVENT, ToastProvider, cx, useAnnounce, useMediaQuery, useNow, useToast } from './components/ui'
 import { CommandPalette, ShortcutsDialog, modalOpen } from './components/Controls'
@@ -318,6 +318,11 @@ function Shell() {
     window.addEventListener(VIDEO_NEW_EVENT, on)
     return () => window.removeEventListener(VIDEO_NEW_EVENT, on)
   }, [newVideo])
+  useEffect(() => {
+    const on = (e: Event) => openVideo((e as CustomEvent<string>).detail)
+    window.addEventListener(VIDEO_OPEN_EVENT, on)
+    return () => window.removeEventListener(VIDEO_OPEN_EVENT, on)
+  }, [openVideo])
 
   /** Storyboard page (null: new storyboard). `replace`: no extra history entry (after create or delete). */
   const openStoryboard = useCallback(

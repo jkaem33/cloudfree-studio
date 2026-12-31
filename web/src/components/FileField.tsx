@@ -32,7 +32,7 @@ export function FilePicker({ picker, onFiles, accept, multiple }: {
  * Without `files` it is only that button: the file is used at once. With `files` it is a field: a caption,
  * the button, the chosen names beside it, and the whole field takes dropped files.
  */
-export function FileField({ label, onFiles, files, onClear, accept, multiple, disabled, name, title, className = 'btn btn--secondary btn--sm', children }: {
+export function FileField({ label, onFiles, files, onClear, accept, multiple, disabled, name, title, className = 'btn btn--secondary btn--sm', children, beside }: {
   /** Text of the button, or the caption of the field. */
   label: string
   /** Never called with an empty list. */
@@ -49,6 +49,8 @@ export function FileField({ label, onFiles, files, onClear, accept, multiple, di
   className?: string
   /** Contents of the button in place of `label`, for example an icon. */
   children?: ReactNode
+  /** Another way to choose, beside the button of a field. */
+  beside?: ReactNode
 }) {
   const t = useT()
   const id = useId()
@@ -94,6 +96,7 @@ export function FileField({ label, onFiles, files, onClear, accept, multiple, di
         aria-labelledby={`${id}label ${id}button`} aria-describedby={id + 'names'} onClick={open}>
         {t(multiple ? 'common.file.chooseMany' : 'common.file.choose')}
       </button>
+      {beside}
       <span id={id + 'names'} className={names ? 'file-field__names' : undefined}>
         {names || t(multiple ? 'common.file.dropMany' : 'common.file.drop')}</span>
       {names && onClear && <button type="button" className="btn btn--ghost btn--sm" disabled={disabled}

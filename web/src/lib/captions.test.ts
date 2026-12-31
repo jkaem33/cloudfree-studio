@@ -73,10 +73,10 @@ it('breaks a long caption into lines that fit',()=>{
 it('keeps captions of cut parts in the project, so that they come back',async()=>{
   const film=[clip({id:7})], short=[clip({id:7,end:5})]
   const cut=followCues([{from:1,to:3,text:'one'},{from:7,to:9,text:'two'}],film,short)
-  const opened=await readCut(saveCut(short,cut,'none'),async()=>clip(),new AbortController().signal)
+  const opened=await readCut(saveCut({clips:short,cues:cut,filter:'none'}),async()=>clip(),new AbortController().signal)
   expect(shownCues(opened.cues,5).map(c=>c.text)).toEqual(['one'])
   expect(shownCues(followCues(opened.cues,opened.clips,[{...opened.clips[0],end:10}]),10).map(c=>c.text)).toEqual(['one','two'])
-  const wrong=saveCut(short,[{from:0,to:1,text:'x'}],'none')
+  const wrong=saveCut({clips:short,cues:[{from:0,to:1,text:'x'}],filter:'none'})
   const text=(await wrong.text()).replace('"text":"x"','"text":"x","clip":9').slice(4)
   const head=new DataView(new ArrayBuffer(4))
   head.setUint32(0,new TextEncoder().encode(text).length-file.size,true)
@@ -84,7 +84,7 @@ it('keeps captions of cut parts in the project, so that they come back',async()=
 })
 it('opens a project whose compressed sound is a little shorter in this browser',async()=>{
   const signal=new AbortController().signal
-  const saved=saveCut([clip()],[{from:8,to:10,text:'end'}],'none')
+  const saved=saveCut({clips:[clip()],cues:[{from:8,to:10,text:'end'}],filter:'none'})
   const opened=await readCut(saved,async()=>clip({duration:9.9}),signal)
   expect(opened.clips[0].end).toBe(9.9)
   expect(shownCues(opened.cues,9.9)[0].to).toBe(9.9)

@@ -5,8 +5,10 @@ export type VideoState = 'waiting' | 'running' | 'done' | 'failed' | 'stopped'
 /** One video of the video area, finished or on its way (server: videos.py). */
 export interface Video {
   id: string
+  /** Grows with every change: of two answers the higher one is the newer. */
+  rev?: number
   state: VideoState
-  /** clip: from a video model, film: from pictures, file: cut or changed in the workspace. */
+  /** clip: from a video model, film: from pictures or cut (`cut`), file: changed in the workspace. */
   kind: 'clip' | 'film' | 'file'
   title: string
   prompt: string
@@ -37,6 +39,12 @@ export interface Video {
   unfinished: boolean
   favorite: boolean
   deleted_at: string | null
+  /** It was told to stop and ends its last step. */
+  stopping?: boolean
+  /** A film of the timeline. */
+  cut?: boolean
+  /** The clip this one goes on from. */
+  follows?: string | null
   url: string | null
   poster: string | null
   type: string | null
@@ -117,7 +125,11 @@ export const videosApi = {
   /** A picture from the computer: checked and kept until the order is placed. */
   picture: (file: Blob) => read<{ picture: string; width: number; height: number }>(request('/api/videos/picture', raw(file))),
   music: (file: Blob) => read<{ music: string; seconds: number }>(request('/api/videos/music', raw(file))),
-  /** Keeps a finished film of the workspace (cut, reworked) in the video area. */
+  /** A film of the timeline (lib/cutProject.ts, `filmOrder`): the server writes it. */
+  cut: (order: Blob, signal?: AbortSignal) => read<Video>(request('/api/videos/cut', { ...raw(order), signal })),
+  /** A clip and the ones it goes on from, as one film. */
+  join: (id: string) => read<Video>(request(at(id, '/join'), json('POST', {}))),
+  /** Keeps a finished film of the workspace (reworked, or a clip) in the video area. */
   keep: (file: Blob, title: string) => read<Video>(request('/api/videos/file?' + new URLSearchParams({ title }), raw(file))),
   again: (id: string, finish = false) => read<Video>(request(at(id, finish ? '/again?finish=true' : '/again'), json('POST', {}))),
   stop: (id: string) => read<Video>(request(at(id, '/stop'), json('POST', {}))),

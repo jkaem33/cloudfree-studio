@@ -137,6 +137,9 @@ export const video = {
     clear: 'Remove all',
   },
   pick: {
+    titleVideos: 'Choose videos',
+    takeVideos: { one: 'Take {count} video', other: 'Take {count} videos' },
+    takeNoVideo: 'Take videos',
     title: 'Choose a picture',
     titleMany: 'Choose pictures',
     search: 'Search your pictures',
@@ -150,6 +153,7 @@ export const video = {
     picture: 'Picture {name}',
   },
   list: {
+    search: 'Search your videos',
     loading: 'Loading videos',
     failed: 'The videos could not be loaded.',
     emptyFavorites: 'No favorites yet',
@@ -170,6 +174,7 @@ export const video = {
     running: 'Being made: {percent} %',
     left: 'about {time} left',
     failed: 'Did not work',
+    stopping: 'Stopping …',
     stopped: 'Stopped',
   },
   act: {

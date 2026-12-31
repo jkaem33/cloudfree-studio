@@ -11,7 +11,8 @@ can hold. A finished part is kept (.0.part, .1.part, …) until the clip is done
 that Studio was quit over, goes on after its last finished part.
 
 Every video is a few files with one name in `media/videos`: the note (.json), the film, a small picture of it,
-and what it was made from (of a cut film only until it is finished: the clips are large). Deleted ones wait in the folder `trash` below it until the person empties that.
+and what it was made from (of a cut film only until it is finished: the clips are large). Deleted ones wait in the
+folder `trash` below it until the person empties that.
 """
 from __future__ import annotations
 
@@ -1159,8 +1160,7 @@ def register(app: Any, studio: Any) -> Videos:
         return await videos.order_film(body)
 
     @app.post(ENDPOINT + "/cut", status_code=201)
-    async def new_cut(request: Request):
-        allowed()
+    async def new_cut(request: Request):  # cutting needs no model and is no tool a policy can switch off
         return await videos.order_cut(request)
 
     @app.post(ENDPOINT + "/picture", status_code=201)
@@ -1268,12 +1268,12 @@ def register(app: Any, studio: Any) -> Videos:
 
     @app.post(ENDPOINT + "/{video_id}/again", status_code=201)
     async def again(video_id: str, finish: bool = False):
-        allowed()
+        if not videos.get(video_id).get("cut"):
+            allowed()
         return await videos.again(video_id, finish)
 
     @app.post(ENDPOINT + "/{video_id}/join", status_code=201)
     async def join(video_id: str):
-        allowed()
         return await videos.join(video_id)
 
     @app.post(ENDPOINT + "/{video_id}/stop")
