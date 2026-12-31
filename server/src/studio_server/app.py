@@ -689,6 +689,8 @@ class Studio:
         self.research = research.Research(self)
         # Night shift: many drafts overnight, Qwen rates them, the best become finals
         self.nachtschicht = Nachtschicht(self)
+        # The recognition in pictures (workflows.py) works on one at a time; how many of the person's wait for it or have it
+        self.vision_lock, self.vision_wanted = asyncio.Lock(), 0
         # Idle work: only when Studio does nothing else (idle.py), never via the workbench
         self.idle_gate = IdleGate(
             workbench=self.workbench,
@@ -702,6 +704,7 @@ class Studio:
                 or self.assistant.rating_runs or self.assistant.api_runs
                 # between `setup --update` and the restart: no worker may import the new code
                 else msg("update.locked_short") if self.update_locked()
+                else msg("app.idle.recognizing") if self.vision_wanted
                 else None
             ),
             **({"idle_after": idle_after} if idle_after is not None else {}),
@@ -741,6 +744,8 @@ class Studio:
             ),
             free_memory=self._free_idle_work_models,
             on_change=self.publish_status,
+            scan_way=lambda pages, size: workflows.scan_way(self.models, pages, size, folder=True),
+            scan_text=lambda data, stop: workflows.scan_text(self, data, stop),
         )
         # … and half-written vector files of the folder index
         self.wissen.index.clean_partial()

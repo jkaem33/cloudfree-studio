@@ -107,6 +107,7 @@ def register(app: FastAPI, studio: "Studio") -> None:
             return {
                 "ordner": wissen.folders_view(),
                 "fehler": wissen.errors_view(),
+                "scans": wissen.scans_view(),
                 "schnellwahl": wissen.folders.shortcuts(),
             }
 

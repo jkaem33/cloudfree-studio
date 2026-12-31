@@ -550,6 +550,12 @@ export const chat = {
     addFolder: 'Add folder …',
     loadFailed: 'Could not load the folders. {error}',
     noFolders: 'No folder yet. Cloudfree Studio only reads what you share here, and only inside your home folder.',
+    scansWaiting: {
+      one: 'Studio cannot read 1 scanned PDF yet, because its pages are pictures. Text recognition can read them.',
+      other: 'Studio cannot read {count} scanned PDFs yet, because their pages are pictures. Text recognition can read them.',
+    },
+    scansLoad: 'Download text recognition ({size})',
+    scansReading: 'Text recognition is ready. Cloudfree Studio is reading the scanned PDFs now.',
     away: 'Not available right now (e.g. an external drive). What was read stays searchable.',
     unreadableCount: '{count} unreadable',
     removeLabel: 'Stop sharing {name}',

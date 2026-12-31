@@ -57,19 +57,19 @@ i18n.register({
         "en": "This PDF contains no readable text; it is probably a scan. Cloudfree Studio cannot "
               "recognize text in images; attach a PDF with text or copy the text into the message.",
         "de": "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. Texterkennung kann "
-              "Cloudfree Studio nicht; hänge eine PDF mit Text an oder kopiere den Text in die Nachricht.",
+              "Cloudfree Studio nicht; hänge ein PDF mit Text an oder kopiere den Text in die Nachricht.",
     },
     "docs.scan_mac": {
-        "en": "This PDF contains no readable text; it is probably a scan. In Workspace, “Text from image or PDF” "
-              "recognizes the text; then attach or copy it.",
-        "de": "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. Im Workspace erkennt "
-              "„Text aus Bild oder PDF“ den Text; hänge ihn dann an oder kopiere ihn.",
+        "en": "This PDF contains no readable text; it is probably a scan. Attach it to a chat: "
+              "there, “Read the text now” recognizes the text in its pictures.",
+        "de": "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. Häng es in einem Chat an: "
+              "Dort erkennt „Text jetzt lesen“ den Text in seinen Bildern.",
     },
     "docs.scan_pc": {
-        "en": "This PDF contains no readable text; it is probably a scan. In Workspace, “Text from image or PDF” "
-              "recognizes the text (with the model PP-OCRv6 from Models); then attach or copy it.",
-        "de": "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. Im Workspace erkennt "
-              "„Text aus Bild oder PDF“ den Text (mit dem Modell PP-OCRv6 unter Modelle); hänge ihn dann an oder kopiere ihn.",
+        "en": "This PDF contains no readable text; it is probably a scan. Attach it to a chat: "
+              "there, one click recognizes the text in its pictures. The first time, that downloads the text recognition.",
+        "de": "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. Häng es in einem Chat an: "
+              "Dort erkennt ein Klick den Text in seinen Bildern. Beim ersten Mal wird dafür die Texterkennung geladen.",
     },
     "docs.not_pdf": {"en": "This file is called .pdf but is not a PDF.", "de": "Diese Datei heißt .pdf, ist aber kein PDF."},
     "docs.unsupported": {
@@ -401,7 +401,7 @@ def _whole_pages(texts: list[str], total: int, max_chars: int) -> dict[str, Any]
     }
 
 
-def from_scan(name: str, data: bytes, text: str, total: int) -> dict[str, Any]:
+def from_scan(name: str, data: bytes, text: str, total: int, max_chars: int = MAX_DOC_CHARS) -> dict[str, Any]:
     """Like `extract`, for a scanned PDF with `total` pages. `text`: what the text recognition found,
     with "[3]" on a line of its own before page 3 (vision.swift, onnx_vision_worker.py)."""
     marks: list[re.Match[str]] = []
@@ -419,7 +419,7 @@ def from_scan(name: str, data: bytes, text: str, total: int) -> dict[str, Any]:
         "kind": "pdf",
         "size": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
-        **_whole_pages(texts, total, MAX_DOC_CHARS),
+        **_whole_pages(texts, total, max_chars),
     }
 
 

@@ -79,7 +79,7 @@ export interface DocDraft {
 let draftSeq = 0
 
 /** Downloads the text recognition. If the person stops, a download that began here goes away again. */
-async function loadModel(id: string, signal: AbortSignal, tell: (step: DocDraft['step']) => void) {
+export async function loadModel(id: string, signal: AbortSignal, tell: (step: DocDraft['step']) => void) {
   const { queued } = await modelsApi.download(id)
   try {
     for (;;) {

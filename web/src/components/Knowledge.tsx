@@ -6,9 +6,11 @@ import { errorText, useStudio } from '../state/studio'
 import { chatDate, integer } from '../lib/format'
 import { passagePlace } from '../lib/knowledgeLinks'
 import { useFolded } from '../lib/chatView'
+import { formatBytes, formatPercent } from '../lib/models'
 import { featureReason, fixableOnModelsPage, isMacUI } from '../lib/platform'
 import { openModelsPage } from '../state/models'
 import { t as translate, useT } from '../i18n'
+import { loadModel } from './ChatDocuments'
 import { RowState, Section, Switch } from './Settings'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, copyText, cx, useCopyAllowed, useToast, useToastHost } from './ui'
 
@@ -407,6 +409,7 @@ export function KnowledgeSection({
             ))}
           </ul>
         )}
+        {data?.scans && <ScansNote scans={data.scans} onLoaded={() => void load()} />}
         {errors.length > 0 && (
           <div className="kn-errors">
             <button type="button" className="link-btn link-btn--muted" aria-expanded={errorsOpen} aria-controls={errorsId} onClick={() => setErrorsOpen((o) => !o)}>
@@ -521,6 +524,41 @@ export function KnowledgeSection({
         <p>{t('chat.knowledge.removeBody')}</p>
       </ConfirmDialog>
     </Section>
+  )
+}
+
+/** Scanned PDFs wait for the text recognition: downloads it, then the folders are read again. */
+function ScansNote({ scans, onLoaded }: { scans: NonNullable<KnowledgeOverview['scans']>; onLoaded: () => void }) {
+  const t = useT()
+  const toast = useToast()
+  const ctrl = useRef<AbortController | null>(null)
+  const [step, setStep] = useState<{ queued?: boolean; loaded?: number } | null>(null)
+  const start = async () => {
+    if (ctrl.current) return ctrl.current.abort()
+    const mine = ctrl.current = new AbortController()
+    setStep({ loaded: 0 })
+    try {
+      await loadModel(scans.model.id, mine.signal, (now) => setStep(now ?? {}))
+      await api.reindexKnowledge()
+      toast(t('chat.knowledge.scansReading'))
+      onLoaded()
+    } catch (err) {
+      if (!mine.signal.aborted) toast(errorText(err), 'error')
+    } finally {
+      ctrl.current = null
+      setStep(null)
+    }
+  }
+  return (
+    <div className="kn-scans">
+      <p className="kn-empty">
+        {!step ? t('chat.knowledge.scansWaiting', { count: scans.count })
+          : step.queued ? t('chat.docs.recognitionQueued') : t('chat.docs.loadingRecognition', { percent: formatPercent(step.loaded ?? 0) })}
+      </p>
+      <button type="button" className="btn btn--secondary btn--sm" onClick={() => void start()}>
+        {step ? t('chat.docs.stopScan') : t('chat.knowledge.scansLoad', { size: formatBytes(scans.model.size_bytes) })}
+      </button>
+    </div>
   )
 }
 

@@ -523,6 +523,12 @@ export const chat: Shape<typeof en> = {
     addFolder: 'Ordner hinzufügen …',
     loadFailed: 'Ordner nicht geladen. {error}',
     noFolders: 'Noch kein Ordner. Cloudfree Studio liest nur, was du hier freigibst, und nur in deinem Benutzerordner.',
+    scansWaiting: {
+      one: '1 eingescanntes PDF kann Studio noch nicht lesen, denn seine Seiten sind Bilder. Dafür gibt es die Texterkennung.',
+      other: '{count} eingescannte PDFs kann Studio noch nicht lesen, denn ihre Seiten sind Bilder. Dafür gibt es die Texterkennung.',
+    },
+    scansLoad: 'Texterkennung laden ({size})',
+    scansReading: 'Die Texterkennung ist da. Cloudfree Studio liest jetzt die eingescannten PDFs.',
     away: 'Gerade nicht da (z. B. externe Platte). Was eingelesen ist, bleibt durchsuchbar.',
     unreadableCount: '{count} nicht lesbar',
     removeLabel: 'Freigabe für {name} entfernen',

@@ -274,6 +274,8 @@ export interface KnowledgeFolder {
 export interface KnowledgeOverview {
   ordner: KnowledgeFolder[]
   fehler: { name: string; rel: string; grund: string }[]
+  /** Scanned PDFs that can be read once this model is downloaded. */
+  scans?: { count: number; model: { id: string; size_bytes: number } } | null
   schnellwahl: { name: string; pfad: string }[]
   status: KnowledgeStatus
 }

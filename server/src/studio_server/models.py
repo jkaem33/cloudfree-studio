@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 from . import catalog as catalog_mod
-from . import compatibility, engine_files, hardware, hub, i18n, platform_support
+from . import compatibility, engine_files, hardware, hub, i18n, onnx_vision, platform_support
 from .catalog import Catalog, CatalogFile, Entry
 from .config import Settings
 from .i18n import msg
@@ -1493,6 +1493,8 @@ class ModelManager:
                 self._use_dictation(e)
             elif e.role == "embedding" and getattr(s, "einbettung", None) is not None and s.einbettung.backend is None:
                 self._use_embedding(e)
+            elif e.id == onnx_vision.MODELS["ocr"] and getattr(s, "wissen", None) is not None:
+                s.wissen.wake(rescan=True)  # the scanned PDFs in the shared folders can be read now
         except Exception:  # noqa: BLE001 - a restart makes it available anyway
             log.exception("Could not attach %s without a restart", e.id)
 

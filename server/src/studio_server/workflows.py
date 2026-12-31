@@ -80,6 +80,12 @@ i18n.register({
         "de": "Die Texterkennung ist nicht installiert (Modell {name}), und in diesem Modus lädt Cloudfree Studio nichts "
               "herunter. Häng ein PDF mit Text an, oder kopiere den Text in die Nachricht.",
     },
+    "workspace.scan_folder_no_download": {
+        "en": "Text recognition is not installed (model {name}), and in this mode Cloudfree Studio downloads nothing. "
+              "You can load it in the Standard mode.",
+        "de": "Die Texterkennung ist nicht installiert (Modell {name}), und in diesem Modus lädt Cloudfree Studio nichts "
+              "herunter. Laden kannst du sie im Standard-Modus.",
+    },
     "workspace.stopped": {
         "en": "The model was stopped before the answer was complete.",
         "de": "Das Modell wurde angehalten, bevor die Antwort fertig war.",
@@ -173,6 +179,17 @@ def elsewhere(data, action, manager, cancel, progress):
 
 
 @asynccontextmanager
+async def _turn(studio, action):
+    """The person's turn with the recognition: work of the idle time (a scan in a shared folder) makes way at once."""
+    studio.vision_wanted += 1
+    try:
+        async with studio.vision_lock, _room(studio, action):
+            yield
+    finally:
+        studio.vision_wanted -= 1
+
+
+@asynccontextmanager
 async def _room(studio, action):
     """A model that needs more memory than is free: an idle chat model makes room and comes back with the next
     question. If somebody waits for an answer or a picture, nothing is unloaded, and the start says what is missing."""
@@ -211,27 +228,47 @@ async def watched(request, studio, data, action, progress=None):
         await asyncio.gather(task, return_exceptions=True)
 
 
-def scan_answer(manager, pages, size):
-    """What the chat says about a PDF without text. `scan` is only there if the recognition can read it on this
-    computer, with `model` if that has to be downloaded first."""
-    why, scan = "", None
+def scan_way(manager, pages, size, folder=False):
+    """How the text of a PDF without text can be read: (`scan`, why not). `scan` is only there if the recognition can
+    read it on this computer, with `model` if that has to be downloaded first. `folder`: the file lies in a shared folder."""
     if not enterprise.tool_allowed("vision"):
-        why = i18n.msg("workspace.scan_off")
-    elif pages > VISION_PAGES:
-        why = i18n.msg("workspace.scan_pages", max=VISION_PAGES, pages=pages)
-    elif size > VISION_BYTES:
-        why = i18n.msg("workspace.scan_size", max=VISION_BYTES // 1024**2, size=fmt_bytes(size))
-    elif platform_support.IS_MACOS:
-        scan = {"pages": pages, "model": None}
-    elif (entry := manager.cat.get(onnx_vision.MODELS["ocr"])) is None:  # an Enterprise policy can leave it out
-        why = i18n.msg("workspace.scan_off")
-    elif onnx_vision.installed(manager, entry):
-        scan = {"pages": pages, "model": None}
-    elif enterprise.enabled() and entry.id not in enterprise.downloads():
-        why = i18n.msg("workspace.scan_no_download", name=entry.name)
-    else:
-        scan = {"pages": pages, "model": {"id": entry.id, "size_bytes": entry.size}}
+        return None, i18n.msg("workspace.scan_off")
+    if pages > VISION_PAGES:
+        return None, i18n.msg("workspace.scan_pages", max=VISION_PAGES, pages=pages)
+    if size > VISION_BYTES:
+        return None, i18n.msg("workspace.scan_size", max=VISION_BYTES // 1024**2, size=fmt_bytes(size))
+    if platform_support.IS_MACOS:
+        return {"pages": pages, "model": None}, ""
+    entry = manager.cat.get(onnx_vision.MODELS["ocr"])
+    if entry is None:  # an Enterprise policy can leave it out
+        return None, i18n.msg("workspace.scan_off")
+    if onnx_vision.installed(manager, entry):
+        return {"pages": pages, "model": None}, ""
+    if enterprise.enabled() and entry.id not in enterprise.downloads():
+        return None, i18n.msg("workspace.scan_folder_no_download" if folder else "workspace.scan_no_download", name=entry.name)
+    return {"pages": pages, "model": {"id": entry.id, "size_bytes": entry.size}}, ""
+
+
+def scan_answer(manager, pages, size):
+    """What the chat says about a PDF without text."""
+    scan, why = scan_way(manager, pages, size)
     return {"detail": " ".join(filter(None, (i18n.msg("workspace.scan"), why))), "code": "scan", "scan": scan}
+
+
+async def scan_text(studio, data, stop):
+    """What the recognition finds in a scan of a shared folder, "" if nothing. HTTPException 409: not now.
+
+    It never makes room for itself, and ends when `stop` is set."""
+    if studio.vision_wanted:
+        raise HTTPException(409, i18n.msg("app.idle.recognizing"))
+    async with studio.vision_lock:
+        try:
+            found = await asyncio.to_thread(vision, data, "ocr", studio.models, stop)
+        except HTTPException as exc:
+            if exc.detail == i18n.msg("workspace.empty"):
+                return ""
+            raise
+    return found["text"]
 
 
 async def read_scan(request, studio, name, data, id):
@@ -248,7 +285,7 @@ async def read_scan(request, studio, name, data, id):
         def progress(page):
             loop.call_soon_threadsafe(studio.bus.publish, "recognition", {"id": id, "page": page, "pages": pages})
 
-        async with studio.vision_lock, _room(studio, "ocr"):
+        async with _turn(studio, "ocr"):
             found = await watched(request, studio, data, "ocr", progress)
         doc = documents.from_scan(name, data, found["text"], pages)
     await asyncio.to_thread(studio.prune_documents)
@@ -257,8 +294,6 @@ async def read_scan(request, studio, name, data, id):
 
 
 def register(app, studio):
-    processing = studio.vision_lock = asyncio.Lock()
-
     @app.post(VISION + "document", status_code=201)
     async def document(request: Request, name: str = Query(min_length=1, max_length=255), id: str = Query("", max_length=64)):
         """A scanned PDF for the chat: like `POST /api/dokumente`, with the text found in its pictures."""
@@ -266,7 +301,7 @@ def register(app, studio):
 
     @app.post(VISION + "{action}")
     async def process(action: Literal["ocr", "foreground", "pose", "subject1", "subject2", "subject3", "subject4", "subject5", "subject6", "subject7", "subject8"], request: Request):
-        async with processing, _room(studio, action):
+        async with _turn(studio, action):
             return await watched(request, studio, await request.body(), action)
 
     @app.post("/api/workspace/step")

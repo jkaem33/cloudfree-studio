@@ -14,9 +14,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
+from pypdf import PdfWriter
 
+from studio_server import i18n, knowledge, onnx_vision, platform_support, workflows
 from studio_server.describe import parse_description
 from studio_server.knowledge import (
     CHUNK_MAX,
@@ -734,6 +737,94 @@ def test_pdf_pages_are_cited(wissen_app, knowledge_home):
         hits = asyncio.run(studio.wissen.search("Wie hoch ist die Erstattung in Euro?"))
         assert hits[0]["name"] == "Bescheid.pdf" and hits[0]["seite"] == 2
         assert [e["name"] for e in studio.wissen.errors_view()] == ["kaputt.pdf"]
+
+
+def scanned_pdf(pages=2):
+    data = io.BytesIO()
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(200, 200)
+    writer.write(data)
+    return data.getvalue()
+
+
+def test_scans_in_a_folder_are_read_with_the_text_recognition(wissen_app, knowledge_home, monkeypatch):
+    app = wissen_app(start_workers=False)
+    studio, wissen = app.state.studio, app.state.studio.wissen
+    folder = knowledge_home / "Dokumente" / "Bescheide"
+    folder.mkdir()
+    (folder / "Bescheid Scan.pdf").write_bytes(scanned_pdf())
+    (folder / "Ordner.pdf").write_bytes(scanned_pdf(26))
+    entry = studio.models.cat.get(onnx_vision.MODELS["ocr"])
+    ready, asked = [], []
+    monkeypatch.setattr(platform_support, "IS_MACOS", False)
+    monkeypatch.setattr(onnx_vision, "installed", lambda manager, e: bool(ready))
+
+    def recognize(data, action, manager=None, cancel=None, progress=None):
+        asked.append(action)
+        if len(asked) == 1:  # too little memory at first: the scan stays in the list
+            raise HTTPException(409, "Zu wenig Speicher")
+        if len(asked) == 2:  # somebody needs the recognition, or Studio, meanwhile
+            assert cancel.wait(5)
+            raise HTTPException(499)
+        return {"text": "[1]\nDie Vorauszahlung beträgt 95 Euro.\n\n[2]\nEinspruch bis 12. Mai"}
+
+    monkeypatch.setattr(workflows, "vision", recognize)
+
+    async def until(state, n=12):
+        for _ in range(n):
+            await wissen.step()
+            if wissen.state == state:
+                return
+        raise AssertionError((wissen.state, wissen.reason))
+
+    with open_client(app) as c:
+        assert c.post("/api/wissen/ordner", json={"pfad": str(folder)}).status_code == 201
+        asyncio.run(until("fertig"))
+        view = c.get("/api/wissen").json()
+        why = {e["name"]: e["grund"] for e in view["fehler"]}
+        assert why["Bescheid Scan.pdf"] == "Vermutlich ein Scan: Die Seiten sind Bilder ohne Text."
+        assert "höchstens 25 Seiten, und dieses PDF hat 26" in why["Ordner.pdf"]
+        assert view["scans"] == {"count": 1, "model": {"id": entry.id, "size_bytes": entry.size}}
+        assert not asked
+
+        # the recognition is there: the next look reads the scan without anybody asking
+        ready.append(True)
+        assert c.get("/api/wissen").json()["scans"] is None
+        wissen.wake(rescan=True)
+        idle(studio)
+        asyncio.run(until("wartet"))
+        assert wissen.reason == "Zu wenig Speicher"
+
+        async def interrupted():
+            reading = asyncio.create_task(wissen.step())
+            deadline = time.monotonic() + 5
+            while len(asked) < 2 and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            studio.vision_wanted += 1
+            await asyncio.wait_for(reading, 5)
+            studio.vision_wanted -= 1
+
+        asyncio.run(interrupted())
+        assert wissen.state == "wartet" and len(wissen.todo) == 1
+        idle(studio)
+        asyncio.run(until("fertig"))
+        hit = asyncio.run(wissen.search("Wie hoch ist die Vorauszahlung?"))[0]
+        assert (hit["name"], hit["seite"]) == ("Bescheid Scan.pdf", 1)
+        assert [e["name"] for e in c.get("/api/wissen").json()["fehler"]] == ["Ordner.pdf"]
+    assert asked == ["ocr"] * 3
+
+
+def test_reasons_written_for_the_chat_are_put_differently_for_a_folder(wissen_app):
+    """Also those an older version left in the index; it did not try to read a scan."""
+    old = "In diesem PDF steht kein lesbarer Text, vermutlich ist es ein Scan. Im Workspace erkennt „Text aus Bild oder PDF“ den Text"
+    for stored in (old, *i18n.all_langs("docs.scan_mac"), *i18n.all_langs("docs.password"), *i18n.all_langs("docs.office_locked")):
+        shown = knowledge.reason_text(stored)
+        assert "Workspace" not in shown and "häng" not in shown.casefold(), shown
+    assert "Speichere es hier ohne Passwort" in knowledge.reason_text(i18n.msg("docs.password", "en"))
+    wissen = wissen_app(start_workers=False).state.studio.wissen
+    assert wissen._again({"fehler": old, "size": 1000}, retry=False)
+    assert not wissen._again({"fehler": i18n.msg("docs.password", "de")}, retry=False)
 
 
 def test_folder_names_like_the_finder(tmp_path):

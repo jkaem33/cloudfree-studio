@@ -44,6 +44,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
+from fastapi import HTTPException
+
 from .documents import (
     EXTRACT_TIMEOUT,
     MAX_UPLOAD_BYTES as PDF_MAX_BYTES,
@@ -54,6 +56,7 @@ from .documents import (
     _decode_text,
     clean_text,
     extract_isolated,
+    from_scan,
 )
 from . import enterprise, i18n, platform_support
 from .helper import HelperError, HelperService
@@ -150,7 +153,20 @@ i18n.register({
     "wissen.file.too_big": {"en": "too large (over {mb} MB)", "de": "zu groß (über {mb} MB)"},
     "wissen.file.no_text": {"en": "no text", "de": "kein Text"},
     "wissen.file.unreadable": {"en": "not readable", "de": "nicht lesbar"},
-    "wissen.file.index_error": {"en": "Error while indexing", "de": "Fehler beim Indizieren"},
+    "wissen.file.index_error": {"en": "could not be read in", "de": "ließ sich nicht einlesen"},
+    "wissen.file.scan": {
+        "en": "Probably a scan: its pages are pictures without text.",
+        "de": "Vermutlich ein Scan: Die Seiten sind Bilder ohne Text.",
+    },
+    "wissen.file.password": {
+        "en": "This PDF has a password. Save it here without one, then Studio reads it.",
+        "de": "Dieses PDF hat ein Passwort. Speichere es hier ohne Passwort, dann liest Studio es.",
+    },
+    "wissen.file.office_locked": {
+        "en": "This Office file has a password or an old format. Save it here without a password as .docx, .xlsx or .pptx, then Studio reads it.",
+        "de": "Diese Office-Datei hat ein Passwort oder ein altes Format. Speichere sie hier ohne Passwort als .docx, .xlsx oder .pptx, "
+              "dann liest Studio sie.",
+    },
     "wissen.file.name": {
         "en": "The file name has characters Studio cannot read. Rename the file, then it is read.",
         "de": "Im Dateinamen stehen Zeichen, die Studio nicht lesen kann. Benenne die Datei um, dann wird sie gelesen.",
@@ -322,9 +338,7 @@ _REASON_KEYS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("wissen.file.name", {}),
     ("wissen.file.folder_full", {"max": _limit(MAX_CHUNKS_PER_FOLDER)}),
     ("wissen.file.index_full", {"max": _limit(MAX_CHUNKS)}),
-    ("docs.scan", {}),
-    ("docs.scan_mac", {}),
-    ("docs.scan_pc", {}),
+    ("wissen.file.scan", {}),
     ("docs.office_locked", {}),
     ("docs.broken_office", {}),
     ("docs.not_pdf", {}),
@@ -338,15 +352,31 @@ _REASON_KEYS: tuple[tuple[str, dict[str, Any]], ...] = (
 )
 
 
+# What these reasons were called before
+_OLD_REASONS = {
+    "only in iCloud, not downloaded": "wissen.file.dataless", "nur in iCloud, nicht geladen": "wissen.file.dataless",
+    "Error while indexing": "wissen.file.index_error", "Fehler beim Indizieren": "wissen.file.index_error",
+}
+_SCANS_BEFORE = ("This PDF contains no readable text", "In diesem PDF steht kein lesbarer Text")
+# Reasons written for attaching a file, and what they are called in a folder
+_IN_FOLDER = {"docs.password": "wissen.file.password", "docs.office_locked": "wissen.file.office_locked"}
+
+
+def _is_scan(stored: Any) -> bool:
+    return isinstance(stored, str) and stored.startswith(_SCANS_BEFORE)
+
+
 def reason_text(stored: Any) -> Any:
     """A reason stored in the index, in the current language if it is a known catalog text."""
     if not isinstance(stored, str):
         return stored
-    if stored in ("only in iCloud, not downloaded", "nur in iCloud, nicht geladen"):  # as it was called before
-        return msg("wissen.file.dataless")
+    if stored in _OLD_REASONS:
+        return msg(_OLD_REASONS[stored])
+    if _is_scan(stored):
+        return msg("wissen.file.scan")
     for key, values in _REASON_KEYS:
         if stored in i18n.all_langs(key, **values):
-            return msg(key, **values)
+            return msg(_IN_FOLDER.get(key, key), **values)
     return stored
 
 
@@ -905,6 +935,14 @@ def _too_big(kind: str, size: int) -> str | None:
     return msg("wissen.file.too_big", mb=_TEXT_MB) if size > TEXT_MAX_BYTES else None
 
 
+class _Scan(Exception):
+    """A scanned PDF whose text cannot be recognized here (yet)."""
+
+    def __init__(self, pages: int) -> None:
+        super().__init__(pages)
+        self.pages = pages
+
+
 class OnlyOnline(OSError):
     """The file is only in the cloud: reading it would download it."""
 
@@ -984,15 +1022,21 @@ def read_text_file(path: Path, base: Path | None = None) -> list[dict[str, Any]]
     return chunk_text(text[:FILE_MAX_CHARS], None, track_lines=True)
 
 
-async def read_file(path: Path, kind: str, base: Path | None = None) -> list[dict[str, Any]]:
-    """Chunks of a file in the shared folder `base`; PDF and Office files in a separate process with a time limit."""
+async def read_file(
+    path: Path, kind: str, base: Path | None = None, recognize: Callable[[bytes, int], Awaitable[str]] | None = None
+) -> list[dict[str, Any]]:
+    """Chunks of a file in the shared folder `base`; PDF and Office files in a separate process with a time limit.
+
+    `recognize(data, pages)`: the text in the pictures of a scanned PDF."""
     if kind not in ISOLATED:
         return await asyncio.to_thread(read_text_file, path, base)
     data = await asyncio.to_thread(_bytes, path, kind, base)
     try:
         doc = await extract_isolated(path.name, data, EXTRACT_TIMEOUT, FILE_MAX_CHARS)
     except DocumentError as exc:
-        raise WissenError(exc.status, exc.detail) from exc
+        if exc.scan is None or recognize is None:
+            raise WissenError(exc.status, msg("wissen.file.scan") if _is_scan(exc.detail) else exc.detail) from exc
+        doc = from_scan(path.name, data, await recognize(data, exc.scan), exc.scan, FILE_MAX_CHARS)
     chunks: list[dict[str, Any]] = []
     for page in doc.get("pages") or []:
         text = str(page.get("text") or "")
@@ -1305,7 +1349,12 @@ class Wissen:
         on_change: Callable[[], None] | None = None,
         poll_seconds: float = POLL_SECONDS,
         rescan_seconds: float = RESCAN_SECONDS,
+        scan_way: Callable[[int, int], tuple[dict[str, Any] | None, str]] = lambda pages, size: (None, ""),
+        scan_text: Callable[[bytes, threading.Event], Awaitable[str]] | None = None,
     ) -> None:
+        """`scan_way(pages, size)` and `scan_text(data, stop)`: the text recognition for scanned PDFs (workflows.py)."""
+        self.scan_way = scan_way
+        self.scan_text = scan_text
         root_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.folders = Folders(root_dir / "ordner.json", home_root, excluded)
         self.index = WissenIndex(root_dir / "index")
@@ -1441,7 +1490,17 @@ class Wissen:
     def errors_view(self, limit: int = 20) -> list[dict[str, Any]]:
         bad = [e for e in self.index.snapshot().values() if e.get("fehler")]
         bad.sort(key=lambda e: str(e.get("indexed_at") or ""), reverse=True)
-        return [{"name": e.get("name"), "rel": e.get("rel"), "grund": reason_text(e.get("fehler"))} for e in bad[:limit]]
+        return [{"name": e.get("name"), "rel": e.get("rel"), "grund": self._reason(e)} for e in bad[:limit]]
+
+    def _reason(self, entry: dict[str, Any]) -> Any:
+        why = self.scan_way(entry["scan"], int(entry.get("size") or 0))[1] if entry.get("scan") else ""
+        return " ".join(filter(None, (reason_text(entry.get("fehler")), why)))
+
+    def scans_view(self) -> dict[str, Any] | None:
+        """Scanned PDFs that could be read after a download: how many, and which model (`{id, size_bytes}`)."""
+        ways = [self.scan_way(e["scan"], int(e.get("size") or 0))[0] for e in self.index.snapshot().values() if e.get("scan")]
+        waiting = [way["model"] for way in ways if way and way["model"]]
+        return {"count": len(waiting), "model": waiting[0]} if waiting else None
 
     # ---- Folders ---------------------------------------------------------------------------
     def add_folder(self, raw: str) -> dict[str, Any]:
@@ -1460,9 +1519,15 @@ class Wissen:
 
     # ---- Scanning the folders (in a thread) -----------------------------------------------------
     def _again(self, old: dict[str, Any], retry: bool) -> bool:
-        """Read an unchanged file that failed before? One without permission on every scan, the rest on request."""
+        """Read an unchanged file that failed before? One without permission on every scan, a scanned PDF as soon as
+        its text can be recognized, the rest on request."""
         if not old.get("fehler") or old.get("dataless") or old.get("braucht"):
             return False
+        if _is_scan(old["fehler"]):  # from a version that recognized nothing in folders
+            return True
+        if old.get("scan"):
+            way = self.scan_way(old["scan"], int(old.get("size") or 0))[0]
+            return way is not None and not way["model"]
         return retry or old["fehler"] in i18n.all_langs("wissen.file.unreadable")
 
     def scan(self, retry: bool = False) -> tuple[list[dict[str, Any]], list[str]]:
@@ -1671,8 +1736,11 @@ class Wissen:
                     todo.pop(0)
                 self.publish()
                 return 0.0
-            self._set("wartet", self._busy() or msg("idle.short_pause"))
-            return poll
+            waits = item.pop("_waits", None)
+            if waits and self.todo is todo:
+                todo.append(todo.pop(0))
+            self._set("wartet", self._busy() or waits or msg("idle.short_pause"))
+            return self.poll_seconds if waits else poll
 
     async def _no_memory(self, make_room: bool) -> str | None:
         """Why the search model cannot be loaded now. `make_room`: the person waits, idle models are unloaded for it."""
@@ -1713,6 +1781,7 @@ class Wissen:
         big = _too_big(item["kind"], int(item.get("size") or 0))
         if big:
             return await failed(big)
+        stop = threading.Event()
         if progress is not None:
             chunks = progress["chunks"]
         else:
@@ -1720,10 +1789,26 @@ class Wissen:
             shared = await asyncio.to_thread(self.folders.allowed, folder) if folder else None
             if shared is None:  # removed or replaced since the scan
                 return await failed(msg("wissen.file.unreadable"))
+            async def recognize(data: bytes, pages: int) -> str:
+                way = self.scan_way(pages, len(data))[0]
+                if way is None or way["model"]:
+                    raise _Scan(pages)
+                async with watch(self._busy, stop):
+                    return await self.scan_text(data, stop)
+
             try:
-                chunks = await read_file(path, item["kind"], shared)
+                chunks = await read_file(path, item["kind"], shared, recognize)
+            except _Scan as exc:
+                return await failed(msg("wissen.file.scan"), scan=exc.pages)
             except WissenError as exc:
                 return await failed(exc.detail)
+            except HTTPException as exc:  # the recognition
+                if stop.is_set():
+                    return False
+                if exc.status_code == 409:  # not now, for example too little memory: the other files first
+                    item["_waits"] = exc.detail
+                    return False
+                return await failed(str(exc.detail))
             except OSError:
                 return await failed(msg("wissen.file.unreadable"))
             own, everything = self.index.room(item["ordner"], item["key"])
@@ -1736,7 +1821,6 @@ class Wissen:
 
         assert self.service is not None
         model = self.embed_model_name
-        stop = threading.Event()
         # batches already embedded stay on the entry: after a stop it continues there instead
         # of computing a large file from the start in every idle gap.
         if progress is None:

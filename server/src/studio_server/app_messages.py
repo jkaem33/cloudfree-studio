@@ -23,6 +23,7 @@ i18n.register({
         "de": "Was ist auf diesen Bildern zu sehen? Beschreib sie kurz.",
     },
     # Reasons why something waits (shown in status and messages)
+    "app.idle.recognizing": {"en": "A tool is working with a picture", "de": "Ein Werkzeug arbeitet mit einem Bild"},
     "app.idle.qwen_answering": {"en": "An answer is being written", "de": "Eine Antwort entsteht"},
     "app.gate.engine_check_load": {
         "en": "The image engine is being checked right now (verify-engine.sh). The chat model loads only "

@@ -78,6 +78,28 @@ it('says how far a folder is read, and reads the rest on a click', async () => {
   expect(button('Look through again')).toBeTruthy()
 })
 
+it('downloads the text recognition for scanned PDFs, then reads them', async () => {
+  let state = 'not_installed'
+  const posted: string[] = []
+  await show(section, 'standard')
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') posted.push(path)
+    if (path.endsWith('/download')) state = 'installed'
+    const answer = path.startsWith('/api/models')
+      ? path.endsWith('/download') ? { queued: ['pp-ocrv6-small'] } : { id: 'pp-ocrv6-small', state }
+      : { ordner: [folder], fehler: [], schnellwahl: [], status: {}, scans: state === 'installed' ? null : { count: 3, model: { id: 'pp-ocrv6-small', size_bytes: 31.2e6 } } }
+    return new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } })
+  })
+  await act(async () => { root.unmount(); root = createRoot(host) })
+  await act(async () => root.render(<ToastProvider>{section}</ToastProvider>))
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+  expect(host.textContent).toContain('cannot read 3 scanned PDFs yet')
+  await act(async () => button('Download text recognition (31 MB)').click())
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+  expect(posted).toEqual(['/api/models/pp-ocrv6-small/download', '/api/wissen/neu-indizieren'])
+  expect(host.textContent).not.toContain('scanned PDFs yet')
+})
+
 it('says what to do about a folder that a link replaced', async () => {
   await show(section, 'standard', { gesperrt: true, ersetzt: true })
   expect(host.textContent).toContain('a link to another place stands where it was')
