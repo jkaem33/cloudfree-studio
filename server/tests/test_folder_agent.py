@@ -14,6 +14,8 @@ from studio_server.folder_agent import counts
 from studio_server.text_edits import EditError
 
 from conftest import FakeLLM, TEST_LANG, read_sse, wait_for
+from test_chat_search_documents import make_pdf
+from test_office import BOOK, docx, p as par
 
 RUNS = "/api/agent/runs"
 OK = '{"reached": true, "reason": "Alles da."}'
@@ -492,6 +494,129 @@ def test_other_kinds_of_files_can_be_moved(client, work, fake_llm):
     assert run["changes"][0]["binary"] is True
     client.post(f"{RUNS}/{run['id']}/decide", json={"accept": True, "changes": [{"id": 1, "rev": 1}]})
     assert (work / "Bilder" / "p.jpg").read_bytes() == b"\xff\xd8\x00"
+
+
+# ---- Word, Excel, PowerPoint and PDF -----------------------------------------------------------------
+@pytest.fixture
+def papers(work):
+    (work / "Mietvertrag.docx").write_bytes(docx(par("Mietvertrag") + par("Die Kaution beträgt drei Monatsmieten.") + par("Wort " * 300 + "Ende.")))
+    (work / "Mieten.xlsx").write_bytes(BOOK)
+    (work / "sub" / "Nebenkosten.pdf").write_bytes(make_pdf(["Nebenkosten 2025", "Die Kaution bleibt."]))
+    (work / "Scan.pdf").write_bytes(make_pdf([""]))
+    (work / "Alt.docx").write_bytes(b"\xd0\xcf\x11\xe0 locked")
+    (work / "Haus.jpg").write_bytes(b"\xff\xd8\x00")
+    return work
+
+
+def test_word_excel_and_pdf_are_read_and_searched(client, papers, fake_llm):
+    run = ended(client, start(client, papers, fake_llm, [
+        '{"do":"read","path":"Mietvertrag.docx"}', '{"do":"read","path":"Mieten.xlsx"}', '{"do":"read","path":"sub/Nebenkosten.pdf"}',
+        '{"do":"search","text":"kaution"}', '{"do":"read","path":"Scan.pdf"}', '{"do":"list","path":""}', finish(), OK]))
+    word, table, pdf, search, scan, around = (step["result"] for step in run["steps"][:6])
+    assert "Die Kaution beträgt drei Monatsmieten." in word and "Ende." in word and "cut here" not in word  # a long paragraph is there as a whole
+    assert "Büro" in table and "[Page 2]\nDie Kaution bleibt." in pdf
+    assert "Mietvertrag.docx\n  3: Die Kaution" in search and "sub/Nebenkosten.pdf\n" in search
+    # what the search could not look into, for the model and for the person
+    assert "Scan.pdf: a scan without text" in search and "Alt.docx: locked with a password" in search and "Haus.jpg" in search
+    assert run["steps"][3]["note"] == "2 Stellen in 2 Dateien; 3 Dateien ließen sich nicht durchsuchen"
+    assert not run["steps"][4]["ok"] and "eingescannt" in run["steps"][4]["note"] and "a scan" in scan
+    assert {s["path"]: s["why"] for s in run["skipped"]} == {
+        ".env": "hidden", "key.pem": "secret", "Haus.jpg": "binary", "Scan.pdf": "scan", "Alt.docx": "locked"}
+    # the model knows from the start what it can do with each file
+    first, rules = fake_llm.messages[0][1]["content"], fake_llm.messages[0][0]["content"]
+    assert "Mietvertrag.docx (" in first and first.count(", only read)") == 5 and first.count(", cannot be read)") == 1 and "never changed" in rules
+    assert around.count(", only read)") == 4
+    assert run["files"] == {"change": 1, "read": 5, "none": 1, "more": False} and run["opened"] == 3 and run["skipped_more"] == 0
+    # and the check hears what is missing
+    closed = fake_llm.messages[-1][1]["content"].partition("Files that cannot be read:\n")[2].partition("\n\n")[0]
+    assert set(closed.split("\n")) == {"key.pem", "Haus.jpg", "Scan.pdf", "Alt.docx"}
+
+
+def test_word_excel_and_pdf_are_never_written(client, papers, fake_llm):
+    before = {path.name: path.read_bytes() for path in papers.iterdir() if path.is_file()}
+    run = ended(client, start(client, papers, fake_llm, [
+        '{"do":"read","path":"Mietvertrag.docx"}', edit("Mietvertrag.docx", "Mietvertrag", "Vertrag"), create("Mietvertrag.docx", "Neu"),
+        create("Neu.pdf", "Neu"), create("Neu.odt", "Neu"), '{"do":"rename","path":"a.txt","to":"a.docx"}',
+        '{"do":"rename","path":"Mietvertrag.docx","to":"Vertrag Meier.docx"}', '{"do":"search","text":"kaution"}',
+        '{"do":"read","path":"Vertrag Meier.docx"}', finish(), OK], rights="allow"))
+    assert [step["ok"] for step in run["steps"][:9]] == [True, *[False] * 5, True, True, True]
+    assert run["steps"][1]["note"] == "Mietvertrag.docx kann der Agent nur lesen, nicht ändern."
+    assert "schreibt nur Textdateien" in run["steps"][3]["note"] and "only text files can be written" in run["steps"][5]["result"]
+    assert "Vertrag Meier.docx\n  3: Die Kaution" in run["steps"][7]["result"] and "Kaution" in run["steps"][8]["result"]
+    assert (papers / "Vertrag Meier.docx").read_bytes() == before.pop("Mietvertrag.docx")
+    assert all((papers / name).read_bytes() == data for name, data in before.items()) and not (papers / "Neu.pdf").exists()
+
+
+def test_a_proposed_new_name_of_a_word_file_is_searched_and_read(client, papers, fake_llm):
+    run = ended(client, start(client, papers, fake_llm, [
+        '{"do":"rename","path":"Mietvertrag.docx","to":"Vertrag.docx"}', '{"do":"search","text":"kaution"}',
+        '{"do":"read","path":"Vertrag.docx"}', '{"do":"read","path":"Mietvertrag.docx"}', finish(), OK]))
+    assert "Vertrag.docx\n  3: Die Kaution" in run["steps"][1]["result"] and "Mietvertrag.docx\n" not in run["steps"][1]["result"]
+    assert "Kaution" in run["steps"][2]["result"] and not run["steps"][3]["ok"] and run["changes"][0]["binary"] is True
+
+
+def test_a_search_goes_on_with_the_files_it_did_not_get_to(client, papers, fake_llm, monkeypatch):
+    monkeypatch.setattr(folder_agent, "SEARCH_DOCUMENTS_SECONDS", -1.0)
+
+    def with_time():
+        monkeypatch.setattr(folder_agent, "SEARCH_DOCUMENTS_SECONDS", 60.0)
+        return '{"do":"search","text":"kaution"}'
+
+    run = ended(client, start(client, papers, fake_llm, ['{"do":"search","text":"kaution"}', with_time, with_time, finish(), OK]))
+    assert "5 files are not read yet" in run["steps"][0]["result"] and "noch nicht gelesen" in run["steps"][0]["note"]
+    assert "Mietvertrag.docx\n" in run["steps"][1]["result"]
+    assert "Noch einmal derselbe Schritt" in run["steps"][2]["note"]  # this time there is nothing left to read
+
+
+def test_stopping_while_a_document_is_read(client, papers, fake_llm, monkeypatch):
+    import asyncio
+
+    cancelled = threading.Event()
+
+    async def slow(*_args, **_kwargs):
+        try:
+            await asyncio.sleep(60)
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(folder_agent, "extract_isolated", slow)
+    run_id = start(client, papers, fake_llm, ['{"do":"search","text":"kaution"}'])
+    wait_for(lambda: fake_llm.messages and not fake_llm.answers)
+    time.sleep(0.4)
+    client.post(f"{RUNS}/{run_id}/stop")
+    assert ended(client, run_id)["status"] == "stopped" and cancelled.wait(2)
+
+
+def test_what_the_agent_can_do_in_a_folder_is_known_before_the_start(client, papers, fake_llm):
+    (papers / "Film.xyz").write_bytes(b"\x00\x01\x02")
+    (papers / "Brief").write_text("Hallo", encoding="utf-8")
+    found = client.get("/api/agent/folder", params={"path": str(papers)})
+    assert found.json() == {"change": 2, "read": 5, "none": 2, "names": ["Film.xyz", "Haus.jpg"], "more": False}
+    assert client.get("/api/agent/folder", params={"path": str(papers.parent / "nirgends")}).status_code == 404
+    assert not fake_llm.messages
+
+
+def test_an_older_windows_text_says_so(client, work, fake_llm):
+    (work / "alt.txt").write_bytes("Schlüssel für Groß\r\n".encode("cp1252"))
+    run = ended(client, start(client, work, fake_llm, ['{"do":"read","path":"alt.txt"}', edit("alt.txt", "Schlüssel", "Ein Schlüssel"), finish(), OK], rights="allow"))
+    assert run["steps"][0]["note"] == "Zeilen 1 bis 1 von 1, gelesen als ältere Windows-Textdatei"
+    assert (work / "alt.txt").read_bytes() == "Ein Schlüssel für Groß\r\n".encode("cp1252")
+
+
+# ---- Which tasks are done ---------------------------------------------------------------------------
+PLAN = '{"do":"tasks","tasks":["Lesen","Leere Datei entfernen","Bericht"]}'
+
+
+@pytest.mark.parametrize("answer, states", [
+    (OK, [("done", None), ("open", True), ("open", True)]),
+    ('{"reached": true, "reason": "Alles da.", "open": [2]}', [("done", None), ("open", None), ("done", None)]),
+    ('{"reached": true, "reason": "Alles da.", "open": []}', [("done", None)] * 3),
+    ('{"reached": true, "reason": "Alles da.", "open": [7]}', [("done", None), ("open", True), ("open", True)]),
+])
+def test_a_task_nobody_worked_on_is_not_ticked_off(client, work, fake_llm, answer, states):
+    run = ended(client, start(client, work, fake_llm, [PLAN, '{"do":"read","path":"a.txt","task":1}', finish(), answer]))
+    assert [(t["state"], t.get("unsure")) for t in run["tasks"]] == states
+    assert "2. Leere Datei entfernen" in fake_llm.messages[-1][1]["content"]
 
 
 # ---- Model trouble ----------------------------------------------------------------------------------

@@ -15,7 +15,7 @@ import { ErrorNote, Spinner } from './ui'
 const ICON = { width: 16, height: 16, strokeWidth: 1.75, 'aria-hidden': true } as const
 const RIGHT_ICONS = { read: Eye, ask: MessageCircleQuestion, allow: FolderPen }
 const KIND_ICONS = { create: FilePlus, edit: FilePen, delete: FileX, rename: FilePen }
-const TASK_ICONS = { open: Circle, doing: CircleDot, done: CheckCircle2 }
+const TASK_ICONS = { open: Circle, doing: CircleDot, begun: CircleDot, unsure: HelpCircle, done: CheckCircle2 }
 
 /** Scrolls to the start of something; the bar with the areas covers the top of the window. */
 export function toStart(element: HTMLElement | null) {
@@ -170,10 +170,12 @@ export function AgentRunView({ run, live, onRun, onNew }: {
   const now = !active ? '' : stopping ? t('agent.folder.stopping')
     : live?.phase === 'waiting' ? live.reason || t('agent.folder.wait')
     : live?.phase === 'loading' ? t('agent.folder.loading')
+    : live?.phase === 'reading' ? `${toolText('read', live.target)} …`
     : live?.tool ? `${toolText(live.tool, live.target)} …`
     : live?.tokens ? t('agent.folder.writing', { count: live.tokens })
     : run.steps.length ? '' : t('agent.folder.begins')
   const last = run.steps.at(-1)
+  const readable = run.files ? run.files.change + run.files.read : 0
 
   return <section className="agent-run" ref={root} aria-labelledby={id + 'goal'}>
     <header className="agent-run__head">
@@ -218,14 +220,17 @@ export function AgentRunView({ run, live, onRun, onNew }: {
       {run.tasks.length > 0 && <>
         <h5>{t('agent.folder.tasks')}</h5>
         <ul className="agent-tasks">{run.tasks.map((task, n) => {
-          const Icon = TASK_ICONS[task.state]
-          return <li key={n} data-state={task.state}><Icon {...ICON} /><span>{task.title}</span> <span className="agent-tasks__state">{t(`agent.folder.task.${task.state}`)}</span></li>
+          const state = task.unsure ? 'unsure' : task.state === 'doing' && !active ? 'begun' : task.state
+          const Icon = TASK_ICONS[state]
+          return <li key={n} data-state={task.state}><Icon {...ICON} /><span>{task.title}</span> <span className="agent-tasks__state">{t(`agent.folder.task.${state}`)}</span></li>
         })}</ul>
+        {run.check?.reached && !active && run.tasks.some(task => task.state !== 'done') && <p>{t(run.tasks.some(task => task.unsure) ? 'agent.folder.tasksUnsure' : 'agent.folder.tasksOpen')}</p>}
       </>}
       {run.report && <>
         <h5>{t('agent.folder.report')}</h5>
         <div className="agent-report"><Markdown text={run.report} /></div>
       </>}
+      {readable > 0 && !active && <p>{t('agent.folder.opened', { count: run.opened, total: readable })}</p>}
       {changes.length > 0 && <>
         <h5>{t('agent.folder.changes')}</h5>
         {waiting.length > 1 && <>
@@ -249,8 +254,9 @@ export function AgentRunView({ run, live, onRun, onNew }: {
       {run.plan && <details><summary>{t('agent.folder.planTitle')}</summary><p className="agent-text">{run.plan}</p></details>}
     </>}
     {run.skipped.length > 0 && <details>
-      <summary>{t('agent.folder.skipped', { count: run.skipped.length })}</summary>
-      <ul className="agent-skipped">{run.skipped.map(s => <li key={s.path}>{plain(s.path)}: {t(`agent.folder.why.${s.why}`)}</li>)}</ul>
+      <summary>{t('agent.folder.skipped', { count: run.skipped.length + (run.skipped_more ?? 0) })}</summary>
+      <ul className="agent-skipped">{run.skipped.map(s => <li key={s.path}>{plain(s.path)}: {t(`agent.folder.why.${s.why}`)}</li>)}
+        {run.skipped_more > 0 && <li>{t('agent.folder.skippedMore', { count: run.skipped_more })}</li>}</ul>
     </details>}
     {run.steps.length > 0 && <details className="agent-log">
       <summary>{t('agent.folder.log', { count: run.steps.length })}</summary>

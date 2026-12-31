@@ -1,4 +1,5 @@
-"""The one folder an agent may touch (folder_agent.py): list, search, read and write text files.
+"""The one folder an agent may touch (folder_agent.py): list, search, read and write text files. Word, Excel, PowerPoint
+and PDF files are only read: `documents.py` makes a text of them, and nothing could write one back.
 
 Every path the model names goes through `Folder.path`. It stays below the folder the person chose, follows no link,
 and refuses hidden files, Studio's own data and program, and files that look like secrets. What may be chosen at
@@ -22,10 +23,11 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator, Mapping
+from typing import Any, BinaryIO, Callable, Iterator, Mapping
 
 from . import i18n, platform_support, text_encoding
 from .config import SERVER_DIR
+from .documents import CHAT_TEXT_EXTENSIONS, MAX_UPLOAD_BYTES, OFFICE_EXTENSIONS, TEXT_EXTENSIONS
 from .knowledge import SKIP_DIRS, Folders, WissenError, _fold, _hidden, _win_hidden, _within
 from .storage import replace
 from .text_edits import LineDiff
@@ -35,6 +37,9 @@ LIST_MAX = 250
 SEARCH_HITS = 50
 SEARCH_FILES = 5000
 SEARCH_SECONDS = 10.0
+SURVEY_FILES = 20_000
+SURVEY_SECONDS = 5.0
+SURVEY_NAMES = 50
 LINE_MAX = 200
 READ_LINE_MAX = 2000
 
@@ -47,11 +52,13 @@ _SECRET = re.compile(
     r"(\.(txt|md|json|ya?ml|ini|cfg|conf|toml|csv|xml|properties|rtf))?",
     re.IGNORECASE)
 _SECRET_TEXT = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----")
-# Read by no text tool: saves opening them while searching
-_BINARY = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".tif", ".tiff", ".bmp", ".ico", ".icns", ".pdf", ".docx", ".xlsx",
-           ".pptx", ".odt", ".ods", ".odp", ".pages", ".numbers", ".zip", ".gz", ".tgz", ".7z", ".rar", ".dmg", ".iso", ".mp3",
+_DOCUMENTS = {".pdf", *OFFICE_EXTENSIONS}
+# Read by nothing here: saves opening them while searching
+_BINARY = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".tif", ".tiff", ".bmp", ".ico", ".icns", ".doc", ".xls", ".ppt",
+           ".odt", ".ods", ".odp", ".pages", ".numbers", ".epub", ".msg", ".zip", ".gz", ".tgz", ".7z", ".rar", ".dmg", ".iso", ".mp3",
            ".m4a", ".wav", ".flac", ".mp4", ".mov", ".mkv", ".avi", ".webm", ".exe", ".dll", ".so", ".dylib", ".o", ".a", ".class",
-           ".jar", ".pyc", ".whl", ".woff", ".woff2", ".ttf", ".otf", ".sqlite", ".db", ".gguf", ".safetensors", ".bin", ".psd"}
+           ".jar", ".pyc", ".whl", ".woff", ".woff2", ".ttf", ".otf", ".sqlite", ".db", ".gguf", ".safetensors", ".bin", ".psd"} - _DOCUMENTS
+_TEXTS = {*TEXT_EXTENSIONS, *CHAT_TEXT_EXTENSIONS}
 # Windows cannot open a file relative to a folder that is already open
 _BY_FOLDER = os.open in os.supports_dir_fd
 _FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
@@ -90,6 +97,20 @@ i18n.register({
     "agent.file.too_big": {
         "en": "{path} is too large (over {mb} MB).", "de": "{path} ist zu groß (über {mb} MB)."},
     "agent.file.binary": {"en": "{path} is not a text file.", "de": "{path} ist keine Textdatei."},
+    "agent.file.read_only": {
+        "en": "{path} can only be read here, not changed. Put the result into a new text file (.md or .txt), or describe the change in the report.",
+        "de": "{path} kann der Agent nur lesen, nicht ändern."},
+    "agent.file.only_text": {
+        "en": "{path}: only text files can be written here, for example with the ending .md, .txt or .csv.",
+        "de": "{path}: Der Agent schreibt nur Textdateien, zum Beispiel mit der Endung .md, .txt oder .csv."},
+    "agent.file.scan": {
+        "en": "{path} is a scan: it has pictures of pages and no text.",
+        "de": "{path} ist eingescannt: Darin sind nur Bilder der Seiten und kein Text."},
+    "agent.file.locked": {"en": "{path} is locked with a password.", "de": "{path} ist mit einem Passwort geschützt."},
+    "agent.file.no_words": {"en": "There is no text in {path}.", "de": "In {path} steht kein Text."},
+    "agent.file.broken": {
+        "en": "{path} could not be read. It seems to be damaged.", "de": "{path} ließ sich nicht lesen. Die Datei ist wohl beschädigt."},
+    "agent.file.not_yet": {"en": "{path} is not read yet.", "de": "{path} ist noch nicht gelesen."},
     "agent.file.cloud": {
         "en": "{path} is only in the cloud and not on this computer.", "de": "{path} liegt nur in der Cloud und nicht auf diesem Computer."},
     "agent.file.encoding": {
@@ -117,6 +138,16 @@ def digest(data: bytes) -> str:
 
 def secret_name(name: str) -> bool:
     return bool(_SECRET.fullmatch(unicodedata.normalize("NFC", name)))  # a Mac can keep an umlaut in two parts
+
+
+def is_document(name: str) -> bool:
+    """A Word, Excel, PowerPoint or PDF file, as far as `documents.py` has a reader for it: read, never written."""
+    return Path(name).suffix.lower() in _DOCUMENTS
+
+
+def writable(name: str) -> bool:
+    """A text in a file called .docx or .png would be a broken file."""
+    return not is_document(name) and Path(name).suffix.lower() not in _BINARY
 
 
 def printable(name: str) -> str:
@@ -161,6 +192,19 @@ def with_line_ends(raw: str, text: str) -> str:
             kept = found[a:a2]  # the last line has no end
             ends[b:b + len(kept)] = kept
     return "".join(line + end for line, end in zip(new[:-1], ends, strict=False)) + new[-1]
+
+
+def _found(line: str, words: list[str]) -> str | None:
+    """The part of a line that shows one of the words, None: none is in it."""
+    folded = _fold(line)
+    at = min((n for n in map(folded.find, words) if n >= 0), default=-1)
+    if at < 0:
+        return None
+    line = line.strip()
+    if len(line) <= LINE_MAX or at < LINE_MAX - 50:
+        return line[:LINE_MAX]
+    start = min(at - LINE_MAX // 3, len(line) - LINE_MAX)
+    return "…" + line[start:start + LINE_MAX]
 
 
 def decode(data: bytes, path: str) -> TextFile:
@@ -373,18 +417,64 @@ class Folder:
         return rel, self.read(rel)
 
     def read(self, rel: str) -> TextFile:
+        """A text file, with everything it takes to write it back."""
+        if is_document(rel):
+            raise Refused("agent.file.read_only", path=rel)
+        return decode(self.contents(rel, FILE_MAX_BYTES), rel)
+
+    def contents(self, rel: str, most: int) -> bytes:
         if secret_name(rel.rsplit("/", 1)[-1]):
             raise Refused("agent.file.secret", path=rel)
         try:
             if platform_support.only_online((self.root / rel).lstat()):  # before it is opened: that could fetch it
                 raise Refused("agent.file.cloud", path=rel)
             with self.open(rel) as f:
-                data = f.read(FILE_MAX_BYTES + 1)
+                data = f.read(most + 1)
         except OSError as exc:
             raise Refused("agent.file.denied", path=rel, reason=exc.strerror or type(exc).__name__) from None
-        if len(data) > FILE_MAX_BYTES:
-            raise Refused("agent.file.too_big", path=rel, mb=FILE_MAX_BYTES // 1_000_000)
-        return decode(data, rel)
+        if len(data) > most:
+            raise Refused("agent.file.too_big", path=rel, mb=round(most / 2**20))
+        return data
+
+    def use(self, rel: str, size: int) -> str:
+        """What the agent can do with a file, before anything of it is read: "change", "read", or why neither is possible."""
+        suffix = Path(rel).suffix.lower()
+        if suffix in _BINARY:
+            return "agent.file.binary"
+        if size > (MAX_UPLOAD_BYTES if suffix in _DOCUMENTS else FILE_MAX_BYTES):
+            return "agent.file.too_big"
+        try:
+            if platform_support.only_online((self.root / rel).lstat()):
+                return "agent.file.cloud"
+            if suffix in _DOCUMENTS or suffix in _TEXTS:
+                return "read" if suffix in _DOCUMENTS else "change"
+            with self.open(rel) as f:
+                start = f.read(1024)
+        except (OSError, Refused):
+            return "agent.file.denied"
+        return "agent.file.binary" if b"\0" in start and not start.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "change"
+
+    def survey(self, note: Any = None) -> dict[str, Any]:
+        """How many files the agent can change, only read, or not read at all. `names`: the first ones of the last kind.
+        `more`: there are too many files to look at each."""
+        found: dict[str, Any] = {"change": 0, "read": 0, "none": 0, "names": [], "more": False}
+        seen, until = 0, time.monotonic() + SURVEY_SECONDS
+        for name, _path, is_dir, size in self.walk(note=note):
+            if is_dir:
+                continue
+            if seen >= SURVEY_FILES or time.monotonic() > until:
+                found["more"] = True
+                break
+            seen += 1
+            use = self.use(name, size)
+            if use not in found:
+                if len(found["names"]) < SURVEY_NAMES:
+                    found["names"].append(name)
+                    if note:
+                        note(name, use)
+                use = "none"
+            found[use] += 1
+        return found
 
     def _entries(self, rel: str) -> list[tuple[str, bool, bool, int]]:
         """(name, is a link, is a folder, size) of what is in a folder."""
@@ -437,9 +527,10 @@ class Folder:
                     waiting.append((name, path, left - 1))
 
     def search(self, needle: str, start: str = "", overlay: Mapping[str, str | None] | None = None,
-               note: Any = None) -> tuple[list[tuple[str, int, str]], int, bool]:
+               note: Any = None, document: Callable[[str], str] | None = None) -> tuple[list[tuple[str, int, str]], int, bool]:
         """Lines with one of the words between "|", ignoring case: (path, line, text), the number of files with hits,
-        and whether the search ended early. `overlay`: contents the agent proposed; None: proposed to go, or no text."""
+        and whether the search ended early. `overlay`: contents the agent proposed; None: proposed to go, or no text.
+        `document` gives the text of a Word, Excel, PowerPoint or PDF file. `note(path, reason key)` hears what was not searched."""
         overlay = dict(overlay or {})
         words = [w for w in (_fold(part.strip()) for part in needle.split("|")) if w and w != "/"]
         hits: list[tuple[str, int, str]] = []
@@ -447,12 +538,14 @@ class Folder:
 
         def look(rel: str, text: str) -> None:
             for n, line in enumerate(text.split("\n"), 1):
-                folded = _fold(line)
-                if any(word in folded for word in words):
+                if (part := _found(line, words)) is not None:
                     files.add(rel)
-                    hits.append((rel, n, line.strip()[:LINE_MAX]))
+                    hits.append((rel, n, part))
                     if len(hits) >= SEARCH_HITS:
                         return
+
+        def text_of(rel: str) -> str:
+            return document(rel) if document and is_document(rel) else self.read(rel).text
 
         if not words:
             return [], 0, False
@@ -464,7 +557,7 @@ class Folder:
                 raise
         rel = start if overlay.get(start) is not None else rel  # a new spelling, under which such a disk finds the old file
         if rel in overlay or there is not None and there.is_file():
-            look(rel, overlay.pop(rel) or "" if rel in overlay else self.read(rel).text)
+            look(rel, overlay.pop(rel) or "" if rel in overlay else text_of(rel))
             return hits, len(files), len(hits) >= SEARCH_HITS
         for name, path, is_dir, size in self.walk(start, note=note) if there is not None else ():
             if len(hits) >= SEARCH_HITS or seen >= SEARCH_FILES or time.monotonic() > until:
@@ -474,12 +567,18 @@ class Folder:
             seen += 1
             if name in overlay:
                 look(name, overlay.pop(name) or "")
-            elif path.suffix.lower() not in _BINARY and size <= FILE_MAX_BYTES:
+                continue
+            why, began = self.use(name, size) if path.suffix.lower() not in _TEXTS else None, time.monotonic()
+            if why is None or why in ("change", "read"):
                 try:
-                    look(name, self.read(name).text)
+                    look(name, text_of(name))
+                    why = None
                 except Refused as exc:
-                    if note and exc.key == "agent.file.secret":
-                        note(name, exc.key)
+                    why = exc.key
+                if is_document(name):
+                    until += time.monotonic() - began  # `document` has a limit of its own
+            if why and note:
+                note(name, why)
         for name, text in overlay.items():
             if text and (not rel or name.startswith(rel + "/")) and len(hits) < SEARCH_HITS:
                 look(name, text)

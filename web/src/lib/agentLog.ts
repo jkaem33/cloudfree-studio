@@ -24,13 +24,16 @@ export function runMarkdown(run: AgentRun): string {
       `- ${t('agent.folder.md.started')}: ${formatDate(run.created, { dateStyle: 'medium', timeStyle: 'short' })}`].join('\n'),
   ]
   if (run.plan) out.push(`## ${t('agent.folder.planTitle')}`, run.plan)
-  if (run.tasks.length) out.push(`## ${t('agent.folder.tasks')}`, run.tasks.map(task => `- [${task.state === 'done' ? 'x' : ' '}] ${task.title}`).join('\n'))
+  if (run.tasks.length) out.push(`## ${t('agent.folder.tasks')}`, run.tasks.map(task => `- [${task.state === 'done' ? 'x' : ' '}] ${task.title}${task.unsure ? ` (${t('agent.folder.task.unsure')})` : ''}`).join('\n'))
   if (run.report) out.push(`## ${t('agent.folder.report')}`, run.report)
   if (run.check) out.push(`## ${t('agent.folder.md.check')}`, [verdict(run), run.check.reason].filter(Boolean).join('. '))
   if (run.reason) out.push(run.reason)
   if (run.changes.length) out.push(`## ${t('agent.folder.changes')}`, run.changes.map(c =>
     `- ${t(`agent.folder.kind.${c.kind}`)}: ${plain([c.source, c.target].filter((p, i, all) => p && all.indexOf(p) === i).join(' → '))} (+${c.added} −${c.removed}, ${t(`agent.folder.state.${c.partial ? 'partly' : c.state}`)})`).join('\n'))
-  if (run.skipped.length) out.push(`## ${t('agent.folder.skipped', { count: run.skipped.length })}`, run.skipped.map(s => `- ${plain(s.path)}: ${t(`agent.folder.why.${s.why}`)}`).join('\n'))
+  if (run.skipped.length) out.push(`## ${t('agent.folder.skipped', { count: run.skipped.length + (run.skipped_more ?? 0) })}`, [
+    ...run.skipped.map(s => `- ${plain(s.path)}: ${t(`agent.folder.why.${s.why}`)}`),
+    ...(run.skipped_more ? [`- ${t('agent.folder.skippedMore', { count: run.skipped_more })}`] : []),
+  ].join('\n'))
   out.push(`## ${t('agent.folder.md.steps')}`)
   for (const step of run.steps) {
     out.push(`${step.n}. ${toolText(step.tool, step.target)} (${stepMeta(step)})${step.note ? `: ${plain(step.note)}` : ''}`)

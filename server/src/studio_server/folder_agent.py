@@ -1,4 +1,5 @@
 """An agent that works in one folder: it looks around, writes a plan, and proposes changes to text files.
+Word, Excel, PowerPoint and PDF files it only reads (`Reader`).
 
 The person chooses the folder, the goal and the rights of each run:
 
@@ -25,10 +26,12 @@ The page reads a run once and then follows numbered events (`assistant.Run`), al
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import secrets
 import shutil
+import textwrap
 import time
 from pathlib import Path
 from typing import Any, Collection, Iterable, Literal
@@ -38,14 +41,16 @@ from pydantic import BaseModel, Field
 from sse_starlette import EventSourceResponse
 
 from . import i18n, local_api
-from .agent_files import NEW_FILE, READ_LINE_MAX, Folder, Refused, digest, secret_name
+from .agent_files import NEW_FILE, READ_LINE_MAX, Folder, Refused, digest, is_document, secret_name, writable
 from .agent_protocol import (
     CHANGE,
     CHECK_PROMPT,
+    CHECK_TASKS,
     LOOK,
     Action,
     NotNow,
     Watch,
+    open_tasks,
     parse,
     parse_verdict,
     plan_text,
@@ -55,13 +60,14 @@ from .agent_protocol import (
 )
 from .agent_states import States, Write
 from .assistant import Run
-from .documents import estimate_tokens, text_tokens
+from .documents import MAX_UPLOAD_BYTES, PAGED, DocumentError, estimate_tokens, extract_isolated, text_tokens
 from .i18n import msg
 from .knowledge import WissenError, _fold
 from .llm import CacheUse
 from .prefix_cache import MIN_TOKENS as CACHE_FROM
 from .storage import now_iso, read_json, write_json
 from .text_edits import EditError, LineDiff, apply_blocks, leave_out, lines_of, newlines
+from .text_encoding import GUESSED
 
 log = logging.getLogger("studio.agent")
 
@@ -81,7 +87,12 @@ OVERVIEW = 120
 RESULT_KEPT = 6000
 CHECK_CHARS = 16_000
 WHOLE_CHARS = 30_000  # up to here a file may also come back as a whole
-SKIPPED_MAX = 80
+SKIPPED_MAX = 300
+OPENED_MAX = 1000
+DOCUMENT_CHARS = 1_000_000  # of one Word, Excel, PowerPoint or PDF file
+DOCUMENT_LINE = 1000  # a paragraph is one line in there
+DOCUMENTS_KEPT = 30_000_000  # characters of all of them together
+SEARCH_DOCUMENTS_SECONDS = 120.0  # for the ones no step has read before
 LIVE_SECONDS = 1.0
 RUNNING = ("planning", "working", "checking")
 _ID = re.compile(r"[0-9a-f]{12}")
@@ -91,7 +102,19 @@ i18n.register({
     "agent.step.search": {"en": "{n} places in {files} files", "de": "{n} Stellen in {files} Dateien"},
     "agent.step.search_early": {
         "en": "{n} places in {files} files; there may be more", "de": "{n} Stellen in {files} Dateien; es kann noch mehr geben"},
+    "agent.step.search_left": {
+        "en": "{n} places in {files} files; {left} files could not be searched",
+        "de": "{n} Stellen in {files} Dateien; {left} Dateien ließen sich nicht durchsuchen"},
+    "agent.step.search_left_one": {
+        "en": "{n} places in {files} files; 1 file could not be searched",
+        "de": "{n} Stellen in {files} Dateien; 1 Datei ließ sich nicht durchsuchen"},
+    "agent.step.search_rest": {
+        "en": "{n} places in {files} files; {left} files are still to be read",
+        "de": "{n} Stellen in {files} Dateien; {left} Dateien sind noch nicht gelesen"},
     "agent.step.read": {"en": "Lines {a} to {b} of {n}", "de": "Zeilen {a} bis {b} von {n}"},
+    "agent.step.read_guessed": {
+        "en": "Lines {a} to {b} of {n}, read as an older Windows text file",
+        "de": "Zeilen {a} bis {b} von {n}, gelesen als ältere Windows-Textdatei"},
     "agent.step.empty": {"en": "The file is empty", "de": "Die Datei ist leer"},
     "agent.step.proposed": {"en": "Proposed", "de": "Vorgeschlagen"},
     "agent.step.written": {"en": "Written", "de": "Geschrieben"},
@@ -159,6 +182,15 @@ class Broken(Exception):
     """The run cannot go on. `args`: key and values of the reason."""
 
 
+_UNREAD = {"docs.password": "agent.file.locked", "docs.office_locked": "agent.file.locked", "docs.no_text": "agent.file.no_words"}
+_WHY = {"agent.file.scan": "a scan without text", "agent.file.locked": "locked with a password", "agent.file.no_words": "no text in it",
+        "agent.file.broken": "damaged", "agent.file.too_big": "too large", "agent.file.cloud": "only in the cloud",
+        "agent.file.binary": "not a text"}
+# reasons to name a file among those that were not read; the first one is no gap in a search
+_CLOSED = ("agent.file.secret", "agent.file.binary", "agent.file.too_big", "agent.file.cloud", *_UNREAD.values(), "agent.file.scan",
+           "agent.file.broken")
+
+
 def _localized(note: Any) -> str | None:
     """A stored [key, values] in the language of now."""
     if not note:
@@ -205,6 +237,61 @@ def _size(n: int) -> str:
     return f"{n} B" if n < 1000 else f"{n / 1000:.0f} KB" if n < 1_000_000 else f"{n / 1_000_000:.1f} MB"
 
 
+class Reader:
+    """The texts of the Word, Excel, PowerPoint and PDF files of a run. Each file is read once, in a process of its own
+    (documents.py), and kept until the run rests."""
+
+    def __init__(self, job: "Job") -> None:
+        self.job = job
+        self.loop = asyncio.get_running_loop()
+        self.kept: dict[str, tuple[tuple[int, int], str | Refused]] = {}
+
+    def __call__(self, folder: Folder, rel: str, until: float | None = None) -> str:
+        """In a worker thread. After `until` only what is here already."""
+        try:
+            stat = (folder.root / rel).lstat()
+        except OSError as exc:
+            raise Refused("agent.file.denied", path=rel, reason=exc.strerror or type(exc).__name__) from None
+        version = stat.st_size, stat.st_mtime_ns
+        known = self.kept.get(rel)
+        if known is None or known[0] != version:
+            if until is not None and time.monotonic() > until:
+                raise Refused("agent.file.not_yet", path=rel)
+            data = folder.contents(rel, MAX_UPLOAD_BYTES)
+            try:
+                found: str | Refused = self._text(rel, data)
+            except DocumentError as exc:
+                found = Refused(_UNREAD.get(exc.key or "", "agent.file.scan" if exc.scan or (exc.key or "").startswith("docs.scan")
+                                            else "agent.file.broken"), path=rel)
+            known = self.kept[rel] = version, found
+            while len(self.kept) > 1 and sum(len(text) for _, text in self.kept.values() if isinstance(text, str)) > DOCUMENTS_KEPT:
+                del self.kept[next(iter(self.kept))]
+        if isinstance(known[1], Refused):
+            raise known[1]
+        return known[1]
+
+    def _text(self, rel: str, data: bytes) -> str:
+        self.loop.call_soon_threadsafe(lambda: self.job.live("reading", target=rel))
+        reading = asyncio.run_coroutine_threadsafe(extract_isolated(rel.rsplit("/", 1)[-1], data, max_chars=DOCUMENT_CHARS), self.loop)
+        while not reading.done():
+            with contextlib.suppress(TimeoutError):
+                reading.exception(0.2)
+            if self.job.stopping or self.job.closing:
+                reading.cancel()
+                raise Stopped
+        doc = reading.result()
+        rows = []
+        for page in doc["pages"]:
+            if doc["kind"] in PAGED:
+                rows.append(f"[{'Slide' if doc['kind'] == 'pptx' else 'Page'} {page['n']}]")
+            for line in page["text"].split("\n"):
+                rows += textwrap.wrap(line, DOCUMENT_LINE, expand_tabs=False, replace_whitespace=False, drop_whitespace=False,
+                                      break_on_hyphens=False) if len(line) > DOCUMENT_LINE else [line]
+        if doc.get("truncated"):
+            rows.append("[The file goes on here, but no more of it can be read.]")
+        return "\n".join(rows)
+
+
 class Job:
     """One run: its data, the conversation with the model, and the events for the page."""
 
@@ -216,6 +303,8 @@ class Job:
         self.task: asyncio.Task | None = None
         self.answer: Run | None = None  # the answer the model writes right now
         self.looked: set[str] = set()  # before the plan: the looks whose results are whole in the conversation
+        self.read: Reader | None = None
+        self.unfinished = False  # the last search has files left to read: asked again, it goes on
         self.stopping = False
         self.closing = False
         self.lock = asyncio.Lock()  # an action of the agent and a decision of the person never at the same time
@@ -372,7 +461,7 @@ class FolderAgent:
             "id": run_id, "created": now_iso(), "ended": None, "goal": body.goal.strip(), "folder": str(root), "rights": body.rights,
             "plan_first": body.plan_first, "rounds_max": body.rounds, "round": 1, "status": "planning" if body.plan_first else "working",
             "plan": "", "tasks": [], "steps": [], "budget": STEPS_MAX, "tokens": 0, "read_tokens": 0, "changes": [], "last_change": 0, "report": None,
-            "check": None, "reason": None, "skipped": [], "notes": [], "wishes": [], "seen": [],
+            "check": None, "reason": None, "skipped": [], "notes": [], "wishes": [], "seen": [], "files": None, "opened": [],
         })
         self._prune()
         self.jobs[run_id] = job
@@ -404,6 +493,7 @@ class FolderAgent:
     def _go(self, job: Job, work: Any) -> None:
         job.stopping = False
         job.log = Run(kind="agent")
+        job.read = Reader(job)
         job.data["ended"] = None
         job.data["reason"] = None
         job.save()
@@ -435,6 +525,7 @@ class FolderAgent:
             log.exception("A run of the agent failed")
             data |= {"status": "failed", "reason": ["agent.run.failed", {"reason": type(exc).__name__}]}
         finally:
+            job.read = None
             data["ended"] = now_iso()
             try:
                 job.save()
@@ -466,6 +557,7 @@ class FolderAgent:
     # ---- The loop ---------------------------------------------------------------------------
     async def _begin(self, job: Job) -> None:
         folder = self._folder(job)
+        job.data["files"] = await asyncio.to_thread(folder.survey, job.skip)
         around = await asyncio.to_thread(self._overview, job, folder)
         data = job.data
         look_first = data["plan_first"] and not data["plan"]
@@ -498,12 +590,15 @@ class FolderAgent:
                 job.data["status"] = "plan"
                 return
             again = 0
-            job.looked.add(action.same_as)
+            if not job.unfinished:
+                job.looked.add(action.same_as)
         raise Broken("agent.run.no_plan", {})
 
     async def _work(self, job: Job) -> None:
         data = job.data
         while True:
+            for task in data["tasks"]:
+                task.pop("unsure", None)
             data["status"] = "working"
             self._state(job)
             ended = await self._steps(job)
@@ -518,8 +613,14 @@ class FolderAgent:
                 continue
             data["check"] = {"reached": reached, "reason": verdict[1] if verdict else msg("agent.run.not_checked"), "round": data["round"]}
             if reached:
-                for task in data["tasks"]:
-                    task["state"] = "done"
+                left = verdict[2]
+                for n, task in enumerate(data["tasks"], 1):
+                    if left is not None:
+                        task["state"] = "open" if n in left else "done"
+                    elif task["state"] == "open":  # it never was in progress, and nobody looked for it
+                        task["unsure"] = True
+                    else:
+                        task["state"] = "done"
             elif ended == "limit":
                 data["reason"] = ["agent.run.limit", {"n": STEPS_MAX}]
             elif reached is False and data["round"] < data["rounds_max"]:
@@ -541,13 +642,13 @@ class FolderAgent:
             if data["budget"] - len(data["steps"]) <= 3 and not told:
                 told = True
                 job.say("Only a few steps are left. Finish with a report about what is done and what is missing.")
-            action = await self._turn(job, allowed, "work", {last} if again else ())
+            action = await self._turn(job, allowed, "work", {last} if again and not job.unfinished else ())
             if action is None:
                 again += 1
                 if again >= SAME_MAX:
                     return "stuck"
                 continue
-            again = again + 1 if action.same_as == last else 1
+            again = again + 1 if action.same_as == last and not job.unfinished else 1
             last = action.same_as
             if action.do == "finish":
                 if not data["wishes"]:
@@ -687,8 +788,8 @@ class FolderAgent:
                 break
         return text, total
 
-    async def _check(self, job: Job) -> tuple[bool, str] | None:
-        """In a fresh context, so that the model does not only agree with itself."""
+    async def _check(self, job: Job) -> tuple[bool, str, list[int] | None] | None:
+        """In a fresh context, so that the model does not only agree with itself. (reached, reason, tasks that were not done)"""
         data = job.data
         began = time.monotonic()
         parts = [f"Goal:\n{data['goal']}"]
@@ -699,7 +800,13 @@ class FolderAgent:
         looked = [f"{s['tool']} {s['target']}".strip() for s in data["steps"] if s["tool"] in LOOK and s["ok"]]
         if looked:
             parts.append("What the assistant looked at:\n" + _cut("\n".join(dict.fromkeys(looked)), 2000))
+        closed = [s["path"] for s in data["skipped"] if s["why"] in _CLOSED]
+        if closed:
+            parts.append("Files that cannot be read:\n" + _cut("\n".join(closed), 1000))
         parts.append(f"Report:\n{_cut(data['report'] or '(none)', 6000)}")
+        if data["tasks"]:
+            parts.insert(-1, "Tasks of the assistant:\n" + "\n".join(f"{n}. {task['title']}" for n, task in enumerate(data["tasks"], 1))
+                         + "\n" + CHECK_TASKS)
         messages = [{"role": "system", "content": CHECK_PROMPT}, {"role": "user", "content": "\n\n".join(parts)}]
         room, total, verdict, answer = self._room()[1], 0, None, ""
         while estimate_tokens(len(messages[1]["content"]) + len(CHECK_PROMPT)) + 64 > room:
@@ -712,7 +819,7 @@ class FolderAgent:
                 break
         key = "agent.step.check_unclear" if verdict is None else "agent.step.reached" if verdict[0] else "agent.step.not_reached"
         self._step(job, "check", "check", "", verdict is not None, [key, {}], verdict[1] if verdict else answer, began, total)
-        return verdict
+        return verdict and (*verdict, open_tasks(answer, len(data["tasks"])))
 
     def _changes_text(self, job: Job) -> str:
         rows, left = [], CHECK_CHARS
@@ -734,6 +841,7 @@ class FolderAgent:
     async def _do(self, job: Job, action: Action) -> tuple[bool, list[Any], str]:
         """(worked, note for the person, result for the model). Only here an action does something."""
         data = job.data
+        job.unfinished = False
         if action.do in CHANGE and data["rights"] == "read":
             raise PermissionError(action.do)  # `_turn` lets no such action through; this is the last lock
         folder = self._folder(job)
@@ -769,7 +877,7 @@ class FolderAgent:
                 return True, ["agent.step.written", {}], "Written." + self._where(change)
             return True, ["agent.step.proposed", {}], "Proposed. Go on as if it were done." + self._where(change)
         except Refused as exc:
-            if exc.key in ("agent.file.secret", "agent.file.binary", "agent.file.too_big", "agent.file.cloud"):
+            if exc.key in _CLOSED:
                 job.skip(str(exc.values["path"]), exc.key)
             return False, _refused(exc), f"Error: {exc}"
         except EditError as exc:
@@ -782,12 +890,17 @@ class FolderAgent:
     def _overview(self, job: Job, folder: Folder) -> str:
         folder.still_there()
         rows, more = [], False
-        for name, _path, is_dir, size in folder.walk(depth=3, note=job.skip):
+        for name, _path, is_dir, size in folder.walk(depth=3):
             if len(rows) >= OVERVIEW:
                 more = True
                 break
-            rows.append(name + "/" if is_dir else f"{name} ({_size(size)})")
+            rows.append(name + "/" if is_dir else f"{name} ({self._about(folder, name, size)})")
         return "\n".join(rows) + ("\n… and more. Use \"list\" or \"search\"." if more else "") if rows else "(it is empty)"
+
+    @staticmethod
+    def _about(folder: Folder, name: str, size: int) -> str:
+        use = folder.use(name, size)
+        return _size(size) + {"change": "", "read": ", only read", "agent.file.cloud": ", only in the cloud"}.get(use, ", cannot be read")
 
     def _list(self, job: Job, folder: Folder, action: Action) -> tuple[bool, list[Any], str]:
         overlay, left_out = job.overlay(), []
@@ -811,7 +924,7 @@ class FolderAgent:
                 overlay.pop(name)
                 rows.append(f"{name} (with your changes)")
             else:
-                rows.append(name + "/" if is_dir else f"{name} ({_size(size)})")
+                rows.append(name + "/" if is_dir else f"{name} ({self._about(folder, name, size)})")
             if len(rows) >= 250:
                 rows.append("… and more")
                 break
@@ -829,19 +942,47 @@ class FolderAgent:
 
     def _search(self, job: Job, folder: Folder, action: Action) -> tuple[bool, list[Any], str]:
         text = str(action.args.get("text") or action.args.get("query") or action.args.get("pattern"))
-        hits, files, early = folder.search(text, self._named(job, folder, action.path), job.overlay(), job.skip)
+        overlay, unread, until = job.overlay(), {}, time.monotonic() + SEARCH_DOCUMENTS_SECONDS
+
+        def note(path: str, why: str) -> None:
+            if why in (*_CLOSED[1:], "agent.file.denied", "agent.file.not_yet"):  # that keys stay closed is no news
+                unread[path] = why
+            if why not in ("agent.file.binary", "agent.file.not_yet"):
+                job.skip(path, why)
+
+        def document(rel: str) -> str:
+            return job.read(folder, rel, until)
+
+        for change in job.open:  # under its new name
+            if change["binary"] and change["source"] and change["target"] and is_document(change["source"]):
+                try:
+                    overlay[change["target"]] = document(change["source"])
+                except Refused as exc:
+                    note(change["target"], exc.key)
+        hits, files, early = folder.search(text, self._named(job, folder, action.path), overlay, note, document)
         rows, last = [], None
         for path, line, found in hits:
             if path != last:
                 rows.append(path)
                 last = path
             rows.append(f"  {line}: {found}")
+        rest = [path for path, why in unread.items() if why == "agent.file.not_yet"]
+        job.unfinished = bool(rest) and not early
+        closed = [f"{path}: {_WHY.get(why, 'it cannot be read')}" for path, why in unread.items() if path not in rest]
         more = "\n… there may be more. Search for something rarer or in one folder." if early else ""
-        return True, ["agent.step.search_early" if early else "agent.step.search", {"n": len(hits), "files": files}], (
+        if closed:
+            more += "\nNot searched:\n" + "\n".join(closed[:20]) + (f"\n… and {len(closed) - 20} more files" if len(closed) > 20 else "")
+        if job.unfinished:
+            more += f"\n{len(rest)} files are not read yet, so they are not searched either. Do the same search again to go on with them."
+        key = ("agent.step.search_early" if early else "agent.step.search_rest" if rest else "agent.step.search" if not closed
+               else "agent.step.search_left" if len(closed) > 1 else "agent.step.search_left_one")
+        return True, [key, {"n": len(hits), "files": files, "left": len(rest or closed)}], (
             "\n".join(rows) + more if rows else f"Nothing found for \"{text[:200]}\"." + more)
 
     def _read(self, job: Job, folder: Folder, action: Action) -> tuple[bool, list[Any], str]:
-        path, text, _ = self._current(job, folder, action.path)
+        path, text, file = self._look(job, folder, action.path)
+        if path not in job.data.setdefault("opened", []) and len(job.data["opened"]) < OPENED_MAX:
+            job.data["opened"].append(path)
         lines = lines_of(text)
         if lines and not lines[-1]:
             lines.pop()  # the line end of the last line
@@ -869,7 +1010,8 @@ class FolderAgent:
         last = first + len(shown) - 1
         self._saw(job, path, text, first, next((n for n in range(first, last + 1) if len(lines[n - 1]) > READ_LINE_MAX), last + 1) - 1)
         more = f"\n\n({len(lines) - last} more lines: read on from {last + 1})" if last < len(lines) else ""
-        return True, ["agent.step.read", {"a": first, "b": last, "n": len(lines)}], (
+        guessed = file is not None and file.encoding == GUESSED
+        return True, ["agent.step.read_guessed" if guessed else "agent.step.read", {"a": first, "b": last, "n": len(lines)}], (
             f"{path}, lines {first} to {last} of {len(lines)}:\n" + "\n".join(shown) + more)
 
     @staticmethod
@@ -891,6 +1033,17 @@ class FolderAgent:
         rel, _ = folder.path(raw, new=True)
         return next((c["target"] for c in job.open if c["source"] == rel != c["target"] and c["target"]
                      and _fold(c["target"]) == _fold(rel) and folder.path(c["target"], new=True)[0] == rel), rel)
+
+    def _look(self, job: Job, folder: Folder, raw: str) -> tuple[str, str, Any]:
+        """Like `_current`, also for a Word, Excel, PowerPoint or PDF file."""
+        rel = self._named(job, folder, raw)
+        change = job.at(rel)
+        if change is None and not job.leaves(rel):
+            rel, _ = folder.path(raw)
+        source = rel if change is None else change["source"] if change["binary"] else None
+        if source and is_document(source) and (change is not None or not job.leaves(rel)):
+            return rel, job.read(folder, source), None
+        return self._current(job, folder, raw)
 
     def _current(self, job: Job, folder: Folder, raw: str) -> tuple[str, str, Any]:
         """(path, text, file on the disk) with the open proposals of the agent. The file is None for a proposed text."""
@@ -918,6 +1071,8 @@ class FolderAgent:
             path = folder.root / rel
             if secret_name(path.name):
                 raise Refused("agent.file.secret", path=rel)
+            if not writable(rel):
+                raise Refused("agent.file.only_text", path=rel)
             change = job.at(rel)
             if change is None and path.exists() and not job.leaves(rel):
                 # a model that writes the whole file again; only if it knows what it replaces
@@ -944,7 +1099,7 @@ class FolderAgent:
             try:
                 before = after = folder.read(rel).text
             except Refused as exc:
-                if exc.key not in ("agent.file.binary", "agent.file.too_big"):
+                if exc.key not in ("agent.file.binary", "agent.file.too_big", "agent.file.read_only"):
                     raise
                 before = after = None  # a picture or a film can be renamed and thrown away too
             source = rel
@@ -959,6 +1114,8 @@ class FolderAgent:
             new = folder.target("/".join([*folder.clean(to), rel.rsplit("/", 1)[-1]]), source)
         if secret_name(new.rsplit("/", 1)[-1]):
             raise Refused("agent.file.secret", path=new)
+        if not writable(new) and Path(new).suffix.lower() != Path(rel).suffix.lower():
+            raise Refused("agent.file.only_text", path=new)
         if new != rel and (job.at(new) is not None or new != source and folder.taken(new, source)):
             raise Refused("agent.file.exists", path=new)
         return self._stage(job, change, source, new, before, after, sha)
@@ -1176,13 +1333,16 @@ class FolderAgent:
 
     def head(self, job: Job) -> dict[str, Any]:
         """A run without its steps: for the list and for every change of state."""
-        data = job.data
+        data, files = job.data, job.data.get("files")
         view = {k: v for k, v in data.items() if k not in ("steps", "notes", "wishes", "seen", "budget", "last_change")}
         return {
             **view, "folder_shown": self.studio.wissen.folders.display(Path(data["folder"])),
             "folder_name": Path(data["folder"]).name, "reason": _localized(data["reason"]), "steps_n": len(data["steps"]),
             "active": job.task is not None and not job.task.done(), "waiting_wishes": len(data["wishes"]),
             "skipped": [{"path": s["path"], "why": s["why"].rsplit(".", 1)[-1]} for s in data["skipped"]],
+            # files nobody can read come by the hundred: only the first ones have their names in `skipped`
+            "skipped_more": max(0, (files or {}).get("none", 0) - len((files or {}).get("names", []))),
+            "files": files and {k: files[k] for k in ("change", "read", "none", "more")}, "opened": len(data.get("opened") or []),
             "changes": [{**{k: v for k, v in c.items() if k != "sha"}, "error": _localized(c["error"])} for c in data["changes"]],
         }
 
@@ -1251,6 +1411,17 @@ def register(app: FastAPI, studio: Any) -> FolderAgent:
     @app.get("/api/agent")
     async def agent_runs():
         return {"runs": agent.listing(), "rounds_max": ROUNDS_MAX, "steps_max": STEPS_MAX, "kept": RUNS_KEPT}
+
+    @app.get("/api/agent/folder")
+    async def agent_folder(path: str = Query(min_length=1, max_length=4096)):
+        """Before a run: what the agent could do with the files in there."""
+        def look():
+            folder = Folder(studio.wissen.folders.check(path), studio.wissen.folders)
+            return folder.survey()
+        try:
+            return await asyncio.to_thread(look)
+        except Refused as exc:
+            raise HTTPException(409, exc.text()) from None
 
     @app.post(runs, status_code=201)
     async def agent_start(body: Start):

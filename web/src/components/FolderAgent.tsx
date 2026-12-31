@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Folder, Trash2 } from 'lucide-react'
-import { AGENT_EVENT, agentApi, followRun, OPEN_AGENT_EVENT, openAgent, type AgentLive, type AgentRun, type AgentRunHead, type AgentState, type Rights } from '../api/agent'
+import { AGENT_EVENT, agentApi, followRun, OPEN_AGENT_EVENT, openAgent, type AgentFiles, type AgentLive, type AgentRun, type AgentRunHead, type AgentState, type Rights } from '../api/agent'
 import { api } from '../api/client'
 import { formatDate, t as translate, useT } from '../i18n'
 import { useDraft } from '../lib/drafts'
 import { shortPrompt } from '../lib/format'
+import { plain } from '../lib/plainText'
 import { notifyChat, studioInBackground } from '../lib/notify'
 import { AgentRunView, toStart } from './AgentRunView'
 import { FolderPicker } from './Knowledge'
@@ -15,8 +16,8 @@ import { ConfirmDialog, ErrorNote, useToast } from './ui'
 import './folder-agent.css'
 
 const RIGHTS = ['read', 'ask', 'allow'] as const
-const EXAMPLES = ['explain', 'spelling', 'readme', 'bugs'] as const
-const READ_ONLY: readonly string[] = ['explain']
+const EXAMPLES = ['explain', 'dates', 'overview', 'names', 'spelling'] as const
+const READ_ONLY: readonly string[] = ['explain', 'dates']
 
 let wanted: string | true | undefined
 /** Opening the agent from elsewhere: the workspace may have to open first, so the wish waits here. */
@@ -37,6 +38,17 @@ export function useAgentNotices() {
     window.addEventListener(AGENT_EVENT, on)
     return () => window.removeEventListener(AGENT_EVENT, on)
   }, [toast])
+}
+
+/** What the agent can do with the files in a folder. */
+function inFolder({ change, read, none, names, more }: AgentFiles & { names: string[] }): string {
+  return [
+    !change && !read && !none && translate('agent.folder.in.empty'),
+    change > 0 && translate('agent.folder.in.change', { count: change }),
+    read > 0 && translate('agent.folder.in.read', { count: read }),
+    none > 0 && translate('agent.folder.in.none', { count: none, names: names.slice(0, 3).map(plain).join(', ') }),
+    more && translate('agent.folder.in.more', { count: change + read + none }),
+  ].filter(Boolean).join(' ')
 }
 
 const needsYou = (run: AgentRunHead) => run.active || run.status === 'plan' || run.open > 0
@@ -64,6 +76,7 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
   const [live, setLive] = useState<AgentLive | null>(null)
   const [again, follow] = useState(0)
   const [folder, setFolder] = useState<{ pfad: string; anzeige: string }>()
+  const [files, setFiles] = useState<AgentFiles & { of: string; names: string[] }>()
   const [goal, setGoal] = useDraft('work.agentGoal')
   const [rights, setRights] = useState<Rights>('ask')
   const [planFirst, setPlanFirst] = useState(true)
@@ -136,6 +149,14 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
   }, [shown, again, load])
   useEffect(() => () => { following.current?.stop.abort(); following.current = null }, [shown])
 
+  const chosen = shown ? undefined : folder?.pfad
+  useEffect(() => {
+    if (!chosen) return
+    const stop = new AbortController()
+    agentApi.look(chosen, stop.signal).then(found => setFiles({ ...found, of: chosen }), () => { /* the start says what is wrong with the folder */ })
+    return () => stop.abort()
+  }, [chosen])
+
   async function start() {
     setBusy(true)
     setError('')
@@ -205,6 +226,7 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
             pick(true)
           }}>{!folder && <Folder size={16} strokeWidth={1.75} aria-hidden />}{t(folder ? 'agent.folder.change' : 'agent.folder.pick')}</button>
         </div>
+        <p role="status">{folder && files?.of === folder.pfad && inFolder(files)}</p>
       </div>
       <label>{t('agent.folder.goal')}
         <textarea rows={3} maxLength={6000} value={goal} placeholder={t('agent.folder.goalPlaceholder')} onChange={e => setGoal(e.target.value)} /></label>

@@ -14,7 +14,7 @@ const step = (n: number, more: Partial<AgentStep> = {}): AgentStep =>
 const base: AgentRun = {
   id: 'r1', created: '2026-12-30T10:00:00Z', ended: null, goal: 'Tidy up', status: 'working', rights: 'ask', folder: '/home/me/Work', folder_shown: '~/Work', folder_name: 'Work',
   active: true, steps_n: 1, plan_first: true, rounds_max: 3, round: 1, plan: '1. Read', tasks: [{ title: 'Read', state: 'doing' }], tokens: 12, read_tokens: 40,
-  changes: [], report: '', check: null, reason: null, skipped: [{ path: '.env', why: 'hidden' }], waiting_wishes: 0, steps: [step(1)], stream: 's1', seq: 3,
+  changes: [], report: '', check: null, reason: null, skipped: [{ path: '.env', why: 'hidden' }], skipped_more: 0, files: null, opened: 0, waiting_wishes: 0, steps: [step(1)], stream: 's1', seq: 3,
 }
 const change = { id: 1, rev: 2, kind: 'edit' as const, source: 'a.txt', target: 'a.txt', state: 'proposed' as const, added: 1, removed: 1, binary: false, error: null }
 
@@ -207,6 +207,40 @@ it('asks first by default, and starts only with a folder and a goal', async () =
   expect(host.querySelector<HTMLInputElement>('.agent-rights input:checked')!.closest('label')!.textContent).toContain('Only read')
   expect(host.textContent).toContain('Choose a folder first.')
   expect(button('Start').disabled).toBe(true)
+})
+
+it('says before the start what it can do with the files in the folder', async () => {
+  run = { ...base, active: false, stream: null, status: 'stopped' }
+  answers['GET /api/agent/folder'] = () => Response.json({ change: 1, read: 3, none: 12, names: ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg'], more: false })
+  await show()
+  expect(calls.at(-1)!.path).toBe('/api/agent/folder?path=%2Fhome%2Fme%2FWork')
+  expect(host.querySelector('.agent-place [role=status]')!.textContent).toBe(
+    'It can read and change 1 text file. It can only read 3 Word, Excel, PowerPoint and PDF files. It cannot read 12 files, for example a.jpg, b.jpg, c.jpg.')
+})
+
+it('says in the end how much it opened and what nobody could read', async () => {
+  run = { ...base, active: false, stream: null, status: 'done', check: { reached: true, reason: '', round: 1 }, files: { change: 2, read: 3, none: 61, more: false }, opened: 2,
+    skipped: [{ path: 'Scan.pdf', why: 'scan' }], skipped_more: 11 }
+  await show()
+  wantAgent('r1')
+  await act(async () => openAgent('r1'))
+  await settle()
+  expect(host.textContent).toContain('The agent opened 2 of 5 files it can read.')
+  expect(host.textContent).toContain('12 files were not read')
+  expect(host.querySelector('.agent-skipped')!.textContent).toBe('Scan.pdf: a scan, with only pictures of the pagesand 11 more files without text')
+  expect(runMarkdown(run)).toContain('- and 11 more files without text')
+})
+
+it('does not tick off a task nobody looked at', async () => {
+  run = { ...base, active: false, stream: null, status: 'done', check: { reached: true, reason: '', round: 1 },
+    tasks: [{ title: 'Read', state: 'done' }, { title: 'Remove the empty file', state: 'open', unsure: true }] }
+  await show()
+  wantAgent('r1')
+  await act(async () => openAgent('r1'))
+  await settle()
+  const [first, second] = host.querySelectorAll('.agent-tasks li')
+  expect([first.textContent, second.textContent]).toEqual(['Read Done', 'Remove the empty file Not checked separately'])
+  expect(host.textContent).toContain('did not check for each task')
 })
 
 it('asks for nothing in Enterprise and says why', async () => {

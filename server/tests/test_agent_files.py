@@ -437,3 +437,9 @@ def test_the_folder_itself_is_checked_again(folder, tmp_path):
 def test_never_studios_own_program():
     own = agent_files.own_program()[0]
     assert Path(sys.modules["studio_server.agent_files"].__file__).resolve().is_relative_to(own)
+
+
+def test_a_hit_far_into_a_long_line_is_shown(folder):
+    (folder.root / "lang.txt").write_text("wort " * 200 + "Kaution " + "wort " * 200)
+    (_, line, part), = folder.search("kaution", "lang.txt")[0]
+    assert line == 1 and "Kaution" in part and len(part) <= 201

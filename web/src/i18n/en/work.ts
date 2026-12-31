@@ -35,7 +35,7 @@ export const work = {
     compare: { name: 'Compare settings', what: 'The same picture with different settings.', how: 'Describe a picture and see what your own settings change. The pictures also go into the gallery.' },
     render: { name: 'Other models and styles', what: 'Pictures and clips with a model you choose.', how: 'For the picture and video models you installed besides the usual one, and for your own styles.' },
     film: { name: 'Cut a film', what: 'Clips, sound and captions in a row.', how: 'Add clips, trim them, and save the film as one video.' },
-    folder: { name: 'Agent for a folder', what: 'Reads your files and proposes changes.' },
+    folder: { name: 'Agent for a folder', what: 'Reads your texts, Word and PDF and proposes changes.' },
     diff: { name: 'Compare two texts', what: 'Shows line by line what changed.' },
     code: { name: 'Edit code', what: 'Open files, change them, check proposals.' },
     learn: { name: 'Learn from your own texts', what: 'A quiz, flash cards or a summary to listen to.' },

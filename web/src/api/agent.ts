@@ -6,7 +6,8 @@ import type { Place } from '../lib/editBlocks'
 export type Rights = 'read' | 'ask' | 'allow'
 export type RunStatus = 'planning' | 'plan' | 'working' | 'checking' | 'done' | 'stopped' | 'failed'
 
-export interface AgentTask { title: string; state: 'open' | 'doing' | 'done' }
+/** `unsure`: the goal is reached, and nothing says whether this task was done too. */
+export interface AgentTask { title: string; state: 'open' | 'doing' | 'done'; unsure?: true }
 export interface AgentStep {
   n: number; phase: 'plan' | 'work' | 'check'; tool: string; target: string; ok: boolean
   /** What came out, in one short sentence. */
@@ -26,7 +27,12 @@ export interface AgentChange {
   error: string | null
   partial?: boolean
 }
-export interface AgentSkipped { path: string; why: 'hidden' | 'secret' | 'binary' | 'too_big' | 'cloud' | 'link' | 'studio' | 'skipped_dir' | 'denied' | 'name' }
+export interface AgentSkipped {
+  path: string
+  why: 'hidden' | 'secret' | 'binary' | 'too_big' | 'cloud' | 'link' | 'studio' | 'skipped_dir' | 'denied' | 'name' | 'scan' | 'locked' | 'no_words' | 'broken'
+}
+/** How many files of a folder the agent can change, only read, or not read. `more`: not every file was looked at. */
+export interface AgentFiles { change: number; read: number; none: number; more: boolean }
 
 interface Head {
   id: string; created: string; ended: string | null; goal: string; status: RunStatus; rights: Rights
@@ -47,6 +53,12 @@ export interface AgentRun extends Head {
   /** Why it ended before the goal was reached. */
   reason: string | null
   skipped: AgentSkipped[]
+  /** That many more, whose names are not in `skipped`. */
+  skipped_more: number
+  /** What was in the folder at the start; null: a run of an earlier version. */
+  files: AgentFiles | null
+  /** How many of them the agent opened. */
+  opened: number
   waiting_wishes: number
   steps: AgentStep[]
   /** The events of this run go on here, from `seq`. null: it is not at work. */
@@ -54,7 +66,7 @@ export interface AgentRun extends Head {
   seq: number
 }
 /** What happens right now, at most once a second. */
-export interface AgentLive { phase: 'writing' | 'waiting' | 'loading'; tokens?: number; tool?: string | null; target?: string; reason?: string | null; model?: string | null }
+export interface AgentLive { phase: 'writing' | 'waiting' | 'loading' | 'reading'; tokens?: number; tool?: string | null; target?: string; reason?: string | null; model?: string | null }
 export interface AgentComment { change: number; line: number; side: 'new' | 'old'; text: string }
 export interface AgentState {
   id: string; at: string; folder: string; folder_shown: string
@@ -78,6 +90,8 @@ const post = (data: unknown): RequestInit => ({ method: 'POST', body: JSON.strin
 
 export const agentApi = {
   list: () => json<{ runs: AgentRunHead[]; rounds_max: number; steps_max: number; kept: number }>('/api/agent'),
+  /** What the agent could do with the files in a folder. `names`: the first ones it cannot read. */
+  look: (path: string, signal?: AbortSignal) => json<AgentFiles & { names: string[] }>(`/api/agent/folder?path=${encodeURIComponent(path)}`, { signal }),
   start: (body: { folder: string; goal: string; rights: Rights; plan_first: boolean; rounds: number }) => json<AgentRun>(runs, post(body)),
   run: (id: string, signal?: AbortSignal) => json<AgentRun>(of(id), { signal }),
   remove: (id: string) => request(of(id), { method: 'DELETE' }),

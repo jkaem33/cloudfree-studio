@@ -35,7 +35,7 @@ export const work: Shape<typeof en> = {
     compare: { name: 'Einstellungen vergleichen', what: 'Dasselbe Bild mit verschiedenen Einstellungen.', how: 'Beschreib ein Bild und sieh, was deine Einstellungen ändern. Die Bilder kommen auch in die Galerie.' },
     render: { name: 'Andere Modelle und Stile', what: 'Bilder und Clips mit einem Modell deiner Wahl.', how: 'Für Bild- und Videomodelle, die du zusätzlich installiert hast, und für eigene Stile.' },
     film: { name: 'Film schneiden', what: 'Clips, Ton und Untertitel hintereinander.', how: 'Füge Clips hinzu, kürze sie und speichere alles als ein Video.' },
-    folder: { name: 'Agent für einen Ordner', what: 'Liest deine Dateien und schlägt Änderungen vor.' },
+    folder: { name: 'Agent für einen Ordner', what: 'Liest deine Texte, Word und PDF und schlägt Änderungen vor.' },
     diff: { name: 'Zwei Texte vergleichen', what: 'Zeigt Zeile für Zeile, was sich geändert hat.' },
     code: { name: 'Code bearbeiten', what: 'Dateien öffnen, ändern, Vorschläge prüfen.' },
     learn: { name: 'Mit eigenen Texten lernen', what: 'Quiz, Karteikarten oder eine Zusammenfassung zum Anhören.' },

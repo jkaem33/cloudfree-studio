@@ -272,9 +272,9 @@ If one tool of the workspace breaks, it says so and offers **Start again**. The 
 
 #### Agent for a folder
 
-The agent lists, searches and reads the files of one folder and proposes changes. You find it at the top of **Texts and code**, or with ⌘K and "agent". It is not available in Enterprise.
+The agent lists, searches and reads the files of one folder and proposes changes. It reads texts, Word, Excel, PowerPoint and PDF files; it can change and write only text files. You find it at the top of **Texts and code**, or with ⌘K and "agent". It is not available in Enterprise.
 
-1. **Choose a folder** inside your home folder. The same rules apply as for a knowledge folder. The agent sees nothing outside it.
+1. **Choose a folder** inside your home folder. The same rules apply as for a knowledge folder. The agent sees nothing outside it. Below the folder you see how many files it can change, how many it can only read, and which ones it cannot read.
 2. Say **what the agent should do**. The buttons below the field are ideas to start with.
 3. Choose **what it may do**:
 
@@ -285,13 +285,15 @@ The agent lists, searches and reads the files of one folder and proposes changes
 | Change this folder | it writes at once, only in this folder; you can go back to every earlier state |
 
 4. **Start.** The agent first only reads and shows a **plan**. You can change its text, start it or discard it. For a small task, switch off **Show me the plan first**.
-5. While it works you see its list of **tasks** and what it does right now. You can stop it, or tell it something; it reads that with its next step, also while it checks the goal: then it goes on with what you said. It goes on when you close the workspace or reload the page, and Studio says when it is done.
+5. While it works you see its list of **tasks** and what it does right now. You can stop it, or tell it something; it reads that with its next step, also while it checks the goal: then it goes on with what you said. In the end a task has a tick only if the agent worked on it or the check found it done; otherwise it says **Not checked separately**. It goes on when you close the workspace or reload the page, and Studio says when it is done.
 6. Look at the **changes**. You accept or reject each file, single places or all at once, and you can comment lines, as in the code area. Deleting a file means moving it to the Trash. If the agent changes a proposal after you looked at it, Studio says so, and **Accept all** leaves it out until you open it again. Signs that nobody sees or that turn the direction of the text are written out, for example as `\u200b`.
 7. At the end a **check with a fresh view** says whether the goal is reached, and why. If not, the agent goes on for as many **rounds** as you chose (up to 6). After 60 steps it stops in any case. Then it says what is missing, and you can let it **go on**.
 
 Before it writes, Studio checks that the file is still the one the agent read. If you or another program changed it in the meantime, nothing is written and the proposal is out of date. The encoding and the line ends of a file stay as they are, and so do its rights, its tags and the date it was created.
 
-**Not read** are hidden files, files that look like passwords or keys (such as `.env`, `*.pem`, `id_rsa`), files that are no text or larger than 2 MB, links, files whose name cannot be read, and files that lie only in the cloud. The list under the run names them. The agent has no terminal, starts no programs and has no network. A text in one of the files cannot change what it may do.
+**Word, Excel, PowerPoint and PDF files** are only read, by their text. The agent can give them another name or move them to the Trash, but it never writes into one: a new version of a text goes into a new text file. To get changed letters back as Word files, use [Change several files](#change-several-files).
+
+**Not read** are hidden files, files that look like passwords or keys (such as `.env`, `*.pem`, `id_rsa`), pictures, films and other files without text, scans, files with a password, text files larger than 2 MB and documents larger than 25 MB, links, files whose name cannot be read, and files that lie only in the cloud. The list under the run names them, and a search says how many files it could not look into. The agent has no terminal, starts no programs and has no network. A text in one of the files cannot change what it may do.
 
 **Every step** shows what the agent did, what came out, how long it took and how many tokens; you can save it as Markdown. The last 20 runs stay under **Earlier runs** until you delete them.
 
