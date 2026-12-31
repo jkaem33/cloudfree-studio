@@ -311,6 +311,17 @@ def download_name(meta: dict[str, Any], suffix: str = ".png") -> str:
     return f"{sheet}_{kind}_{slug(str(meta.get('prompt') or ''))}{suffix}"
 
 
+def download_bytes(meta: dict[str, Any], path: Path, details: bool = True) -> bytes:
+    """The file of a picture to keep, or (without `details`) to pass on: a PNG without prompt, seed and model."""
+    data = path.read_bytes()
+    if path.suffix.lower() != ".png":
+        # JPEG/WebP (older imports): lossless as PNG without EXIF, XMP and ICC
+        return data if details else clean_png_from_image(data)
+    if not details:
+        return strip_png_metadata(data)
+    return data if "Description" in read_png_text(data) else add_png_text(data, metadata_items(meta))
+
+
 # ---- Read photos and masks ----------------------------------------------------------
 _heif_registered = False
 

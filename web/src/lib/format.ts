@@ -417,10 +417,11 @@ export function queueSchedule(runningLeft: number, waiting: Job[], status?: Stat
 export type GalleryFilter = 'alle' | 'favoriten' | 'papierkorb'
 
 /** Does a (live-arriving) image belong into the view? Mirrors the server's filters. */
-export function matchesView(img: StudioImage, f: GalleryFilter, q = '', projekt: string | null = null): boolean {
+export function matchesView(img: StudioImage, f: GalleryFilter, q = '', projekt: string | null = null, sterne = 0): boolean {
   if (f === 'papierkorb') return false
   if (projekt && img.projekt_id !== projekt) return false
   if (f === 'favoriten' && !img.favorit) return false
+  if ((img.sterne ?? 0) < sterne) return false
   const terms = foldSearch(q).split(/\s+/).filter(Boolean)
   if (!terms.length) return true
   const text = [img.prompt, img.sheet ?? '', img.anweisung ?? '', ...(img.figuren ?? [])].join(' ')

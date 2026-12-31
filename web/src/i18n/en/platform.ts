@@ -10,6 +10,7 @@ export const platform = {
     linux: 'Linux',
     unknown: 'this system',
   },
+  bin: { macos: 'the Trash of your Mac', windows: 'the Recycle Bin', linux: 'the Trash of your computer' },
   /** Why a feature is not usable here, per feature and reason code (features.*.reason). */
   reason: {
     chat: {

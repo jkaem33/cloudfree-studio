@@ -553,11 +553,17 @@ function sections(): { title: string; col: 1 | 2; rows: Row[] }[] {
       rows: [
         { keys: <><K>{MOD}</K><K>↵</K></>, text: t('shell.keys.row.generate') },
         { keys: <K>↑</K>, text: t('shell.keys.row.earlierPrompt') },
+        { keys: <>{word('rightClick')}{or}<K>⇧</K><K>F10</K></>, text: t('shell.keys.row.imageMenu') },
+      ],
+    },
+    {
+      title: t('shell.keys.sec.select'),
+      col: 1,
+      rows: [
         { keys: <><K>{MOD}</K>{word('click')}{or}<K>⇧</K><K>{space}</K></>, text: t('shell.keys.row.selectToggle') },
         { keys: <><K>↵</K>{or}<K>{space}</K></>, text: t('shell.keys.row.selectMore') },
         { keys: <><K>⇧</K>{word('click')}</>, text: t('shell.keys.row.selectRange') },
         ...own('image'),
-        { keys: <>{word('rightClick')}{or}<K>⇧</K><K>F10</K></>, text: t('shell.keys.row.imageMenu') },
         { keys: <K>⌫</K>, text: t('shell.keys.row.selectionTrash') },
         { keys: <><K>{MOD}</K><K>Z</K></>, text: t('shell.keys.row.undoTrash') },
         { keys: <K>esc</K>, text: t('shell.keys.row.clearSelection') },

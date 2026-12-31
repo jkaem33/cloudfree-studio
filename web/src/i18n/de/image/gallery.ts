@@ -37,6 +37,7 @@ export const gallery: Shape<typeof en> = {
   favorite: 'Favorit',
   noFavorite: 'Kein Favorit',
   toProject: 'Ins Projekt …',
+  asZip: 'als ZIP',
   clearSelectionEsc: 'Auswahl aufheben (Esc)',
   moveTitle: { one: '{count} Bild in ein Projekt', other: '{count} Bilder in ein Projekt' },
   change: 'Bild ändern',

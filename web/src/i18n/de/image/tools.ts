@@ -5,6 +5,7 @@ export const tools: Shape<typeof en> = {
   download: {
     label: 'Herunterladen',
     title: 'Bild als Datei sichern',
+    titleMany: 'Bilder zusammen als ZIP sichern',
     withMeta: 'Mit Beschreibung in der Datei',
     withMetaHint: 'für dich',
     withoutMeta: 'Nur das Bild',

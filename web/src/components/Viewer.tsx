@@ -934,7 +934,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                     </button>
                   )}
                   {img.art !== 'hochskalieren' && !failed && <UpscaleMenu img={img} />}
-                  <DownloadMenu img={img} />
+                  <DownloadMenu ids={[img.id]} />
                   {!failed && <LayerEditor key={img.id} draft={img.id} url={imageUrl(img)} source={img.id} icon={<Layers {...ICON} />} />}
                   {more.length === 1 && (
                     <button type="button" className="btn btn--secondary" disabled={more[0].disabled} onClick={more[0].onSelect}>

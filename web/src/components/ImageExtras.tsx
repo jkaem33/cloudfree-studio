@@ -4,14 +4,15 @@ import { api } from '../api/client'
 import type { Figur, StudioImage, TrashItem } from '../api/types'
 import { errorText, useStudio, type DraftVorlage } from '../state/studio'
 import { VORLAGE, approx, chatDate, nearestSize, shownPart, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
-import type { MenuEntry } from './ChatExtras'
+import { MenuButton, type MenuEntry } from './ChatExtras'
 import { FileField } from './FileField'
 import { EditModel } from './ViewerTools'
-import { ErrorNote, IconButton, Segmented, Spinner, cx, useToast, useToastHost } from './ui'
+import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useToast, useToastHost } from './ui'
 import { useT } from '../i18n'
-import { fixableOnModelsPage, imageAbilities } from '../lib/platform'
+import { binName, fixableOnModelsPage, imageAbilities } from '../lib/platform'
 import { useUnsaved } from '../lib/unsaved'
 import { openSettingsAt } from '../state/more'
+import { formatBytes } from '../lib/models'
 
 /* ---------- search over the whole gallery (header of the Image pane) ---------- */
 
@@ -136,31 +137,82 @@ export function StarRating({ img }: { img: StudioImage }) {
   )
 }
 
-/* ---------- trash view: restore instead of confirm dialogs ---------- */
+/** Only the pictures with this many stars or more. Not there while no picture has one. */
+export function StarFilter() {
+  const t = useT()
+  const { view, setView, gallery } = useStudio()
+  if (!view.sterne && !gallery.counts?.sterne) return null
+  const from = (n: number) => t(n === 5 ? 'image.extras.stars.five' : 'image.extras.stars.from', { count: n })
+  return (
+    <MenuButton
+      label={view.sterne ? t('image.extras.stars.filterOn', { what: from(view.sterne) }) : t('image.extras.stars.filter')}
+      title={t('image.extras.stars.filter')}
+      className={cx('icon-btn star-filter', view.sterne > 0 && 'is-on')}
+      items={[0, 3, 4, 5].map((n) => ({
+        key: String(n),
+        label: n ? from(n) : t('image.extras.stars.all'),
+        checked: view.sterne === n,
+        onSelect: () => setView({ sterne: n }),
+      }))}
+    >
+      <Star width={18} height={18} strokeWidth={1.75} aria-hidden />
+      {view.sterne > 0 && <span className="star-filter__count">{view.sterne === 5 ? '5' : `${view.sterne}+`}</span>}
+    </MenuButton>
+  )
+}
+
+/* ---------- trash view: back into the gallery, or into the trash of the computer ---------- */
 
 export function TrashView() {
   const t = useT()
-  const { trash, reloadTrash, restoreImage, connection } = useStudio()
+  const { trash, reloadTrash, restoreImage, connection, status } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState<string | null>(null)
+  /** The question what leaves Studio: one picture, or all that are here. */
+  const [asked, setAsked] = useState<TrashItem[] | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const emptyHeading = useRef<HTMLHeadingElement>(null)
   const loading = !trash.loaded && !trash.error && connection !== 'offline'
+  const bin = binName(status?.features)
+  /** The picture leaves with its buttons: focus moves to the next one, or to the empty state. */
+  const focusNext = (gone: TrashItem) => {
+    const at = trash.items.findIndex((x) => x.id === gone.id)
+    const neighbour = trash.items.length > 1 ? (trash.items[at + 1] ?? trash.items[at - 1]) : null
+    return () =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() =>
+          (neighbour ? document.querySelector<HTMLButtonElement>(`[data-restore="${CSS.escape(neighbour.id)}"]`) : emptyHeading.current)?.focus(),
+        ),
+      )
+  }
+  const close = () => {
+    setAsked(null)
+    setFailed(null)
+  }
+  const remove = async (items: TrashItem[]) => {
+    setBusy('remove')
+    setFailed(null)
+    const focus = items.length === 1 ? focusNext(items[0]) : () => requestAnimationFrame(() => requestAnimationFrame(() => emptyHeading.current?.focus()))
+    try {
+      const { count, folder } = await api.emptyTrash(items.map((i) => i.id))
+      await reloadTrash()
+      close()
+      if (folder) toast(t('image.extras.trash.noBin', { folder }), 'error')
+      else toast(t('image.extras.trash.removed', { count, bin }))
+      focus()
+    } catch (err) {
+      setFailed(errorText(err))
+    } finally {
+      setBusy(null)
+    }
+  }
   const restore = async (item: TrashItem) => {
     setBusy(item.id)
-    // the restored tile leaves with its button: focus moves to the next one (or the empty state)
-    const at = trash.items.findIndex((x) => x.id === item.id)
-    const neighbour = trash.items[at + 1] ?? trash.items[at - 1]
+    const focus = focusNext(item)
     try {
       const img = await restoreImage(item.id)
       toast(t('image.extras.trash.restored', { sheet: img.sheet ?? t('image.extras.trash.image') }))
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          const next = neighbour
-            ? document.querySelector<HTMLButtonElement>(`[data-restore="${CSS.escape(neighbour.id)}"]`)
-            : emptyHeading.current
-          next?.focus()
-        }),
-      )
+      focus()
     } catch (err) {
       toast(t('image.extras.trash.restoreFailed', { error: errorText(err) }), 'error')
       void reloadTrash()
@@ -191,13 +243,18 @@ export function TrashView() {
         )}
         {trash.items.length > 0 && (
           <>
-            <p className="trash__note">
-              {t('image.extras.trash.note')}{' '}
-              {trash.folder && <>{t('image.extras.trash.folder', { folder: trash.folder })}{' '}</>}
-              <button type="button" className="link-btn" onClick={() => openSettingsAt(t('shell.settings.trash.title'))}>
-                {t('image.extras.trash.deadline')}
+            <div className="video-trash__head">
+              <p className="trash__note">
+                {t('image.extras.trash.note')}{' '}
+                <button type="button" className="link-btn" onClick={() => openSettingsAt(t('shell.settings.trash.title'))}>
+                  {t('image.extras.trash.deadline')}
+                </button>
+              </p>
+              <button type="button" className="btn btn--secondary btn--sm" disabled={!!busy} onClick={() => setAsked(trash.items)}>
+                <Trash2 width={14} height={14} strokeWidth={1.75} aria-hidden />
+                {t('image.extras.trash.emptyAll')}
               </button>
-            </p>
+            </div>
             <ul className="feed__grid trash__grid">
               {trash.items.map((item) => (
                 <li
@@ -205,18 +262,30 @@ export function TrashView() {
                   className="feed__item feed__item--image"
                   style={{ '--ar': item.width > 0 && item.height > 0 ? item.width / item.height : 1216 / 896 } as CSSProperties}
                 >
-                  <TrashTile item={item} busy={busy === item.id} onRestore={() => restore(item)} />
+                  <TrashTile item={item} busy={busy === item.id} onRestore={() => restore(item)} onRemove={() => setAsked([item])} />
                 </li>
               ))}
             </ul>
           </>
         )}
       </div>
+      <ConfirmDialog
+        open={!!asked}
+        title={asked?.length === 1 ? t('image.extras.trash.removeTitle', { sheet: asked[0].sheet ?? t('image.extras.trash.image') }) : t('image.extras.trash.emptyAllTitle')}
+        confirmLabel={t(asked?.length === 1 ? 'image.extras.trash.remove' : 'image.extras.trash.emptyAll')}
+        danger
+        busy={busy === 'remove'}
+        error={failed}
+        onConfirm={() => void remove(asked!)}
+        onCancel={close}
+      >
+        {t('image.extras.trash.removeText', { count: asked?.length ?? 0, size: formatBytes(asked?.reduce((sum, i) => sum + (i.bytes ?? 0), 0) ?? 0), bin })}
+      </ConfirmDialog>
     </div>
   )
 }
 
-function TrashTile({ item, busy, onRestore }: { item: TrashItem; busy: boolean; onRestore: () => void }) {
+function TrashTile({ item, busy, onRestore, onRemove }: { item: TrashItem; busy: boolean; onRestore: () => void; onRemove: () => void }) {
   const t = useT()
   const [missing, setMissing] = useState(false)
   const sheet = item.sheet ?? t('image.extras.trash.image')
@@ -230,6 +299,9 @@ function TrashTile({ item, busy, onRestore }: { item: TrashItem; busy: boolean; 
       ) : (
         <img src={item.thumb_url} alt="" loading="lazy" decoding="async" width={item.width} height={item.height} onError={() => setMissing(true)} />
       )}
+      <button type="button" className="trash__remove" disabled={busy} onClick={onRemove} title={t('image.extras.trash.remove')} aria-label={t('image.extras.trash.removeOne', { sheet })}>
+        <Trash2 width={15} height={15} strokeWidth={1.75} aria-hidden />
+      </button>
       <span className="trash__foot">
         <span className="trash__meta">
           <span className="trash__sheet">{sheet}</span>

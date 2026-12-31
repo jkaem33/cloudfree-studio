@@ -36,6 +36,12 @@ export function startCommand(): string {
   return typeof navigator !== 'undefined' && /Win/.test(navigator.platform || navigator.userAgent) ? '.\\start.ps1' : './start.sh'
 }
 
+/** The trash of the computer, in the words of its system. German puts "in den" or "im" in front. */
+export function binName(features: Pick<Features, 'platform'> | null | undefined): string {
+  const os = features?.platform?.os ?? 'macos'
+  return t(`platform.bin.${os === 'macos' || os === 'windows' ? os : 'linux'}`)
+}
+
 /** Is the feature off on this platform in this version (not something a download fixes)? */
 export function offPlatform(f: Pick<FeatureState, 'supported' | 'reason'> | null | undefined): boolean {
   if (!f) return false

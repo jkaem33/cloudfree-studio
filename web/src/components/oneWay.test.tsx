@@ -189,16 +189,16 @@ describe('no final or refine action', () => {
 
   it.each([['a new image', image], ['an old final', old]])('in the gallery menu of %s', async (_, make) => {
     await show(<TileMenu target={{ img: make(), x: 0, y: 0, from: null }} selection={null} selected={false}
-      onClose={no} onOpen={no} onUsePrompt={no} onToggleSelect={no} onClearSelection={no} onTrashed={no} />)
+      onClose={no} onOpen={no} onUsePrompt={no} onToggleSelect={no} onClearSelection={no} onMove={no} onTrashed={no} />)
     expect(button('New picture with this description')).toBeDefined()
     expect(button('More like this')).toBeDefined()
     expect(words()).not.toMatch(QUALITY)
   })
 
   it('for several selected images', async () => {
-    await show(<><SelectionBar ids={['one', 'old']} allCount={3} onSelectAll={no} onClear={no} onTrashed={no} />
+    await show(<><SelectionBar ids={['one', 'old']} allCount={3} onSelectAll={no} onClear={no} onMove={no} onTrashed={no} />
       <TileMenu target={{ img: old(), x: 0, y: 0, from: null }} selection={['one', 'old']} selected
-        onClose={no} onOpen={no} onUsePrompt={no} onToggleSelect={no} onClearSelection={no} onTrashed={no} /></>)
+        onClose={no} onOpen={no} onUsePrompt={no} onToggleSelect={no} onClearSelection={no} onMove={no} onTrashed={no} /></>)
     expect(host.querySelector('.select-bar')).not.toBeNull()
     expect(words()).not.toMatch(QUALITY)
   })

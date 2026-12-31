@@ -112,14 +112,14 @@ interface GalleryState {
 export interface GalleryView {
   filter: GalleryFilter
   q: string
+  /** Only images with at least this many stars; 0: all. */
+  sterne: number
   /** Active project: the gallery shows only its images, new jobs belong to it (null = all). */
   projekt: string | null
 }
 
 interface TrashState {
   items: TrashItem[]
-  /** Where these pictures lie on the disk; missing before the first answer. */
-  folder?: string
   loaded: boolean
   loading: boolean
   error: string | null
@@ -284,6 +284,7 @@ function loadDraft(): Draft {
 function viewQuery(v: GalleryView): ImageQuery {
   const q: ImageQuery = { q: v.q }
   if (v.filter === 'favoriten') q.favorit = true
+  if (v.sterne) q.sterne = v.sterne
   if (v.projekt) q.projekt = v.projekt
   return q
 }
@@ -309,7 +310,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     error: null,
     counts: null,
   })
-  const [view, setViewState] = useState<GalleryView>(() => ({ filter: shelfIn('/bild'), q: '', projekt: storedProjekt() }))
+  const [view, setViewState] = useState<GalleryView>(() => ({ filter: shelfIn('/bild'), q: '', sterne: 0, projekt: storedProjekt() }))
   const viewRef = useRef(view)
   viewRef.current = view
   /** Every reload gets a number; an answer for an older view is dropped. */
@@ -405,7 +406,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       const known = g.images.some((i) => i.id === img.id)
       let images = g.images
       let total = g.total
-      if (!known && matchesView(img, v.filter, v.q, v.projekt)) {
+      if (!known && matchesView(img, v.filter, v.q, v.projekt, v.sterne)) {
         images = insertSorted(images, img)
         if (total != null) total += 1
       }
@@ -415,6 +416,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
               ...g.counts,
               alle: g.counts.alle + 1,
               favoriten: g.counts.favoriten + (img.favorit ? 1 : 0),
+              sterne: (g.counts.sterne ?? 0) + (img.sterne ? 1 : 0),
             }
           : g.counts
       return images === g.images && counts === g.counts ? g : { ...g, images, total, counts }
@@ -428,19 +430,24 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     const v = viewRef.current
     setGallery((g) => {
       const old = g.images.find((i) => i.id === img.id)
-      const fits = matchesView(img, v.filter, v.q, v.projekt)
+      const fits = matchesView(img, v.filter, v.q, v.projekt, v.sterne)
       let images = g.images
       let total = g.total
       if (old && fits) images = images.map((i) => (i.id === img.id ? { ...i, ...img } : i))
       else if (old && !fits) {
         images = images.filter((i) => i.id !== img.id)
         if (total != null) total = Math.max(0, total - 1)
-      } else if (!old && fits && v.filter === 'favoriten') {
+      } else if (!old && fits && (v.filter === 'favoriten' || v.sterne)) {
         images = insertSorted(images, img)
         if (total != null) total += 1
       }
       const wasFav = old ? !!old.favorit : !img.favorit
-      const counts = g.counts && wasFav !== !!img.favorit ? { ...g.counts, favoriten: g.counts.favoriten + (img.favorit ? 1 : -1) } : g.counts
+      const rated = g.counts?.sterne ?? 0
+      const counts = g.counts && {
+        ...g.counts,
+        favoriten: g.counts.favoriten + (wasFav === !!img.favorit ? 0 : img.favorit ? 1 : -1),
+        sterne: old ? rated + Number(!!img.sterne) - Number(!!old.sterne) : Math.max(rated, Number(!!img.sterne)),
+      }
       return { ...g, images, total, counts }
     })
   }, [])
@@ -455,6 +462,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
               ...g.counts,
               alle: Math.max(0, g.counts.alle - 1),
               favoriten: Math.max(0, g.counts.favoriten - (old.favorit ? 1 : 0)),
+              sterne: Math.max(0, (g.counts.sterne ?? 0) - (old.sterne ? 1 : 0)),
               papierkorb: g.counts.papierkorb + 1,
             }
           : g.counts
@@ -583,8 +591,8 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const reloadTrash = useCallback(async () => {
     setTrash((t) => ({ ...t, loading: true, error: null }))
     try {
-      const { items, folder } = await api.trash()
-      setTrash({ items, folder, loaded: true, loading: false, error: null })
+      const items = await api.trash()
+      setTrash({ items, loaded: true, loading: false, error: null })
       setGallery((g) => (g.counts && g.counts.papierkorb !== items.length ? { ...g, counts: { ...g.counts, papierkorb: items.length } } : g))
     } catch (err) {
       setTrash((t) => ({ ...t, loading: false, error: errorText(err) }))
@@ -594,8 +602,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const setView = useCallback(
     (patch: Partial<GalleryView>) => {
       const next = { ...viewRef.current, ...patch }
-      if (next.filter === viewRef.current.filter && next.q === viewRef.current.q && next.projekt === viewRef.current.projekt) return
-      if (next.projekt !== viewRef.current.projekt) storeProjekt(next.projekt)
+      const now = viewRef.current
+      if (next.filter === now.filter && next.q === now.q && next.sterne === now.sterne && next.projekt === now.projekt) return
+      if (next.projekt !== now.projekt) storeProjekt(next.projekt)
       viewRef.current = next
       setViewState(next)
       // the old list never shows under the new view: start empty and load

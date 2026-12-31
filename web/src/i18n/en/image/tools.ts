@@ -3,6 +3,7 @@ export const tools = {
   download: {
     label: 'Download',
     title: 'Save the picture as a file',
+    titleMany: 'Save the pictures together as a ZIP',
     withMeta: 'With the description in the file',
     withMetaHint: 'for you',
     withoutMeta: 'Only the picture',

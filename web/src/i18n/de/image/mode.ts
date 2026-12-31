@@ -47,6 +47,8 @@ export const mode: Shape<typeof en> = {
     emptyProjectTitle: 'Noch keine Bilder in „{name}“',
     emptySearchTitle: 'Nichts gefunden für „{query}“',
     emptyFavoritesTitle: 'Noch keine Favoriten',
+    emptyStarsTitle: 'Kein Bild mit so vielen Sternen',
+    emptyStarsText: 'Öffne ein Bild und gib ihm Sterne. Dann findest du es hier wieder.',
     emptyTitle: 'Noch keine Bilder',
     emptyProjectStyleText: 'Neue Bilder gehören automatisch zu diesem Projekt und bekommen seinen Bildstil. Vorhandene holst du unter „Alle Projekte“: auswählen, dann „Ins Projekt …“.',
     emptyProjectText: 'Neue Bilder gehören automatisch zu diesem Projekt. Vorhandene holst du unter „Alle Projekte“: auswählen, dann „Ins Projekt …“.',

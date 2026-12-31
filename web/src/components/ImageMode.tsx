@@ -43,9 +43,9 @@ import { ChipMenu, MenuButton, NOTHING, type MenuEntry } from './ChatExtras'
 import { FilePicker } from './FileField'
 import { ModelPill } from './ModelPill'
 import { FailedCard, QueueBlock, RunningTile } from './Jobs'
-import { FigurenDialog, GallerySearch, PHOTO_ACCEPT, PhotoModel, TrashView, VorlageCard, useFigureItems, useFiguren, usePhotoUpload, variantLabel } from './ImageExtras'
+import { FigurenDialog, GallerySearch, StarFilter, PHOTO_ACCEPT, PhotoModel, TrashView, VorlageCard, useFigureItems, useFiguren, usePhotoUpload, variantLabel } from './ImageExtras'
 import { SelectionBar, TileMenu, useBulkActions, type MenuTarget } from './GalleryTools'
-import { ProjektTag, useActiveProjekt } from './Projects'
+import { ProjektPicker, ProjektTag, useActiveProjekt } from './Projects'
 import { isTypingTarget, pressed } from '../lib/shortcuts'
 import { DictateChip } from './Dictation'
 import { useDock } from '../lib/underlap'
@@ -134,6 +134,12 @@ interface Selection {
   order: React.MutableRefObject<string[]>
 }
 
+/** The project all of these are in (null: none, undefined: mixed). */
+function projectOf(ids: string[], images: StudioImage[]) {
+  const found = new Set(ids.map((id) => images.find((i) => i.id === id)?.projekt_id ?? null))
+  return found.size === 1 ? [...found][0] : undefined
+}
+
 export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton, drawerOpen, onOpenDrawer, onNewImage, onUsePrompt }: Props) {
   const t = useT()
   const lang = useLang()
@@ -142,6 +148,8 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
   const anchor = useRef<string | null>(null)
   const order = useRef<string[]>([])
   const [menu, setMenu] = useState<MenuTarget | null>(null)
+  /** Pictures that go into a project, while it is chosen. */
+  const [moving, setMoving] = useState<string[]>([])
   const [selectNote, setSelectNote] = useState('')
   const clearSelection = () => {
     anchor.current = null
@@ -152,7 +160,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
     anchor.current = null
     setSelected((s) => (s.size ? new Set() : s))
     setMenu(null)
-  }, [filter, view.q, active])
+  }, [filter, view.q, view.sterne, active])
   // images that left the gallery (trash elsewhere, another tab) leave the selection
   useEffect(() => {
     setSelected((s) => {
@@ -255,13 +263,14 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
   const compact = useMediaQuery(PHONE_QUERY)
   const { projekt } = useActiveProjekt()
   const searching = !!view.q.trim()
+  const narrowed = searching || view.sterne > 0
   const viewCount = gallery.counts?.[filter]
-  const count = filter === 'papierkorb' ? (trash.loaded ? trash.items.length : null) : searching ? gallery.total : (viewCount ?? gallery.total)
+  const count = filter === 'papierkorb' ? (trash.loaded ? trash.items.length : null) : narrowed ? gallery.total : (viewCount ?? gallery.total)
   // first run: nothing made, nothing in progress. The composer sits in the middle with the invitation.
   const firstRun =
     gallery.loaded &&
     filter === 'alle' &&
-    !searching &&
+    !narrowed &&
     // inside a project an empty gallery is no first run: Studio has images elsewhere
     !view.projekt &&
     gallery.images.length === 0 &&
@@ -284,7 +293,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
         )}
         <h1 className="pane-head__title">
           {searching ? t(`image.mode.search.${filter}`) : t(`image.mode.filter.${filter}`)}
-          {count != null && (count > 0 || searching) && (
+          {count != null && (count > 0 || narrowed) && (
             <span className="pane-head__count">
               <span className="sr-only">: </span>
               {integer(count)}
@@ -293,6 +302,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
         </h1>
         <ProjektTag projekt={projekt} />
         {!compact && <GallerySearch />}
+        {filter !== 'papierkorb' && <StarFilter />}
         <ModelPill stream={stream} compact={compact} mode="bild" />
         {compact && (
           <IconButton label={t('image.mode.pane.newImage')} onClick={onNewImage}>
@@ -315,6 +325,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
             // the bar goes away: keep keyboard focus in the gallery
             requestAnimationFrame(() => document.querySelector<HTMLElement>('.feed [data-image-id]')?.focus({ preventScroll: true }))
           }}
+          onMove={() => setMoving([...selected])}
           onTrashed={focusAfter}
         />
       )}
@@ -341,9 +352,18 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
             })
           }}
           onClearSelection={clearSelection}
+          onMove={setMoving}
           onTrashed={focusAfter}
         />
       )}
+      <ProjektPicker
+        open={moving.length > 0}
+        title={t('image.gallery.moveTitle', { count: moving.length })}
+        current={projectOf(moving, gallery.images)}
+        imageIds={moving}
+        onClose={() => setMoving([])}
+        onDone={clearSelection}
+      />
       <p className="sr-only" role="status">
         {selectNote}
       </p>
@@ -535,7 +555,7 @@ function Feed({
 
   // jobs show where their image will land: in All images, not in Favorites or a search
   const searching = !!view.q.trim()
-  const showsJobs = !searching && filter === 'alle'
+  const showsJobs = !searching && !view.sterne && filter === 'alle'
   // the server filtered and searched; variants of one group read 1, 2, 3, 4 from left to right
   const list = useMemo(() => orderGroups(gallery.images), [gallery.images])
 
@@ -634,9 +654,9 @@ function Feed({
   const initialLoading = !gallery.loaded && !gallery.error && connection !== 'offline'
   const loadFailed = !gallery.loaded && (!!gallery.error || connection === 'offline')
   const filterEmpty =
-    gallery.loaded && (filter !== 'alle' || searching || !!view.projekt) && list.length === 0 && !gallery.nextCursor && pendingCount === 0
+    gallery.loaded && (filter !== 'alle' || searching || view.sterne > 0 || !!view.projekt) && list.length === 0 && !gallery.nextCursor && pendingCount === 0
   const { projekt } = useActiveProjekt()
-  const inProject = !!projekt && filter === 'alle' && !searching
+  const inProject = !!projekt && filter === 'alle' && !searching && !view.sterne
 
   return (
     <div className="feed-scroll">
@@ -668,6 +688,8 @@ function Feed({
                 ? t('image.mode.feed.emptyProjectTitle', { name: projekt.name })
                 : searching
                 ? t('image.mode.feed.emptySearchTitle', { query: view.q.trim() })
+                : view.sterne
+                ? t('image.mode.feed.emptyStarsTitle')
                 : filter === 'favoriten'
                   ? t('image.mode.feed.emptyFavoritesTitle')
                   : t('image.mode.feed.emptyTitle')}
@@ -679,6 +701,8 @@ function Feed({
                   : t('image.mode.feed.emptyProjectText')
                 : searching
                 ? t('image.mode.feed.emptySearchText')
+                : view.sterne
+                ? t('image.mode.feed.emptyStarsText')
                 : filter === 'favoriten'
                   ? t('image.mode.feed.emptyFavoritesText')
                   : t('image.mode.feed.emptyText')}
@@ -686,6 +710,11 @@ function Feed({
             {inProject && (
               <button type="button" className="btn btn--secondary btn--sm feed-empty__action" onClick={() => studio.setView({ projekt: null })}>
                 {t('image.mode.feed.showAllProjects')}
+              </button>
+            )}
+            {view.sterne > 0 && (
+              <button type="button" className="btn btn--secondary btn--sm feed-empty__action" onClick={() => studio.setView({ sterne: 0 })}>
+                {t('image.extras.stars.showAll')}
               </button>
             )}
           </div>
@@ -1022,13 +1051,15 @@ function ImageTile({
         {t('format.image')} {img.sheet ?? ''}
         {art ? `, ${art}` : ''}
         {variant ? t('image.mode.tile.variant', { variant }) : ''}
-        {img.favorit ? t('image.mode.tile.favorite') : ''}:{' '}
+        {img.favorit ? t('image.mode.tile.favorite') : ''}
+        {img.sterne ? `, ${t('image.extras.stars.star', { count: img.sterne })}` : ''}:{' '}
         <span lang={promptLang(img.prompt) ?? undefined}>{shortPrompt(img.prompt, 80)}</span>
         {missing ? t('image.mode.tile.imageFileMissing') : ''}
       </span>
       <span className="tile__meta" aria-hidden>
         {art && <span className="tag tag--art">{art}</span>}
         {variant && <span className="tag tag--variant">{variant}</span>}
+        {!!img.sterne && <span className="tag tag--stars">{'★'.repeat(img.sterne)}</span>}
         {img.sheet && <span className="tag tag--sheet">{img.sheet}</span>}
       </span>
       {img.favorit && (

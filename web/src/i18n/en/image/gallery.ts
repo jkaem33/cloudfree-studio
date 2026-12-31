@@ -35,6 +35,7 @@ export const gallery = {
   favorite: 'Favorite',
   noFavorite: 'Not a favorite',
   toProject: 'Add to project …',
+  asZip: 'as a ZIP',
   clearSelectionEsc: 'Clear selection (Esc)',
   moveTitle: { one: 'Move {count} image to a project', other: 'Move {count} images to a project' },
   change: 'Change this picture',

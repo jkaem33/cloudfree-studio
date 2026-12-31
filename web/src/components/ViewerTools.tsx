@@ -1,36 +1,37 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Brush, ChevronDown, Download, Eraser, Maximize, Undo2, WandSparkles, X } from 'lucide-react'
-import { downloadUrl } from '../api/client'
+import { downloadUrl, imagesZipUrl } from '../api/client'
 import type { StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
 import { approx, expectedChange, expectedKind, shrinksWhenChanged, shrinksWithMoreAround } from '../lib/format'
 import { editModel } from '../lib/models'
+import { downloadLink } from '../lib/chatExport'
 import { useModelList } from '../state/models'
 import { GetModel } from './GetModel'
 import { MenuButton } from './ChatExtras'
 import { ErrorNote, IconButton, Spinner, modKey, useToast } from './ui'
-import { useT } from '../i18n'
+import { getLang, useT } from '../i18n'
 import { englishFieldProps } from '../lib/promptTools'
 import { drawStroke, maskBlob, maskSize, type Change, type Stroke, type Where } from '../lib/changeDraft'
 import { upscaleProblem } from '../lib/platform'
 
 /* ---------- download (with or without metadata) and upscale ---------- */
 
-export function DownloadMenu({ img }: { img: StudioImage }) {
+/** One picture as it is, several as a ZIP. */
+export function downloadImages(ids: string[], details: boolean) {
+  downloadLink(ids.length > 1 ? imagesZipUrl(ids, details, getLang()) : downloadUrl({ id: ids[0] }, details))
+}
+
+/** Upward from the bar of the chosen pictures (`className`), down in the viewer. */
+export function DownloadMenu({ ids, className }: { ids: string[]; className?: string }) {
   const t = useT()
-  const go = (meta: boolean) => {
-    const a = document.createElement('a')
-    a.href = downloadUrl(img, meta)
-    a.download = ''
-    document.body.append(a)
-    a.click()
-    a.remove()
-  }
+  const go = (details: boolean) => downloadImages(ids, details)
   return (
     <MenuButton
       label={t('image.tools.download.label')}
-      title={t('image.tools.download.title')}
-      className="btn btn--secondary"
+      title={t(ids.length > 1 ? 'image.tools.download.titleMany' : 'image.tools.download.title')}
+      className={className ?? 'btn btn--secondary'}
+      placement={className ? 'up' : 'down'}
       items={[
         {
           key: 'mit',

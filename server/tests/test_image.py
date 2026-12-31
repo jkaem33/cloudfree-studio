@@ -10,6 +10,7 @@ import io
 import json
 import os
 import time
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -203,10 +204,28 @@ def test_filters_and_search_work_across_pages(tmp_path):
     assert store.list(q="fox night")["total"] == 1
     assert store.list(preset="final")["total"] == 2
     assert store.list(sterne=3)["total"] == 1
-    assert store.counts() == {"alle": 5, "gestapelt": 5, "entwurf": 3, "final": 2, "favoriten": 2, "papierkorb": 0}
+    assert store.counts() == {"alle": 5, "gestapelt": 5, "entwurf": 3, "final": 2, "favoriten": 2, "sterne": 1, "papierkorb": 0}
     # the favorite is in the .json
     raw = json.loads((store.dir / f"{ids[3]}.json").read_text())
     assert raw["favorit"] is True and raw["sterne"] == 4 and "url" not in raw
+
+
+def test_several_images_come_as_one_zip(client, settings):
+    ids = [draft(client, prompt=prompt)["image_id"] for prompt in ("a fox", "a bridge", "a cake")]
+    ask = lambda query: client.get(f"/api/images/zip?ids={','.join([ids[0], ids[1], ids[0], 'gone'])}{query}")  # noqa: E731
+    r = ask("&lang=de")
+    assert r.headers["content-type"] == "application/zip" and 'filename="Bilder aus Cloudfree Studio 2' in r.headers["content-disposition"]
+    full = zipfile.ZipFile(io.BytesIO(r.content))
+    single = client.get(f"/api/images/{ids[0]}/download")
+    names = full.namelist()
+    assert len(names) == 2 and f'"{names[0]}"' in single.headers["content-disposition"] and full.read(names[0]) == single.content
+    share = zipfile.ZipFile(io.BytesIO(ask("&metadaten=false").content))
+    assert "Description" not in image_tools.read_png_text(share.read(share.namelist()[1]))
+    # one that cannot be read is named, the others are there
+    (settings.bilder_dir / f"{ids[1]}.png").write_bytes(b"broken")
+    left = zipfile.ZipFile(io.BytesIO(ask("&metadaten=false&lang=en").content))
+    assert left.namelist() == [names[0], "README.txt"] and names[1][:-4] in left.read("README.txt").decode()
+    assert client.get("/api/images/zip?ids=gone").status_code == 404
 
 
 def test_patch_image_via_api(client):

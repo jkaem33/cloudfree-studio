@@ -440,9 +440,9 @@ def blocked(method, path):
     if managed() and path.startswith("/api/backup/") and path not in ("/api/backup/cancel", "/api/backup/seen"):
         return True
     # Saved content of the interface stays on the encrypted volume in every profile. "high" knows no transfer of all chats
-    # at once, and none of skills.
+    # or of many images at once, and none of skills.
     if (managed() and policy().get("profile") == "high" and path != "/api/workspace/state"
-            and (path.startswith(("/api/workspace/", "/api/videos", "/api/export", "/api/chat-import", "/api/pack"))
+            and (path.startswith(("/api/workspace/", "/api/videos", "/api/export", "/api/images/zip", "/api/chat-import", "/api/pack"))
                  or path.startswith("/api/skills/") and path.endswith(("/export", "/import")))):
         return True
     if path.startswith("/api/models/") and path.endswith(("/download", "/resume")) and path.split("/")[-2] in downloads():

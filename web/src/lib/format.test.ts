@@ -23,6 +23,9 @@ describe('gallery views on the client (mirror of the server filters)', () => {
     expect(matchesView(img(), 'favoriten')).toBe(false)
     expect(matchesView(img(), 'papierkorb')).toBe(false)
   })
+  it('keeps only pictures with enough stars', () => {
+    expect([undefined, 3, 4, 5].map((sterne) => matchesView(img({ sterne }), 'alle', '', null, 4))).toEqual([false, false, true, true])
+  })
   it('keeps only the active project\'s images (null = all projects)', () => {
     expect(matchesView(img({ projekt_id: 'p-0123456789' }), 'alle', '', 'p-0123456789')).toBe(true)
     expect(matchesView(img(), 'alle', '', 'p-0123456789')).toBe(false)

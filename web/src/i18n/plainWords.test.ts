@@ -23,7 +23,7 @@ const OLD_NAMES: Record<string, RegExp> = {
 
 // Words of the Mac. They may stand only in texts that the page shows on a Mac alone, or that name every system.
 const MAC_WORDS = /\bMacs?\b|MacBook|macOS|Finder|[⌘⌥]|Spotlight|caffeinate|Systemeinstellung|System Settings/
-const FOR_THE_MAC = ['shell.settings.notify.blockedMac', 'shell.settings.about.again.mac', 'shell.mic.blockedMac', 'models.reason.mlx_needs_apple_silicon', 'platform.os.macos', 'look.settings.modesOnlyApp']
+const FOR_THE_MAC = ['shell.settings.notify.blockedMac', 'shell.settings.about.again.mac', 'shell.mic.blockedMac', 'models.reason.mlx_needs_apple_silicon', 'platform.os.macos', 'platform.bin.macos', 'look.settings.modesOnlyApp']
 
 const shown = (dict: unknown) => texts(dict).filter(([key]) => !/^(find|models)\.words\.|settings\.words\.|voiceInstruction/.test(key))
 

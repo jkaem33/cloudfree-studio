@@ -9,6 +9,7 @@ export const platform: Shape<typeof en> = {
     linux: 'Linux',
     unknown: 'diesem System',
   },
+  bin: { macos: 'Papierkorb deines Macs', windows: 'Windows-Papierkorb', linux: 'Papierkorb deines Computers' },
   reason: {
     chat: {
       platform: 'Der Chat ist in dieser Version unter {os} nicht verfügbar.',

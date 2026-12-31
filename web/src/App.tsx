@@ -734,8 +734,8 @@ function Shell() {
     (id: string) => {
       setDrawerOpen(false)
       const job = studio.jobs.find((t) => t.job.id === id)?.job
-      // the job's tile sits in "Alle": leave favourites, trash and search
-      if (job && (filter !== 'alle' || studio.view.q)) studio.setView({ filter: 'alle', q: '' })
+      // the job's tile sits in "Alle": leave favourites, trash, stars and search
+      if (job && (filter !== 'alle' || studio.view.q || studio.view.sterne)) studio.setView({ filter: 'alle', q: '', sterne: 0 })
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
           const el = document.querySelector<HTMLElement>(`li[data-job-id="${CSS.escape(id)}"]`)

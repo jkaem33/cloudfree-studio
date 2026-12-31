@@ -4,15 +4,15 @@
  * the trash keeps everything, and the toast offers "Undo" like in the viewer.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { CircleCheck, Clapperboard, FolderInput, Grid2x2, ImageIcon, PencilLine, Star, StarOff, Trash2, WandSparkles, X } from 'lucide-react'
-import type { StudioImage } from '../api/types'
+import { CircleCheck, Clapperboard, Download, FolderInput, Grid2x2, ImageIcon, PencilLine, Star, StarOff, Trash2, WandSparkles, X } from 'lucide-react'
+import type { Status, StudioImage } from '../api/types'
 import { imageUrl } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
 import { basePrompt } from '../lib/format'
 import { useNameWithKeys } from './ShortcutKeys'
 import { IconButton, Kbd, Spinner, cx, modKey, undoHint, useToast } from './ui'
 import { useT } from '../i18n'
-import { ProjektPicker } from './Projects'
+import { DownloadMenu, downloadImages } from './ViewerTools'
 import { newVideo } from '../state/videos'
 
 const ICON = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
@@ -71,6 +71,9 @@ export function useBulkActions() {
   return { trash, favorite }
 }
 
+/** The strict profile of Enterprise gives out single pictures only. */
+const mayDownload = (status: Status | null, ids: string[]) => ids.length < 2 || status?.protection?.profile !== 'high'
+
 /** "Change this picture" from the gallery: the viewer opens with its panel (Viewer.tsx asks once). */
 let toChange: string | null = null
 export const askToChange = (id: string) => { toChange = id }
@@ -100,6 +103,7 @@ export function TileMenu({
   onUsePrompt,
   onToggleSelect,
   onClearSelection,
+  onMove,
   onTrashed,
 }: {
   target: MenuTarget
@@ -112,6 +116,8 @@ export function TileMenu({
   onUsePrompt: (img: StudioImage) => void
   onToggleSelect: (img: StudioImage) => void
   onClearSelection: () => void
+  /** Asks for the project they go to. */
+  onMove: (ids: string[]) => void
   /** Images left the gallery: the feed moves focus to a neighbour. */
   onTrashed: (ids: string[]) => void
 }) {
@@ -125,6 +131,13 @@ export function TileMenu({
   const { img } = target
 
   const edited = img.art === 'bearbeiten' || img.art === 'retusche'
+  const ids = selection ?? [img.id]
+  const keep: Entry[] = [
+    ...(mayDownload(studio.status, ids)
+      ? [{ key: 'download', label: t('image.tools.download.label'), icon: <Download {...ICON} />, hint: <span className="menu__hint-text">{t(selection ? 'image.gallery.asZip' : 'image.tools.download.withoutMeta')}</span>, run: () => downloadImages(ids, false) }]
+      : []),
+    { key: 'move', label: t('image.gallery.toProject'), icon: <FolderInput {...ICON} />, run: () => onMove(ids) },
+  ]
 
   const entries: Entry[] = []
   if (selection) {
@@ -137,6 +150,7 @@ export function TileMenu({
         icon: favs === selection.length ? <StarOff {...ICON} /> : <Star {...ICON} />,
         run: () => bulk.favorite(selection, favs !== selection.length),
       },
+      ...keep,
       {
         key: 'clear',
         label: t('image.gallery.clearSelection'),
@@ -196,6 +210,7 @@ export function TileMenu({
           }
         },
       },
+      ...keep,
       {
         key: 'select',
         label: selected ? t('image.gallery.deselect') : t('image.gallery.select'),
@@ -326,7 +341,7 @@ export function TileMenu({
           disabled={it.disabled}
           onClick={() => {
             // the action decides where focus goes (viewer, composer); otherwise back to the tile
-            onClose(!['open', 'change', 'video', 'film', 'prompt', 'trash'].includes(it.key))
+            onClose(!['open', 'change', 'video', 'film', 'prompt', 'move', 'trash'].includes(it.key))
             void Promise.resolve(it.run()).catch((err) => toast(errorText(err), 'error'))
           }}
         >
@@ -345,6 +360,7 @@ export function SelectionBar({
   allCount,
   onSelectAll,
   onClear,
+  onMove,
   onTrashed,
 }: {
   ids: string[]
@@ -352,18 +368,15 @@ export function SelectionBar({
   allCount: number
   onSelectAll: () => void
   onClear: () => void
+  onMove: () => void
   onTrashed: (ids: string[]) => void
 }) {
   const t = useT()
   const named = useNameWithKeys()
-  const { gallery } = useStudio()
+  const { gallery, status } = useStudio()
   const bulk = useBulkActions()
   const [busy, setBusy] = useState<'fav' | 'trash' | null>(null)
-  const [moving, setMoving] = useState(false)
   const favs = ids.filter((id) => gallery.images.find((i) => i.id === id)?.favorit).length
-  // the project the selection is in now (undefined: mixed)
-  const projekte = new Set(ids.map((id) => gallery.images.find((i) => i.id === id)?.projekt_id ?? null))
-  const current = projekte.size === 1 ? [...projekte][0] : undefined
   const allFavs = favs === ids.length
   const run = async (what: 'fav' | 'trash') => {
     setBusy(what)
@@ -402,10 +415,11 @@ export function SelectionBar({
           {busy === 'fav' ? <Spinner size={14} /> : allFavs ? <StarOff {...ICON} /> : <Star {...ICON} />}
           {t(allFavs ? 'image.gallery.noFavorite' : 'image.gallery.favorite')}
         </button>
-        <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy} onClick={() => setMoving(true)}>
+        <button type="button" className="btn btn--ghost btn--sm" disabled={!!busy} onClick={onMove}>
           <FolderInput {...ICON} />
           {t('image.gallery.toProject')}
         </button>
+        {mayDownload(status, ids) && <DownloadMenu ids={ids} className="btn btn--ghost btn--sm" />}
         <button type="button" className="btn btn--ghost-danger btn--sm" disabled={!!busy} onClick={() => run('trash')}>
           {busy === 'trash' ? <Spinner size={14} /> : <Trash2 {...ICON} />}
           {t('image.gallery.toTrash')}
@@ -415,14 +429,6 @@ export function SelectionBar({
           <X width={16} height={16} aria-hidden />
         </IconButton>
       </div>
-      <ProjektPicker
-        open={moving}
-        title={t('image.gallery.moveTitle', { count: ids.length })}
-        current={current}
-        imageIds={ids}
-        onClose={() => setMoving(false)}
-        onDone={() => onClear()}
-      />
     </div>
   )
 }

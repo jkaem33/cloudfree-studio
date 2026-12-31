@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mimetypes
 import os
 import platform as _platform
 import secrets
@@ -87,7 +88,7 @@ from .engine import (
     read_releases,
 )
 from .events import EventBus, sse
-from .export import export_name, full_title, iter_export
+from .export import export_name, full_title, images_name, iter_export, iter_images
 from .chat_html import chat_html, file_names as html_file_names, load_image
 from .chat_meter import chat_meter
 from . import local_api as local_api_module
@@ -3345,6 +3346,19 @@ def create_app(
             raise HTTPException(404, msg("app.bulk_none"))
         return {"aktion": body.aktion, "ok": ok, "fehlt": missing, "images": changed}
 
+    @app.get("/api/images/zip")
+    async def download_images(ids: str = Query(min_length=1, max_length=60_000), metadaten: bool = True,
+                              lang: Literal["en", "de"] | None = None):
+        """Several images as one ZIP; `ids` with commas, `metadaten` as for one."""
+        chosen = [(image, path) for i in dict.fromkeys(ids.split(","))
+                  if (image := studio.images.get(i)) and (path := studio.images.media_path(image["file"]))]
+        if not chosen:
+            raise HTTPException(404, msg("app.bulk_none"))
+        return StreamingResponse(
+            iter_images(chosen, metadaten, lang), media_type="application/zip",
+            headers=download_headers((name := images_name(lang=lang), name)),
+        )
+
     @app.get("/api/images/{image_id}")
     async def get_image(image_id: str):
         image = studio.images.get(image_id)
@@ -3379,30 +3393,13 @@ def create_app(
         path = studio.images.media_path(image["file"]) if image else None
         if image is None or path is None:
             raise HTTPException(404, msg("app.image_not_found"))
-        suffix = os.path.splitext(image["file"])[1].lower() or ".png"
-        name = image_tools.download_name(image, ".png" if suffix == ".png" else suffix)
-        if suffix != ".png" and metadaten:
-            return FileResponse(path, filename=name, headers={"Cache-Control": "no-store"})
-
-        def build() -> bytes:
-            data = path.read_bytes()
-            if suffix != ".png":
-                # JPEG/WebP (older imports): lossless as PNG without EXIF, XMP and ICC
-                return image_tools.clean_png_from_image(data)
-            if not metadaten:
-                return image_tools.strip_png_metadata(data)
-            if "Description" in image_tools.read_png_text(data):
-                return data
-            return image_tools.add_png_text(data, image_tools.metadata_items(image))
-
         try:
-            data = await asyncio.to_thread(build)
+            data = await asyncio.to_thread(image_tools.download_bytes, image, path, metadaten)
         except image_tools.BildwerkError as exc:
             log.warning("Could not prepare image %s as PNG", image_id, exc_info=exc)
             raise HTTPException(422, msg("app.image_unreadable")) from exc
-        if not metadaten:
-            name = os.path.splitext(name)[0] + msg("app.no_metadata_suffix") + ".png"
-        return Response(data, media_type="image/png", headers={
+        name = image_tools.download_name(image, path.suffix.lower() if metadaten else msg("app.no_metadata_suffix") + ".png")
+        return Response(data, media_type=mimetypes.guess_type(name)[0] or "application/octet-stream", headers={
             "Content-Disposition": f'attachment; filename="{name}"',
             "Cache-Control": "no-store",
         })
@@ -3470,7 +3467,7 @@ def create_app(
     # ---- Trash (images) ------------------------------------------------------
     @app.get("/api/papierkorb")
     async def list_trash():
-        return {"items": await asyncio.to_thread(studio.images.trash_list), "folder": str(studio.settings.images_trash_dir)}
+        return {"items": await asyncio.to_thread(studio.images.trash_list)}
 
     @app.post("/api/papierkorb/behalten")
     async def keep_trash():

@@ -280,6 +280,7 @@ export const api = {
     const q = new URLSearchParams({ limit: String(limit) })
     if (cursor) q.set('cursor', cursor)
     if (query.favorit) q.set('favorit', 'true')
+    if (query.sterne) q.set('sterne', String(query.sterne))
     if (query.q?.trim()) q.set('q', query.q.trim())
     if (query.projekt) q.set('projekt', query.projekt)
     const data = await json<unknown>(`/api/images?${q}`, { signal })
@@ -310,9 +311,11 @@ export const api = {
     json<{ group: string; jobs: Job[]; photo_kept: boolean }>(`/api/images/${encodeURIComponent(id)}/aehnliche`, { method: 'POST' }),
   editImage: (id: string, anweisung: string, maskId?: string | null) =>
     json<Job>(`/api/images/${encodeURIComponent(id)}/aendern`, body(maskId ? { anweisung, mask_id: maskId } : { anweisung })),
-  trash: () => json<{ items: TrashItem[]; folder?: string }>('/api/papierkorb'),
+  trash: async () => (await json<{ items: TrashItem[] }>('/api/papierkorb')).items,
   /** Back from the trash; accepts the trash entry id or the old image id. */
   restoreImage: (id: string) => json<StudioImage>(`/api/papierkorb/${encodeURIComponent(id)}/wiederherstellen`, { method: 'POST' }),
+  /** These images leave Studio, into the trash of the computer. `folder`: where they lie instead when this drive has none. */
+  emptyTrash: (ids: string[]) => json<{ count: number; folder: string | null }>('/api/papierkorb/leeren', body({ ids })),
   /** Keep the images the trash deadline has announced: it starts over for them. */
   keepTrash: () => json<{ count: number }>('/api/papierkorb/behalten', { method: 'POST' }),
   /** Own photo (PNG, JPEG, WebP, HEIC) or a painted mask (PNG) as raw body; stored without EXIF/GPS. */
@@ -416,6 +419,8 @@ export type BulkAction = 'papierkorb' | 'favorit' | 'kein_favorit' | 'wiederhers
 
 export interface ImageQuery {
   favorit?: boolean
+  /** Only images with at least this many stars. */
+  sterne?: number
   q?: string
   /** Only this project's images (counts too). */
   projekt?: string
@@ -425,6 +430,11 @@ export interface ImageQuery {
 export function downloadUrl(img: Pick<StudioImage, 'id'>, metadaten = true): string {
   const base = `/api/images/${encodeURIComponent(img.id)}/download`
   return metadaten ? base : `${base}?metadaten=false`
+}
+
+/** Several images as one ZIP, each as `downloadUrl` gives it. */
+export function imagesZipUrl(ids: string[], metadaten: boolean, lang: 'en' | 'de'): string {
+  return `/api/images/zip?lang=${lang}${metadaten ? '' : '&metadaten=false'}&ids=${ids.map(encodeURIComponent).join(',')}`
 }
 
 /** Download link for the export archive (streamed ZIP, never secrets). */

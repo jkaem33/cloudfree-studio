@@ -287,7 +287,7 @@ export const models: Shape<typeof en> = {
     replaceCut: "Aktuellen Schnitt ersetzen? Ungespeicherte Änderungen gehen verloren.",
     badCut: "Projekt unlesbar. Prüfe Dateiformat, Spuren und Medien.",
     clip_pan: "Links oder rechts",
-    timelineHelp: "Videos kommen hinten dazu, Ton beginnt an der Position der Vorschau. Zeiten stehen in Sekunden. „Projekt speichern“ hebt die Clips und alle Änderungen in einer Datei auf. Der Film wird beim Abspielen aufgenommen, halte das Fenster deshalb sichtbar. Untertitel kommen aus der Spracherkennung auf diesem Computer und werden an ruhigen Stellen getrennt.",
+    timelineHelp: "Videos kommen hinten dazu, Ton beginnt an der Position der Vorschau. Zeiten stehen in Sekunden. „Projekt speichern“ hebt die Clips und alle Änderungen in einer Datei auf. Der fertige Film erscheint unter „Video“. Solange er entsteht, kannst du woanders weitermachen oder das Fenster schließen. Untertitel kommen aus der Spracherkennung auf diesem Computer und werden an ruhigen Stellen getrennt.",
     playhead: "Position",
     silent: "Keine lesbare Tonspur",
     clip_start: "Von",

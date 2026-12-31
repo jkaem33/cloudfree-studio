@@ -45,6 +45,8 @@ export const mode = {
     emptyProjectTitle: 'No images in “{name}” yet',
     emptySearchTitle: 'Nothing found for “{query}”',
     emptyFavoritesTitle: 'No favorites yet',
+    emptyStarsTitle: 'No image with that many stars',
+    emptyStarsText: 'Open an image and give it stars. You find it again here then.',
     emptyTitle: 'No images yet',
     emptyProjectStyleText: 'New images belong to this project automatically and get its image style. To bring in existing ones, go to “All projects”, select them, then choose “Add to project …”.',
     emptyProjectText: 'New images belong to this project automatically. To bring in existing ones, go to “All projects”, select them, then choose “Add to project …”.',

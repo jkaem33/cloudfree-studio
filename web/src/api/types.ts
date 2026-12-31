@@ -922,6 +922,8 @@ export type EstimateKind = 'entwurf-bild' | 'hochskalieren-x2' | 'hochskalieren-
 export interface GalleryCounts {
   alle: number
   favoriten: number
+  /** Images with a star or more. */
+  sterne?: number
   papierkorb: number
 }
 
@@ -939,6 +941,7 @@ export interface ImagePage {
 export interface TrashItem extends StudioImage {
   image_id: string
   trashed_at?: string | null
+  bytes?: number
 }
 
 /** An own photo (or a painted mask), cleaned server-side: PNG without EXIF or GPS. */

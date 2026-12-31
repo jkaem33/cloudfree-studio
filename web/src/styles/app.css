@@ -6934,6 +6934,29 @@ textarea {
 .tile__meta .tag--variant {
   flex: none;
 }
+.tile__meta .tag--stars {
+  letter-spacing: 1px;
+}
+.star-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.star-filter.is-on {
+  width: auto;
+  padding: 0 8px;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+.star-filter.is-on svg {
+  fill: currentColor;
+}
+.star-filter__count {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .tile__flags {
   position: absolute;
   z-index: 1;
@@ -7208,6 +7231,30 @@ textarea {
 }
 .tile--trash img {
   opacity: 1;
+}
+.trash__remove {
+  position: absolute;
+  z-index: 1;
+  top: var(--s-2);
+  right: var(--s-2);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--image-tag);
+  color: var(--on-image);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.trash__remove:focus-visible {
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .trash__remove {
+    width: 36px;
+    height: 36px;
+  }
 }
 .trash__foot {
   position: absolute;

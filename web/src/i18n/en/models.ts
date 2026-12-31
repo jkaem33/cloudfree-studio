@@ -287,7 +287,7 @@ export const models = {
     replaceCut: "Replace the current timeline? Unsaved edits will be lost.",
     badCut: "Could not read the project. Check file format, tracks and media.",
     clip_pan: "Left or right",
-    timelineHelp: "Videos join the end, sound begins at the position of the preview. Times are in seconds. “Save the project” keeps the clips and all your changes in one file. The film is recorded while it plays, so keep the window visible. Captions come from the speech recognition on this computer and are cut where it is quiet.",
+    timelineHelp: "Videos join the end, sound begins at the position of the preview. Times are in seconds. “Save the project” keeps the clips and all your changes in one file. The finished film appears under “Video”. While it is being made, you can do something else or close the window. Captions come from the speech recognition on this computer and are cut where it is quiet.",
     playhead: "Position",
     silent: "No readable audio track",
     clip_start: "From",

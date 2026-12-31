@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Generator, Iterable, Iterator
 
-from . import choices, i18n
+from . import choices, i18n, image_tools
 from .chat_sources import export_line
 from .chats import ChatStore
 from .i18n import msg
@@ -224,6 +224,32 @@ def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
 
 def export_name(now: datetime | None = None) -> str:
     return f"studio-export-{(now or datetime.now()).strftime('%Y-%m-%d')}.zip"
+
+
+def images_name(now: datetime | None = None, lang: str | None = None) -> str:
+    return f"{msg('app.trash_folder', lang)} {(now or datetime.now()).strftime('%Y-%m-%d')}.zip"
+
+
+def iter_images(images: list[tuple[dict[str, Any], Path]], details: bool, lang: str | None = None) -> Iterator[bytes]:
+    """The chosen images as a ZIP in pieces, each named and prepared like a single download."""
+    return _iter_images(images, details, i18n.normalize(lang) or i18n.current_lang())
+
+
+def _iter_images(images: list[tuple[dict[str, Any], Path]], details: bool, lang: str) -> Iterator[bytes]:
+    sink, names, skipped = _Sink(), _names(), []
+    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:  # type: ignore[arg-type]
+        for meta, path in images:
+            name = os.path.splitext(image_tools.download_name(meta))[0]
+            try:
+                data, at = image_tools.download_bytes(meta, path, details), path.stat().st_mtime
+            except (OSError, image_tools.BildwerkError):
+                skipped.append(name)
+                continue
+            zf.writestr(zipfile.ZipInfo(names(name, path.suffix.lower() if details else ".png"), date_time=_zip_time(at)), data)
+            yield sink.take()
+        if skipped:
+            zf.writestr(msg("export.readme_name", lang), msg("export.skipped", lang) + "".join(f"- {n}\n" for n in skipped))
+    yield sink.take()
 
 
 def iter_export(

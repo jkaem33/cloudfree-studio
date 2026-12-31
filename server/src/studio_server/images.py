@@ -269,6 +269,7 @@ class ImageStore:
             "entwurf": sum(1 for m in items if m.get("preset") == "entwurf"),
             "final": sum(1 for m in items if m.get("preset") == "final"),
             "favoriten": sum(1 for m in items if m.get("favorit")),
+            "sterne": sum(1 for m in items if m.get("sterne")),
             "papierkorb": self.trash_count(),
         }
 
