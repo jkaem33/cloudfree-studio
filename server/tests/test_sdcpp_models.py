@@ -16,7 +16,7 @@ import httpx
 import pytest
 
 from studio_server import catalog as catalog_mod
-from studio_server import model_download, models
+from studio_server import model_download, models, platform_support
 from studio_server.hardware import Gpu, Hardware
 from studio_server.image_sdcpp import SdCppEngine, find_sd_binary
 from test_models import FakeServer, blob, until
@@ -219,7 +219,7 @@ async def test_delete_to_recycle_bin_reports_a_sentence(settings, server, monkey
     mgr = make_manager(settings, server)
     mgr.download("tiny-up")
     await until(lambda: mgr.entry_view(mgr.cat.get("tiny-up"))["state"] == "installed")
-    monkeypatch.setattr(models, "move_to_trash", lambda p: Path(p).rename(Path(p).with_name("gone")) and None)
+    monkeypatch.setattr(models, "move_to_trash", lambda p: platform_support.rename(p, Path(p).with_name("gone")))
     out = mgr.delete("tiny-up")
     assert len(out["trashed"]) == 1
     assert "Recycle Bin" in out["trashed"][0] or "Papierkorb" in out["trashed"][0]
@@ -235,7 +235,8 @@ async def test_delete_into_a_studio_trash_folder_says_how_to_free_space(settings
     def to_dot_trash(p):
         folder = Path(p).parent / ".trash"
         folder.mkdir(exist_ok=True)
-        return Path(p).rename(folder / Path(p).name)
+        platform_support.rename(p, folder / Path(p).name)  # with patience, as Studio itself: Windows still looks at a new file
+        return folder / Path(p).name
 
     monkeypatch.setattr(models, "move_to_trash", to_dot_trash)
     out = mgr.delete("tiny-up")
