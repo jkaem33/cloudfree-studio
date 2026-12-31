@@ -38,6 +38,10 @@ use shell::{Shared, MAIN};
 /// Ctrl+P). Runs in every page of the window, but uses no IPC: it only reloads the page.
 const F5_RELOAD: &str = "window.addEventListener('keydown', function (e) { if (e.key === 'F5' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); window.location.reload(); } }, true);";
 
+/// Studio's page knows whose window it is in: no window beside it, no notifications, and it says where a file was
+/// saved (`shellApp` in web/src/lib/shellApp.ts).
+const APP_MARK: &str = "window.__cloudfreeApp = 'desktop';";
+
 /// Commands are for the bundled page only; Studio (a remote origin for Tauri) has no IPC access by
 /// the capability file, and every command checks the caller's URL once more.
 fn local_only(webview: &Webview) -> Result<(), String> {
@@ -209,6 +213,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .maximized(ui.maximized)
         .center()
         .menu(window_menu)
+        .initialization_script(APP_MARK)
         .on_navigation(move |url| shell::on_navigation(&nav, url))
         .on_new_window(move |url, _features| {
             shell::on_new_window(&popup.0, &popup.1, url);

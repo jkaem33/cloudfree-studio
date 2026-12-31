@@ -26,7 +26,7 @@ it('moves the same controls back before the popup document is discarded', () => 
     const separate=()=>dialog.querySelectorAll<HTMLButtonElement>('.tool-strip button')[1].click()
     act(()=>button.click())
     act(separate)
-    expect(dialog.querySelector('[role=alert]')).toBeTruthy()
+    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('The window could not be opened.')
     act(separate)
     expect(popup.document.querySelector('.counter')).toBe(button)
     act(()=>button.click())
@@ -159,6 +159,41 @@ it('closes an open editor when its tool changes windows, and Cmd+Z works where t
     act(()=>root.unmount())
     dialog.remove()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('offers a window of its own only where the app opens one, and names the limit on the Mac', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  vi.stubGlobal('localStorage',{getItem:()=>null,setItem:vi.fn()})
+  const dialog = document.createElement('dialog')
+  document.body.append(dialog)
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const agent = vi.spyOn(navigator, 'userAgent', 'get')
+  const show = () => {
+    const root = createRoot(dialog)
+    act(()=>root.render(<ToolWindow open id="example" title="Test"><Counter/></ToolWindow>))
+    return root
+  }
+  const own = () => dialog.querySelector<HTMLButtonElement>('[aria-label^="Open in separate window"]')
+  let root = createRoot(document.createElement('div'))
+  try {
+    window.__cloudfreeApp = 'desktop'
+    root = show()
+    expect(own()).toBeNull()
+    expect(dialog.querySelector('[aria-label^="Detach tool"]')).toBeTruthy()
+    act(()=>root.unmount())
+    delete window.__cloudfreeApp
+    agent.mockReturnValue('Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 CloudfreeApp/1.0')
+    root = show()
+    act(()=>own()!.click())
+    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('no more than four windows')
+  } finally {
+    delete window.__cloudfreeApp
+    act(()=>root.unmount())
+    dialog.remove()
+    open.mockRestore()
+    agent.mockRestore()
     vi.unstubAllGlobals()
   }
 })

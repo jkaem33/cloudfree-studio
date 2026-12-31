@@ -55,6 +55,11 @@ export const shell = {
     modeNav: 'Mode',
   },
   /** The browser tab's title. */
+  saved: {
+    saving: 'Saving “{name}” …',
+    done: 'Saved in “{folder}”: {name}',
+    open: 'Open folder',
+  },
   title: {
     chat: '{title} · Chat',
     gallery: '{view} · Image',

@@ -49,6 +49,11 @@ export const shell: Shape<typeof en> = {
     view: 'Ansehen',
     modeNav: 'Modus',
   },
+  saved: {
+    saving: '„{name}“ wird gespeichert …',
+    done: 'Gespeichert in „{folder}“: {name}',
+    open: 'Ordner öffnen',
+  },
   title: {
     chat: '{title} · Chat',
     gallery: '{view} · Bild',

@@ -29,7 +29,8 @@ Python and the interface (`scripts/portable.py`); a repo and setup are not neede
 - **Links** to other sites open in the default browser, but only links that ask for a new window, as all of Studio's do;
   links inside Studio stay in the window.
   **Downloads** (image export, ZIP) are saved into the Downloads folder (`name (2).png` if the name
-  is taken). File pickers are the native ones of the web view.
+  is taken). Studio's page says so, also that a large file is on its way, with **Open folder** (an address the app takes
+  for itself, `DOWNLOADS_PATH`). File pickers are the native ones of the web view.
 - Single instance: starting the app again brings the open window to the front.
 - **If the server does not start:** the bundled page becomes a recovery screen (the same as the Mac
   app's): what failed, the last 40 lines of `app.log`, **Try Again** (also Enter), **Open Log Folder**,

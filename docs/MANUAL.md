@@ -245,7 +245,7 @@ The five workflow tools share one text; every other tool has its own. You can ty
 
 Fields with a dashed frame take a file: use the button or drop the file on the field. The name of the chosen file stands beside the button, and **Remove** lets go of it.
 
-**View** at the top right arranges the window: the text on the left, on the right or above, and the whole width of the screen. There you also save such a view with its tool under **My layouts**. The question mark or F1 opens the help beside the tool you are using. Some tools can be detached or opened in a window of their own.
+**View** at the top right arranges the window: the text on the left, on the right or above, and the whole width of the screen. There you also save such a view with its tool under **My layouts**. The question mark or F1 opens the help beside the tool you are using. Some tools can be detached or opened in a window of their own (in the Mac app up to four; the app for Windows and Linux opens no further windows, there you detach them).
 
 Texts, compositions, workflows, prompts and layouts are saved with your Studio data. This includes text you have not sent or saved yet: the message in each chat, the text fields of the workspace, the song form, the story of a new storyboard and the prompts of a new night shift. Files attached to an unsent or waiting message, the reason why an answer failed and the layers of the image editor are kept too. **Pictures, sound and clips you make here are not, until you save them**, add them to the gallery or save a project; the same goes for layers on such a result. A finished video that did not reach the window is listed under **Image and video** the next time. **Keep in Videos** at a finished film puts it into your list of videos. A new result replaces the layers on the last one, and Studio asks first. The image editor of a result cannot be opened while something runs, and it closes when you move its tool to another window; the layers stay. The Mac app asks before it quits with unsaved work, an open form or an edit you have not saved.
 
@@ -664,6 +664,8 @@ Everything is in one folder: `~/Projekte/studio` on a Mac; for Windows and Linux
 | `engine/` | `engine/` | the programs that run the models |
 
 [SPEC.md](../SPEC.md#layout) has the full list.
+
+What you download from Studio lands where your browser puts it. The Mac app asks for the place; the app for Windows and Linux saves it in your Downloads folder and says so, with **Open folder**.
 
 ## Troubleshooting: image engine
 

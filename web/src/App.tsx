@@ -30,6 +30,7 @@ import { ChatImport } from './components/ChatImport'
 import { useChatNotice } from './state/chatNotice'
 import { useVideoNotice } from './state/videoNotice'
 import { MODELS_PAGE_EVENT, MODELS_PATH } from './state/models'
+import { useSavedFiles } from './lib/shellApp'
 import { notifyMac, studioInBackground, useNotifyPrefs } from './lib/notify'
 import { t, useT } from './i18n'
 
@@ -104,6 +105,7 @@ function Shell() {
   const [initialRoute] = useState(() => parseRoute(window.location.pathname))
   const chats = useChats(true, initialRoute.mode === 'chat' ? initialRoute.chatId : undefined)
   const toast = useToast()
+  useSavedFiles()
   const [collapsed, setCollapsed] = useState(false)
   const mobile = useMediaQuery(PHONE_QUERY)
   const [route, setRoute] = useState<Route>(initialRoute)

@@ -176,6 +176,7 @@ pub fn on_navigation(s: &Shared, url: &Url) -> bool {
 /// else opens in the browser. The shell never opens a second web view.
 pub fn on_new_window(app: &AppHandle, s: &Shared, url: Url) {
     match classify(&url, s.port(), modes::restricted()) {
+        Nav::Allow if is_studio(&url, s.port()) && url.path() == DOWNLOADS_PATH => open_downloads(app, s),
         Nav::Allow if is_studio(&url, s.port()) => {
             let app = app.clone();
             thread::spawn(move || {
@@ -1058,6 +1059,19 @@ pub fn open_logs(app: &AppHandle) {
     }
 }
 
+/// "Open folder" below the note about a saved file.
+fn open_downloads(app: &AppHandle, s: &Shared) {
+    if modes::enterprise() {
+        return; // the folder is inside the encrypted workspace
+    }
+    let (app, dir) = (app.clone(), s.downloads.clone());
+    thread::spawn(move || {
+        if let Err(err) = tauri_plugin_opener::open_path(&dir, None::<&str>) {
+            log_line(&app, &format!("Could not open the Downloads folder: {err}"));
+        }
+    });
+}
+
 pub fn unload_chat_model(app: &AppHandle) {
     let s = shared(app);
     match status::unload_chat_model(s.port()) {
@@ -1072,8 +1086,28 @@ pub fn unload_chat_model(app: &AppHandle) {
 
 // ---- Downloads ----------------------------------------------------------------------------------
 
-/// Image export, ZIP and the like go straight into the Downloads folder under a unique name. In Enterprise that
-/// folder is inside the encrypted workspace (`setup` in main.rs), and a short text says so.
+/// The page opens this address of Studio in a new window, and the app opens the Downloads folder instead.
+const DOWNLOADS_PATH: &str = "/app/downloads";
+
+/// Studio's page says in its own words what happens to a file (`useSavedFiles` in web/src/lib/shellApp.ts).
+/// `state`: "saving", "saved" or "failed".
+fn tell_page(app: &AppHandle, s: &Shared, name: &str, state: &'static str) {
+    if modes::enterprise() {
+        return; // has its own text, and no folder to open
+    }
+    let folder = s.downloads.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let detail = json!({ "name": name, "folder": folder, "state": state });
+    let app = app.clone();
+    // not from inside the call of the web view
+    thread::spawn(move || {
+        if let Some(win) = app.get_webview_window(MAIN) {
+            let _ = win.eval(format!("window.dispatchEvent(new CustomEvent('studio:saved', {{ detail: {detail} }}))"));
+        }
+    });
+}
+
+/// Image export, ZIP and the like go straight into the Downloads folder under a unique name, and the page says so. In
+/// Enterprise that folder is inside the encrypted workspace (`setup` in main.rs), and a short text says that.
 pub fn on_download(app: &AppHandle, s: &Shared, event: DownloadEvent<'_>) -> bool {
     match event {
         DownloadEvent::Requested { url, destination, .. } => {
@@ -1085,6 +1119,9 @@ pub fn on_download(app: &AppHandle, s: &Shared, event: DownloadEvent<'_>) -> boo
             let target = unique_target(&s.downloads, &sanitize_file_name(&suggested));
             let _ = std::fs::create_dir_all(&s.downloads);
             s.log.line(&format!("Download: saving to {}", target.display()));
+            if let Some(name) = target.file_name() {
+                tell_page(app, s, &name.to_string_lossy(), "saving");
+            }
             *destination = target;
             true
         }
@@ -1094,6 +1131,7 @@ pub fn on_download(app: &AppHandle, s: &Shared, event: DownloadEvent<'_>) -> boo
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            tell_page(app, s, &name, if success { "saved" } else { "failed" });
             if success && modes::enterprise() {
                 if let Some(win) = app.get_webview_window(MAIN) {
                     let text = Value::String(l10n::saved_in_workspace(&name));

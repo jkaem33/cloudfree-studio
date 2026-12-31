@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom'
 import {AppWindow, GripHorizontal, PanelsTopLeft, PictureInPicture2} from 'lucide-react'
 import {useT} from '../i18n'
 import {EditorDocument} from '../lib/history'
+import {shellApp} from '../lib/shellApp'
 import './creative.css'
 
 type Bounds={x:number;y:number;width:number;height:number}
@@ -39,6 +40,7 @@ function place(host:HTMLElement,target:HTMLElement){
 }
 export function ToolWindow({children,title,hint,id,open,onDetached,reveal,run}:Props){
   const t=useT()
+  const app=shellApp()  // the one for Windows and Linux opens no further windows
   const [host]=useState(()=>document.createElement('div'))
   const slot=useRef<HTMLDivElement>(null)
   const [popup,attach]=useState<Window>()
@@ -204,7 +206,7 @@ export function ToolWindow({children,title,hint,id,open,onDetached,reveal,run}:P
         {floating?<button type="button" className="tool-handle" {...controls(false)} title={move} aria-label={title+' · '+move}><GripHorizontal size={16}/>{title}</button>:hint?<h3>{title}</h3>:<span className="tool-strip__name" />}
         {detached?<button type="button" className="icon-btn" onClick={dock} aria-label={label} title={label}><PanelsTopLeft size={17}/></button>:
           <button type="button" className="icon-btn" onClick={()=>float(true)} aria-label={t('models.workspace.floatTool')+' · '+title} title={t('models.workspace.floatTool')}><PictureInPicture2 size={17}/></button>}
-        {!popup&&<button type="button" className="icon-btn" onClick={separate} aria-label={t('models.workspace.externalTool')+' · '+title} title={t('models.workspace.externalTool')}><AppWindow size={17}/></button>}
+        {!popup&&app!=='desktop'&&<button type="button" className="icon-btn" onClick={separate} aria-label={t('models.workspace.externalTool')+' · '+title} title={t('models.workspace.externalTool')}><AppWindow size={17}/></button>}
       </div>
       {hint&&!detached&&<p className="tool-hint">{hint}</p>}
       {popup&&run&&<div className="tool-run">
@@ -212,7 +214,7 @@ export function ToolWindow({children,title,hint,id,open,onDetached,reveal,run}:P
         {run.busy&&<button ref={halt} type="button" className="btn btn--secondary btn--sm" onClick={run.stop}>{t('models.workspace.cancel')}</button>}
         {run.error&&<p role="alert">{run.error}</p>}
       </div>}
-      {blocked&&<p role="alert">{t('models.workspace.toolBlocked')}</p>}
+      {blocked&&<p role="alert">{t(app==='mac'?'models.workspace.windowLimit':'models.workspace.windowRefused')}</p>}
       <div className="tool-body"><EditorDocument value={popup?.document??null}>{children}</EditorDocument></div>
       {floating&&<button type="button" className="tool-resize" {...controls(true)} aria-label={title+' · '+t('creative.tool.resize')} title={t('creative.tool.resize')}>◢</button>}
     </div>,host)}

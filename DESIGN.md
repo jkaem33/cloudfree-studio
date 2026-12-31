@@ -659,7 +659,7 @@ Group controls that use a common canvas. Changing the selected combination clear
 
 ### Movable workspace tools
 
-Music, visual editing, timeline and workflow tools can stay docked, float inside the workspace or use a separate local window. The same mounted controls move with their state. The handle supports arrow keys in 12-pixel increments. Shift with an arrow resizes the panel. Clamp saved bounds to the viewport. External windows inherit the language and theme. Closing a tool returns it to its original slot. Keep an accessible dock button in the main window while a tool is detached.
+Music, visual editing, timeline and workflow tools can stay docked, float inside the workspace or use a separate local window (`ToolWindow.tsx`; not in the app for Windows and Linux, which opens no further windows, and up to four in the Mac app). If a window does not open, a line below the bar says so and the tool stays. The same mounted controls move with their state. The handle supports arrow keys in 12-pixel increments. Shift with an arrow resizes the panel. Clamp saved bounds to the viewport. External windows inherit the language and theme. Closing a tool returns it to its original slot. Keep an accessible dock button in the main window while a tool is detached.
 
 A manual score shows pitch, ticks and calculated milliseconds for each note or rest. The duration inputs use the same ordinal labels as their MIDI controls. A target crosshair has separate keyboard-accessible X and Y sliders. Changing the target clears the permission checkbox. Motion and appearance are estimates, so the interface explains when tracking stops.
 
