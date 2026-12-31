@@ -720,6 +720,7 @@ class Studio:
             work_dir=settings.data_path("idle"),
             on_change=self.publish_status,
             on_image=lambda image: self.bus.publish("image_changed", image),
+            yields=lambda at_once: self.wissen.goes_first(at_once),
         )
         studio_home = settings.home.expanduser()
         shared_root = Path(wissen_root or os.environ.get("STUDIO_WISSEN_ROOT") or Path.home()).expanduser()
@@ -1315,9 +1316,18 @@ class Studio:
         self.idle_gate.touch()
         if hits:
             return [public_passage(h) for h in hits], None
+        return [], self._nothing_found(folders)
+
+    def _nothing_found(self, folders: list[str] | None) -> str:
+        """Why a question got no passages: nothing fits, or Studio does not know the files yet."""
+        unread = self.wissen.unread(folders)
         if self.wissen.index.stats()["chunks"] == 0:
-            return [], msg("app.knowledge.not_indexed")
-        return [], msg("app.knowledge.nothing_found")
+            if unread == 0:
+                return msg("app.knowledge.nothing_readable")
+            return msg("app.knowledge.being_read" if self.wissen.asked else "app.knowledge.not_indexed")
+        if unread:
+            return msg("app.knowledge.nothing_yet" if unread > 1 else "app.knowledge.nothing_yet_one", n=unread)
+        return msg("app.knowledge.nothing_found")
 
     async def find_passages(
         self, question: str, *, knowledge: bool, folders: list[str] | None, chats: bool | None, chat_id: str
@@ -2230,6 +2240,8 @@ def create_app(
         if changed:
             studio.apply_settings()
             studio.describer.wake()
+            if changed.get("wissen_indizieren") is False:
+                studio.wissen.asked = False  # switched off means now, also what a click started
             studio.wissen.wake()
             if changed.get("usage_overview") is False:
                 studio.usage_overview.forget()

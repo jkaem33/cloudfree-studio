@@ -242,7 +242,15 @@ def test_idle_gate_reasons(make_app, settings):
     with studio.llm.in_use():
         assert gate.reason() == "Das Chatmodell arbeitet"
     studio.betrieb.power = {"source": "akku", "percent": 80, "has_battery": True}
-    assert gate.reason() == "Mac läuft auf Akku"
+    assert gate.reason() == "Der Computer läuft auf Akku"
+    # what the person asked for waits only for the work of Studio
+    assert gate.reason(asked=True) is None
+    gate.idle_after = 60.0
+    gate.touch()
+    assert gate.reason(asked=True) is None
+    with studio.llm.in_use():
+        assert gate.reason(asked=True) == "Das Chatmodell arbeitet"
+    gate.idle_after = 0.0
     studio.betrieb.power = {"source": "netzteil", "percent": 100, "has_battery": True}
     assert gate.reason() is None
 
@@ -485,6 +493,90 @@ def test_index_search_update_and_remove(wissen_app, knowledge_home):
         assert c.delete(f"/api/wissen/ordner/{folder_id}").status_code == 404
     assert studio.wissen.index.snapshot() == {}
     assert list(index_dir.iterdir()) == []
+
+
+def test_a_new_folder_is_read_right_away_and_a_later_file_on_request(wissen_app, knowledge_home):
+    app = wissen_app(start_workers=False)
+    studio, wissen = app.state.studio, app.state.studio.wissen
+    studio.idle_gate.idle_after = 3600.0  # never quiet long enough
+    studio.betrieb.power = {"source": "akku", "percent": 80, "has_battery": True}
+    folder = knowledge_home / "Dokumente"
+
+    async def steps(n):
+        for _ in range(n):
+            await wissen.step()
+
+    def row():
+        return wissen.folders_view()[0]
+
+    with open_client(app) as c:
+        assert c.post("/api/wissen/ordner", json={"pfad": str(folder)}).status_code == 201
+        assert (row()["gelesen"], row()["offen"]) == (0, None)
+        with studio.llm.in_use():  # an answer still goes first, and Studio looks again soon
+            assert asyncio.run(wissen.step()) <= 1.0 and wissen.state == "wartet"
+        asyncio.run(steps(1))
+        assert (row()["gelesen"], row()["offen"]) == (1, 1)
+        found, note = asyncio.run(studio.find_knowledge("Zwetschgenknödel"))
+        assert found == [] and "Eine Datei ist noch nicht gelesen" in note
+        asyncio.run(steps(2))
+        assert wissen.state == "fertig" and not wissen.asked and row()["offen"] == 0
+        assert asyncio.run(studio.find_knowledge("Zwetschgenknödel"))[1] == "In deinen Ordnern stand nichts Passendes."
+
+        # a file that comes later waits for a quiet time, unless somebody asks for it
+        (folder / "knoedel.txt").write_text("Zwetschgenknödel brauchen Kartoffelteig.\n", encoding="utf-8")
+        wissen.wake(rescan=True)
+        asyncio.run(steps(3))
+        assert wissen.state == "wartet" and row()["dateien"] == 2 and row()["offen"] is None
+        assert c.post("/api/wissen/neu-indizieren").json() == {"ok": True}
+        assert c.get("/api/status").json()["leerlauf"]["wissen"]["asked"] is True
+        asyncio.run(steps(2))
+        assert row()["dateien"] == 3 and wissen.unread() == 0
+
+        # switching reading off stops what somebody asked for, too
+        for name in ("a.txt", "b.txt"):
+            (folder / name).write_text(f"Notiz {name}\n", encoding="utf-8")
+        wissen.wake(rescan=True, asked=True)
+        asyncio.run(steps(1))
+        assert row()["dateien"] == 4
+        assert c.patch("/api/einstellungen", json={"wissen_indizieren": False}).status_code == 200
+        asyncio.run(steps(2))
+        assert row()["dateien"] == 4 and wissen.state == "aus" and not wissen.asked
+        # ... and a click still reads the rest
+        assert c.post("/api/wissen/neu-indizieren").status_code == 202
+        asyncio.run(steps(2))
+        assert row()["dateien"] == 5 and wissen.state == "aus" and not wissen.asked
+
+
+def test_folders_are_read_before_images_are_described(wissen_app, knowledge_home):
+    seher = FakeSeher(pieces=60, delay=0.05)
+    app = wissen_app(start_workers=False, seher_backend=seher)
+    studio = app.state.studio
+    add_image(studio)
+    add_image(studio, prompt="Two boats")
+
+    async def main():
+        idle(studio)
+        describing = asyncio.create_task(studio.describer.step())
+        deadline = time.monotonic() + 10
+        while studio.describer.state != "arbeitet" and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        studio.wissen.add_folder(str(knowledge_home / "Dokumente"))
+        # the image that is being described makes room at once ...
+        assert await studio.wissen.step() <= 1.0
+        assert (await asyncio.wait_for(describing, 5)) and studio.describer.state == "wartet"
+        assert "Ordner" in studio.describer.reason
+        # ... and no other one begins before the folder is read
+        while studio.wissen.state != "fertig":
+            await studio.wissen.step()
+            if studio.wissen.state == "arbeitet":
+                assert await studio.describer.step() and studio.describer.state == "wartet"
+        assert studio.wissen.index.stats()["files"] == 2
+        assert not any(i.get("beschreibung") for i in studio.images.all())
+        seher.delay = 0
+        assert await studio.describer.step() == 0.0
+        assert any(i.get("beschreibung") for i in studio.images.all())
+
+    asyncio.run(main())
 
 
 def test_indexing_stops_when_qwen_is_needed(wissen_app, knowledge_home):

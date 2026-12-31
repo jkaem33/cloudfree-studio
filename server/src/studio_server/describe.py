@@ -55,7 +55,7 @@ i18n.register({
     "describe.load_failed": {"en": "The image model could not be started", "de": "Das Bildmodell ließ sich nicht starten"},
     "describe.skipped_one": {"en": "1 image could not be described", "de": "1 Bild ließ sich nicht beschreiben"},
     "describe.skipped": {"en": "{n} images could not be described", "de": "{n} Bilder ließen sich nicht beschreiben"},
-    "describe.indexing": {"en": "Folders are being indexed", "de": "Ordner werden indiziert"},
+    "describe.indexing": {"en": "Your folders are being read", "de": "Deine Ordner werden gelesen"},
     "describe.one_failed": {"en": "An image could not be described", "de": "Ein Bild ließ sich nicht beschreiben"},
     "describe.file_missing": {"en": "Image file missing", "de": "Bilddatei fehlt"},
 })
@@ -215,7 +215,10 @@ class Describer:
         on_change: Callable[[], None] | None = None,
         on_image: Callable[[dict[str, Any]], None] | None = None,
         poll_seconds: float = POLL_SECONDS,
+        yields: Callable[[bool], bool] = lambda at_once: False,
     ) -> None:
+        """`yields`: do the folders go first (`Wissen.goes_first`)?"""
+        self.yields = yields
         self.service = service
         self.images = images
         self.gate = gate
@@ -266,6 +269,10 @@ class Describer:
             "model": self.service.name if self.service is not None else None,
         }
 
+    def _busy(self) -> str | None:
+        """Why the image that is being described has to wait."""
+        return self.gate.busy_reason() or (msg("describe.indexing") if self.yields(True) else None)
+
     def _skip(self) -> set[str]:
         return {i for i, n in self.failures.items() if n >= MAX_FAILURES}
 
@@ -300,8 +307,8 @@ class Describer:
         if reason:
             self._set("wartet", reason)
             return self.poll_seconds
-        if self.slot.locked():
-            # the other idle work (folder index) is computing right now: afterwards
+        if self.slot.locked() or self.yields(False):
+            # the other idle work (folder index) is computing right now, or waits for the slot: afterwards
             self._set("wartet", msg("describe.indexing"))
             return self.poll_seconds
         async with self.slot:
@@ -357,7 +364,7 @@ class Describer:
                 self.gate.worked(time.monotonic() - started)
             if saved is None:
                 # stopped (Studio is needed): again later
-                self._set("wartet", self.gate.busy_reason() or msg("idle.short_pause"))
+                self._set("wartet", self._busy() or msg("idle.short_pause"))
                 return self.poll_seconds
             if saved is False:
                 self.failures[image_id] = self.failures.get(image_id, 0) + 1
@@ -389,7 +396,7 @@ class Describer:
         try:
             await asyncio.to_thread(_prepare_image, path, tmp)
             result: dict[str, Any] = {}
-            async with watch(self.gate, stop):
+            async with watch(self._busy, stop):
                 async for kind, item in self.service.stream(describe_messages(meta, str(tmp)), DESCRIBE_MAX_TOKENS, stop):
                     if kind == "done":
                         result = item

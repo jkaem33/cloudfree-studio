@@ -65,9 +65,9 @@ def _gate(**betrieb) -> IdleGate:
 
 def test_idle_reasons_follow_the_language(english):
     gate = _gate(on_battery=True)
-    assert gate.reason() == "Mac is on battery"
+    assert gate.reason() == "The computer runs on battery"
     with i18n.use_lang("de"):
-        assert gate.reason() == "Mac läuft auf Akku"
+        assert gate.reason() == "Der Computer läuft auf Akku"
     calm = _gate(on_battery=False)
     assert calm.reason() == "Short pause after the last work"
 

@@ -4,7 +4,7 @@
 - `GET /api/wissen/durchsuchen?pfad=`: subfolders for the picker (names only).
 - `POST /api/wissen/ordner` `{pfad}`: share a folder (only inside the home folder).
 - `DELETE /api/wissen/ordner/{id}`: take the share back; its index disappears.
-- `POST /api/wissen/neu-indizieren`: scan the folders again soon (when idle).
+- `POST /api/wissen/neu-indizieren`: scan the folders again and read what is new, now (not only when idle).
 - `POST /api/wissen/suche` `{frage}`: test search (shows what Qwen would get).
 - `DELETE /api/images/{id}/beschreibung`: discard a description; it is written again.
 - `POST /api/images/{id}/besprechen` `{kritik}`: gallery image as a chat image; with
@@ -132,7 +132,8 @@ def register(app: FastAPI, studio: "Studio") -> None:
 
     @app.post("/api/wissen/neu-indizieren", status_code=202)
     async def wissen_rescan():
-        wissen.wake(rescan=True, retry=True)
+        wissen.wake(rescan=True, retry=True, asked=True)
+        studio.publish_status()
         return {"ok": True}
 
     @app.post("/api/wissen/suche")

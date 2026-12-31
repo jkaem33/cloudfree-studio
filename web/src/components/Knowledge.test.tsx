@@ -15,11 +15,11 @@ vi.mock('../state/studio', async (original) => ({ ...(await original<typeof impo
 
 let host: HTMLDivElement
 let root: Root
-const folder = { id: 'f1', name: 'Contracts', pfad: '/Users/x/Contracts', hinzugefuegt: '', dateien: 5000, abschnitte: 9, fehler: 0, fehlt: false }
+const folder = { id: 'f1', name: 'Contracts', pfad: '/Users/x/Contracts', hinzugefuegt: '', dateien: 5000, abschnitte: 9, fehler: 0, fehlt: false, gelesen: 5000, offen: 0 }
 let fetched: string[]
 
 async function show(node: ReactNode, mode: string, more = {}) {
-  studio.value = { connection: 'live', status: { platform: { os: 'macos' }, protection: { mode }, leerlauf: null } }
+  studio.value = { connection: 'live', status: { platform: { os: 'macos' }, protection: { mode }, leerlauf: null, features: { knowledge: { available: true } } } }
   vi.stubGlobal('fetch', async (path: string) => {
     fetched.push(path)
     return new Response(JSON.stringify({ ordner: [{ ...folder, ...more }], fehler: [], schnellwahl: [], status: {} }), { headers: { 'content-type': 'application/json' } })
@@ -56,6 +56,26 @@ it('names skipped files, other formats and missing access per folder', async () 
   expect(host.textContent).toContain('2,200 more files are not searched')
   expect(host.textContent).toContain('1 file in another format')
   expect(host.textContent).toContain('No access to this folder')
+})
+
+it('says how far a folder is read, and reads the rest on a click', async () => {
+  await show(section, 'standard', { dateien: 12, gelesen: 12, offen: 8 })
+  expect(host.textContent).toContain('12 of 20 files read')
+  expect(host.textContent).not.toContain('9 sections')
+  await act(async () => button('Read now').click())
+  expect(fetched).toContain('/api/wissen/neu-indizieren')
+  expect(document.body.textContent).toContain('Cloudfree Studio is reading the folders now.')
+
+  await act(async () => { root.unmount(); root = createRoot(host) })
+  await show(section, 'standard', { dateien: 0, abschnitte: 0, gelesen: 0, offen: null })
+  expect(host.textContent).toContain('Not read yet')
+  expect(host.textContent).not.toContain('0 files')
+
+  await act(async () => { root.unmount(); root = createRoot(host) })
+  await show(section, 'standard')
+  expect(host.textContent).toContain('5,000 files')
+  expect(button('Read now')).toBeUndefined()
+  expect(button('Look through again')).toBeTruthy()
 })
 
 it('says what to do about a folder that a link replaced', async () => {

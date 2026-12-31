@@ -50,14 +50,30 @@ i18n.register({
         "de": "Das Modell für die Wissenssuche fehlt, deshalb ohne Fundstellen.",
     },
     "app.knowledge.not_indexed": {
-        "en": "Your folders are not indexed yet. Cloudfree Studio does that when the computer is not "
-              "computing anything else.",
-        "de": "Deine Ordner sind noch nicht indiziert. Cloudfree Studio macht das, wenn der Computer "
-              "nichts anderes rechnet.",
+        "en": "Cloudfree Studio has not read your folders yet. It does that when the computer is not doing anything else. "
+              "“Read now” under Settings › Knowledge starts it at once.",
+        "de": "Cloudfree Studio hat deine Ordner noch nicht gelesen. Es macht das, wenn der Computer nichts anderes tut. "
+              "Mit „Jetzt einlesen“ unter Einstellungen › Wissen geht es sofort.",
+    },
+    "app.knowledge.being_read": {
+        "en": "Cloudfree Studio is reading your folders right now and has nothing ready yet. Ask again in a moment.",
+        "de": "Cloudfree Studio liest deine Ordner gerade ein und hat noch nichts fertig. Frag gleich noch einmal.",
+    },
+    "app.knowledge.nothing_readable": {
+        "en": "There is nothing in your folders that Cloudfree Studio can read. Settings › Knowledge says why.",
+        "de": "In deinen Ordnern liegt nichts, was Cloudfree Studio lesen kann. Unter Einstellungen › Wissen steht, warum.",
     },
     "app.knowledge.nothing_found": {
         "en": "Nothing relevant was found in your folders.",
         "de": "In deinen Ordnern stand nichts Passendes.",
+    },
+    "app.knowledge.nothing_yet": {
+        "en": "Nothing relevant was found in what Cloudfree Studio has read so far. {n} files are not read yet.",
+        "de": "In dem, was Cloudfree Studio schon gelesen hat, stand nichts Passendes. {n} Dateien sind noch nicht gelesen.",
+    },
+    "app.knowledge.nothing_yet_one": {
+        "en": "Nothing relevant was found in what Cloudfree Studio has read so far. One file is not read yet.",
+        "de": "In dem, was Cloudfree Studio schon gelesen hat, stand nichts Passendes. Eine Datei ist noch nicht gelesen.",
     },
     "app.task.ended": {"en": "Task ended", "de": "Aufgabe hat sich beendet"},
     # HTTP errors

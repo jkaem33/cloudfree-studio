@@ -4,13 +4,15 @@ Both are optional extras and must never block the workbench (lab 2026-12-16, tes
 
 - They never take the workbench. They only run while Studio does nothing else: no image
   jobs running or waiting, Qwen3.6 not loading or answering, the prompt helper not
-  writing, no engine check, the Mac on power, and the last work at least
+  writing, no engine check, the computer on power, and the last work at least
   `IDLE_AFTER_SECONDS` ago.
+- What the person asked for (`asked`: a folder just shared, "Read now") waits only for the
+  work of Studio, not for the quiet time, the power adapter or the cool-down after a render.
 - A work step is small (one image, one batch of text chunks). While it runs, a watcher
   checks every `WATCH_SECONDS` whether Studio is needed again and then sets the stop
   flag: the step ends after the next token and is repeated later.
 - Only one kind of idle work at a time (`slot`): describing and indexing would otherwise
-  share the GPU of the fanless Air.
+  share the GPU of the fanless Air. The folders go first (`Wissen.goes_first`).
 - Before loading a model Studio measures free memory again ("small may run in parallel").
 - Heat: after a render, idle work waits for the cool-down pause (like a final with
   "render later"), and after every minute of GPU work it pauses for `DUTY_REST_SECONDS`,
@@ -39,7 +41,7 @@ i18n.register({
     "idle.work_waiting": {"en": "Work is waiting", "de": "Arbeit wartet"},
     "idle.image_job_waiting": {"en": "Image job waiting", "de": "Bildauftrag wartet"},
     "idle.small_model_working": {"en": "A small model is working", "de": "Ein kleines Modell arbeitet"},
-    "idle.on_battery": {"en": "Mac is on battery", "de": "Mac läuft auf Akku"},
+    "idle.on_battery": {"en": "The computer runs on battery", "de": "Der Computer läuft auf Akku"},
     "idle.cooling_after_render": {"en": "Cool-down pause after the render", "de": "Abkühlpause nach dem Render"},
     "idle.short_pause": {"en": "Short pause after the last work", "de": "Kurze Pause nach der letzten Arbeit"},
     "idle.short_cooldown": {"en": "Short cool-down pause", "de": "Kurze Abkühlpause"},
@@ -79,14 +81,14 @@ class IdleGate:
         self.extra = extra
         self.idle_after = idle_after
         self.clock = clock
-        # Quiet right after start: the Mac has just started Studio
+        # Quiet right after start
         self._last_busy = clock()
         self.duty_work = duty_work
         self.duty_rest = duty_rest
         self._worked = 0.0
         self._rest_until = 0.0
 
-    def busy_reason(self) -> str | None:
+    def busy_reason(self, asked: bool = False) -> str | None:
         """Is Studio needed right now? (without the quiet time afterwards)"""
         try:
             if self.betrieb.engine_check_pid() is not None:
@@ -107,10 +109,11 @@ class IdleGate:
         for helper in self.helpers:
             if helper is not None and helper.busy:
                 return msg("idle.small_model_working")
-        if getattr(self.betrieb, "on_battery", False):
-            return msg("idle.on_battery")
-        if self._cooling():
-            return msg("idle.cooling_after_render")
+        if not asked:
+            if getattr(self.betrieb, "on_battery", False):
+                return msg("idle.on_battery")
+            if self._cooling():
+                return msg("idle.cooling_after_render")
         if self.extra is not None:
             return self.extra()
         return None
@@ -127,13 +130,13 @@ class IdleGate:
         except Exception:  # noqa: BLE001
             return False
 
-    def reason(self) -> str | None:
-        busy = self.busy_reason()
+    def reason(self, asked: bool = False) -> str | None:
+        busy = self.busy_reason(asked)
         now = self.clock()
         if busy:
             self._last_busy = now
             return busy
-        if now - self._last_busy < self.idle_after:
+        if not asked and now - self._last_busy < self.idle_after:
             return msg("idle.short_pause")
         if now < self._rest_until:
             return msg("idle.short_cooldown")
@@ -152,12 +155,12 @@ class IdleGate:
 
 
 @contextlib.asynccontextmanager
-async def watch(gate: IdleGate, stop: threading.Event, every: float = WATCH_SECONDS) -> AsyncIterator[None]:
-    """While the block runs: set `stop` as soon as Studio is needed."""
+async def watch(busy: Callable[[], Any], stop: threading.Event, every: float = WATCH_SECONDS) -> AsyncIterator[None]:
+    """While the block runs: set `stop` as soon as `busy` says so, for example because Studio is needed."""
 
     async def watcher() -> None:
         while not stop.is_set():
-            if gate.busy_reason():
+            if busy():
                 stop.set()
                 return
             await asyncio.sleep(every)

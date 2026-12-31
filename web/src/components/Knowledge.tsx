@@ -41,7 +41,7 @@ export function KnowledgeChip({ on, onToggle, status }: { on: boolean; onToggle:
   const t = useT()
   const empty = status.chunks === 0
   const title = empty
-    ? t('chat.knowledge.chipTitleEmpty')
+    ? t(status.asked ? 'chat.knowledge.chipTitleReading' : 'chat.knowledge.chipTitleEmpty')
     : t('chat.knowledge.chipTitle', { files: t('chat.knowledge.files', { count: status.files }) })
   return (
     <button type="button" className={cx('chip', on && 'is-on')} aria-pressed={on} onClick={() => onToggle(!on)} title={title}>
@@ -234,6 +234,14 @@ function knowledgeLine(s: KnowledgeStatus | undefined): string {
   }
 }
 
+/** How far a folder is read, then what came of it. */
+function folderProgress(f: KnowledgeFolder): string {
+  const read = f.gelesen ?? 0
+  if (!read && f.offen == null) return translate('chat.knowledge.folderUnread')
+  if (f.offen) return translate('chat.knowledge.folderProgress', { done: integer(read), total: integer(read + f.offen) })
+  return `${translate('chat.knowledge.files', { count: f.dateien })} · ${translate('chat.knowledge.sections', { count: f.abschnitte })}`
+}
+
 /** A part waits for a model: the way to it. */
 function FixLink({ purpose }: { purpose: 'knowledge' | 'chat' }) {
   const t = useT()
@@ -281,8 +289,9 @@ export function KnowledgeSection({
 
   // the overview follows the index (status pushes the counts; the folder list is fetched again,
   // at most every 2 s while indexing runs file after file)
-  const stamp = idle ? `${idle.wissen.files}/${idle.wissen.chunks}/${idle.wissen.errors}/${idle.wissen.folders}` : ''
+  const stamp = idle ? `${idle.wissen.files}/${idle.wissen.chunks}/${idle.wissen.errors}/${idle.wissen.folders}/${idle.wissen.pending}` : ''
   const loadedOnce = useRef(false)
+  const soon = useRef<number | null>(null)
   useEffect(() => {
     if (connection === 'offline') return
     if (!loadedOnce.current) {
@@ -290,9 +299,15 @@ export function KnowledgeSection({
       void load()
       return
     }
-    const t = window.setTimeout(() => void load(), 2000)
-    return () => window.clearTimeout(t)
+    soon.current ??= window.setTimeout(() => {
+      soon.current = null
+      void load()
+    }, 2000)
   }, [load, stamp, connection])
+  useEffect(() => () => {
+    if (soon.current !== null) window.clearTimeout(soon.current)
+    soon.current = null
+  }, [])
 
   const folders = data?.ordner ?? []
   const errors = data?.fehler ?? []
@@ -311,6 +326,8 @@ export function KnowledgeSection({
     : knowledgeFix ? t('chat.knowledge.indexMissing')
     : !mac || features?.knowledge?.reason === 'not_approved' ? featureReason(features, 'knowledge') : null
   const closed = status?.protection?.mode === 'enterprise'
+  // something is not read yet, and Studio is not at it because of a click already
+  const unread = !closed && !knowledgeDown && !wissen?.asked && folders.some((f) => !f.fehlt && (f.offen == null || f.offen > 0))
 
   return (
     <Section title={t('chat.knowledge.title')}>
@@ -330,14 +347,14 @@ export function KnowledgeSection({
                 onClick={async () => {
                   try {
                     await api.reindexKnowledge()
-                    toast(t('chat.knowledge.rescanToast'))
+                    toast(t(unread ? 'chat.knowledge.readNowToast' : 'chat.knowledge.rescanToast'))
                   } catch (err) {
                     toast(errorText(err), 'error')
                   }
                 }}
               >
                 <RefreshCw width={14} height={14} strokeWidth={1.75} aria-hidden />
-                {t('chat.knowledge.rescan')}
+                {t(unread ? 'chat.knowledge.readNow' : 'chat.knowledge.rescan')}
               </button>
             )}
             <button ref={addRef} type="button" className="btn btn--secondary btn--sm" onClick={() => setPicker(true)}
@@ -368,7 +385,7 @@ export function KnowledgeSection({
                     <span className="kn-folder__meta is-warn">{t('chat.knowledge.away')}</span>
                   ) : (
                     <span className="kn-folder__meta">
-                      {t('chat.knowledge.files', { count: f.dateien })} · {t('chat.knowledge.sections', { count: f.abschnitte })}
+                      {folderProgress(f)}
                       {f.fehler > 0 && <span className="is-warn"> · {t('chat.knowledge.unreadableCount', { count: f.fehler })}</span>}
                       {!!f.uebersprungen && <span className="is-warn"> · {t('chatMore.folders.skipped', { count: f.uebersprungen })}</span>}
                       {!!f.andere && <> · {t('chatMore.folders.otherFormats', { count: f.andere })}</>}
@@ -469,7 +486,7 @@ export function KnowledgeSection({
         onAdded={(f) => {
           setPicker(false)
           void load()
-          toast(t('chat.knowledge.added', { name: f.name }))
+          toast(t(knowledgeDown ? 'chat.knowledge.addedNoModel' : 'chat.knowledge.added', { name: f.name }))
           requestAnimationFrame(() => addRef.current?.focus())
         }}
         shortcuts={data?.schnellwahl ?? []}

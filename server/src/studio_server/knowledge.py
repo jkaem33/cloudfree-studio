@@ -16,7 +16,8 @@
   the former MLX worker (Mac, up to 2.1.0; `mlx-embeddings` is GPL-3.0 and was dropped)
   carry another model name, so they are embedded again once, by themselves.
 - Indexing only happens when idle (`idle.py`), file by file; changed files (size or
-  modification time) are indexed again, deleted ones drop out.
+  modification time) are indexed again, deleted ones drop out. A folder that was just shared
+  and "Read now" (`asked`) do not wait for idle time.
 - In the chat Studio searches the best chunks for the question (cosine, at least
   `MIN_SCORE`) and puts them before the question as "[W1] file, p. 3". Qwen cites them as
   [W1] …; the interface shows the passages under the question.
@@ -39,6 +40,7 @@ import stat as stat_mod
 import threading
 import time
 import unicodedata
+from collections import Counter
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 
@@ -234,6 +236,8 @@ SUFFIXES = {".pdf": "pdf", **OFFICE_EXTENSIONS, **TEXT_EXTENSIONS}
 # read in a separate process (extract_isolated); everything else is plain text
 ISOLATED = {"pdf", *OFFICE_EXTENSIONS.values()}
 TEXT_MAX_BYTES = 5 * 1024 * 1024
+# What the person asked for looks this often whether it may go on
+ASKED_POLL_SECONDS = 1.0
 # this much text per file goes into the index (≈ 300k tokens, on the M5 about 40 s)
 FILE_MAX_CHARS = 1_000_000
 MAX_FILES_PER_FOLDER = 5000
@@ -1325,6 +1329,10 @@ class Wissen:
         self._rescan = False
         # "Look through again": also try the files that failed before
         self._retry = False
+        # the person waits for it (a new folder, "Read now"), until everything is read
+        self.asked = False
+        # only the image descriptions are in the way
+        self._queued = False
         # last scan per folder: files over the limit, files in other formats, no access
         self.scanned: dict[str, dict[str, Any]] = {}
         self._next_scan = 0.0
@@ -1345,12 +1353,27 @@ class Wissen:
         """Name the index stores per file (`model`); `EMBED_NAME` if the backend tells none."""
         return str(getattr(self.embed_backend, "model_name", None) or EMBED_NAME)
 
-    def wake(self, rescan: bool = False, retry: bool = False) -> None:
+    def wake(self, rescan: bool = False, retry: bool = False, asked: bool = False) -> None:
         if rescan:
             self._rescan = True
         if retry:
             self._retry = True
+        if asked:
+            self.asked = True
         self.waker.wake()
+
+    def goes_first(self, at_once: bool = False) -> bool:
+        """Do the image descriptions wait for the folders? `at_once`: also the one that is being written."""
+        return (self.asked or not at_once) and (self._queued or self.state in ("prueft", "arbeitet"))
+
+    def _busy(self) -> str | None:
+        return self.gate.busy_reason(self.asked)
+
+    def unread(self, folders: list[str] | None = None) -> int | None:
+        """Files of the shared folders (of `folders`) that are not read yet. None: Studio has not looked yet."""
+        if self.todo is None or self._rescan:
+            return None
+        return sum(1 for t in self.todo if folders is None or t["ordner"] in folders)
 
     def _folder_ids(self) -> set[str]:
         return {i["id"] for i in self.folders.items}
@@ -1374,6 +1397,7 @@ class Wissen:
             "current": self.current,
             "folders": len(self.folders.items),
             "pending": len(self.todo) if self.todo is not None else None,
+            "asked": self.asked,
             **stats,
             "model": (getattr(self.embed_backend, "model_name", None) or self.service.name) if self.service is not None else None,
             "backend": getattr(self.embed_backend, "backend_id", None),
@@ -1382,8 +1406,12 @@ class Wissen:
     def folders_view(self) -> list[dict[str, Any]]:
         # count in one pass over the index (do not filter everything per folder)
         counts: dict[str, list[int]] = {}
-        for e in self.index.snapshot().values():
+        looked = self.todo is not None and not self._rescan
+        todo = {t["key"]: t["ordner"] for t in self.todo or []}
+        waiting, done = Counter(todo.values()), Counter()
+        for key, e in self.index.snapshot().items():
             c = counts.setdefault(str(e.get("ordner")), [0, 0, 0, 0])
+            done[str(e.get("ordner"))] += key not in todo
             if e.get("braucht"):  # over the limit: not broken, only left out
                 c[3] += 1
             elif e.get("fehler"):
@@ -1402,6 +1430,9 @@ class Wissen:
                 "dateien": files,
                 "abschnitte": chunks,
                 "fehler": errors,
+                # how far reading is; "offen" is None while Studio has not looked into the folder
+                "gelesen": done[item["id"]],
+                "offen": waiting[item["id"]] if looked else None,
                 "fehlt": not os.path.isdir(item["pfad"]),
                 **scanned,
             })
@@ -1415,7 +1446,7 @@ class Wissen:
     # ---- Folders ---------------------------------------------------------------------------
     def add_folder(self, raw: str) -> dict[str, Any]:
         item = self.folders.add(raw)
-        self.wake(rescan=True)
+        self.wake(rescan=True, asked=True)
         return item
 
     def remove_folder(self, folder_id: str) -> bool:
@@ -1547,11 +1578,14 @@ class Wissen:
                 log.exception("Status update of the knowledge failed")
 
     async def step(self) -> float | None:
+        self._queued = False
+        poll = min(self.poll_seconds, ASKED_POLL_SECONDS) if self.asked else self.poll_seconds
         if self._rescan:
             self._rescan = False
             self.todo = None
         if not self.folders.items:
             self.todo = None
+            self.asked = False
             if self.index.snapshot():
                 await asyncio.to_thread(self.index.drop, list(self.index.snapshot()))
             self._set("leer")
@@ -1559,13 +1593,13 @@ class Wissen:
         if not self.available:
             self._set("fehlt")
             return None
-        if not self.enabled():
+        if not self.enabled() and not self.asked:
             self._set("aus")
             return None
-        reason = self.gate.reason()
+        reason = self.gate.reason(self.asked)
         if reason:
             self._set("wartet", reason)
-            return self.poll_seconds
+            return poll
         model = self.embed_model_name
         if model != self._scanned_model:
             # another embedding model: files of the old one are embedded again (scan)
@@ -1582,19 +1616,25 @@ class Wissen:
             self._next_scan = time.monotonic() + self.rescan_seconds
             self.publish()
         if not self.todo:
+            if self._rescan:  # meanwhile: a folder more
+                return 0.0
+            self.asked = False
+            if not self.enabled():
+                self._set("aus")
+                return None
             self._set("fertig")
             return max(1.0, self._next_scan - time.monotonic())
         if self.slot.locked():
             # the other idle work (image descriptions) is computing right now: afterwards
+            self._queued = True
             self._set("wartet", msg("wissen.status.describing"))
-            return self.poll_seconds
+            return poll
         async with self.slot:
-            if self.memory_gate is not None and not self.service.loaded:  # type: ignore[union-attr]
-                blocked = await asyncio.to_thread(self.memory_gate)
-                if blocked:
-                    self._set("wartet", blocked)
-                    return self.poll_seconds
-            if self.gate.busy_reason():
+            blocked = await self._no_memory(self.asked)
+            if blocked:
+                self._set("wartet", blocked)
+                return self.poll_seconds
+            if self._busy():
                 return 0.0
             todo = self.todo
             item = todo[0]
@@ -1631,8 +1671,17 @@ class Wissen:
                     todo.pop(0)
                 self.publish()
                 return 0.0
-            self._set("wartet", self.gate.busy_reason() or msg("idle.short_pause"))
-            return self.poll_seconds
+            self._set("wartet", self._busy() or msg("idle.short_pause"))
+            return poll
+
+    async def _no_memory(self, make_room: bool) -> str | None:
+        """Why the search model cannot be loaded now. `make_room`: the person waits, idle models are unloaded for it."""
+        if self.memory_gate is None or self.service is None or self.service.loaded:
+            return None
+        blocked = await asyncio.to_thread(self.memory_gate)
+        if blocked and make_room and self.free_memory is not None and await self.free_memory():
+            blocked = await asyncio.to_thread(self.memory_gate)
+        return blocked
 
     async def index_file(self, item: dict[str, Any]) -> bool:
         """Read, split, embed and store one file. False = stopped (again later)."""
@@ -1694,7 +1743,7 @@ class Wissen:
             progress = {"chunks": chunks, "parts": []}
             item["_progress"] = progress
         parts: list[Any] = progress["parts"]
-        async with watch(self.gate, stop):
+        async with watch(self._busy, stop):
             for i in range(len(parts) * EMBED_BATCH, len(chunks), EMBED_BATCH):
                 if stop.is_set():
                     return False
@@ -1725,13 +1774,9 @@ class Wissen:
             return []
         if self.service is None or not self.service.available:
             raise _err(409, "wissen.no_embed_model")
-        if self.memory_gate is not None and not self.service.loaded:
-            blocked = await asyncio.to_thread(self.memory_gate)
-            if blocked and self.free_memory is not None and await self.free_memory():
-                # idle models are unloaded: measure again
-                blocked = await asyncio.to_thread(self.memory_gate)
-            if blocked:
-                raise _err(503, "wissen.search_blocked", reason=blocked)
+        blocked = await self._no_memory(True)
+        if blocked:
+            raise _err(503, "wissen.search_blocked", reason=blocked)
         try:
             vec = await self.service.call("embed", [q], True)
         except HelperError as exc:

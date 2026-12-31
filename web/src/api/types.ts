@@ -222,6 +222,8 @@ export interface KnowledgeStatus extends IdleWork {
   errors: number
   /** Files still to index (null before the first scan). */
   pending: number | null
+  /** Reading right away because of a click (a new folder, "Read now"), not only when idle. */
+  asked?: boolean
 }
 
 /** A passage found in your folders for a chat question ([W1] …). */
@@ -252,6 +254,10 @@ export interface KnowledgeFolder {
   dateien: number
   abschnitte: number
   fehler: number
+  /** Files already read, also those without readable text. */
+  gelesen?: number
+  /** Files still to read (null: Studio has not looked into the folder yet). */
+  offen?: number | null
   /** The folder is not there right now (e.g. an external disk). */
   fehlt: boolean
   /** Files over a limit, not searched. */

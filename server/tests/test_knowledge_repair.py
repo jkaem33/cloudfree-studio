@@ -30,7 +30,7 @@ class Embed:
 
 
 class Gate:
-    def reason(self):
+    def reason(self, asked=False):
         return None
 
     busy_reason = reason
