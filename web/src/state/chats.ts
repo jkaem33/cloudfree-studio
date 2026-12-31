@@ -422,6 +422,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           loading: false,
           deleted: gone,
           remote: gone ? false : c.remote,
+          // nobody writes an answer in a chat that is gone: what came of it stays, to read and copy
+          messages: gone ? c.messages.map((m) => (m.pending ? { ...m, pending: false, note: null, interrupted: true } : m)) : c.messages,
           error: c.loaded ? c.error : errorText(err),
         }))
         return

@@ -1229,8 +1229,7 @@ class Assistant:
                     self.chats.answer_failed(chat_id, error)
                 except OSError:
                     log.exception("Could not save why the answer failed")
-            if partial_id is None or cont is not None:
-                # with "continue" the answer stays shortened (with the new part): "continue" works again
+            if partial_id is None:
                 return
             patch: dict[str, Any] = {"interrupted": True}
             if run.calls:
@@ -1238,7 +1237,7 @@ class Assistant:
             if error:
                 patch["error"] = error
             try:
-                self.chats.update_message(chat_id, partial_id, patch, drop=("partial",))
+                self.chats.update_message(chat_id, partial_id, patch, drop=("partial", "stopped"))
             except OSError:
                 log.exception("Could not mark the interrupted answer")
 
@@ -1279,8 +1278,9 @@ class Assistant:
                 # only drafts, without asking; stopped = order nothing
                 auftraege, dropped = order(run.tool_raw)
             if cont is not None and not answer and not thought:
-                # "continue" without new text (stopped before Qwen wrote): the answer stays as it was
-                return {"message": self.chats.update_message(chat_id, cont["id"], {}) if cont.get("id") else cont}
+                # "continue" without new text (stopped before Qwen wrote): the text stays as it was
+                state = {"stopped": stats.get("finish_reason") == "stopped"}
+                return {"message": self.chats.update_message(chat_id, cont["id"], state, drop=("interrupted", "error")) if cont.get("id") else cont}
             cut = stats.get("finish_reason") == "length"
             if cont is None:
                 # shortened: keep trailing whitespace, otherwise "continue" glues words together

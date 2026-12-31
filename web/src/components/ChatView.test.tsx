@@ -749,9 +749,10 @@ describe('an answer that was stopped', () => {
 })
 
 describe('when Studio is gone while it answers', () => {
+  let live: ReadableStreamDefaultController
   const gone = async (more = {}) => {
     chat = CHAT([Q('q1', 'First')], { generating: true, ...more })
-    on('GET', /stream/, () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('id: r1-1\nevent: token\ndata: {"text":"Half of it"}\n\n')) }), { headers: { 'content-type': 'text/event-stream' } }))
+    on('GET', /stream/, () => new Response(new ReadableStream({ start: (c) => (live = c).enqueue(new TextEncoder().encode('id: r1-1\nevent: token\ndata: {"text":"Half of it"}\n\n')) }), { headers: { 'content-type': 'text/event-stream' } }))
     await open()
     expect(button('Stop answer')).toBeTruthy()
     studio.value = { ...studio.value, connection: 'offline' }
@@ -772,6 +773,23 @@ describe('when Studio is gone while it answers', () => {
     await gone({ temporary: true })
     expect(alerts()).toContain('A temporary chat is not saved.')
     expect(button('Copy text')).toBeTruthy()
+  })
+
+  it('ends the answer of a temporary chat that is gone once Studio is back, and its text can still be copied', async () => {
+    await gone({ temporary: true })
+    live.error(new TypeError('connection lost'))
+    await settle()
+    on('GET', /^\/api\/chats\/c1/, () => json({ detail: 'This chat does not exist.' }, 404))
+    studio.value = { ...studio.value, connection: 'live' }
+    act(() => root.render(<View />))
+    act(() => void window.dispatchEvent(new Event('online')))
+    await settle()
+    expect(alerts()).toContain('This temporary chat is gone')
+    const answer = host.querySelector('.msg--ai')!
+    expect(answer.querySelector('.msg-status')).toBeNull()
+    expect(answer.textContent).toContain('Half of it')
+    expect(answer.querySelector('.msg-cut')?.textContent).toBe('InterruptedThe answer did not finish.')
+    expect(button('Copy answer')).toBeTruthy()
   })
 })
 

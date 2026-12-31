@@ -184,6 +184,27 @@ async def test_a_model_that_hangs_again_or_in_the_middle_ends_with_a_reason(sett
     assert (last["content"], last["error"]) == ("Es war ", data["detail"]) if words else last["answer_error"] == data["detail"]
 
 
+@pytest.mark.parametrize("words", [(), ("Und ",)])
+async def test_a_continued_answer_that_fails_keeps_the_reason(settings, fake_llm, words):
+    assistant, _, _, chats = make_assistant(settings, fake_llm)
+    chat = chats.create(None)["id"]
+    fake_llm.finish_reason = "length"
+    await drain(assistant.start_chat(chat, "Hallo", False), 5)
+    fake_llm.finish_reason = "stop"
+    chats.update_message(chat, chats.get(chat)["messages"][-1]["id"], {"stopped": True})
+    Hangs(fake_llm, 2, words)
+    event, data = (await drain(assistant.start_continue(chat), 5))[-1]
+    last = chats.get(chat)["messages"][-1]
+    assert (event, last["error"], last["interrupted"]) == ("error", data["detail"], True) and "stopped" not in last
+    assert last["content"] == "Hallo Welt!" + "".join(words)
+    # and it can still go on; stopped before the first word, only that is said about it
+    run = assistant.start_continue(chat)
+    run.request_stop()
+    assert (await drain(run, 5))[-1][0] == "done"
+    last = chats.get(chat)["messages"][-1]
+    assert last["stopped"] is True and "error" not in last and "interrupted" not in last
+
+
 # ---- The image worker does not die --------------------------------------------
 
 async def test_timing_write_error_does_not_lose_image(settings, fake_llm, fake_engine):

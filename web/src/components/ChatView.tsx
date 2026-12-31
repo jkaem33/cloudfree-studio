@@ -766,7 +766,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     }
   }
 
-  const canResend = !stream && !offline && !remoteHere && !active?.remote && !summaryHere?.running && !flow.condensing
+  const canResend = !stream && !offline && !remoteHere && !active?.remote && !active?.deleted && !summaryHere?.running && !flow.condensing
 
   /** Regenerate, edit or continue: same error handling as sending. */
   const run = async (text: string, mode: SendMode, pin = true) => {
@@ -1101,7 +1101,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       ...surface.menu.view.items!,
       ...(meta?.context ? [{ key: 'meter', separated: true, label: t('chat.meter.open'), hint: t('chat.meter.openHint'), icon: <Gauge width={15} height={15} strokeWidth={1.75} aria-hidden />, onSelect: () => setMeterAsked((n) => n + 1) }] : []),
     ] },
-    ...(answered && !active?.deleted && canResend
+    ...(answered && canResend
       ? [{
           key: 'mine',
           separated: true,
@@ -1458,7 +1458,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             streamingElsewhere && !offline && (
               <p className="composer-info" role="status">
                 <Hourglass width={14} height={14} aria-hidden />
-                <span>{t('chat.view.busyElsewhere', { title: chats.chats.find((c) => c.id === stream.chatId)?.title || t('chat.view.newChat') })}</span>
+                <span className="composer-info__title">{t('chat.view.busyElsewhere', { title: chats.chats.find((c) => c.id === stream.chatId)?.title || t('chat.view.newChat') })}</span>
                 {stream.chatId && <button type="button" className="link-btn" onClick={() => chats.selectChat(stream.chatId)}>{t('chat.view.goThere')}</button>}
               </p>
             )
@@ -1756,8 +1756,8 @@ const AnswerTurn = memo(function AnswerTurn({ m, chatId, gone, modelName, stream
         minHeight={minHeight}
         onUsePrompt={act.usePrompt}
         onOpenFile={ready ? () => act.openFile(m) : undefined}
-        onRegenerate={last && !m.pending ? act.regenerate : undefined}
-        onContinue={goesOn ? act.continueAnswer : undefined}
+        onRegenerate={last && !m.pending && !gone ? act.regenerate : undefined}
+        onContinue={goesOn && !gone ? act.continueAnswer : undefined}
         canRegenerate={canResend}
         pageDocs={pageDocs}
         onOpenPage={onOpenPage}

@@ -2381,6 +2381,10 @@ textarea {
   color: var(--ink-3);
   font-size: var(--fs-base);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.msg-status svg {
+  flex: none;
 }
 .msg-status--wait {
   padding: 6px 12px;
@@ -2782,6 +2786,10 @@ textarea {
   margin-bottom: var(--s-2);
   font-size: var(--fs-sm);
   color: var(--ink-2);
+}
+/* it names a chat, whose title can be one long address */
+.composer-info__title {
+  overflow-wrap: anywhere;
 }
 .composer-info svg {
   flex: none;
