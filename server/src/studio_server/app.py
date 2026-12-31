@@ -1824,10 +1824,14 @@ class Studio:
         if self._usage_cache and now - self._usage_cache[0] < USAGE_CACHE_SECONDS:
             return self._usage_cache[1]
         st = self.settings
+        videos_trash = folder_size(st.media_path("videos") / "trash")
         parts = {
             "bilder": folder_size(st.images_dir),
+            "videos": max(0, folder_size(st.media_path("videos")) - videos_trash),
+            # Documents and photos of the chats
+            "anhaenge": folder_size(st.data_path("documents")) + folder_size(st.data_path("chat_images")),
             "vorschau": folder_size(st.previews_dir),
-            "papierkorb": folder_size(st.images_trash_dir) + folder_size(st.chats_trash_dir),
+            "papierkorb": folder_size(st.images_trash_dir) + folder_size(st.chats_trash_dir) + videos_trash,
             "chats": max(0, folder_size(st.chats_dir) - folder_size(st.chats_trash_dir)),
             "modelle": folder_size(st.models_dir),
             "engine": folder_size(st.engine_root),
@@ -1838,8 +1842,8 @@ class Studio:
             # Content from before a restore, and a restore that waits for the restart
             "kept": sum(map(folder_size, (*backup.kept_folders(st), st.home / backup.STAGE))),
         }
-        # Everything else in the data and media folder: documents, chat images, templates, storyboards ...
-        inside = ("bilder", "vorschau", "papierkorb", "chats", "logs", "knowledge", "render_cache")
+        # Everything else in the data and media folder: templates, storyboards, music ...
+        inside = ("bilder", "videos", "anhaenge", "vorschau", "papierkorb", "chats", "logs", "knowledge", "render_cache")
         parts["rest"] = max(0, folder_size(st.data_dir) + folder_size(st.media_dir) - sum(parts[k] for k in inside))
         self._usage_cache = (now, parts)
         return parts
@@ -2291,12 +2295,18 @@ def create_app(
         return studio.diagnose(slow)
 
     @app.get("/api/export")
-    async def get_export(chats: bool = True, bilder: bool = True):
-        if not chats and not bilder:
+    async def get_export(chats: bool = True, bilder: bool = True, dateien: bool = True, videos: bool = True,
+                         lang: Literal["en", "de"] | None = None):
+        if not chats and not bilder and not videos:
             raise HTTPException(422, msg("app.export_pick"))
         name = export_name()
+
+        def sent_file(file_id: str) -> Path | None:
+            return studio.chat_images.path(file_id) or studio.documents.original(file_id)
+
         return StreamingResponse(
-            iter_export(chats=studio.chats if chats else None, images=studio.images if bilder else None),
+            iter_export(chats=studio.chats if chats else None, images=studio.images if bilder else None,
+                        files=sent_file if dateien else None, videos=studio.videos.finished() if videos else None, lang=lang),
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
         )

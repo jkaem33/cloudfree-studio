@@ -6,7 +6,7 @@ import type { BetriebStatus, Diagnose, RenderMetric, Status } from '../api/types
 import { useStudio } from '../state/studio'
 import { approx, hourStyle, parseDate } from '../lib/format'
 import { BETRIEB_EVENT, ErrorNote, IconButton, Spinner, copyText, cx, useCopyAllowed, useToastHost } from './ui'
-import { dateFormat, formatList, numberFormat, t, useT } from '../i18n'
+import { dateFormat, formatList, numberFormat, t, useLang, useT } from '../i18n'
 import { formatBytes } from '../lib/models'
 import { MoreButtons } from './MoreSection'
 
@@ -140,7 +140,9 @@ function Row({ name, tone, children }: { name: string; tone?: Tone; children: Re
   )
 }
 
-const USAGE_KEYS = ['bilder', 'vorschau', 'papierkorb', 'chats', 'modelle', 'engine', 'logs', 'knowledge', 'render_cache', 'kept', 'rest'] as const satisfies readonly (keyof Diagnose['usage'])[]
+/** Parts of the archive and what each one takes on the disk. */
+const EXPORT = [['chats', 'chats'], ['dateien', 'anhaenge'], ['bilder', 'bilder'], ['videos', 'videos']] as const
+const USAGE_KEYS = ['bilder', 'videos', 'anhaenge', 'vorschau', 'papierkorb', 'chats', 'modelle', 'engine', 'logs', 'knowledge', 'render_cache', 'kept', 'rest'] as const satisfies readonly (keyof Diagnose['usage'])[]
 
 function renderLine(m: RenderMetric | undefined): string {
   if (!m || !m.count) return t('shell.ops.noRun')
@@ -192,14 +194,17 @@ function diagnoseText(d: Diagnose): string {
 export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { status } = useStudio()
   const tr = useT()
+  const lang = useLang()
   const ref = useRef<HTMLDialogElement>(null)
   useToastHost(ref, open)
   const titleId = useId()
   const [data, setData] = useState<Diagnose | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [withChats, setWithChats] = useState(true)
-  const [withImages, setWithImages] = useState(true)
+  /** What the archive takes along. The files of the chats only come with the chats. */
+  const [parts, setParts] = useState({ chats: true, dateien: true, bilder: true, videos: true })
+  const wanted = { ...parts, dateien: parts.chats && parts.dateien }
+  const nothing = !parts.chats && !parts.bilder && !parts.videos
   const [copied, setCopied] = useState(false)
   const mayCopy = useCopyAllowed()
 
@@ -228,7 +233,7 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
   // live state from the status stream; the dialog's own fetch fills in what is not streamed
   const b = status?.betrieb ?? data?.betrieb
   const usage = data?.usage
-  const exportSize = usage ? (withChats ? usage.chats : 0) + (withImages ? usage.bilder : 0) : null
+  const exportSize = usage ? EXPORT.reduce((sum, [part, key]) => sum + (wanted[part] ? usage[key] : 0), 0) : null
   const brokenChats = b?.broken_chats ?? []
   const restarted = (b?.worker.restarts ?? 0) > 0
 
@@ -469,18 +474,17 @@ export function BetriebDialog({ open, onClose }: { open: boolean; onClose: () =>
               {tr('shell.ops.export')}
             </h3>
             <div className="bt-export">
-              <label className="bt-check">
-                <input type="checkbox" checked={withChats} onChange={(e) => setWithChats(e.target.checked)} />
-                {tr('shell.ops.exportChats')}
-              </label>
-              <label className="bt-check">
-                <input type="checkbox" checked={withImages} onChange={(e) => setWithImages(e.target.checked)} />
-                {tr('shell.ops.exportImages')}
-              </label>
+              {EXPORT.map(([part, key]) => (
+                <label key={part} className="bt-check">
+                  <input type="checkbox" checked={wanted[part]} disabled={part === 'dateien' && !parts.chats} onChange={(e) => setParts({ ...parts, [part]: e.target.checked })} />
+                  {tr(`shell.ops.exportPart.${part}`)}
+                  {usage && <span className="bt-check__size">{formatBytes(usage[key])}</span>}
+                </label>
+              ))}
               <a
                 className="btn btn--secondary btn--sm"
-                href={withChats || withImages ? exportUrl({ chats: withChats, bilder: withImages }) : undefined}
-                aria-disabled={!withChats && !withImages}
+                href={nothing ? undefined : exportUrl(wanted, lang)}
+                aria-disabled={nothing}
                 download
               >
                 <Download width={15} height={15} aria-hidden />

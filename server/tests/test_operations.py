@@ -18,6 +18,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from studio_server import engine_check
 from studio_server.operations import (
@@ -506,7 +507,61 @@ def test_export_zip_has_chats_and_images_but_no_secrets(client, settings, fake_e
 
     only_chats = zipfile.ZipFile(io.BytesIO(client.get("/api/export?bilder=false").content))
     assert not any(n.startswith("bilder/") for n in only_chats.namelist())
-    assert client.get("/api/export?bilder=false&chats=false").status_code == 422
+    assert client.get("/api/export?bilder=false&chats=false&videos=false").status_code == 422
+
+
+def test_export_takes_the_files_of_the_chats_and_the_videos_along(client, settings):
+    note, photo = b"Kaution: 900 Euro", io.BytesIO()
+    Image.new("RGB", (80, 80), "red").save(photo, "PNG")
+    headers, studio = {"content-type": "application/octet-stream"}, client.app.state.studio
+    chats = [client.post("/api/chats", json={"title": "Umzug: Köln/Bonn"}).json() for _ in range(2)]
+    for chat in chats:
+        client.patch(f"/api/chats/{chat['id']}", json={"title": "Umzug: Köln/Bonn"})
+        docs = [client.post("/api/dokumente?name=Vertrag.txt", content=note, headers=headers).json()["id"] for _ in range(2)]
+        with client.stream("POST", f"/api/chats/{chat['id']}/messages", json={"content": "Was steht da?", "documents": docs}) as r:
+            read_sse(r)
+        picture = studio.chat_images.save(photo.getvalue(), "Flur.heic.png")
+        path = settings.chats_dir / f"{chat['id']}.json"
+        stored = json.loads(path.read_text())
+        stored["messages"][0]["images"] = [{"id": picture["id"], "name": picture["name"]}]
+        path.write_text(json.dumps(stored))
+    videos = studio.videos
+    for name, state, deleted in (("a", "done", None), ("b", "done", "2026-12-01T00:00:00Z"), ("c", "failed", None)):
+        row = {"id": name * 16, "title": "Katze am Meer", "prompt": "eine Katze", "state": state, "suffix": ".mp4", "deleted_at": deleted}
+        videos.rows[row["id"]] = row
+        videos.folder(row).mkdir(parents=True, exist_ok=True)
+        videos.path(row, ".mp4").write_bytes(b"film " + name.encode())
+    studio.documents.original(docs[0]).unlink()  # as in chats from before Studio kept the files
+
+    zf = zipfile.ZipFile(io.BytesIO(client.get("/api/export").content))
+    names = set(zf.namelist())
+    assert {n for n in names if n.startswith("dateien/")} == {
+        "dateien/Umzug Köln Bonn/Vertrag.txt", "dateien/Umzug Köln Bonn/Flur.heic.jpg",
+        "dateien/Umzug Köln Bonn (2)/Vertrag.txt", "dateien/Umzug Köln Bonn (2)/Vertrag (2).txt", "dateien/Umzug Köln Bonn (2)/Flur.heic.jpg"}
+    assert zf.read("dateien/Umzug Köln Bonn (2)/Vertrag.txt") == note
+    assert {n for n in names if n.startswith("videos/")} == {"videos/Katze am Meer.mp4", "videos/Katze am Meer.json"}
+    assert zf.read("videos/Katze am Meer.mp4") == b"film a" and json.loads(zf.read("videos/Katze am Meer.json"))["prompt"] == "eine Katze"
+    readme = zf.read("LIESMICH.txt").decode()
+    assert "Dateien und Fotos aus den Chats: 5 (" in readme and "Videos: 1 (" in readme and "nicht ausgewählt" not in readme
+    assert "nur den Text aufgehoben, er steht im Chat:\n- Vertrag.txt\n" in readme
+    assert "Storyboards" in readme and "Einstellungen > Sicherung" in readme
+
+    small = zipfile.ZipFile(io.BytesIO(client.get("/api/export?dateien=false&videos=false").content))
+    assert not any(n.startswith(("dateien/", "videos/")) for n in small.namelist())
+    assert "nicht ausgewählt: Dateien und Fotos aus den Chats, Videos" in small.read("LIESMICH.txt").decode()
+    english = zipfile.ZipFile(io.BytesIO(client.get("/api/export?bilder=false&lang=en").content))  # the language of the window, not of the setting
+    assert "README.txt" in english.namelist() and any(n.startswith("files/") for n in english.namelist())
+
+
+def test_the_disk_list_names_videos_and_the_files_of_chats(client, settings):
+    videos = settings.media_path("videos")
+    (videos / "trash").mkdir(parents=True)
+    (videos / "a.mp4").write_bytes(b"x" * 500_000)
+    (videos / "trash" / "b.mp4").write_bytes(b"x" * 90_000)
+    settings.data_path("documents").mkdir(parents=True, exist_ok=True)
+    (settings.data_path("documents") / "c.bin").write_bytes(b"x" * 300)
+    usage = client.get("/api/diagnose").json()["usage"]
+    assert 500_000 <= usage["videos"] < 590_000 and usage["papierkorb"] >= 90_000 and usage["anhaenge"] >= 300
 
 
 # ---- Diagnose -------------------------------------------------------------------------------

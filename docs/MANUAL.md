@@ -651,7 +651,7 @@ If you replaced a model file on purpose, **Accept the current state …** there 
 - **Battery:** below 20 % no new image job starts. It goes on when plugged in or from 25 %.
 - **Disk space:** below 2 GB free, nothing is rendered. **Other** in the list is everything Studio does not name by itself. If the disk is full, Studio still starts and says what it could not save; free some space, then try again.
 - **Memory:** a picture waits up to 10 minutes until 10 to 11 GB are free. A video tries for about two minutes, then it says how much memory is missing and the next one starts. The model display at the top right shows what uses memory; **Free the memory** takes the chat model out of it.
-- **Export:** a ZIP with chats and images to read elsewhere. To move or save Studio, use a [backup](#backup).
+- **Export:** a ZIP to read elsewhere with your chats, the files and photos you sent in them, your images and your videos. Untick what you do not need; videos can be large. It leaves out everything else (storyboards, templates, notes, settings, the Trash), and `README.txt` in it says so. To move or save Studio, use a [backup](#backup).
 - **Log file:** `data/logs/studio.log`. It contains no prompts and no chat texts.
 - **Damaged files:** if a file cannot be read, Studio keeps a copy in `data/broken/` and says so.
 

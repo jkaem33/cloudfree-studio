@@ -1006,7 +1006,7 @@ export interface Diagnose {
   job_errors: { at: string | null; sheet: string | null; preset: StoredPreset | null; message: string }[]
   tasks: Record<string, { restarts: number; last_restart: string | null; last_error: string | null }>
   betrieb: BetriebStatus
-  usage: Record<'bilder' | 'vorschau' | 'papierkorb' | 'chats' | 'modelle' | 'engine' | 'logs' | 'knowledge' | 'render_cache' | 'kept' | 'rest', number>
+  usage: Record<'bilder' | 'videos' | 'anhaenge' | 'vorschau' | 'papierkorb' | 'chats' | 'modelle' | 'engine' | 'logs' | 'knowledge' | 'render_cache' | 'kept' | 'rest', number>
   log_file: string | null
 }
 

@@ -414,12 +414,10 @@ export function downloadUrl(img: Pick<StudioImage, 'id'>, metadaten = true): str
 }
 
 /** Download link for the export archive (streamed ZIP, never secrets). */
-export function exportUrl(opts: { chats: boolean; bilder: boolean }): string {
-  const q = new URLSearchParams()
-  if (!opts.chats) q.set('chats', 'false')
-  if (!opts.bilder) q.set('bilder', 'false')
-  const s = q.toString()
-  return s ? `/api/export?${s}` : '/api/export'
+export function exportUrl(opts: { chats: boolean; dateien: boolean; bilder: boolean; videos: boolean }, lang: 'en' | 'de'): string {
+  const q = new URLSearchParams({ lang })
+  for (const [part, on] of Object.entries(opts)) if (!on) q.set(part, 'false')
+  return `/api/export?${q}`
 }
 
 export function imageUrl(img: Pick<StudioImage, 'url' | 'file' | 'filename' | 'id'>): string {

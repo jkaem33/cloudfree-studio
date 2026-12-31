@@ -4605,9 +4605,9 @@ textarea {
 }
 .bt-export {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-2) var(--s-4);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
   margin-bottom: var(--s-2);
 }
 .bt-check {
@@ -4624,8 +4624,13 @@ textarea {
   margin: 0;
   accent-color: var(--accent);
 }
+.bt-check__size {
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
 .bt-export .btn {
-  margin-left: auto;
+  margin-top: var(--s-1);
 }
 
 /* a chat file that could not be read: amber, never hidden */

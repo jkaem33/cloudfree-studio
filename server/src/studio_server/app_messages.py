@@ -68,7 +68,7 @@ i18n.register({
         "en": "The check is running right now. Please wait until it is finished.",
         "de": "Die Prüfung läuft gerade. Bitte warte, bis sie fertig ist.",
     },
-    "app.export_pick": {"en": "Choose chats, images or both.", "de": "Wähl Chats, Bilder oder beides."},
+    "app.export_pick": {"en": "Choose at least one of chats, images and videos.", "de": "Wähl mindestens eines aus: Chats, Bilder oder Videos."},
     "app.persona_missing": {
         "en": "This persona does not exist (anymore).",
         "de": "Diese Rolle gibt es nicht (mehr).",

@@ -1,15 +1,17 @@
-"""Export archive: a ZIP with chats and images plus metadata, local only.
+"""Export archive: a ZIP with chats, their files, images and videos plus metadata, local only.
 
 The ZIP is streamed while it downloads (no temporary file, no double space on
 the SSD). Only what is on an allow list goes in:
 
 - `chats/<id>.json` (stored chat) and `chats/<id>.md` (readable),
+- `files/<chat>/<name>` (documents and photos sent in a chat; German: `dateien/`),
 - `images/<file>` and `images/<id>.json` (gallery metadata; German: `bilder/`),
+- `videos/<title>.mp4` and `videos/<title>.json` (finished videos and films),
 - `README.txt` (German: `LIESMICH.txt`).
 
 Never included: access code, session keys, log files, manifests, jobs.json,
 trash folders or anything else from the data folder. No folder is walked as a
-whole, only chat IDs and gallery entries.
+whole, only chats, what they show, gallery entries and the list of videos.
 """
 
 from __future__ import annotations
@@ -19,7 +21,8 @@ import os
 import re
 import zipfile
 from datetime import datetime
-from typing import Any, Iterator
+from pathlib import Path
+from typing import Any, Callable, Generator, Iterable, Iterator
 
 from . import choices, i18n
 from .chat_sources import export_line
@@ -55,6 +58,7 @@ i18n.register({
     # Archive
     "export.readme_name": {"en": "README.txt", "de": "LIESMICH.txt"},
     "export.images_dir": {"en": "images", "de": "bilder"},
+    "export.files_dir": {"en": "files", "de": "dateien"},
     "export.incomplete": {"en": "{name} (incomplete)", "de": "{name} (unvollständig)"},
     "export.skipped": {
         "en": "Skipped (not readable during the export):\n",
@@ -63,14 +67,32 @@ i18n.register({
     "export.readme": {
         "en": "Cloudfree Studio export from {stamp}\n\n"
               "Chats: {chats} (chats/*.json to restore, chats/*.md to read)\n"
-              "Images: {images} ({dir}/*.png, metadata in {dir}/*.json)\n\n",
+              "Files and photos from the chats: {files} ({files_dir}/, one folder for each chat)\n"
+              "Images: {images} ({dir}/*.png, metadata in {dir}/*.json)\n"
+              "Videos: {videos} (videos/, metadata in videos/*.json)\n\n",
         "de": "Cloudfree-Studio-Export vom {stamp}\n\n"
               "Chats: {chats} (chats/*.json zum Wiederherstellen, chats/*.md zum Lesen)\n"
-              "Bilder: {images} ({dir}/*.png, Metadaten in {dir}/*.json)\n\n",
+              "Dateien und Fotos aus den Chats: {files} ({files_dir}/, ein Ordner je Chat)\n"
+              "Bilder: {images} ({dir}/*.png, Metadaten in {dir}/*.json)\n"
+              "Videos: {videos} (videos/, Metadaten in videos/*.json)\n\n",
+    },
+    "export.unchosen": {"en": "Not chosen for this archive: {names}\n", "de": "Für dieses Archiv nicht ausgewählt: {names}\n"},
+    "export.part.chats": {"en": "chats", "de": "Chats"},
+    "export.part.files": {"en": "files and photos from the chats", "de": "Dateien und Fotos aus den Chats"},
+    "export.part.images": {"en": "images", "de": "Bilder"},
+    "export.part.videos": {"en": "videos", "de": "Videos"},
+    "export.text_only": {
+        "en": "Studio kept only the text of these files, it is in the chat:\n",
+        "de": "Von diesen Dateien hat Studio nur den Text aufgehoben, er steht im Chat:\n",
     },
     "export.not_included": {
-        "en": "Not included: trash folders, log files, models and no access data of any kind.\n",
-        "de": "Nicht enthalten: Papierkörbe, Logdateien, Modelle und keinerlei Zugangsdaten.\n",
+        "en": "Not included: everything else in Studio, for example storyboards, templates, notes and settings, "
+              "and also trash folders, log files and models. Access data is never included.\n"
+              "For everything together, for example to move to another computer, make a backup: Settings > Backup.\n",
+        "de": "Nicht enthalten: alles andere in Studio, zum Beispiel Storyboards, Vorlagen, Notizen und Einstellungen, "
+              "dazu Papierkörbe, Logdateien und Modelle. Zugangsdaten sind nie dabei.\n"
+              "Für alles zusammen, etwa für den Umzug auf einen anderen Computer, mach eine Sicherung: "
+              "Einstellungen > Sicherung.\n",
     },
 })
 
@@ -178,7 +200,7 @@ def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
             lines.append("")
         images = [i for i in m.get("images") or [] if isinstance(i, dict)]
         if images:
-            # Names only: the images themselves live in the chat images folder (not in the export)
+            # Names only: in the export ZIP the images lie in the folder of this chat
             names = ", ".join(str(i.get("name") or msg("export.image", lang)) for i in images)
             lines.append(msg("export.images.one" if len(images) == 1 else "export.images.other", lang, names=names))
             lines.append("")
@@ -208,88 +230,149 @@ def iter_export(
     *,
     chats: ChatStore | None,
     images: ImageStore | None,
+    files: Callable[[str], Path | None] | None = None,
+    videos: Iterable[tuple[dict[str, Any], Path]] | None = None,
     now: datetime | None = None,
     lang: str | None = None,
 ) -> Iterator[bytes]:
-    """ZIP bytes in pieces. Runs synchronously (in the server's thread pool).
+    """ZIP bytes in pieces. Runs synchronously (in the server's thread pool). None: not chosen by the person.
 
-    The language (README, Markdown labels, image folder name) is fixed when this is
+    `files`: the file of a document or photo in a chat by its id, None when there is none. `videos`: note and film.
+
+    The language (README, Markdown labels, folder names) is fixed when this is
     called, i.e. inside the request: the generator itself runs later in another thread.
     """
-    return _iter_export(chats=chats, images=images, now=now, lang=i18n.normalize(lang) or i18n.current_lang())
+    return _iter_export(chats=chats, images=images, files=files if chats is not None else None, videos=videos, now=now,
+                        lang=i18n.normalize(lang) or i18n.current_lang())
+
+
+def _names() -> Callable[[str, str], str]:
+    """Names for a folder in the ZIP that work on every system. The same name twice gets " (2)"."""
+    taken: set[str] = set()
+
+    def free(name: str, suffix: str = "") -> str:
+        clean = " ".join(re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", name).split())[:80].strip(" .") or "Studio"
+        if re.fullmatch(r"(?i)con|prn|aux|nul|com\d|lpt\d", clean):
+            clean += "_"
+        out, n = clean + suffix, 1
+        while out.lower() in taken:
+            n += 1
+            out = f"{clean} ({n}){suffix}"
+        taken.add(out.lower())
+        return out
+
+    return free
+
+
+def _chat_files(chat: dict[str, Any], lang: str) -> Iterator[tuple[str, str]]:
+    """(id, name) of the documents and photos in a chat, each one once."""
+    seen: set[str] = set()
+    for message in chat.get("messages") or []:
+        for kind, fallback in (("documents", "export.document"), ("images", "export.image")):
+            for item in message.get(kind) or []:
+                if not isinstance(item, dict) or not item.get("id") or str(item["id"]) in seen:
+                    continue
+                seen.add(str(item["id"]))
+                name = str(item.get("name") or msg(fallback, lang))
+                if kind == "images" and not name.lower().endswith((".jpg", ".jpeg")):  # stored as JPEG, whatever it was
+                    name = os.path.splitext(name)[0] + ".jpg"
+                yield str(item["id"]), name
 
 
 def _iter_export(
     *,
     chats: ChatStore | None,
     images: ImageStore | None,
+    files: Callable[[str], Path | None] | None,
+    videos: Iterable[tuple[dict[str, Any], Path]] | None,
     now: datetime | None,
     lang: str,
 ) -> Iterator[bytes]:
-    images_dir = msg("export.images_dir", lang)
+    images_dir, files_dir = msg("export.images_dir", lang), msg("export.files_dir", lang)
     sink = _Sink()
-    stamp = (now or datetime.now()).strftime("%d.%m.%Y %H:%M")
-    n_chats = 0
-    n_images = 0
-    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:  # type: ignore[arg-type]
-        if chats is not None:
-            for summary in chats.list():
-                chat = chats.get(summary["id"])
-                if chat is None:
-                    continue
-                zf.writestr(f"chats/{chat['id']}.json", json.dumps(chat, ensure_ascii=False, indent=2))
-                zf.writestr(f"chats/{chat['id']}.md", chat_markdown(chat, lang))
-                n_chats += 1
-                yield sink.take()
-        skipped: list[str] = []
-        if images is not None:
-            for meta in images.all():
-                name = meta.get("file") or ""
-                path = images.media_path(name)
-                if path is None:
-                    continue
-                # Open first: if the image is gone by now (Trash, renamed) or unreadable,
-                # only this one is missing instead of the whole download breaking off.
-                try:
-                    src = path.open("rb")
-                except OSError:
-                    skipped.append(path.name)
-                    continue
-                with src:
+    count = dict.fromkeys(("chats", "files", "images", "videos"), 0)
+    skipped: list[str] = []
+    text_only: list[str] = []
+
+    def put(kind: str, arcname: str, path: Path, note: tuple[str, dict[str, Any]] | None = None,
+            compress: int = zipfile.ZIP_STORED) -> Generator[bytes]:
+        """One file, with its metadata before it. What cannot be read is named in the README."""
+        label = arcname.partition("/")[2]
+        # Open first: if the file is gone by now (Trash, renamed) or unreadable,
+        # only this one is missing instead of the whole download breaking off.
+        try:
+            src = path.open("rb")
+        except OSError:
+            skipped.append(label)
+            return
+        with src:
+            try:
+                st = os.fstat(src.fileno())
+            except OSError:
+                skipped.append(label)
+                return
+            if note:
+                zf.writestr(note[0], json.dumps(note[1], ensure_ascii=False, indent=2))
+            info = zipfile.ZipInfo(arcname, date_time=_zip_time(st.st_mtime))
+            info.compress_type = compress
+            complete = True
+            with zf.open(info, "w", force_zip64=st.st_size > 2**31) as dst:
+                while True:
                     try:
-                        st = os.fstat(src.fileno())
+                        block = src.read(CHUNK)
                     except OSError:
-                        skipped.append(path.name)
-                        continue
-                    record = {k: v for k, v in meta.items() if k not in ("url", "thumb_url")}
-                    zf.writestr(f"{images_dir}/{meta['id']}.json", json.dumps(record, ensure_ascii=False, indent=2))
-                    info = zipfile.ZipInfo(f"{images_dir}/{path.name}", date_time=_zip_time(st.st_mtime))
-                    info.compress_type = zipfile.ZIP_STORED  # PNG is already compressed
-                    complete = True
-                    with zf.open(info, "w", force_zip64=st.st_size > 2**31) as dst:
-                        while True:
-                            try:
-                                block = src.read(CHUNK)
-                            except OSError:
-                                complete = False
-                                break
-                            if not block:
-                                break
-                            dst.write(block)
-                            if len(sink.buf) >= CHUNK:
-                                yield sink.take()
-                if complete:
-                    n_images += 1
-                else:
-                    skipped.append(msg("export.incomplete", lang, name=path.name))
-                yield sink.take()
-        note = ""
-        if skipped:
-            note = msg("export.skipped", lang) + "".join(f"- {n}\n" for n in skipped) + "\n"
+                        complete = False
+                        break
+                    if not block:
+                        break
+                    dst.write(block)
+                    if len(sink.buf) >= CHUNK:
+                        yield sink.take()
+        if complete:
+            count[kind] += 1
+        else:
+            skipped.append(msg("export.incomplete", lang, name=label))
+        yield sink.take()
+
+    with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:  # type: ignore[arg-type]
+        folders = _names()
+        for summary in chats.list() if chats is not None else ():
+            chat = chats.get(summary["id"])  # type: ignore[union-attr]
+            if chat is None:
+                continue
+            zf.writestr(f"chats/{chat['id']}.json", json.dumps(chat, ensure_ascii=False, indent=2))
+            zf.writestr(f"chats/{chat['id']}.md", chat_markdown(chat, lang))
+            count["chats"] += 1
+            yield sink.take()
+            if files is None:
+                continue
+            folder, inside = "", _names()
+            for file_id, name in _chat_files(chat, lang):
+                path = files(file_id)
+                if path is None:
+                    text_only.append(name)
+                    continue
+                folder = folder or folders(str(chat.get("title") or "Chat"))
+                stem, dot, suffix = name.rpartition(".")
+                yield from put("files", f"{files_dir}/{folder}/{inside(stem or name, dot + suffix if stem else '')}", path,
+                               compress=zipfile.ZIP_DEFLATED)
+        for meta in images.all() if images is not None else ():
+            path = images.media_path(meta.get("file") or "")  # type: ignore[union-attr]
+            if path is not None:
+                record = {k: v for k, v in meta.items() if k not in ("url", "thumb_url")}
+                yield from put("images", f"{images_dir}/{path.name}", path, (f"{images_dir}/{meta['id']}.json", record))
+        titles = _names()
+        for row, path in videos or ():
+            name = titles(str(row.get("title") or "Video"))
+            yield from put("videos", f"videos/{name}{path.suffix}", path, (f"videos/{name}.json", row))
+        left_out = [part for part, given in (("chats", chats), ("files", files), ("images", images), ("videos", videos)) if given is None]
         zf.writestr(
             msg("export.readme_name", lang),
-            msg("export.readme", lang, stamp=stamp, chats=str(n_chats), images=str(n_images), dir=images_dir)
-            + note
+            msg("export.readme", lang, stamp=time_text(now or datetime.now(), lang), dir=images_dir, files_dir=files_dir,
+                **{kind: str(n) for kind, n in count.items()})
+            + "".join(msg(key, lang) + "".join(f"- {n}\n" for n in names) + "\n"
+                      for key, names in (("export.skipped", skipped), ("export.text_only", text_only)) if names)
+            + (msg("export.unchosen", lang, names=", ".join(msg(f"export.part.{part}", lang) for part in left_out)) if left_out else "")
             + msg("export.not_included", lang),
         )
     yield sink.take()

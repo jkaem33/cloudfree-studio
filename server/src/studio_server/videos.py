@@ -308,6 +308,11 @@ class Videos:
         path = self.path(row, suffix) if suffix in _FILMS else None
         return path if path and path.is_file() and not path.is_symlink() else None
 
+    def finished(self) -> list[tuple[dict[str, Any], Path]]:
+        """The videos a person can watch, each with its film."""
+        rows = [dict(row) for row in self.rows.values() if row.get("state") == DONE and not row.get("deleted_at")]
+        return [(row, path) for row in rows if (path := self.film(row))]
+
     def save(self, row: dict[str, Any], tell: bool = True) -> None:
         self.folder(row).mkdir(parents=True, exist_ok=True)
         stored = {k: v for k, v in row.items() if k not in ("id", "percent", "hold", "part", "refused")}

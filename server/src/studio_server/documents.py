@@ -745,8 +745,11 @@ class DocumentStore:
         return out
 
     def has_original(self, doc_id: Any) -> bool:
-        path = self._path(str(doc_id or ""), ORIGINAL)
-        return path is not None and path.is_file()
+        return self.original(str(doc_id or "")) is not None
+
+    def original(self, doc_id: str) -> Path | None:
+        path = self._path(doc_id, ORIGINAL)
+        return path if path is not None and path.is_file() else None
 
     def read_original(self, doc_id: str) -> bytes:
         """The uploaded file, unchanged. 404 for documents from before Studio kept it."""
