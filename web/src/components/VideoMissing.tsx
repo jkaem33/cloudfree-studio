@@ -1,7 +1,10 @@
 import { ArrowRight, Clapperboard, Images } from 'lucide-react'
 import { useLang, useT } from '../i18n'
+import { roughly } from '../lib/format'
 import { fitReason, formatBytes, isBusy, jobFraction, suggestedModels } from '../lib/models'
+import { roughClip } from '../lib/videoDraft'
 import { openModelsPage, useModelList } from '../state/models'
+import { useVideos } from '../state/videos'
 import { Spinner } from './ui'
 
 /** No video model yet: which one fits this computer, how to get it, and what works without it. */
@@ -15,6 +18,8 @@ export function VideoMissing({ active, onFilm }: { active: boolean; onFilm: () =
   const best = videos.find((m) => m.recommended && m.supported) ?? videos.find((m) => ids.includes(m.id))
   const none = !!list && !best
   const why = none ? videos.map(fitReason).find(Boolean) : null
+  // before gigabytes are loaded: on some computers a clip takes half a day
+  const time = roughClip(useVideos((s) => s.guide), (loading ?? best)?.id ?? '', '832x512', 2)
   const share = loading ? jobFraction(loading.job) : null
 
   return (
@@ -30,6 +35,7 @@ export function VideoMissing({ active, onFilm }: { active: boolean; onFilm: () =
         ) : best ? (
           <p className="video-missing__model">{t('video.missing.offer', { name: best.name, size: formatBytes(best.missing_bytes || best.size_bytes) })}</p>
         ) : null}
+        {time != null && <p>{t('video.missing.time', { n: 2, time: roughly(time) })}</p>}
         <div className="video-missing__ways">
           {!none && (
             <button type="button" className="btn btn--primary" onClick={() => openModelsPage('video')}>

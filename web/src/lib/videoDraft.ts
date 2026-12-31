@@ -1,4 +1,5 @@
-import type { VideoModel } from '../api/videos'
+import type { Video, VideoList, VideoModel } from '../api/videos'
+import { t } from '../i18n'
 
 /**
  * What the video area remembers between two visits: the words and the choices, not the pictures
@@ -7,6 +8,8 @@ import type { VideoModel } from '../api/videos'
 export interface VideoDraft {
   way: 'clip' | 'film'
   prompt: string
+  /** What the person wrote or called it, while the description still begins as `of`: the clip gets this name. */
+  named: { of: string; name: string } | null
   size: string
   length: number
   strength: number
@@ -28,7 +31,7 @@ const FADE = 0.8
 
 const KEY = 'studio.videoDraft.v1'
 const EMPTY: VideoDraft = {
-  way: 'clip', prompt: '', size: '832x512', length: 2, strength: 0.65, model: '', title: '', filmSize: '1920x1080', each: 4, motion: true, fade: true,
+  way: 'clip', prompt: '', named: null, size: '832x512', length: 2, strength: 0.65, model: '', title: '', filmSize: '1920x1080', each: 4, motion: true, fade: true,
 }
 
 const known = <T,>(list: readonly T[], value: unknown, otherwise: T) => (list.includes(value as T) ? (value as T) : otherwise)
@@ -39,6 +42,7 @@ export function loadVideoDraft(): VideoDraft {
     return {
       way: d.way === 'film' ? 'film' : 'clip',
       prompt: String(d.prompt).slice(0, 3000),
+      named: d.named?.of && d.named.name ? { of: String(d.named.of), name: String(d.named.name) } : null,
       size: known(CLIP_SIZES as readonly string[], d.size, EMPTY.size),
       length: Number(d.length) > 0 ? Number(d.length) : EMPTY.length,
       strength: Math.min(0.9, Math.max(0.1, Number(d.strength) || EMPTY.strength)),
@@ -70,9 +74,40 @@ export function sizeFor(width: number, height: number): string {
   return shape > 1.2 ? '832x512' : shape < 0.84 ? '512x832' : '512x512'
 }
 
+/** The name for the next clip, or '' when its description says enough. */
+export const nameFor = ({ prompt, named }: VideoDraft) => (named && prompt.trim().startsWith(named.of.trim().slice(0, 12)) ? named.name : '')
+
+/** The name of a video, unless that is only how its description begins: then the next one is named after its own words. */
+export function ownName({ title, prompt }: Video): string {
+  const start = title.replace(/ …$/, '')
+  return prompt.split(/\s+/).join(' ').trim().startsWith(start) ? '' : title
+}
+
+/** What the clip is called that goes on from this one: "Waves · part 2", then "Waves · part 3". */
+export function nextPart(title: string): string {
+  const [, before, , n] = /^(.+) · (\S+) (\d{1,3})$/.exec(title) ?? []
+  return t('video.start.part', { title: before ?? title, n: before ? Number(n) + 1 : 2 })
+}
+
+/** The same clip with less memory, or null when nothing smaller is left. */
+export function smaller(video: Video): Video | null {
+  const size = ({ '832x512': '640x384', '512x832': '384x640' } as Record<string, string>)[video.size]
+  return size ? { ...video, size } : (video.length ?? 1) > 1 ? { ...video, length: 1 } : null
+}
+
+const pixels = (size: string) => size.split('x').reduce((a, n) => a * Number(n), 1)
+
+/** The same from the catalog, before this model made its first clip here: nobody measured it, so it is only rough. */
+export function roughClip(guide: VideoList['guide'], model: string, size: string, length: number): number | null {
+  const pace = guide?.[model]?.[length]
+  return pace ? pace * pixels(size) : null
+}
+
+/** From here on a clip is something for the night, and the faster way is named beside it. */
+export const LONG_CLIP = 3600
+
 /** How long a clip will take, from the ones this model made here; null when they say nothing about this one. */
 export function guessClip(model: VideoModel, size: string, length: number, picture: boolean): number | null {
   const pace = model.pace?.[picture ? 'picture' : 'words'][length]
-  const [w, h] = size.split('x').map(Number)
-  return pace ? pace * w * h : null
+  return pace ? pace * pixels(size) : null
 }

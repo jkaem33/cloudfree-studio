@@ -652,7 +652,7 @@ If you replaced a model file on purpose, **Accept the current state …** there 
 
 ### Your Studio in numbers
 
-The same places open an overview of how you use Studio: chats, questions, answers and images per week, hours and days, models with their usual speed, skills, personas, projects and the longest chats, for 4 or 12 weeks, a year or everything. Studio counts when you open it, from the chats and images on this computer. It saves nothing for that and sends nothing. Temporary chats, imported conversations and deleted chats do not count; clips are not counted either, because Studio does not keep them. **Offer the numbers** in Settings › **Help and overview** switches it off.
+The same places open an overview of how you use Studio: chats, questions, answers, images and videos per week, hours and days, models with their usual speed, skills, personas, projects and the longest chats, for 4 or 12 weeks, a year or everything. Studio counts when you open it, from the chats, images and videos on this computer. It saves nothing for that and sends nothing. Temporary chats, imported conversations and anything deleted do not count. Of the videos, every finished one under **All videos** counts. **Offer the numbers** in Settings › **Help and overview** switches it off.
 
 ### Where your data is
 

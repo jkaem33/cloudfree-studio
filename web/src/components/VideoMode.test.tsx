@@ -365,10 +365,157 @@ it('goes on from a video with its words, its format and a model that takes a pic
   again({ start: { seq: 1, start: { video: small } } })
   await until(() => field('Describe the clip').value === 'A boat leaves the harbor')
   await click(get('button', /Create video/))
-  expect(sent('/api/videos')).toEqual([{ prompt: 'A boat leaves the harbor', model: 'wan', size: '640x384', length: 2, from_video: small.id }])
+  expect(sent('/api/videos')).toEqual([{ prompt: 'A boat leaves the harbor', model: 'wan', size: '640x384', length: 2, title: 'Boat · part 2', from_video: small.id }])
   // what was typed and never sent stays
   await write(field('Describe the clip'), 'The boat comes back')
   again({ start: { seq: 2, start: { video: video() } } })
-  await until(() => shows('The clip goes on where “Waves” ends.'))
+  await until(() => document.body.textContent!.includes('The clip goes on where “Waves” ends. It becomes a second clip'))
   expect(field('Describe the clip').value).toBe('The boat comes back')
+})
+
+const openMenu = async (title: string, item: string) => {
+  await click(get('button', `More for “${title}”`))
+  const entry = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((el) => clean(el.textContent) === item)
+  if (!entry) throw new Error(`no ${item}: ${[...document.querySelectorAll('[role=menuitem]')].map((el) => el.textContent)}`)
+  await click(entry)
+}
+const three = () => [
+  video({ id: '1'.repeat(16), title: 'Boat', created_at: '2026-12-30T03:00:00Z' }),
+  video({ id: '2'.repeat(16), title: 'Wind', state: 'failed', error: 'No', url: null, created_at: '2026-12-30T02:00:00Z' }),
+  video({ id: '3'.repeat(16), title: 'Harbor', state: 'stopped', url: null, created_at: '2026-12-30T01:00:00Z' }),
+]
+
+it('says how long a clip takes before it is ordered, roughly from the catalog, and names the fast way', async () => {
+  list.guide = { wan: { 1: 0.002, 2: 0.08, 4: 0.16 } }
+  await page()
+  await write(field('Describe the clip'), 'Eine Katze springt über die Mauer im Garten')
+  const hint = () => clean(document.querySelector('.composer-hint')?.textContent)
+  expect(hint()).toContain('Wan · takes about 9 h, roughly estimated · Video models understand English best')
+  expect(document.body.textContent).toContain('This clip takes about 9 h, roughly estimated.')
+  await click(get('button', 'Film from pictures'))
+  expect(get('radio', 'Film from pictures').getAttribute('aria-checked')).toBe('true')
+  await click(get('radio', 'Short clip'))
+  // one made here says it better, and a short one needs no warning
+  list = { ...list, models: [{ ...WAN, pace: { words: { 2: 0.0005 }, picture: {} } }] }
+  await act(() => loadVideos())
+  expect(hint()).toContain('Wan · takes about 4 min · Video models')
+  expect(document.querySelector('.composer-warn')).toBeNull()
+})
+
+it('names a clip after the own words, also when the description was improved', async () => {
+  await page()
+  const words = field('Describe the clip')
+  await write(words, 'Eine Katze springt über die Mauer')
+  answers['POST /api/videos/idea'] = { prompt: 'A fluffy cat leaps over a weathered garden wall' }
+  answers['POST /api/videos'] = video({ id: 'b'.repeat(16), state: 'waiting', url: null })
+  await click(get('button', 'Improve'))
+  await until(() => words.value.startsWith('A fluffy'))
+  await write(words, 'A fluffy cat leaps over a weathered garden wall at night')
+  await click(get('button', /Create video/))
+  await until(() => sent('/api/videos').length === 1)
+  expect(sent('/api/videos')[0]).toMatchObject({ prompt: 'A fluffy cat leaps over a weathered garden wall at night', title: 'Eine Katze springt über die Mauer' })
+  await write(words, 'Waves')
+  await click(get('button', /Create video/))
+  await until(() => sent('/api/videos').length === 2)
+  expect(sent('/api/videos')[1]).not.toHaveProperty('title')
+})
+
+it('offers a smaller clip when the memory was not enough', async () => {
+  list.videos = [video({ state: 'failed', why: 'memory', error: 'There is not enough memory for this clip.', url: null, seed: 7 })]
+  const { again } = await page()
+  const starts: unknown[] = []
+  const on = (e: Event) => { starts.push((e as CustomEvent).detail); again({ start: { seq: starts.length, start: (e as CustomEvent).detail } }) }
+  window.addEventListener('studio:new-video', on)
+  await click(get('button', 'Try smaller'))
+  window.removeEventListener('studio:new-video', on)
+  answers['POST /api/videos'] = video({ id: 'b'.repeat(16), state: 'waiting', url: null })
+  await click(get('button', /Create video/))
+  await until(() => sent('/api/videos').length === 1)
+  expect(sent('/api/videos')[0]).toEqual({ prompt: 'Waves at the beach', model: 'wan', size: '640x384', length: 2, seed: 7 })
+})
+
+it('says that it stops, and an answer that comes late does not bring the clip back', async () => {
+  const running = video({ state: 'running', url: null, percent: 35, rev: 5 })
+  list.videos = [running]
+  await page()
+  answers[`POST /api/videos/${running.id}/stop`] = { ...running, stopping: true, rev: 6 }
+  await click(get('button', 'Stop'))
+  await until(() => shows('Stopping …'))
+  expect(all('button', 'Stop')).toHaveLength(0)
+  const tell = (v: Video) => act(async () => { window.dispatchEvent(new CustomEvent(VIDEO_EVENT, { detail: v })) })
+  await tell({ ...running, state: 'stopped', percent: null, rev: 8 })
+  await tell({ ...running, rev: 7 })
+  expect(shows('Stopped')).toBe(true)
+  expect(shows('Being made: 35 %')).toBe(false)
+})
+
+it('stays in the favorites when the open one loses its star', async () => {
+  const [boat, , harbor] = three().map((v) => ({ ...v, state: 'done' as const, url: '/x', favorite: true }))
+  list.videos = [boat, harbor, video({ id: '9'.repeat(16), title: 'Other', url: '/y' })]
+  showShelf('favorites')
+  const { props, again } = await page({ videoId: boat.id })
+  expect(document.body.textContent).toContain('1 of 2')
+  answers[`PATCH /api/videos/${boat.id}`] = { ...boat, favorite: false }
+  await click(get('button', 'Remove from favorites', get('dialog')))
+  await until(() => all('button', 'Add to favorites', get('dialog')).length === 1)
+  expect(document.body.textContent).toContain('1 of 2')
+  expect(get('heading', /Favorites/).textContent).toContain('1')
+  expect(props.onOpen).not.toHaveBeenCalled()
+  again({ videoId: harbor.id })
+  expect(document.body.textContent).toContain('1 of 1')
+})
+
+it('finds videos, chooses several and removes what did not work in one go', async () => {
+  list.videos = three()
+  await page()
+  await write(field('Search videos'), 'boat')
+  expect(all('button', /^Play “/)).toHaveLength(1)
+  expect(shows('Wind')).toBe(false)
+  await write(field('Search videos'), 'nowhere')
+  expect(shows('No video matches “nowhere”.')).toBe(true)
+  await write(field('Search videos'), '')
+  await click(get('button', 'Remove 2 that failed or were stopped'))
+  await until(() => shows('2 videos deleted') || document.body.textContent!.includes('2 videos deleted'))
+  expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(three().slice(1).map((v) => `/api/videos/${v.id}`))
+
+  list.videos = three()
+  await act(() => loadVideos())
+  await openMenu('Boat', 'Select')
+  expect(document.body.textContent).toContain('1 selected')
+  await click(get('button', 'Wind'))
+  expect(document.body.textContent).toContain('2 selected')
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+  expect(document.querySelector('.select-bar')).toBeNull()
+})
+
+it('puts a scene together that was made in two clips', async () => {
+  const first = video({ id: '1'.repeat(16), title: 'Boat' }), second = video({ id: '2'.repeat(16), title: 'Boat · part 2', follows: first.id, created_at: '2026-12-30T04:00:00Z' })
+  list.videos = [first, second]
+  await page()
+  const film = video({ id: '5'.repeat(16), kind: 'film', state: 'waiting', url: null, title: 'Boat · in one piece', joins: second.id })
+  answers[`POST /api/videos/${second.id}/join`] = film
+  await click(get('button', 'Join into one video'))
+  await until(() => shows('Boat · in one piece'))
+  expect(all('button', 'Join into one video')).toHaveLength(0)
+})
+
+it('renames a video from its menu, and empties the trash after a question', async () => {
+  list.videos = [video()]
+  await page()
+  await openMenu('Waves', 'Rename')
+  const name = field('Name of the video')
+  await write(name, 'My beach')
+  answers[`PATCH /api/videos/${'a'.repeat(16)}`] = video({ title: 'My beach' })
+  await act(async () => { name.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+  await until(() => shows('My beach'))
+  expect(sent(`/api/videos/${'a'.repeat(16)}`, 'PATCH')).toEqual([{ title: 'My beach' }])
+
+  answers['GET /api/videos?trash=1'] = { videos: three() }
+  list = { ...list, trash: 3 }
+  await act(async () => { showShelf('trash'); await loadVideos() })
+  await until(() => all('button', 'Empty the trash').length > 0)
+  await click(get('button', 'Empty the trash'))
+  expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+  await click(get('button', 'Empty the trash', [...document.querySelectorAll('dialog')].find((d) => d.open)))
+  await until(() => calls.filter((c) => c.path.endsWith('?forever=1')).length === 3)
 })

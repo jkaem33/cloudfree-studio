@@ -4,12 +4,12 @@ import { videosApi, type VideoModel } from '../api/videos'
 import { imageThumbUrl } from '../api/client'
 import type { StudioImage } from '../api/types'
 import { formatNumber, t, useT } from '../i18n'
-import { approx, randomSeed, strengthText } from '../lib/format'
+import { approx, randomSeed, roughly, strengthText } from '../lib/format'
 import { useFoldingBar } from '../lib/foldingBar'
 import { englishFieldProps, promptLang } from '../lib/promptTools'
 import { useDock } from '../lib/underlap'
 import { useUnsaved } from '../lib/unsaved'
-import { CLIP_SIZES, EACH, FILM_PICTURES, FILM_SECONDS, FILM_SIZES, filmSeconds, guessClip, loadVideoDraft, saveVideoDraft, sizeFor, type VideoDraft } from '../lib/videoDraft'
+import { CLIP_SIZES, EACH, FILM_PICTURES, FILM_SECONDS, FILM_SIZES, LONG_CLIP, filmSeconds, guessClip, loadVideoDraft, nameFor, nextPart, ownName, roughClip, saveVideoDraft, sizeFor, type VideoDraft } from '../lib/videoDraft'
 import { errorText } from '../state/studio'
 import { putVideo, useVideos, type VideoStart } from '../state/videos'
 import { DictateChip } from './Dictation'
@@ -32,6 +32,8 @@ interface First {
   url: string | null
   /** Where it comes from, if it is not simply a picture. */
   text?: string
+  /** What the clip is called that goes on from a video. */
+  name?: string
 }
 interface Song {
   send: { music: string } | { music_of: string }
@@ -99,7 +101,7 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
     if (seed.taken) setSeed({ value: '' })
     if ((s.image || s.video) && models.find((m) => m.id === draft.model)?.text_only) patch({ model: models.find((m) => !m.text_only)?.id ?? draft.model })
     if (s.way) patch({ way: s.way })
-    if (s.prompt) patch({ way: 'clip', prompt: s.prompt })
+    if (s.prompt) patch({ way: 'clip', prompt: s.prompt, named: null })
     if (s.film?.length) {
       patch({ way: 'film' })
       setPictures((all) => [...all, ...s.film!.map((p) => ({ key: crypto.randomUUID(), id: p.id, url: p.url }))].slice(0, FILM_PICTURES))
@@ -109,13 +111,13 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
       setFirst({ send: { image_id: s.image.id }, url: s.image.url })
     }
     if (s.video) {
-      const { id, title, poster, width, height, size, prompt } = s.video
+      const { id, title, width, height, size, prompt } = s.video
       setDraft((d) => {
         // words that were sent stay in the field, and say what happens in another clip
         const own = d.prompt.trim() && !videos.some((v) => v.prompt === d.prompt.trim())
-        return { ...d, way: 'clip', size: (CLIP_SIZES as readonly string[]).includes(size) ? size : sizeFor(width, height), prompt: own ? d.prompt : prompt || d.prompt }
+        return { ...d, way: 'clip', size: (CLIP_SIZES as readonly string[]).includes(size) ? size : sizeFor(width, height), ...(!own && prompt && { prompt, named: null }) }
       })
-      setFirst({ send: { from_video: id }, url: poster, text: tr('video.start.fromVideo', { title }) })
+      setFirst({ send: { from_video: id }, url: `/api/videos/${id}/last`, text: tr('video.start.fromVideo', { title }), name: nextPart(title) })
     }
     if (s.like?.kind === 'film' && s.like.film) {
       const film = s.like.film
@@ -124,7 +126,8 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
       setSong(film.music ? { send: { music_of: s.like.id }, name: tr('video.film.sameMusic') } : null)
     } else if (s.like) {
       const v = s.like
-      patch({ way: 'clip', prompt: v.prompt, size: v.size, length: v.length ?? draft.length, strength: v.strength ?? draft.strength, model: v.model ?? '' })
+      const name = ownName(v)
+      patch({ way: 'clip', prompt: v.prompt, named: name ? { of: v.prompt, name } : null, size: v.size, length: v.length ?? draft.length, strength: v.strength ?? draft.strength, model: v.model ?? '' })
       setSeed(v.seed == null ? { value: '' } : { value: String(v.seed), taken: true })
       setFirst(v.start_url ? { send: { start_of: v.id }, url: v.start_url, text: tr('video.start.again', { title: v.title }) } : null)
     }
@@ -282,7 +285,8 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
   const more = !!seed.taken && chosen?.seed !== seed || !!chosen?.open
   const count = (value: string) => { setSeed({ value }); setMore({ open: true, seed }) }
   const [writing, setWriting] = useState<AbortController | null>(null)
-  const [before, setBefore] = useState<string | null>(null)
+  const [before, setBefore] = useState<Pick<VideoDraft, 'prompt' | 'named'> | null>(null)
+  const guide = useVideos((s) => s.guide)
 
   const model = models.find((m) => m.id === draft.model) ?? models[0]
   const lengths = model?.lengths ?? [2]
@@ -290,6 +294,9 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
   const length = lengths.includes(draft.length) ? draft.length : lengths.reduce((a, b) => (Math.abs(b - draft.length) < Math.abs(a - draft.length) ? b : a))
   const begins = first && !model?.text_only ? first : null
   const guess = model ? guessClip(model, draft.size, length, !!begins) : null
+  const rough = guess || !model ? null : roughClip(guide, model.id, draft.size, length)
+  const time = guess ? tr('video.hint.takes', { time: approx(guess) }) : rough ? tr('video.hint.rough', { time: roughly(rough) }) : null
+  const long = Math.max(guess ?? 0, rough ?? 0) >= LONG_CLIP
   const can = !!model && !!draft.prompt.trim() && !busy && !reading && !writing
 
   useEffect(() => () => writing?.abort(), [writing])
@@ -323,9 +330,11 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
     if (!can) return
     setError(null)
     setBusy(true)
+    const name = begins?.name ?? nameFor(draft)
     try {
       putVideo(await videosApi.clip({
         prompt: draft.prompt.trim(), model: model.id, size: draft.size, length,
+        ...(name && { title: name.slice(0, 200) }),
         ...(seed.value && { seed: Number(seed.value) }),
         ...begins?.send,
         ...(begins && model.template && { strength: draft.strength }),
@@ -343,10 +352,10 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
     const stop = new AbortController()
     setWriting(stop)
     setError(null)
-    const words = draft.prompt
+    const words = { prompt: draft.prompt, named: draft.named }
     try {
-      const { prompt } = await videosApi.idea(words, stop.signal)
-      patch({ prompt })
+      const { prompt } = await videosApi.idea(words.prompt, stop.signal)
+      patch({ prompt, named: { of: prompt, name: nameFor(draft) || words.prompt } })
       setBefore(words)
     } catch (err) {
       if (!stop.signal.aborted) setError(errorText(err))
@@ -373,12 +382,18 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
       {error && <div className="composer-error"><ErrorNote>{error}</ErrorNote></div>}
       {before != null && !writing && (
         <p className="composer-info">
-          <button type="button" className="link-btn link-btn--muted" onClick={() => { patch({ prompt: before }); setBefore(null) }}>
+          <button type="button" className="link-btn link-btn--muted" onClick={() => { patch(before); setBefore(null) }}>
             <RotateCcw width={13} height={13} aria-hidden /> {tr('video.idea.back')}
           </button>
         </p>
       )}
       {model?.template && parts(length) > 1 && <p className="composer-info">{tr('video.hint.scenes')}</p>}
+      {long && (
+        <div className="composer-warn">
+          <span>{tr('video.hint.long', { time: time ?? '' })}</span>
+          <button type="button" className="link-btn composer-warn__more" onClick={() => patch({ way: 'film' })}>{tr('video.way.film')}</button>
+        </div>
+      )}
       <form
         className={cx('composer composer--image', over && 'is-dropping')}
         onSubmit={(e) => { e.preventDefault(); void go() }}
@@ -477,8 +492,8 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
       <p className="composer-hint">
         <span role="status">
           {writing ? tr('video.idea.working')
-            : german ? tr('video.hint.german')
-              : model ? `${model.name} · ${guess ? tr('video.hint.takes', { time: approx(guess) }) : tr('video.hint.unknown')}` : ''}
+            : model ? `${model.name} · ${time ?? tr('video.hint.unknown')}` : ''}
+          {german && !writing && ` · ${tr('video.hint.german')}`}
         </span>
         <button type="button" className="link-btn link-btn--muted image-more__toggle" aria-expanded={more} aria-controls={more ? 'video-options' : undefined} onClick={() => setMore({ open: !more, seed })}>
           {tr(more ? 'video.more.hide' : 'video.more.show')}
@@ -488,7 +503,7 @@ function ClipForm({ draft, patch, compact, error, setError, onOrdered, models, f
       {firstRun && !draft.prompt && (
         <div className="suggest-row" role="group" aria-label={tr('video.ideas.label')}>
           {ideas().map((idea) => (
-            <button key={idea.label} type="button" className="suggest" title={idea.text} onClick={() => { patch({ prompt: idea.text }); field.current?.focus({ preventScroll: true }) }}>
+            <button key={idea.label} type="button" className="suggest" title={idea.text} onClick={() => { patch({ prompt: idea.text, named: null }); field.current?.focus({ preventScroll: true }) }}>
               {idea.label}
             </button>
           ))}

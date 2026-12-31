@@ -135,8 +135,8 @@ it('copies a report without a private path or address', () => {
 
 const usage = {
   from: '2026-12-01', to: '2026-12-30',
-  totals: { chats: 3, questions: 1200, answers: 1100, images: 0, words_asked: 9000, words_answered: 80000, answer_seconds: 4000, thinking_seconds: 60 },
-  unit: 'week', spans: [{ start: '2026-12-21', chats: 1, questions: 2, answers: 2, images: 0 }, { start: '2026-12-28', chats: 2, questions: 3, answers: 3, images: 0 }],
+  totals: { chats: 3, questions: 1200, answers: 1100, images: 0, videos: 4, words_asked: 9000, words_answered: 80000, answer_seconds: 4000, thinking_seconds: 60 },
+  unit: 'week', spans: [{ start: '2026-12-21', chats: 1, questions: 2, answers: 2, images: 0, videos: 1 }, { start: '2026-12-28', chats: 2, questions: 3, answers: 3, images: 0, videos: 3 }],
   hours: Array.from({ length: 24 }, (_, h) => (h === 14 ? 9 : 0)), weekdays: [0, 0, 5, 0, 0, 0, 0],
   models: [{ name: 'Qwen', answers: 1000, thinking_seconds: 0, tokens_per_second: 21.5 }], models_unknown: 2,
   skills: [{ name: 'Minutes', count: 4 }], personas: [], projects: [], longest: [{ id: 'x1', title: 'Garden plan', messages: 40, words: 900 }],
@@ -146,10 +146,12 @@ it('counts when it opens, draws or lists, and opens a long chat', async () => {
   answers['/api/usage?period=weeks12'] = answers['/api/usage?period=year'] = usage
   await open('usage')
   for (const part of ['1,200', 'Wednesday', 'Qwen', '21.5', 'Minutes', 'Nothing is sent']) expect(text()).toContain(part)
-  expect(document.querySelectorAll('dialog .chart').length).toBe(3) // no images, so no chart about them
+  expect(document.querySelectorAll('dialog .chart').length).toBe(4) // no images, so no chart about them, but one about videos
   await click(document.querySelector<HTMLInputElement>('.us-bar input[type=checkbox]')!)
   expect(document.querySelectorAll('dialog .chart').length).toBe(0)
-  expect(document.querySelectorAll('.us-chart table').length).toBe(3)
+  expect(document.querySelectorAll('.us-chart table').length).toBe(4)
+  expect(text()).toContain('Videos per week')
+  expect(text()).not.toContain('does not keep')
   await click(document.querySelectorAll<HTMLElement>('.us-bar [role=radio]')[2])
   expect(calls.at(-1)!.path).toBe('/api/usage?period=year')
   await click(button('Garden plan'))
@@ -160,7 +162,7 @@ it('says so when there is nothing to count, and why when it failed', async () =>
   answers['/api/usage?period=weeks12'] = Error('switched off')
   await open('usage')
   expect(text()).toContain('switched off')
-  answers['/api/usage?period=weeks12'] = { ...usage, totals: { ...usage.totals, questions: 0, answers: 0 } }
+  answers['/api/usage?period=weeks12'] = { ...usage, totals: { ...usage.totals, questions: 0, answers: 0, videos: 0 } }
   await click(button(/again/i))
   expect(document.querySelector('.us-empty')).toBeTruthy()
   expect(document.querySelector('.us-totals')).toBeNull()

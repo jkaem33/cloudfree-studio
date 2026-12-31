@@ -55,6 +55,7 @@ export const common = {
   unit: {
     seconds: '{n} s',
     minutes: '{n} min',
+    hours: '{n} h',
     hoursMinutes: '{h} h {m} min',
     minutesSeconds: '{m} min {s} s',
     percent: '{n} %',

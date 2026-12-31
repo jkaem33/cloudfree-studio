@@ -34,6 +34,8 @@ export interface Video {
   /** Why it is not running yet. */
   hold: string | null
   error: string | null
+  /** What kind of failure it was, where Studio knows: `memory` has a way out. */
+  why?: 'memory' | 'crashed' | 'empty' | null
   note: string | null
   /** Ended early: the missing parts can still be made. */
   unfinished: boolean
@@ -45,6 +47,8 @@ export interface Video {
   cut?: boolean
   /** The clip this one goes on from. */
   follows?: string | null
+  /** The last clip of a scene that was put together in this film. */
+  joins?: string | null
   url: string | null
   poster: string | null
   type: string | null
@@ -74,6 +78,8 @@ export interface VideoModel {
 export interface VideoList {
   videos: Video[]
   models: VideoModel[]
+  /** A rough time for each video model of the catalog and each length, in seconds for each pixel. Empty where nobody knows. */
+  guide?: Record<string, Record<string, number>>
   /** Not allowed or not possible on this computer: the reason in one sentence. */
   blocked: string | null
   /** How many lie in the trash. */
@@ -82,6 +88,8 @@ export interface VideoList {
 
 export interface ClipIn {
   prompt: string
+  /** A name of its own; without it the first words of the description count. */
+  title?: string
   model?: string
   size: string
   length: number

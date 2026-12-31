@@ -113,7 +113,7 @@ export const shell = {
   palette: {
     label: 'Command palette',
     input: 'Search or type a command',
-    placeholder: 'Chats, images, B-0012 or a command …',
+    placeholder: 'Chats, images, videos, B-0012 or a command …',
     /** On a phone the field is narrow: the short form, so nothing is cut off. */
     placeholderShort: 'Search or command …',
     close: 'Close (Esc)',
@@ -124,11 +124,12 @@ export const shell = {
       chats: 'Chats',
       recentChats: 'Recent chats',
       images: 'Images',
+      videos: 'Videos',
       prompts: 'Earlier descriptions',
     },
     found: { one: '{count} result', other: '{count} results' },
     nothingFor: 'Nothing found for “{q}”',
-    emptyText: 'Searches actions, chats, image descriptions and sheet numbers like B-0012.',
+    emptyText: 'Searches actions, chats, images, videos and sheet numbers like B-0012.',
     footSelect: 'select',
     footRun: 'run',
     footClose: 'close',

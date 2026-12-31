@@ -3,7 +3,7 @@
  * once and follows the `video` events of the server (state/studio.tsx passes them on).
  */
 import { useSyncExternalStore } from 'react'
-import { videosApi, type Video, type VideoModel } from '../api/videos'
+import { videosApi, type Video, type VideoList, type VideoModel } from '../api/videos'
 
 /** "New video" from anywhere, with what it starts from. */
 export const VIDEO_NEW_EVENT = 'studio:new-video'
@@ -41,12 +41,13 @@ export interface VideosState {
   failed: boolean
   videos: Video[]
   models: VideoModel[]
+  guide: VideoList['guide']
   blocked: string | null
   trash: number
   shelf: VideoShelf
 }
 
-let state: VideosState = { loaded: false, failed: false, videos: [], models: [], blocked: null, trash: 0, shelf: 'all' }
+let state: VideosState = { loaded: false, failed: false, videos: [], models: [], guide: {}, blocked: null, trash: 0, shelf: 'all' }
 const listeners = new Set<() => void>()
 let loading: Promise<void> | null = null
 /** Something changed while the list was on its way: what arrives may be old. */
@@ -64,7 +65,7 @@ export function loadVideos(): Promise<void> {
     .list()
     .then((r) => {
       if (!Array.isArray(r?.videos)) return
-      set({ loaded: true, failed: false, videos: [...r.videos].sort(newest), models: r.models ?? [], blocked: r.blocked ?? null, trash: r.trash ?? 0 })
+      set({ loaded: true, failed: false, videos: [...r.videos].sort(newest), models: r.models ?? [], guide: r.guide ?? {}, blocked: r.blocked ?? null, trash: r.trash ?? 0 })
     })
     .catch(() => set({ failed: true }))
     .finally(() => {
@@ -83,6 +84,8 @@ export function putVideo(video: Video) {
   set({ videos: video.deleted_at ? rest : [...rest, video].sort(newest) })
 }
 
+/** Is this one still in the list? */
+export const hasVideo = (id: string) => state.videos.some((v) => v.id === id)
 export const dropVideo = (id: string) => set({ videos: state.videos.filter((v) => v.id !== id) })
 export const showShelf = (shelf: VideoShelf) => { if (state.shelf !== shelf) set({ shelf }) }
 

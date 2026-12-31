@@ -197,8 +197,8 @@ export function fullDate(s: string | null | undefined): string {
 /** Remaining time as clock: "1:42", "12:05" */
 export function clock(seconds: number): string {
   const s = Math.max(0, Math.round(seconds))
-  const m = Math.floor(s / 60)
-  return `${m}:${String(s % 60).padStart(2, '0')}`
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, two = (n: number) => String(n).padStart(2, '0')
+  return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`
 }
 
 /** Rough duration: "45 s", "4 min", "1 h 5 min" */
@@ -207,7 +207,13 @@ export function approx(seconds: number): string {
   if (s < 90) return t('common.unit.seconds', { n: s })
   const m = Math.round(s / 60)
   if (m < 60) return t('common.unit.minutes', { n: m })
-  return t('common.unit.hoursMinutes', { h: Math.floor(m / 60), m: m % 60 })
+  return m % 60 ? t('common.unit.hoursMinutes', { h: Math.floor(m / 60), m: m % 60 }) : t('common.unit.hours', { n: m / 60 })
+}
+
+/** A time nobody measured, no more exact than it is: "15 min", "1 h 30 min", "9 h". */
+export function roughly(seconds: number): string {
+  const m = seconds / 60, step = m < 10 ? 1 : m < 60 ? 5 : m < 300 ? 30 : 60
+  return approx(Math.max(1, Math.round(m / step)) * step * 60)
 }
 
 /** Exact duration: "44.8 s" (German "44,8 s"), "3 min 59 s" */

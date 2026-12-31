@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowRightLeft,
+  Clapperboard,
   Gauge,
   Hash,
   History,
@@ -46,6 +47,8 @@ import { openModelsPage } from '../state/models'
 import { moreCommands } from './moreCommands'
 import { startCommands } from './startCommands'
 import { videoCommands } from './videoCommands'
+import { findVideos } from '../lib/videoSearch'
+import { openVideo, useVideos } from '../state/videos'
 import { workspaceCommands } from './workspaceCommands'
 import { openMore } from '../state/more'
 import { agentCommands } from './agentCommands'
@@ -75,7 +78,7 @@ export function modalOpen(except?: Element | null): boolean {
 
 /* ---------- command palette ---------- */
 
-type Group = 'blatt' | 'aktionen' | 'chats' | 'bilder' | 'prompts'
+type Group = 'blatt' | 'aktionen' | 'chats' | 'bilder' | 'videos' | 'prompts'
 
 export interface Cmd {
   id: string
@@ -399,6 +402,7 @@ export function CommandPalette(props: PaletteProps) {
   /* ---------- the list ---------- */
 
   const history = useMemo(promptHistory, [])
+  const videos = useVideos((s) => s.videos)
   const items = useMemo<Cmd[]>(() => {
     const out: Cmd[] = []
     if (sheet) {
@@ -494,6 +498,19 @@ export function CommandPalette(props: PaletteProps) {
         })
 
     if (q && !sheet)
+      for (const v of findVideos(videos, q).filter((v) => v.url).slice(0, 5))
+        out.push({
+          id: `video-${v.id}`,
+          group: 'videos',
+          icon: <Clapperboard {...ICON} />,
+          thumb: v.poster ?? undefined,
+          label: v.title,
+          sub: v.prompt ? promptSnippet(v.prompt, q, 80) : undefined,
+          text: v.title,
+          run: () => openVideo(v.id),
+        })
+
+    if (q && !sheet)
       for (const p of rank(history, q, (x) => x).slice(0, 4))
         out.push({
           id: `prompt-${p}`,
@@ -506,7 +523,7 @@ export function CommandPalette(props: PaletteProps) {
         })
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, slow, sheet, sheetHit, chatHits, imageHits, actions, chats.chats, history, lang])
+  }, [q, slow, sheet, sheetHit, chatHits, imageHits, videos, actions, chats.chats, history, lang])
 
   // the first runnable entry is active after every new query; when late server hits arrive
   // for the same query, the entry the owner moved to stays active (Enter runs what they chose)
@@ -570,6 +587,8 @@ export function CommandPalette(props: PaletteProps) {
             : tr('shell.palette.group.recentChats')
           : g === 'bilder'
             ? tr('shell.palette.group.images')
+            : g === 'videos'
+              ? tr('shell.palette.group.videos')
             : tr('shell.palette.group.prompts')
   const groups: { g: Group; entries: { c: Cmd; i: number }[] }[] = []
   items.forEach((c, i) => {

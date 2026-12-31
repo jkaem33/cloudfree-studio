@@ -313,6 +313,51 @@
 .video-tile:focus-visible {
   outline-offset: 3px;
 }
+/* choosing several: the whole picture is one button, whatever the tile holds */
+.video-card__pic {
+  position: relative;
+}
+.video-card__pick {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: var(--r-lg);
+}
+.is-picked .video-card__pick {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.video-card__pick:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 5px;
+}
+.video-card__foot .rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+}
+/* above the list: the search on a narrow page, and the way to tidy up */
+.video-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  padding-top: var(--s-3);
+}
+.video-tools .gallery-search {
+  flex: 1;
+}
+.video-trash__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--s-4);
+  padding-bottom: 10px;
+}
+.video-trash__head .trash__note {
+  flex: 1 1 320px;
+}
 .video-tile__play {
   position: absolute;
   left: 50%;
@@ -370,6 +415,12 @@
 .is-failed .video-work,
 .is-failed .video-work__why {
   color: var(--err-ink);
+}
+.video-work__ways {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
 }
 /* a long reason makes its tile taller, it is never cut off */
 .video-tile--broken,

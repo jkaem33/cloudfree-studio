@@ -1,13 +1,15 @@
-import { memo, useEffect, useMemo, useState } from 'react'
-import { CircleAlert, Clapperboard, Ellipsis, ListPlus, Play, RotateCcw, Square, Star, Trash2 } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Check, CircleAlert, Clapperboard, Combine, Ellipsis, ListPlus, Minimize2, Play, RotateCcw, Square, Star, Trash2 } from 'lucide-react'
 import { videosApi, type Video } from '../api/videos'
 import { useT } from '../i18n'
 import { approx, chatDate, clock, parseDate } from '../lib/format'
+import { smaller } from '../lib/videoDraft'
 import { errorText } from '../state/studio'
-import { isWorking, loadVideos, useVideos } from '../state/videos'
+import { hasVideo, isWorking, loadVideos, newVideo, useVideos } from '../state/videos'
 import { MenuButton } from './ChatExtras'
 import { useVideoActions, videoMenu, type VideoActions } from './videoActions'
-import { ErrorNote, IconButton, Spinner, cx, useMediaQuery, useNow } from './ui'
+import type { VideoSelection } from './VideoSelect'
+import { ConfirmDialog, ErrorNote, IconButton, Spinner, cx, useMediaQuery, useNow } from './ui'
 
 const day = (s: string) => {
   const d = parseDate(s)
@@ -19,6 +21,7 @@ export function useVideoProgress(video: Video): { line: string; percent: number 
   const t = useT()
   const now = useNow(video.state === 'running')
   if (video.state === 'waiting') return { line: video.hold ?? t('video.state.waiting'), percent: null, left: null }
+  if (video.stopping) return { line: t('video.state.stopping'), percent: video.percent, left: null }
   // between two parts it waits as well, and that says nothing about the time it takes
   if (video.hold) return { line: video.hold, percent: video.percent, left: null }
   const since = video.started_at ? Math.max(0, (now - (parseDate(video.started_at)?.getTime() ?? now)) / 1000) : 0
@@ -49,10 +52,12 @@ function Working({ video, does }: { video: Video; does: VideoActions }) {
         {left != null && <span className="video-work__left">{t('video.state.left', { time: approx(left) })}</span>}
       </span>
       {video.state === 'running' && <VideoBar video={video} percent={percent} />}
-      <button type="button" className="btn btn--secondary btn--xs video-work__stop" onClick={() => void does.stop(video)}>
-        <Square width={10} height={10} fill="currentColor" aria-hidden />
-        {t('video.act.stop')}
-      </button>
+      {!video.stopping && (
+        <button type="button" className="btn btn--secondary btn--xs video-work__stop" onClick={() => void does.stop(video)}>
+          <Square width={10} height={10} fill="currentColor" aria-hidden />
+          {t('video.act.stop')}
+        </button>
+      )}
     </div>
   )
 }
@@ -60,6 +65,7 @@ function Working({ video, does }: { video: Video; does: VideoActions }) {
 function Broken({ video, does }: { video: Video; does: VideoActions }) {
   const t = useT()
   const failed = video.state === 'failed'
+  const less = video.why === 'memory' && video.kind === 'clip' ? smaller(video) : null
   return (
     <div className={cx('video-tile video-tile--broken', failed && 'is-failed')}>
       <span className="video-work">
@@ -68,16 +74,24 @@ function Broken({ video, does }: { video: Video; does: VideoActions }) {
         {video.error && <span className="video-work__why">{video.error}</span>}
       </span>
       {video.kind !== 'file' && (
-        <button type="button" className="btn btn--secondary btn--xs video-work__stop" onClick={() => void does.again(video)}>
-          <RotateCcw width={12} height={12} aria-hidden />
-          {t('video.act.retry')}
-        </button>
+        <div className="video-work__ways">
+          {less && (
+            <button type="button" className="btn btn--secondary btn--xs" onClick={() => newVideo({ like: less })}>
+              <Minimize2 width={12} height={12} aria-hidden />
+              {t('video.act.smaller')}
+            </button>
+          )}
+          <button type="button" className="btn btn--secondary btn--xs" onClick={() => void does.again(video)}>
+            <RotateCcw width={12} height={12} aria-hidden />
+            {t('video.act.retry')}
+          </button>
+        </div>
       )}
     </div>
   )
 }
 
-function Finished({ video, onOpen }: { video: Video; onOpen: (id: string) => void }) {
+function Finished({ video, onOpen, onPick }: { video: Video; onOpen: (id: string) => void; onPick: OnPick }) {
   const t = useT()
   const [near, setNear] = useState(false)
   const calm = useMediaQuery('(prefers-reduced-motion: reduce)')
@@ -87,7 +101,7 @@ function Finished({ video, onOpen }: { video: Video; onOpen: (id: string) => voi
       className={cx('video-tile', isWide(video) && 'video-tile--wide')}
       data-video-id={video.id}
       aria-label={`${t('video.list.open', { title: video.title })}, ${clock(video.duration)}`}
-      onClick={() => onOpen(video.id)}
+      onClick={(e) => { if (!onPick(video.id, { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey })) onOpen(video.id) }}
       onPointerEnter={(e) => { if (e.pointerType === 'mouse') setNear(true) }}
       onPointerLeave={() => setNear(false)}
     >
@@ -102,31 +116,91 @@ function Finished({ video, onOpen }: { video: Video; onOpen: (id: string) => voi
 /** Landscape fills its tile; anything else is shown whole. */
 const isWide = (v: Video) => v.width / Math.max(1, v.height) > 1.3
 
-const Card = memo(function Card({ video, does, more, onOpen }: { video: Video; does: VideoActions; more: { models: boolean; animates: boolean }; onOpen: (id: string) => void }) {
+/** The name in a field, in the place of the name. */
+function Rename({ video, onDone }: { video: Video; onDone: (title: string) => void }) {
   const t = useT()
-  const done = video.state === 'done' && !!video.url
+  const field = useRef<HTMLInputElement>(null)
+  // the menu it was chosen from still gives its focus back
+  useEffect(() => { requestAnimationFrame(() => field.current?.select()) }, [])
   return (
-    <li className="video-card">
-      {done ? <Finished video={video} onOpen={onOpen} /> : isWorking(video) ? <Working video={video} does={does} /> : <Broken video={video} does={does} />}
+    <input
+      ref={field}
+      className="rename-input"
+      aria-label={t('video.player.name')}
+      maxLength={120}
+      defaultValue={video.title}
+      onBlur={(e) => onDone(e.target.value.trim())}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur()
+        if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.value = ''; e.currentTarget.blur() }
+      }}
+    />
+  )
+}
+
+type OnPick = (id: string, keys: { toggle?: boolean; range?: boolean }) => boolean
+
+/** `picked` is null while nothing is being chosen, `joined`: its scene has been put together already. */
+const Card = memo(function Card({ video, does, more, picked, joined, onOpen, onPick }: {
+  video: Video
+  does: VideoActions
+  more: { models: boolean; animates: boolean }
+  picked: boolean | null
+  joined: boolean
+  onOpen: (id: string) => void
+  onPick: OnPick
+}) {
+  const t = useT()
+  const [naming, setNaming] = useState(false)
+  const done = video.state === 'done' && !!video.url
+  const working = isWorking(video)
+  const choosing = picked !== null && !working
+  return (
+    <li className={cx('video-card', picked && 'is-picked')}>
+      <div className="video-card__pic">
+        <div inert={choosing}>
+          {done ? <Finished video={video} onOpen={onOpen} onPick={onPick} /> : working ? <Working video={video} does={does} /> : <Broken video={video} does={does} />}
+        </div>
+        {choosing && (
+          <button type="button" className="video-card__pick" data-pick-id={video.id} aria-pressed={picked} aria-label={video.title} onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }} onClick={(e) => onPick(video.id, { toggle: true, range: e.shiftKey })}>
+            <span className={cx('tile__check', picked && 'is-on')} aria-hidden>{picked && <Check width={14} height={14} strokeWidth={2.5} />}</span>
+          </button>
+        )}
+      </div>
       <div className="video-card__foot">
-        <span className="video-card__title" title={video.title}>{video.title}</span>
+        {naming ? <Rename video={video} onDone={(title) => { setNaming(false); if (title && title !== video.title) void does.change(video, { title }) }} />
+          : <span className="video-card__title" title={video.title}>{video.title}</span>}
         {done && (
           <IconButton label={t(video.favorite ? 'video.list.unfavorite' : 'video.list.favorite')} size="sm" aria-pressed={video.favorite} className={cx('video-card__star', video.favorite && 'is-on')} onClick={() => void does.change(video, { favorite: !video.favorite })}>
             <Star width={15} height={15} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
-        {video.state !== 'running' && (
-          <MenuButton float label={t('video.list.more', { title: video.title })} className="icon-btn icon-btn--sm" items={videoMenu(video, does, t, more, done ? () => onOpen(video.id) : undefined)}>
+        {video.state !== 'running' && picked === null && (
+          <MenuButton float label={t('video.list.more', { title: video.title })} className="icon-btn icon-btn--sm" items={videoMenu(video, does, t, more, {
+            open: done ? () => onOpen(video.id) : undefined,
+            rename: () => setNaming(true),
+            select: () => {
+              onPick(video.id, { toggle: true })
+              requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pick-id="${video.id}"]`)?.focus({ preventScroll: true })))
+            },
+          })}>
             <Ellipsis width={16} height={16} strokeWidth={1.75} aria-hidden />
           </MenuButton>
         )}
       </div>
       {video.note && <p className="video-card__note">{video.note}</p>}
-      {done && video.unfinished && more.models && (
+      {done && video.unfinished && more.models ? (
         <div className="video-card__ways">
           <button type="button" className="btn btn--secondary btn--xs" onClick={() => void does.again(video, true)}>
             <ListPlus width={12} height={12} aria-hidden />
             {t('video.act.finish')}
+          </button>
+        </div>
+      ) : done && !joined && !!video.follows && hasVideo(video.follows) && (
+        <div className="video-card__ways">
+          <button type="button" className="btn btn--secondary btn--xs" onClick={() => void does.join(video)}>
+            <Combine width={12} height={12} aria-hidden />
+            {t('video.act.join')}
           </button>
         </div>
       )}
@@ -141,10 +215,15 @@ export const useAbilities = () => {
 }
 
 /** The videos, those in progress first, then day by day. */
-export function VideoList({ videos, onOpen }: { videos: Video[]; onOpen: (id: string) => void }) {
+export function VideoList({ videos, does, selection, onOpen }: { videos: Video[]; does: VideoActions; selection: VideoSelection; onOpen: (id: string) => void }) {
   const t = useT()
-  const does = useVideoActions()
   const more = useAbilities()
+  const all = useVideos((s) => s.videos)
+  const joined = useMemo(() => new Set(all.map((v) => v.joins)), [all])
+  // the cards are drawn again only when they change, not with every click on another one
+  const pick = useRef(selection.pick)
+  useEffect(() => { pick.current = selection.pick })
+  const onPick = useCallback<OnPick>((id, keys) => pick.current(id, keys), [])
   const groups = useMemo(() => {
     const out: { key: string; label: string; videos: Video[] }[] = []
     // the one that is running comes first, the others in the order they will start
@@ -163,7 +242,7 @@ export function VideoList({ videos, onOpen }: { videos: Video[]; onOpen: (id: st
     <section key={g.key} className="feed__group" aria-label={g.label}>
       <h2 className="feed__day">{g.label}</h2>
       <ul className="video-grid">
-        {g.videos.map((video) => <Card key={video.id} video={video} does={does} more={more} onOpen={onOpen} />)}
+        {g.videos.map((video) => <Card key={video.id} video={video} does={does} more={more} picked={selection.videos.length ? selection.has(video.id) : null} joined={joined.has(video.id)} onOpen={onOpen} onPick={onPick} />)}
       </ul>
     </section>
   ))
@@ -178,11 +257,19 @@ export function VideoTrash() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [tried, setTried] = useState(0)
+  const [asking, setAsking] = useState(false)
   useEffect(() => {
     let here = true
     videosApi.trash().then((r) => { if (here) { setVideos(r.videos); setError(null) } }).catch((err) => { if (here) setError(errorText(err)) })
     return () => { here = false }
   }, [count, tried])
+  const empty = async () => {
+    setBusy('all')
+    await does.purge(...videos!)
+    setBusy(null)
+    setAsking(false)
+    setTried((n) => n + 1)
+  }
   const run = async (video: Video, work: (video: Video) => Promise<boolean>) => {
     setBusy(video.id)
     if (await work(video)) setVideos((all) => all?.filter((v) => v.id !== video.id) ?? null)
@@ -200,7 +287,16 @@ export function VideoTrash() {
     )
   return (
     <>
-      <p className="trash__note">{t('video.list.trashNote')}</p>
+      <div className="video-trash__head">
+        <p className="trash__note">{t('video.list.trashNote')}</p>
+        <button type="button" className="btn btn--secondary btn--sm" disabled={!!busy} onClick={() => setAsking(true)}>
+          <Trash2 width={14} height={14} strokeWidth={1.75} aria-hidden />
+          {t('video.list.emptyAll')}
+        </button>
+      </div>
+      <ConfirmDialog open={asking} title={t('video.list.emptyAllTitle')} confirmLabel={t('video.list.emptyAll')} danger busy={busy === 'all'} onConfirm={() => void empty()} onCancel={() => setAsking(false)}>
+        <p>{t('video.list.emptyAllText', { count: videos.length })}</p>
+      </ConfirmDialog>
       <ul className="video-grid">
         {videos.map((video) => (
           <li key={video.id} className="video-card">
@@ -210,11 +306,11 @@ export function VideoTrash() {
             </div>
             <div className="video-card__foot"><span className="video-card__title" title={video.title}>{video.title}</span></div>
             <div className="video-card__ways">
-              <button type="button" className="btn btn--secondary btn--xs" disabled={busy === video.id} onClick={() => void run(video, does.restore)}>
+              <button type="button" className="btn btn--secondary btn--xs" disabled={busy === video.id || busy === 'all'} onClick={() => void run(video, does.restore)}>
                 <RotateCcw width={12} height={12} aria-hidden />
                 {t('video.act.restore')}
               </button>
-              <button type="button" className="btn btn--secondary btn--xs" disabled={busy === video.id} onClick={() => void run(video, does.purge)}>
+              <button type="button" className="btn btn--secondary btn--xs" disabled={busy === video.id || busy === 'all'} onClick={() => void run(video, does.purge)}>
                 <Trash2 width={12} height={12} aria-hidden />
                 {t('video.act.purge')}
               </button>

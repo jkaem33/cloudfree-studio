@@ -1,11 +1,11 @@
 import { useMemo } from 'react'
-import { Download, ListPlus, Pencil, Play, RefreshCw, RotateCcw, Scissors, Star, StepForward, Trash2 } from 'lucide-react'
+import { CircleCheck, Combine, Download, ListPlus, Pencil, Play, RefreshCw, RotateCcw, Scissors, Star, StepForward, TextCursorInput, Trash2 } from 'lucide-react'
 import { videosApi, type Video } from '../api/videos'
 import { request } from '../api/client'
 import { useT } from '../i18n'
 import { openTool } from '../lib/workspaceTools'
 import { errorText } from '../state/studio'
-import { dropVideo, isWorking, loadVideos, newVideo, putVideo } from '../state/videos'
+import { dropVideo, hasVideo, isWorking, loadVideos, newVideo, putVideo } from '../state/videos'
 import type { MenuEntry } from './ChatExtras'
 import { undoHint, useToast } from './ui'
 
@@ -44,11 +44,22 @@ export function useVideoActions() {
         return false
       }
     }
-    const restore = (video: Video) => attempt(async () => {
-      putVideo(await videosApi.restore(video.id))
-      toast(t('video.act.restored', { title: video.title }))
-      void loadVideos()
+    /** One after the other. What is through when one of them fails counts, and is said by `then`. */
+    const each = (videos: Video[], work: (video: Video) => Promise<unknown>, then: (through: Video[]) => void) => attempt(async () => {
+      const through: Video[] = []
+      try {
+        for (const video of videos) {
+          await work(video)
+          through.push(video)
+        }
+      } finally {
+        if (through.length) then(through)
+        void loadVideos()
+      }
     })
+    const say = (what: 'removed' | 'restored' | 'purged', videos: Video[]) =>
+      videos.length > 1 ? t(`video.act.${what}Many`, { count: videos.length }) : t(`video.act.${what}`, { title: videos[0].title })
+    const restore = (...videos: Video[]) => each(videos, async (v) => putVideo(await videosApi.restore(v.id)), (back) => toast(say('restored', back)))
     return {
       restore,
       stop: (video: Video) => attempt(async () => putVideo(await videosApi.stop(video.id))),
@@ -63,16 +74,13 @@ export function useVideoActions() {
         toast(t('video.act.ordered'))
       }),
       change: (video: Video, change: { title?: string; favorite?: boolean }) => attempt(async () => putVideo(await videosApi.change(video.id, change))),
-      remove: (video: Video) => attempt(async () => {
-        await videosApi.remove(video.id)
-        dropVideo(video.id)
-        void loadVideos()
-        toast(t('video.act.removed', { title: video.title }) + undoHint(), 'neutral', { label: t('video.act.undo'), undo: true, onClick: () => void restore(video) })
-      }),
-      purge: (video: Video) => attempt(async () => {
-        await videosApi.purge(video.id)
-        toast(t('video.act.purged', { title: video.title }))
-        void loadVideos()
+      remove: (...videos: Video[]) => each(videos, async (v) => { await videosApi.remove(v.id); dropVideo(v.id) },
+        (gone) => toast(say('removed', gone) + undoHint(), 'neutral', { label: t('video.act.undo'), undo: true, onClick: () => void restore(...gone) })),
+      purge: (...videos: Video[]) => each(videos, (v) => videosApi.purge(v.id), (gone) => toast(say('purged', gone))),
+      /** A clip and what it goes on from become one film. */
+      join: (video: Video) => attempt(async () => {
+        putVideo(await videosApi.join(video.id))
+        toast(t('video.act.joining'))
       }),
       /** Into the cutting room of the workspace. */
       cut: async (...videos: Video[]) => {
@@ -106,6 +114,7 @@ export function videoActs(video: Video, does: VideoActions, t: ReturnType<typeof
   const acts: (VideoAct | false)[] = [
     done && video.unfinished && more.models && { key: 'finish', label: t('video.act.finish'), icon: <ListPlus {...ICON} />, run: () => void does.again(video, true) },
     done && more.animates && { key: 'extend', label: t('video.act.extend'), icon: <StepForward {...ICON} />, run: () => newVideo({ video }) },
+    done && !!video.follows && hasVideo(video.follows) && { key: 'join', label: t('video.act.join'), icon: <Combine {...ICON} />, run: () => void does.join(video) },
     !isWorking(video) && !done && video.kind !== 'file' && { key: 'retry', label: t('video.act.retry'), icon: <RotateCcw {...ICON} />, run: () => void does.again(video) },
     !isWorking(video) && made && { key: 'change', label: t('video.act.change'), icon: <Pencil {...ICON} />, run: () => newVideo({ like: video }) },
     done && video.kind === 'clip' && more.models && { key: 'again', label: t('video.act.again'), icon: <RefreshCw {...ICON} />, run: () => void does.again(video) },
@@ -115,13 +124,15 @@ export function videoActs(video: Video, does: VideoActions, t: ReturnType<typeof
   return acts.filter((a) => a !== false)
 }
 
-export function videoMenu(video: Video, does: VideoActions, t: ReturnType<typeof useT>, more: { models: boolean; animates: boolean }, open?: () => void): MenuEntry[] {
+export function videoMenu(video: Video, does: VideoActions, t: ReturnType<typeof useT>, more: { models: boolean; animates: boolean }, own: { open?: () => void; rename: () => void; select: () => void }): MenuEntry[] {
   return [
-    ...(open && video.url ? [{ key: 'play', label: t('video.act.play'), icon: <Play {...ICON} />, onSelect: open }] : []),
+    ...(own.open ? [{ key: 'play', label: t('video.act.play'), icon: <Play {...ICON} />, onSelect: own.open }] : []),
     ...videoActs(video, does, t, more).map((a) => ({ key: a.key, label: a.label, icon: a.icon, onSelect: a.run })),
     ...(video.state === 'done' ? [{
       key: 'favorite', label: t(video.favorite ? 'video.list.unfavorite' : 'video.list.favorite'), icon: <Star {...ICON} />, onSelect: () => void does.change(video, { favorite: !video.favorite }),
     }] : []),
+    { key: 'rename', label: t('video.act.rename'), icon: <TextCursorInput {...ICON} />, onSelect: own.rename },
+    ...(isWorking(video) ? [] : [{ key: 'select', label: t('video.act.select'), icon: <CircleCheck {...ICON} />, onSelect: own.select }]),
     { key: 'remove', label: t('video.act.remove'), icon: <Trash2 {...ICON} />, danger: true, separated: true, onSelect: () => void does.remove(video) },
   ]
 }
