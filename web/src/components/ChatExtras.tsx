@@ -80,6 +80,8 @@ export function MenuButton({
   const [page, setPage] = useState<string | null>(null)
   const group = all.find((i) => i.key === page && i.items)
   const items: MenuEntry[] = group ? [{ key: BACK, onSelect: NOTHING, label: group.label, icon: <ChevronLeft width={15} height={15} strokeWidth={1.75} aria-hidden /> }, ...group.items!] : all
+  /** Its longest group next to this page, in rows: that one needs room as well. */
+  const longest = Math.max(1, ...all.map((i) => ((i.items?.length ?? -1) + 1) / all.length))
   const radio = items.some((i) => i.checked !== undefined)
   const back = useRef<(() => void) | null>(null)
   back.current = group ? () => goTo(null, group.key) : null
@@ -194,7 +196,8 @@ export function MenuButton({
     const below = view.innerHeight - tr.bottom - 6 - pad
     const wanted = placement === 'up' ? above : below
     const other = placement === 'up' ? below : above
-    const fits = !el.scrollHeight || el.scrollHeight + 2 <= wanted || other <= wanted
+    const height = el.scrollHeight * longest
+    const fits = !height || height + 2 <= wanted || other <= wanted
     const next = fits ? placement : placement === 'up' ? 'down' : 'up'
     // a group opens where the menu stands: it never jumps to the other side
     if (page === null && next !== side) {
@@ -215,7 +218,7 @@ export function MenuButton({
     if (r.left + dx < pad) dx = pad - r.left
     if (dx) el.style.translate = `${Math.round(dx)}px 0`
     el.style.maxHeight = `${Math.max(120, Math.floor(side === 'up' ? above : below))}px`
-  }, [mounted, placement, side, page, float])
+  }, [mounted, placement, side, page, float, longest])
 
   return (
     <div className="menu-anchor" ref={wrap}>

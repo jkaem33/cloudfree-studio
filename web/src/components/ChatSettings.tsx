@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Brain, ChevronDown, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
-import type { Note, Persona, SamplerProfile, SystemPrompt } from '../api/types'
+import type { Note, Persona, SamplerProfile, Skill, SystemPrompt } from '../api/types'
 import { useUnsaved } from '../lib/unsaved'
 import { errorText } from '../state/studio'
 import { t as translate, useLang, useT, type MessageKey } from '../i18n'
@@ -40,6 +40,7 @@ export function ChatSettings({
   onClose,
   onPersonasChanged,
   onSkillsChanged,
+  onUseSkill,
 }: {
   open: boolean
   tab: SettingsTab
@@ -48,6 +49,8 @@ export function ChatSettings({
   /** Personas were created, changed or deleted: the composer reloads its list. */
   onPersonasChanged: () => void
   onSkillsChanged?: () => void
+  /** The next message goes with this skill. */
+  onUseSkill?: (skill: Skill) => void
 }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
@@ -159,7 +162,7 @@ export function ChatSettings({
                 <NotesPanel onDirty={onNotesDirty} />
               </div>
               <div hidden={tab !== 'skills'}>
-                <SkillsPanel onChanged={onSkillsChanged} onDirty={onSkillsDirty} />
+                <SkillsPanel onChanged={onSkillsChanged} onDirty={onSkillsDirty} onUse={onUseSkill && ((skill) => { onUseSkill(skill); requestClose() })} />
               </div>
               <div hidden={tab !== 'manners'}>
                 <MannersPanel onDirty={onMannersDirty} />

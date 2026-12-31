@@ -32,7 +32,12 @@ function Usage({ use }: { use: SkillUse | undefined }) {
 }
 
 /** Skills: instructions the chat model fetches by itself when a question calls for one. */
-export function SkillsPanel({ onChanged, onDirty }: { onChanged?: () => void; onDirty: (dirty: boolean) => void }) {
+export function SkillsPanel({ onChanged, onDirty, onUse }: {
+  onChanged?: () => void
+  onDirty: (dirty: boolean) => void
+  /** "Use now": it goes into the message field. */
+  onUse?: (skill: Skill) => void
+}) {
   const t = useT()
   const [list, setList] = useState<Skill[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -174,6 +179,11 @@ export function SkillsPanel({ onChanged, onDirty }: { onChanged?: () => void; on
                   />
                 ) : (
                   <div className="cs-row__actions">
+                    {onUse && (
+                      <button type="button" className="btn btn--secondary btn--xs" aria-label={t('chatTools.skills.useLabel', { name: s.name })} title={t('chatTools.skills.useTitle')} onClick={() => onUse(s)}>
+                        {t('chatTools.skills.use')}
+                      </button>
+                    )}
                     {asFiles && (
                       <IconButton label={t('share.skills.export', { name: s.name })} size="sm" onClick={() => downloadLink(skillExportUrl(s.id))}>
                         <Download width={15} height={15} strokeWidth={1.75} aria-hidden />

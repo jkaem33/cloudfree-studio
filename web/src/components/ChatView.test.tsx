@@ -1493,6 +1493,18 @@ describe('commands behind the slash', () => {
     expect(sent(/messages$/)).toHaveLength(0)
   })
 
+  it('a skill for the next message is chosen from the menu, and left out again', async () => {
+    const skill = (id: string, name: string) => ({ id, name, when: `When it is a ${name}.`, text: 'Do it.', enabled: false })
+    on('GET', /^\/api\/skills$/, () => json({ skills: [skill('s1', 'letter'), skill('s2', 'report')] }))
+    await open()
+    await choose('Add', 'Templates and skills', 'Skill: report')
+    expect(host.querySelector('.skill-chosen')!.textContent).toContain('Skill: report')
+    await act(async () => { await new Promise((r) => requestAnimationFrame(r)) })
+    expect(document.activeElement).toBe(field())
+    await choose('Add', 'Templates and skills', 'Skill: report')
+    expect(host.querySelector('.skill-chosen')).toBeNull()
+  })
+
   it('leaves paths and text alone, and Escape keeps what was typed', async () => {
     await open()
     await type('/usr/bin')

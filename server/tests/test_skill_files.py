@@ -210,7 +210,8 @@ def test_import_preview_and_export(client):
     assert client.get("/api/skills/export").status_code == 404
     one, two = skill(client), skill(client, name="Brief & Co")
     r = client.get(f"/api/skills/{one['id']}/export")
-    assert "SKILL.md" in r.headers["content-disposition"] and draft(r.text)["text"] == one["text"]
+    assert r.headers["content-disposition"].endswith(f'"{skill_files.slug(one["name"])}.md"')
+    assert draft(r.text)["text"] == one["text"]
     r = client.get("/api/skills/export")
     assert sorted(s["name"] for s in read("skills.zip", r.content)["skills"]) == sorted([one["name"], two["name"]])
     assert client.get("/api/skills/nope/export").status_code == 404

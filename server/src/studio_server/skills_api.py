@@ -2,7 +2,7 @@
 
 - `POST /api/skills/import?name=…`: reads one file (skill_files.py) and answers with drafts for the
   preview. Nothing is saved here: the page saves each skill with `POST /api/skills` after a click.
-- `GET /api/skills/export`, `GET /api/skills/{id}/export`: all skills as a .zip, one as SKILL.md.
+- `GET /api/skills/export`, `GET /api/skills/{id}/export`: all skills as a .zip, one as a Markdown file with its name.
 - `POST /api/chats/{id}/skill-draft`: the chat model writes a skill from what was done and corrected in
   this chat. A side run like "Summarize and continue": nothing goes into the history, the prompt cache of
   the chat stays, Stop ends it. The draft goes to the page, which opens the form with it.
@@ -227,7 +227,7 @@ def register(app: FastAPI, studio: Any) -> None:
         skill = store.get(skill_id)
         if skill is None:
             raise HTTPException(404, msg("skills.missing"))
-        return download(skill_files.write(skill), "SKILL.md", "text/markdown; charset=utf-8")
+        return download(skill_files.write(skill), f"{skill_files.slug(skill['name'])}.md", "text/markdown; charset=utf-8")
 
     @app.post("/api/chats/{chat_id}/skill-draft")
     async def skill_from_chat(chat_id: str):

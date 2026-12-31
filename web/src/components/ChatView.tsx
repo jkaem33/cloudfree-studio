@@ -239,6 +239,11 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const [chosen, setChosen] = useState<Record<string, Skill | null>>({})
   const skill = chosen[here] ?? null
   const chooseSkill = useCallback((chat: string, next: Skill | null) => setChosen((all) => ({ ...all, [chat]: next })), [])
+  /** For the next message only; the field is where it goes on. */
+  const pickSkill = (next: Skill | null) => {
+    chooseSkill(here, next)
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }
   /** "How full is this chat?" in the menu: opens the meter. */
   const [meterAsked, setMeterAsked] = useState(0)
   /** The answer open as a document. */
@@ -1214,8 +1219,9 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     ...(compact ? [{ key: 'talk', label: t('appMore.talk.start'), hint: t('appMore.talk.startHint'), icon: <TalkIcon {...icon} />, disabled: chatFull, onSelect: startTalk }] : []),
     { key: 'ready', label: t('chatMore.plus.ready'), hint: t('chatMore.plus.readyHint'), icon: <BookOpen {...icon} />, onSelect: NOTHING, items: [
       { key: 'prompts', label: t('chatMore.plus.prompts'), hint: t('chatMore.plus.promptsHint'), icon: <BookOpen {...icon} />, onSelect: togglePrompts },
-      { key: 'skills', label: t('chatTools.skills.manage'), hint: t('chatTools.skills.manageHint'), icon: <SkillIcon {...icon} />, onSelect: () => openSettings('skills') },
       { key: 'helper', label: t('chat.composer.helper'), hint: t('chatMore.plus.helperHint'), icon: <Sparkles {...icon} />, disabled: helper.running, onSelect: helperFromComposer },
+      ...skills.map((s, i) => ({ key: 'skill-' + s.id, separated: i === 0, label: t('chatTools.skills.named', { name: s.name }), hint: s.when, checked: s.id === skill?.id, icon: <SkillIcon {...icon} />, onSelect: () => pickSkill(s.id === skill?.id ? null : s) })),
+      { key: 'skills', separated: !skills.length, label: t(skills.length ? 'chatTools.skills.edit' : 'chatTools.skills.manage'), hint: skills.length ? undefined : t('chatTools.skills.manageHint'), icon: <SkillIcon {...icon} />, onSelect: () => openSettings('skills') },
     ] },
   ]
   useOffers('chat', [
@@ -1238,7 +1244,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       ...personaItems.filter((p) => p.key !== 'edit' && !p.checked).map((p) => ({ key: 'persona-' + p.key, label: t('chat.composer.persona', { name: String(p.label) }), icon: <UserRound {...icon} />, run: p.onSelect })),
       { key: 'prompts', label: t('models.library.prompts'), icon: <BookOpen {...icon} />, run: togglePrompts },
       { key: 'past', label: withChats ? t('chatTools.past.turnOff') : t('chatTools.past.turnOn'), icon: <History {...icon} />, run: () => setWithChats(!withChats) },
-      ...skills.filter((s) => s.id !== skill?.id).map((s) => ({ key: 'skill-' + s.id, label: t('chatTools.skills.named', { name: s.name }), hint: s.when, icon: <SkillIcon {...icon} />, run: () => chooseSkill(here, s) })),
+      ...skills.filter((s) => s.id !== skill?.id).map((s) => ({ key: 'skill-' + s.id, label: t('chatTools.skills.named', { name: s.name }), hint: s.when, icon: <SkillIcon {...icon} />, run: () => pickSkill(s) })),
       { key: 'new', label: t('chatMore.slash.newChat'), icon: <SquarePen {...icon} />, run: onNewChat },
       ...(text.startsWith('/') ? savedPrompts() : []).map((prompt, i) => ({ key: 'saved-' + i, label: prompt.trim().replace(/\s+/g, ' ').slice(0, 80), hint: t('chatMore.slash.saved'), icon: <BookOpen {...icon} />, run: () => setText(prompt) })),
     ],
@@ -1526,7 +1532,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
             <p className="skill-chosen">
               <SkillIcon width={14} height={14} strokeWidth={1.75} aria-hidden />
               <span>{t('chatTools.skills.named', { name: skill.name })}</span>
-              <IconButton label={t('chatTools.skills.without', { name: skill.name })} size="sm" onClick={() => { chooseSkill(here, null); inputRef.current?.focus() }}>
+              <IconButton label={t('chatTools.skills.without', { name: skill.name })} size="sm" onClick={() => pickSkill(null)}>
                 <X width={14} height={14} aria-hidden />
               </IconButton>
             </p>
@@ -1719,6 +1725,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
         onClose={() => setSettings((s) => ({ ...s, open: false }))}
         onPersonasChanged={loadPersonas}
         onSkillsChanged={loadSkills}
+        onUseSkill={pickSkill}
       />
     </main>
   )

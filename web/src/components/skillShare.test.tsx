@@ -99,6 +99,15 @@ it('shows how often a skill was used, sorts by it, and counts from zero after a 
   expect(calls.some(([c]) => c === 'POST /api/skills/usage/reset')).toBe(true)
 })
 
+it('"Use now" hands a skill on, one that is switched off too', async () => {
+  list[1].enabled = false
+  const use = vi.fn()
+  act(() => root.render(<ToastProvider><SkillsPanel onDirty={dirty} onUse={use} /></ToastProvider>))
+  await settle()
+  act(() => host.querySelector<HTMLButtonElement>(`[data-sid="${list[1].id}"] button[aria-label*="${list[1].name}"].btn`)!.click())
+  expect(use).toHaveBeenCalledWith(list[1])
+})
+
 it('shows skills of a file first and saves them with a click, both or in place of the own one', async () => {
   file = {
     skills: [
