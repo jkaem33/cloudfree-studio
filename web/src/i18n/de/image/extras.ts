@@ -48,7 +48,7 @@ export const extras: Shape<typeof en> = {
     valueBetween: '{value}, dazwischen',
     referenceHint: 'Menschen, Kleidung und Stimmung kommen vom Foto, das Bild selbst wird neu.',
     otherModel: 'Bilder nach einem Foto macht hier {name}, {time} pro Bild.',
-    noModel: 'Dein Bildmodell kann kein Foto als Vorbild nehmen, darum bleibt es weg.',
+    noModel: 'Dein Bildmodell kann kein Foto als Vorbild nehmen, darum bleibt das Foto weg.',
     getModel: 'Mit diesem Modell geht es:',
     whole: 'Das ganze Foto kommt ins Bild.',
     cutTop: 'In diesem Format fällt oben und unten ein Teil des Fotos weg.',

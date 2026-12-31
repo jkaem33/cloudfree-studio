@@ -269,7 +269,7 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
         <span className="auftrag__prompt" lang="en" title={a.prompt}>
           {a.prompt}
         </span>
-        {proposal && (
+        {proposal && !a.grund && (
           <span className="auftrag__hint">
             {t('image.storyboard.chat.proposalHint')}
           </span>
@@ -295,10 +295,10 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
           )}
           {proposal && (
             <>
-              <button type="button" className="btn btn--secondary btn--xs" disabled={!!busy} onClick={() => void decide('bestellen')}>
+              {!noModel && <button type="button" className="btn btn--secondary btn--xs" disabled={!!busy} onClick={() => void decide('bestellen')}>
                 {busy === 'bestellen' ? <Spinner size={12} /> : <WandSparkles width={13} height={13} aria-hidden />}
                 {t('image.storyboard.chat.order')}
-              </button>
+              </button>}
               <button type="button" className="btn btn--ghost btn--xs" disabled={!!busy} onClick={() => void decide('verwerfen')}>
                 {t('image.storyboard.chat.drop')}
               </button>

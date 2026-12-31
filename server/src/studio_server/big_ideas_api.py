@@ -163,22 +163,26 @@ class Gross:
 
     # ---- Images in the chat -----------------------------------------------
     def image_tool(self) -> dict[str, Any] | None:
-        if not self.studio.einstellungen.get("bilder_im_chat") or self.studio.jobs.engine_status.blocking("entwurf"):
-            return None  # without an image model the base instruction offers a prompt to copy (chat_context.py)
+        ready = not self.no_image_model()
+        if not self.studio.einstellungen.get("bilder_im_chat") or (ready and self.studio.jobs.engine_status.blocking("entwurf")):
+            return None  # while the engine cannot run, the base instruction offers a prompt to copy (chat_context.py)
         try:
             names = [str(f["name"]) for f in self.studio.figuren.list()][:20]
         except OSError:
             names = []
         jobs = self.studio.jobs
-        model = jobs.engine.describe("entwurf").get("model_name") if hasattr(jobs.engine, "describe") else None
-        return chat_tool.tool_spec(names, model, jobs.expected_seconds("entwurf", *SIZES[chat_tool.DEFAULT_FORMAT]))
+        model = jobs.engine.describe("entwurf").get("model_name") if ready and hasattr(jobs.engine, "describe") else None
+        return chat_tool.tool_spec(names, model, jobs.expected_seconds("entwurf", *SIZES[chat_tool.DEFAULT_FORMAT]), ready)
 
     def no_image_model(self) -> bool:
         engine = self.studio.jobs.engine
         return hasattr(engine, "capabilities") and engine.capabilities().get("reason") in ("model_missing", "engine_missing")
 
     def order_chat_image(self, chat_id: str, call: dict[str, Any]) -> dict[str, Any]:
-        """One draft from the chat. A JobError (e.g. too many characters) becomes an error card."""
+        """One draft from the chat. A JobError (e.g. too many characters) becomes an error card. Without an image
+        model nothing is queued: the card keeps the picture until there is one."""
+        if self.no_image_model():
+            return chat_tool.proposal(call, grund=chat_tool.NO_MODEL)
         fmt = call.get("format") or chat_tool.DEFAULT_FORMAT
         width, height = SIZES[fmt]
         base = {"job_id": None, "sheet": None, "prompt": call["prompt"], "format": fmt,

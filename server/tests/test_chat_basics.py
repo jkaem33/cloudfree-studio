@@ -175,7 +175,7 @@ def test_a_model_that_exists_only_in_image_mode_says_that_it_has_no_tools(client
     assert "Bild-Prompt" in fake_llm.messages[-1][0]["content"]  # what it can do instead
 
 
-def test_without_an_image_model_the_chat_offers_no_tool_for_images(client, fake_llm):
+def test_while_the_image_engine_cannot_run_the_chat_offers_no_tool_for_images(client, fake_llm):
     chat = client.post("/api/chats").json()["id"]
     send(client, chat, "Mal mir ein rotes Fahrrad")
     assert "bild_erzeugen" in [t["function"]["name"] for t in fake_llm.tools[-1]]

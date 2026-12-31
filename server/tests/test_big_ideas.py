@@ -158,6 +158,37 @@ def test_undo_of_a_cancelled_chat_picture_shows_on_its_card(client, fake_llm, fa
     wait_for(lambda: state() == "fertig")
 
 
+def test_without_an_image_model_the_card_keeps_the_picture_until_there_is_one(client, fake_llm, fake_engine, monkeypatch):
+    studio, chat = client.app.state.studio, client.post("/api/chats").json()["id"]
+    monkeypatch.setattr(studio.jobs.engine, "capabilities", lambda: {"reason": "model_missing"})
+    fake_llm.script = ["Gern.", CALL]
+    message = send(client, chat, "Mal mir einen Fuchs")[-1][1]["message"]
+    assert "fehlt noch ein Bildmodell" in fake_llm.tools[-1][0]["function"]["description"]
+    [card] = message["auftraege"]
+    assert (card["state"], card["grund"], card["job_id"], studio.jobs.jobs) == ("vorschlag", "modell", None, {})
+    monkeypatch.undo()
+    fake_llm.script = ["Schön."]
+    send(client, chat, "Und jetzt?")
+    assert any("fehlt noch ein Bildmodell" in m["content"] for m in fake_llm.messages[-1] if m["role"] == "tool")
+    order = client.post(f"/api/chats/{chat}/auftraege", json={"message_id": message["id"], "index": 0, "aktion": "bestellen"}).json()["auftrag"]
+    assert order["job_id"] and order["prompt"] == card["prompt"] and "grund" not in order
+
+
+def test_a_changed_scene_no_longer_fits_its_picture(client, fake_llm, fake_engine):
+    sb = plan_storyboard(client, fake_llm)
+    client.post(f"/api/storyboards/{sb['id']}/rendern", json={})
+    wait_for(lambda: all(s["state"] == "fertig" for s in client.get(f"/api/storyboards/{sb['id']}").json()["shots"]))
+    shots = client.get(f"/api/storyboards/{sb['id']}").json()["shots"]
+    assert not any(s["veraltet"] for s in shots)
+    shots[0]["beschreibung"], shots[1]["prompt"] = "Nur der Text unter dem Bild", "something else entirely"
+    changed = client.patch(f"/api/storyboards/{sb['id']}", json={"shots": shots}).json()["shots"]
+    assert [s["veraltet"] for s in changed] == [False, True, *[False] * (len(shots) - 2)]
+    again = client.post(f"/api/storyboards/{sb['id']}/rendern", json={"shot_ids": [shots[1]["id"]]}).json()["storyboard"]["shots"][1]
+    assert not again["veraltet"]
+    wait_for(lambda: client.get(f"/api/storyboards/{sb['id']}").json()["shots"][1]["state"] == "fertig")
+    assert not client.get(f"/api/storyboards/{sb['id']}").json()["shots"][1]["veraltet"]
+
+
 def test_a_proposal_cannot_be_ordered_against_the_policy(client, monkeypatch):
     from studio_server import enterprise
 

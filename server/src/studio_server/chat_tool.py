@@ -54,6 +54,10 @@ i18n.register({
             "Cloudfree Studio meldet das Ergebnis selbst."
         ),
     },
+    "tool.no_model": {
+        "en": " This computer has no image model yet: the image is only noted in the chat, with a button to add a model.",
+        "de": " Auf diesem Computer fehlt noch ein Bildmodell: Das Bild wird im Chat nur vorgemerkt, mit einem Knopf für ein Modell.",
+    },
     # Rough on purpose: a new text here makes the engine read the whole chat again
     "tool.time.seconds": {"en": "takes a few seconds", "de": "dauert ein paar Sekunden"},
     "tool.time.minute": {"en": "takes about a minute", "de": "dauert etwa eine Minute"},
@@ -80,6 +84,10 @@ i18n.register({
     "tool.result.proposed": {
         "en": "Image proposed; Cloudfree Studio only makes it when the user orders it.",
         "de": "Bild vorgeschlagen; Cloudfree Studio erstellt es erst, wenn der Nutzer es bestellt.",
+    },
+    "tool.result.no_model": {
+        "en": "Image noted, not made: this computer has no image model yet. With the button at the image the user adds one and orders the image after that.",
+        "de": "Bild vorgemerkt, nicht gemacht: Auf diesem Computer fehlt noch ein Bildmodell. Mit dem Knopf beim Bild fügt der Nutzer eins hinzu und bestellt das Bild danach.",
     },
     "tool.result.discarded": {
         "en": "The user did not order the proposed image.",
@@ -113,11 +121,14 @@ def rough_time(seconds: float) -> str:
     return msg("tool.time." + next((k for k, top in (("seconds", 25), ("minute", 100), ("minutes", 600)) if seconds <= top), "long"))
 
 
-def tool_spec(figuren: list[str] | None = None, model: str | None = None, seconds: float = 45) -> dict[str, Any]:
+def tool_spec(figuren: list[str] | None = None, model: str | None = None, seconds: float = 45, ready: bool = True) -> dict[str, Any]:
     """Tool description in function format (goes into the chat template), in the UI language.
 
-    `model`, `seconds`: the image model that renders here and how long it takes, so that the chat model names no other."""
+    `model`, `seconds`: the image model that renders here and how long it takes, so that the chat model names no other.
+    `ready` False: there is no image model yet (`proposal`)."""
     desc = msg("tool.description", model=model or msg("tool.image_model"), time=rough_time(seconds))
+    if not ready:
+        desc += msg("tool.no_model")
     if figuren:
         desc += msg("tool.known_characters", names=", ".join(f"@{n}" for n in figuren))
     return {
@@ -309,15 +320,16 @@ def clean_call(call: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]
 
 
 # Cards not ordered yet: Qwen proposed them while foreign text (documents, knowledge) was in
-# the context. You order them with one click or discard them.
+# the context, or no image model is there yet (`grund`). You order them with one click or discard them.
 PROPOSED = "vorschlag"
 DISCARDED = "verworfen"
+NO_MODEL = "modell"
 
 
-def proposal(clean: dict[str, Any]) -> dict[str, Any]:
+def proposal(clean: dict[str, Any], **more: Any) -> dict[str, Any]:
     width, height = SIZES[clean.get("format") or DEFAULT_FORMAT]
     return {"job_id": None, "sheet": None, "prompt": clean["prompt"], "format": clean.get("format") or DEFAULT_FORMAT,
-            "width": width, "height": height, "image_id": None, "state": PROPOSED, "error": None}
+            "width": width, "height": height, "image_id": None, "state": PROPOSED, "error": None, **more}
 
 
 def tool_result(auftrag: dict[str, Any]) -> str:
@@ -325,7 +337,7 @@ def tool_result(auftrag: dict[str, Any]) -> str:
     sheet = str(auftrag.get("sheet") or msg("tool.no_sheet"))
     state = auftrag.get("state")
     if state == PROPOSED:
-        return msg("tool.result.proposed")
+        return msg("tool.result.no_model" if auftrag.get("grund") == NO_MODEL else "tool.result.proposed")
     if state == DISCARDED:
         return msg("tool.result.discarded")
     if auftrag.get("error") and state in (None, "fehler"):

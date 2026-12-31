@@ -721,6 +721,8 @@ export interface ChatAuftrag {
   state: JobState | 'vorschlag' | 'verworfen' | null
   image_id?: string | null
   error?: string | null
+  /** Why it is only proposed: no image model was there. */
+  grund?: 'modell'
 }
 
 export type StoryboardState = 'plant' | 'bereit' | 'fehler'

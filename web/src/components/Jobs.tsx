@@ -842,7 +842,7 @@ export function FailedCard({ jobs, onDismiss }: { jobs: Job[]; onDismiss: (ids: 
             <span className="failed__prompt" lang={promptLang(prompt) ?? undefined} title={prompt}>
               {prompt}
             </span>
-            {orders.length > 1 && list.some((j) => again.includes(j)) && (
+            {orders.length > 1 && again.includes(list[0]) && (
               <IconButton label={t('image.jobs.failed.retryOne', { prompt: shortPrompt(prompt, 60) })} size="sm" disabled={busy} onClick={() => void retry(list)}>
                 <RotateCw width={14} height={14} aria-hidden />
               </IconButton>

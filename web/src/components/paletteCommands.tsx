@@ -26,7 +26,7 @@ import { afterwards, openBetrieb, openEngineSettings, type useToast } from './ui
 import { videoCommands } from './videoCommands'
 import { workspaceCommands } from './workspaceCommands'
 
-export type Group = 'blatt' | 'aktionen' | 'chats' | 'bilder' | 'videos' | 'prompts'
+export type Group = 'blatt' | 'aktionen' | 'chats' | 'bilder' | 'storyboards' | 'nachtschichten' | 'videos' | 'prompts'
 
 export interface Cmd {
   id: string
@@ -142,8 +142,8 @@ export function paletteCommands(c: PaletteContext): Cmd[] {
     { id: 'v-fav', icon: <Star {...ICON} />, label: t('shell.palette.showFavorites'), run: view('favoriten') },
     { id: 'v-trash', icon: <Trash2 {...ICON} />, label: t('shell.palette.openTrash'), run: view('papierkorb') },
     ...videoCommands(status, () => c.onMode('video')),
-    { id: 'storyboard', icon: <Clapperboard {...ICON} />, label: t('image.storyboard.nav.new'), run: c.onStoryboard },
-    { id: 'nachtschicht', icon: <MoonStar {...ICON} />, label: t('image.nightShift.nav.plan'), run: c.onNightShift },
+    { id: 'storyboard', icon: <Clapperboard {...ICON} />, label: t('image.storyboard.nav.new'), run: () => c.onStoryboard() },
+    { id: 'nachtschicht', icon: <MoonStar {...ICON} />, label: t('image.nightShift.nav.plan'), run: () => c.onNightShift() },
     { id: 'chats-geloescht', icon: <Trash2 {...ICON} />, label: t('chatTools.deleted.open'), run: inChat(() => chatAction({ do: 'deleted' })) },
     {
       id: 'archiv', icon: <Archive {...ICON} />, label: t('find.archive'),

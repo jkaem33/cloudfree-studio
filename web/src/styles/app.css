@@ -3585,7 +3585,7 @@ textarea {
   color: var(--ink);
 }
 .queue-head__eta {
-  flex: 1;
+  flex: 1 1 9rem;
   min-width: 0;
   font-size: var(--fs-xs);
   color: var(--ink-3);
@@ -5262,8 +5262,25 @@ textarea {
   .feed .tile--job {
     aspect-ratio: auto;
   }
-  /* descriptions that begin alike are told apart by their second line */
+  /* the description has the whole width and a second line: those that begin alike are told apart */
+  .qrow {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .qrow__body {
+    display: contents;
+  }
+  .qrow__meta {
+    flex: 1 1 8rem;
+  }
+  .queue-head {
+    justify-content: flex-end;
+  }
+  .queue-head__eta {
+    flex-basis: calc(100% - 8rem);
+  }
   .qrow__prompt {
+    flex: 1 1 calc(100% - 3rem);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -9311,6 +9328,7 @@ textarea {
   size: landscape;
 }
 @media print {
+  body:has(> .sb-book) > #root,
   body:has(> .sb-book) > :not(.sb-book) {
     display: none !important;
   }

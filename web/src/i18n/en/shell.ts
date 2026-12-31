@@ -129,7 +129,7 @@ export const shell = {
     },
     found: { one: '{count} result', other: '{count} results' },
     nothingFor: 'Nothing found for “{q}”',
-    emptyText: 'Searches actions, chats, images, videos and image numbers like B-0012.',
+    emptyText: 'Searches actions, chats, images, storyboards, night shifts, videos and image numbers like B-0012.',
     footSelect: 'select',
     footRun: 'run',
     footClose: 'close',

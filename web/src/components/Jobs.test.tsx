@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Job, Status } from '../api/types'
 import type { TrackedJob } from '../state/studio'
-import { QueueBlock, SideJobs } from './Jobs'
+import { FailedCard, QueueBlock, SideJobs } from './Jobs'
 import { ToastProvider } from './ui'
 
 const studio = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
@@ -17,8 +17,13 @@ const waiting = ['one', 'two'].map((id): TrackedJob => ({
   at: Date.now(),
   job: { id, sheet: `B-${id}`, prompt: id, state: 'wartet', width: 1024, height: 1024, expected_seconds: 300, created_at: '2026-12-16T12:00:00Z' } as Job,
 }))
+const calls = {
+  cancelJob: vi.fn(async () => {}), cancelJobs: vi.fn(async (ids: string[]) => ids), restoreJobs: vi.fn(async () => {}), retryJob: vi.fn(async (job: Job) => job),
+}
+const button = (text: string) => [...document.querySelectorAll('button')].filter((b) => !b.closest('dialog:not([open])') && (b.getAttribute('aria-label') ?? b.textContent ?? '').includes(text)).at(-1)!
+const press = (text: string) => act(async () => button(text).click())
 const show = (status: unknown) => {
-  studio.value = { status: status as Status, jobs: waiting, reorderJobs: async () => {}, moveJobNext: async () => {} }
+  studio.value = { status: status as Status, jobs: waiting, reorderJobs: async () => {}, moveJobNext: async () => {}, ...calls }
   act(() => root.render(
     <ToastProvider>
       <SideJobs onShow={() => {}} />
@@ -29,6 +34,10 @@ const show = (status: unknown) => {
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+  HTMLElement.prototype.showPopover = () => {}
+  HTMLElement.prototype.hidePopover = () => {}
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
 })
@@ -45,4 +54,31 @@ it('says when the waiting pictures are done, but names the reason instead of a t
   expect(host.textContent).toContain('waiting for free disk space')
   expect(host.querySelector('.side-queue')?.textContent).toContain('disk is full')
   expect(host.textContent).not.toMatch(/around|until/)
+})
+
+it('a waiting picture that was cancelled comes back with one click, and all of them go at once after a question', async () => {
+  show({ betrieb: { paused: null, pause_kind: null } })
+  await press('Cancel B-two')
+  expect(calls.cancelJob).toHaveBeenCalledWith('two')
+  await press('Undo')
+  expect(calls.restoreJobs).toHaveBeenLastCalledWith(['two'])
+  await press('Cancel all')
+  expect(calls.cancelJobs).not.toHaveBeenCalled()
+  const dialog = document.querySelector('dialog[open]')!
+  expect(dialog.textContent).toContain('Cancel 2 waiting images?')
+  await act(async () => [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Cancel all')!.click())
+  expect(calls.cancelJobs).toHaveBeenCalledWith(['one', 'two'])
+  await press('Undo')
+  expect(calls.restoreJobs).toHaveBeenLastCalledWith(['one', 'two'])
+})
+
+it('pictures that failed for the same reason are one card that names them, with one button for all', async () => {
+  const failed = ['one', 'two', 'three'].map((id) => ({ id, sheet: `B-${id}`, prompt: id === 'three' ? 'a boat' : 'a tower in the fog', state: 'fehler', error: 'Not enough memory', width: 768, height: 1344 }) as Job)
+  studio.value = calls
+  const gone = vi.fn()
+  await act(async () => root.render(<ToastProvider><FailedCard jobs={failed} onDismiss={gone} /></ToastProvider>))
+  for (const text of ['3 images failed', 'a tower in the fog', 'a boat', 'Not enough memory']) expect(host.textContent).toContain(text)
+  expect(host.textContent!.split('Not enough memory')).toHaveLength(2)
+  await press('All again')
+  expect(calls.retryJob).toHaveBeenCalledTimes(3)
 })

@@ -1011,8 +1011,8 @@ function Shell() {
           onShortcuts={() => setKeysOpen(true)}
           onInsertPrompt={insertPrompt}
           onSettings={openSettingsPage}
-          onStoryboard={() => openStoryboard(null)}
-          onNightShift={() => openNachtschicht(null)}
+          onStoryboard={(id) => openStoryboard(id ?? null)}
+          onNightShift={(id) => openNachtschicht(id ?? null)}
           onSidebar={() => (mobile ? openDrawer() : setCollapsed(false))}
         />
       )}

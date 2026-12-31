@@ -122,7 +122,7 @@ export const shell: Shape<typeof en> = {
     },
     found: { one: '{count} Treffer', other: '{count} Treffer' },
     nothingFor: 'Nichts gefunden für „{q}“',
-    emptyText: 'Gesucht wird in Aktionen, Chats, Bildern, Videos und Bildnummern wie B-0012.',
+    emptyText: 'Gesucht wird in Aktionen, Chats, Bildern, Storyboards, Nachtschichten, Videos und Bildnummern wie B-0012.',
     footSelect: 'wählen',
     footRun: 'ausführen',
     footClose: 'schließen',

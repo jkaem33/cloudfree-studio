@@ -6,7 +6,7 @@
  * jumps straight to that sheet. Everything runs on this Mac; nothing leaves it.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Clapperboard, Hash, History, ImageIcon, MessageSquare, Search, Settings as SettingsIcon, X } from 'lucide-react'
+import { Clapperboard, Hash, History, ImageIcon, MessageSquare, MoonStar, Search, Settings as SettingsIcon, X } from 'lucide-react'
 import { ApiError, api, imageThumbUrl } from '../api/client'
 import type { SearchResponse, StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
@@ -17,6 +17,8 @@ import { promptSnippet, rank, rankCommands, sheetQuery } from '../lib/palette'
 import { SHORTCUTS, isTypingTarget, ownShortcuts, pressed, shortcut, type ShortcutId, type ShortcutScope } from '../lib/shortcuts'
 import { Keys, useOwnShortcuts } from './ShortcutKeys'
 import { ShortcutEditor } from './ShortcutEditor'
+import { useStoryboards } from './BigIdeas'
+import { useNachtschichten } from './NightShift'
 import { paletteCommands, type Cmd, type Group } from './paletteCommands'
 import type { Mode } from './Sidebar'
 import { findVideos } from '../lib/videoSearch'
@@ -59,8 +61,9 @@ export interface PaletteProps {
   onShortcuts: () => void
   onInsertPrompt: (prompt: string) => void
   onSettings: () => void
-  onStoryboard: () => void
-  onNightShift: () => void
+  /** Without an id: a new one. */
+  onStoryboard: (id?: string) => void
+  onNightShift: (id?: string) => void
   /** Brings the sidebar on the screen (it can be folded away, and on a phone it is a drawer). */
   onSidebar: () => void
 }
@@ -177,6 +180,8 @@ export function CommandPalette(props: PaletteProps) {
 
   const history = useMemo(promptHistory, [])
   const videos = useVideos((s) => s.videos)
+  const boards = useStoryboards().list
+  const nights = useNachtschichten().data?.list
   const found = useMemo<Cmd[]>(() => {
     const out: Cmd[] = []
     if (sheet) {
@@ -265,6 +270,13 @@ export function CommandPalette(props: PaletteProps) {
           run: () => props.onOpenImage(img),
         })
 
+    if (q && !sheet) {
+      for (const s of rank(boards ?? [], q, (s) => s.titel).slice(0, 5))
+        out.push({ id: `storyboard-${s.id}`, group: 'storyboards', icon: <Clapperboard {...ICON} />, thumb: s.cover ?? undefined, label: s.titel, run: () => props.onStoryboard(s.id) })
+      for (const s of rank(nights ?? [], q, (s) => s.titel).slice(0, 5))
+        out.push({ id: `nacht-${s.id}`, group: 'nachtschichten', icon: <MoonStar {...ICON} />, thumb: s.cover ?? undefined, label: s.titel, run: () => props.onNightShift(s.id) })
+    }
+
     if (q && !sheet)
       for (const v of findVideos(videos, q).filter((v) => v.url).slice(0, 5))
         out.push({
@@ -289,7 +301,7 @@ export function CommandPalette(props: PaletteProps) {
         })
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, slow, sheet, sheetHit, chatHits, imageHits, videos, actions, chats.chats, history, lang])
+  }, [q, slow, sheet, sheetHit, chatHits, imageHits, videos, boards, nights, actions, chats.chats, history, lang])
 
   const searching = q.length >= 2 && !sheet && (chatHits.loading || imageHits.loading || chatHits.q !== slow || imageHits.q !== slow)
   const nothing = !!q && !found.length && !searching
@@ -366,6 +378,10 @@ export function CommandPalette(props: PaletteProps) {
             ? tr('shell.palette.group.images')
             : g === 'videos'
               ? tr('shell.palette.group.videos')
+            : g === 'storyboards'
+              ? tr('image.storyboard.nav.title')
+            : g === 'nachtschichten'
+              ? tr('image.nightShift.nav.title')
             : tr('shell.palette.group.prompts')
   const groups: { g: Group; entries: { c: Cmd; i: number }[] }[] = []
   items.forEach((c, i) => {
