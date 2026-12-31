@@ -2,7 +2,9 @@ import { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo
 import { ChevronLeft, ChevronRight, CircleAlert, Download, FileText, MoveHorizontal, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { ApiError, api, chatHtmlUrl, documentUrl, officeUrl } from '../api/client'
 import { shareApi, type Slides } from '../api/share'
-import type { ChatDocument, ChatDocumentFull, Sheets } from '../api/types'
+import { passageUrl } from '../api/sources'
+import type { ChatDocument, ChatDocumentFull, KnowledgePassage, Sheets } from '../api/types'
+import { findPassage, passageLines } from '../lib/passageMark'
 import { downloadLink } from '../lib/chatExport'
 import { nextZoom } from '../lib/pdfLayout'
 import { readText } from '../lib/textFile'
@@ -27,6 +29,8 @@ export type PanelView = { seq: number; opener: HTMLElement | null } & (
       page: number | null
       /** That page exists in several documents: all of them. */
       choices?: ChatDocument[]
+      /** The document is a file of a shared folder, opened at this passage. */
+      passage?: KnowledgePassage
     }
   | {
       /** A file Studio makes: the chat, or one answer of it. */
@@ -255,14 +259,16 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
   }, [view.seq, asked, jumpTo])
 
   /** Where the document is: in its chat, or still attached to the message. While it is being sent, both can be true. */
-  const bases = doc ? [documentUrl(chatId, doc.id), documentUrl(null, doc.id)] : []
+  const passage = view.type === 'document' ? view.passage : undefined
+  const places: Place[] = passage ? [(part) => passageUrl(passage, part)]
+    : doc ? [documentUrl(chatId, doc.id), documentUrl(null, doc.id)].map((base) => (part) => base + part) : []
   const madeUrl = view.type !== 'made' ? '' : format === 'html' ? chatHtmlUrl(view.chatId, lang) : officeUrl(view.chatId, view.messageId, format, lang)
   const file = useRef<() => Promise<ArrayBuffer | Sheets | Slides>>(async () => new ArrayBuffer(0))
   file.current = () => {
     if (view.type === 'made') return format === 'xlsx' ? api.sheets(officeUrl(view.chatId, view.messageId, format, lang, '/tabellen'))
       : format === 'pptx' ? shareApi.slides(officeUrl(view.chatId, view.messageId, format, lang, '/slides')) : api.fileBytes(madeUrl)
-    return firstFound<ArrayBuffer | Sheets | Slides>(bases, (base) => (kind === 'xlsx' ? api.sheets(`${base}/tabellen`)
-      : kind === 'pptx' ? shareApi.slides(`${base}/slides`) : api.fileBytes(`${base}/original`)))
+    return firstFound<ArrayBuffer | Sheets | Slides>(places, (at) => (kind === 'xlsx' ? api.sheets(at('/tabellen'))
+      : kind === 'pptx' ? shareApi.slides(at('/slides')) : api.fileBytes(at('/original'))))
   }
   const [data, setData] = useState<{ kind: string; value: ArrayBuffer | Sheets | Slides } | null>(null)
   const fail = useCallback((why: string, status?: number) => {
@@ -309,7 +315,7 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
         </div>
         {download && (
           <IconButton label={doc ? t('chat.docs.download') : t('chat.docs.downloadAs', { kind: label })} disabled={!doc && !!failed}
-            onClick={() => downloadLink(doc ? `${bases[0]}/original` : madeUrl)}>
+            onClick={() => downloadLink(doc ? places[0]('/original') : madeUrl)}>
             <Download width={17} height={17} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
@@ -317,9 +323,9 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
           <X width={18} height={18} strokeWidth={1.75} aria-hidden />
         </IconButton>
       </header>
-      {original && (
+      {original && (!passage || (showPage && (pages > 0 || zoomable))) && (
         <div className="dp-bar">
-          {doc ? (
+          {passage ? null : doc ? (
             <Segmented name="document-view" size="sm" label={t('chat.docs.viewLabel')} value={tab}
               onChange={(next) => { setTab(next); if (kind === 'pdf' || kind === 'pptx') jumpTo(page) }}
               options={[{ value: 'page', label: t('chat.docs.document') }, { value: 'text', label: t('chat.docs.modelText') }]} />
@@ -355,7 +361,12 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
           ))}
         </div>
       )}
-      {!original && <p className="dp-note" role="note">{t(doc?.text_only ? 'chat.docs.wordTooLarge' : 'chat.docs.onlyText')}</p>}
+      {!original && <p className="dp-note" role="note">
+        {t(passage ? 'chat.docs.fileAsText' : doc?.text_only ? 'chat.docs.wordTooLarge' : 'chat.docs.onlyText')}
+      </p>}
+      {passage && showPage && ['docx', 'xlsx', 'html'].includes(kind) && (
+        <p className="dp-note" role="note">{t('chat.docs.passageHere', { text: shortQuote(passage.text) })}</p>
+      )}
       {showPage && lost && <p className="dp-note" role="note">{t(kind === 'pdf' ? 'chat.docs.hugePictures' : 'chat.docs.lostPictures')}</p>}
       {failed && final && tab === 'page' && <p className="dp-note" role="status">{failed.why} {t('chat.docs.textInstead')}</p>}
       {failed && !final && tab === 'page' && (
@@ -368,7 +379,7 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
         </div>
       )}
       <div className={cx('dp-body', !mayCopy && 'is-sealed')}>
-        {!showPage ? doc && <ModelText bases={bases} doc={doc} jump={jump} />
+        {!showPage ? doc && <ModelText places={places} doc={doc} jump={jump} passage={passage} />
           : !value ? <Loading />
           : 'sheets' in value ? <SheetView data={value} />
           : 'slides' in value ? <SlideView data={value} jump={jump} onPage={setPage} onPages={setPages} />
@@ -382,19 +393,27 @@ function Content({ view, chatId, titleId, onChoose, onClose }: {
               {scale === null && <Loading />}
               <DocumentFrame kind={kind} bytes={value} zoom={zoom} onZoom={setScale} onError={broken} onLost={() => setLost(true)} selectable={mayCopy} />
             </>
-          ) : <TextFile bytes={value} markdown={kind === 'md'} />}
+          ) : <TextFile bytes={value} markdown={kind === 'md'} passage={passage} />}
       </div>
     </>
   )
 }
 
-async function firstFound<T>(bases: string[], load: (base: string) => Promise<T>): Promise<T> {
+/** The beginning of a passage: in this kind of file nothing leads to the place itself. */
+function shortQuote(text: string): string {
+  const words = text.replace(/^#+ /gm, '').replace(/\|/g, ' ').replace(/\s+/g, ' ').trim()
+  return words.length > 180 ? `${words.slice(0, 180).replace(/\s+\S*$/, '')} …` : words
+}
+
+type Place = (part: string) => string
+
+async function firstFound<T>(places: Place[], load: (at: Place) => Promise<T>): Promise<T> {
   try {
-    return await load(bases[0])
+    return await load(places[0])
   } catch (err) {
-    if (bases[1] === bases[0] || !(err instanceof ApiError) || err.status !== 404) throw err
+    if (!places[1] || places[1]('') === places[0]('') || !(err instanceof ApiError) || err.status !== 404) throw err
     // the first answer says why, if the second place has nothing either
-    return load(bases[1]).catch((second) => { throw second instanceof ApiError && second.status === 404 ? err : second })
+    return load(places[1]).catch((second) => { throw second instanceof ApiError && second.status === 404 ? err : second })
   }
 }
 
@@ -444,37 +463,73 @@ const BLOCK_LINES = 200
 /** A longer Markdown file shows as plain text: laying it out would stop the page for seconds. */
 const MARKDOWN_MAX = 300_000
 
-function TextFile({ bytes, markdown }: { bytes: ArrayBuffer; markdown: boolean }) {
+/** The text of a file or a page in blocks; the one with the passage stands out. */
+function inBlocks(text: string, passage?: KnowledgePassage): { text: string; mark: boolean }[] {
+  const lines = text.split(/\r\n?|\n/)
+  const at = passage && passageLines(lines, passage)
+  const cuts = new Set([...(at ? [at[0], at[1] + 1] : []), lines.length])
+  for (let i = 0; i < lines.length; i += BLOCK_LINES) cuts.add(i)
+  return [...cuts].sort((a, b) => a - b).slice(0, -1).map((from, i, all) => (
+    { text: lines.slice(from, all[i + 1] ?? lines.length).join('\n'), mark: !!at && from >= at[0] && from <= at[1] }))
+}
+
+/** Scrolls to the passage once it is drawn. */
+function usePassage(box: React.RefObject<HTMLElement | null>, passage: KnowledgePassage | undefined, drawn: unknown) {
+  useEffect(() => {
+    const area = box.current
+    if (!passage || !drawn || !area) return
+    const marked = area.querySelector<HTMLElement>('.dp-mark')
+    const found = marked ? [] : findPassage(area, passage)
+    const el = marked ?? found[0]
+    if (!el) return
+    found.forEach((block) => block.classList.add('dp-mark'))
+    // the blocks above only get their real height once they are near: a few steps until it stays where it is
+    let again = 0
+    const show = (steps: number) => {
+      const before = area.scrollTop
+      area.scrollTop += el.getBoundingClientRect().top - area.getBoundingClientRect().top - area.clientHeight / 4
+      if (steps && (steps > 10 || Math.abs(area.scrollTop - before) > 1)) again = requestAnimationFrame(() => show(steps - 1))
+    }
+    show(12)
+    return () => {
+      cancelAnimationFrame(again)
+      found.forEach((block) => block.classList.remove('dp-mark'))
+    }
+  }, [box, passage, drawn])
+}
+
+function TextFile({ bytes, markdown, passage }: { bytes: ArrayBuffer; markdown: boolean; passage?: KnowledgePassage }) {
   const t = useT()
+  const box = useRef<HTMLDivElement>(null)
   const text = useMemo(() => readText(bytes).text, [bytes])
-  const blocks = useMemo(() => {
-    const all = text.split(/\r\n?|\n/)
-    return Array.from({ length: Math.ceil(all.length / BLOCK_LINES) }, (_, i) => all.slice(i * BLOCK_LINES, (i + 1) * BLOCK_LINES).join('\n'))
-  }, [text])
+  const laidOut = markdown && text.length <= MARKDOWN_MAX
+  const blocks = useMemo(() => (laidOut ? [] : inBlocks(text, passage)), [laidOut, text, passage])
+  usePassage(box, passage, text)
   return (
-    <div className="dp-scroll dp-text" tabIndex={0} role="group" aria-label={t('chat.docs.document')}>
-      {markdown && text.length <= MARKDOWN_MAX ? <Markdown text={text} streaming={false} /> : blocks.map((b, i) => <pre key={i}>{b}</pre>)}
+    <div className="dp-scroll dp-text" ref={box} tabIndex={0} role="group" aria-label={t('chat.docs.document')}>
+      {laidOut ? <Markdown text={text} streaming={false} /> : blocks.map((b, i) => <pre key={i} className={b.mark ? 'dp-mark' : undefined}
+        style={{ containIntrinsicHeight: `auto ${(b.text.split('\n').length * 1.6).toFixed(1)}em` }}>{b.text}</pre>)}
     </div>
   )
 }
 
 /** The text the chat model got from a document, page by page (PDF, presentation) or in one piece. */
-function ModelText({ bases, doc, jump }: { bases: string[]; doc: ChatDocument; jump: Jump }) {
+function ModelText({ places, doc, jump, passage }: { places: Place[]; doc: ChatDocument; jump: Jump; passage?: KnowledgePassage }) {
   const t = useT()
   const box = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState<ChatDocumentFull | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
-  const where = useRef(bases)
-  where.current = bases
+  const where = useRef(places)
+  where.current = places
   useEffect(() => {
     let live = true
     setError(null)
-    firstFound(where.current, api.documentPages)
+    firstFound(where.current, (at) => api.documentPages(at(passage ? '/text' : '')))
       .then((next) => live && setFull(next))
       .catch((err) => live && setError(errorText(err)))
     return () => { live = false }
-  }, [doc.id, reload])
+  }, [doc.id, passage, reload])
 
   const slides = doc.kind === 'pptx'
   const paged = slides || doc.kind === 'pdf'
@@ -484,8 +539,10 @@ function ModelText({ bases, doc, jump }: { bases: string[]; doc: ChatDocument; j
     const el = box.current
     if (!full || !el) return
     const target = page ? el.querySelector<HTMLElement>(`[data-page="${page}"]`) : null
+    if (passage && !target) return
     el.scrollTop = target ? target.offsetTop - el.offsetTop - 8 : 0
-  }, [full, jump, page])
+  }, [full, jump, page, passage])
+  usePassage(box, page ? undefined : passage, full)
 
   const missing = paged && marked && page && full && !full.pages.some((p) => p.n === page)
   const cut = docCut(doc)
@@ -502,18 +559,18 @@ function ModelText({ bases, doc, jump }: { bases: string[]; doc: ChatDocument; j
           </span>
         </p>
       )}
-      <div className="dp-scroll dp-text" ref={box} tabIndex={0} role="group" aria-label={t('chat.docs.modelText')}>
+      <div className="dp-scroll dp-text" ref={box} tabIndex={0} role="group" aria-label={t(passage ? 'chat.docs.document' : 'chat.docs.modelText')}>
         {!full && !error && <Loading />}
         {error && <ErrorNote onRetry={() => setReload((n) => n + 1)}>{t('chat.docs.loadFailed', { error })}</ErrorNote>}
         {full?.pages.map((p) => (
           <section key={p.n} className={cx('dp-page', paged && marked && page === p.n && 'is-target')} data-page={p.n}
             aria-label={paged ? pageName(p.n) : undefined}>
             {paged && <h3 className="dp-page__label">{pageName(p.n)}</h3>}
-            <p className="dp-page__text">{p.text || <span className="dp-page__empty">{t(slides ? 'share.slides.empty' : 'chat.docs.emptyPage')}</span>}</p>
+            <p className="dp-page__text">{passage && !paged ? inBlocks(p.text, passage).map((b, i) => <span key={i} className={cx('dp-page__part', b.mark && 'dp-mark')}>{b.text}</span>) : p.text || <span className="dp-page__empty">{t(slides ? 'share.slides.empty' : 'chat.docs.emptyPage')}</span>}</p>
           </section>
         ))}
       </div>
-      <p className="dp-foot">{t('chat.docs.foot')}</p>
+      {!passage && <p className="dp-foot">{t('chat.docs.foot')}</p>}
     </>
   )
 }

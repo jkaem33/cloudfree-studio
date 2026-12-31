@@ -1,6 +1,6 @@
 /** Files and earlier chats for a question (@), research in the folders, and notes the model suggests (server: sources.py, chat_sources.py, research.py, note_tool.py). */
 import { json } from './client'
-import type { ChatDocument, Note } from './types'
+import type { ChatDocument, KnowledgePassage, Note } from './types'
 
 /** A file of a shared folder, as the @ list shows it. */
 export interface SourceFile {
@@ -77,7 +77,13 @@ export interface ResearchState {
 
 const send = (method: string, data?: unknown): RequestInit => ({ method, ...(data === undefined ? {} : { body: JSON.stringify(data) }) })
 
+/** The file a passage comes from, like a `documentUrl`: `part` is `/original`, `/text`, `/tabellen` or `/slides`. */
+export const passageUrl = (p: Pick<KnowledgePassage, 'folder' | 'path' | 'pfad'>, part = '') =>
+  `/api/sources/view${part}?${new URLSearchParams({ folder: p.folder ?? '', path: p.path ?? '', pfad: p.pfad })}`
+
 export const sourcesApi = {
+  /** Is the file of a passage still there, and can the page draw it (`original`)? */
+  passageFile: (p: KnowledgePassage) => json<Pick<ChatDocument, 'name' | 'kind' | 'size' | 'original' | 'text_only'>>(passageUrl(p)),
   search: (q: string, chatId: string | null, signal?: AbortSignal) =>
     json<SourceHits>(`/api/sources/search?${new URLSearchParams({ q, ...(chatId ? { chat_id: chatId } : {}) })}`, { signal }),
   /** The server reads the file from its folder and keeps the text like that of an uploaded document. */

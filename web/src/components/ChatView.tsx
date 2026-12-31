@@ -10,6 +10,7 @@ import { Collections, useFolderChoice } from './Collections'
 import { Prompts, savedPrompts } from './Prompts'
 import { AutoRead, Speech, useReader } from './Speech'
 import { Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import {
   ArrowDown,
   ArrowUp,
@@ -1674,6 +1675,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       <PassageDialog
         passage={shownPassage}
         onClose={() => setShownPassage(null)}
+        onOpenFile={async (passage) => {
+          const file = await sourcesApi.passageFile(passage)
+          // the dialog closes first: the focus is back on what opened it, and returns there from the panel
+          flushSync(() => setShownPassage(null))
+          const doc = { ...file, id: passage.pfad, page_count: 0 } as ChatDocument
+          setPanel({ type: 'document', doc, page: passage.seite ?? null, passage, ...opening() })
+        }}
         onOpenChat={(chatId, messageId) => {
           setShownPassage(null)
           chats.selectChat(chatId)

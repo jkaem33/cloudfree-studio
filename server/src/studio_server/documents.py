@@ -43,6 +43,7 @@ import time
 import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Collection
+from urllib.parse import quote
 
 from . import i18n, memory_usage, platform_support, text_encoding
 from .i18n import msg
@@ -200,6 +201,15 @@ _MB = MAX_UPLOAD_BYTES // (1024 * 1024)
 SCAN_HINT = msg("docs.scan", "de")
 
 
+# Media types of documents, uploaded or made from a chat; every other kind is only a download
+DOC_TYPES = {
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+
+
 class DocumentError(Exception):
     """`detail`: text in the current language; `key`: its catalog key (None for foreign text);
     `scan`: the number of pages of a PDF without text."""
@@ -254,6 +264,30 @@ def clean_name(name: str | None) -> str:
         else:
             raw = raw[: NAME_MAX - 1] + "…"
     return raw or default_doc_name()
+
+
+def download_headers(names: tuple[str, str]) -> dict[str, str]:
+    """`names`: for old programs only with ASCII, and as it is."""
+    ascii_name, utf8_name = names
+    return {
+        "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(utf8_name, safe='')}",
+        "Cache-Control": "no-store",
+    }
+
+
+def as_download(name: str, kind: str) -> dict[str, Any]:
+    """How a person's file is sent: media type and headers of a response that a browser only saves."""
+    name = clean_name(name)
+    return {"media_type": DOC_TYPES.get(kind, "application/octet-stream"),
+            "headers": download_headers((re.sub(r'[^ -~]|["\\%]', "_", name), name))}
+
+
+def kind_of_name(name: str) -> str | None:
+    """The kind of document a file name promises, or None if the chat takes no such file."""
+    ext = os.path.splitext(name)[1].lower()
+    if ext == ".pdf":
+        return "pdf"
+    return OFFICE_EXTENSIONS.get(ext) or TEXT_EXTENSIONS.get(ext) or ("txt" if ext in CHAT_TEXT_EXTENSIONS else None)
 
 
 def _kind(name: str, data: bytes) -> str:

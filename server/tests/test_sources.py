@@ -8,7 +8,7 @@ import pytest
 from conftest import read_sse
 from studio_server import chat_html, chat_sources, export, platform_support, sources
 from studio_server.chats import has_foreign_text
-from test_knowledge_idle import knowledge_home, low_threshold, open_client, wissen_app  # noqa: F401 - fixtures
+from test_knowledge_idle import knowledge_home, low_threshold, open_client, run_until, wissen_app  # noqa: F401 - fixtures
 
 
 @pytest.fixture
@@ -255,3 +255,36 @@ def test_one_endless_message_does_not_break_the_limit():
     chat = {"id": "a" * 32, "messages": [{"role": "user", "content": "wort " * 40_000}]}
     text, truncated = chat_sources.quote_chat(chat, "Was?", 5000)
     assert truncated and 0 < len(text) <= 5000
+
+
+# ---- The file a passage comes from --------------------------------------------------------------
+def test_the_file_of_a_passage_can_be_opened(shared, knowledge_home):  # noqa: F811
+    run_until(shared.studio, "fertig")
+    [hit] = shared.post("/api/wissen/suche", json={"frage": "Wie hoch ist die Kaltmiete?"}).json()["treffer"][:1]
+    assert (hit["folder"], hit["path"]) == (shared.folder, "Verträge/mietvertrag.md")
+
+    def view(part="", **params):
+        return shared.get(f"/api/sources/view{part}", params=params)
+
+    where = {"folder": hit["folder"], "path": hit["path"], "pfad": hit["pfad"]}
+    assert view(**where).json() == {
+        "name": "mietvertrag.md", "kind": "md", "size": len(view("/original", **where).content), "original": True, "text_only": False}
+    file = view("/original", **where)
+    assert "Die Kaltmiete beträgt 840 Euro" in file.text
+    assert file.headers["content-disposition"].startswith("attachment") and file.headers["content-type"] == "application/octet-stream"
+    assert "Kaltmiete" in view("/text", **where).json()["pages"][0]["text"]
+    assert view("/tabellen", **where).status_code == view("/slides", **where).status_code == 409
+    # nothing of it is kept
+    assert not list(shared.studio.settings.data_path("documents").glob("*"))
+
+    # an older answer knows only the whole path, and a folder can be shared anew
+    assert view(pfad=hit["pfad"]).json()["name"] == view(**{**where, "folder": "o-00000000"}).json()["name"] == "mietvertrag.md"
+    for bad in (str(knowledge_home / "Dokumente" / ".geheim.txt"), str(knowledge_home / "Dokumente" / "link.txt"),
+                str(knowledge_home / "Dokumente" / ".." / ".." / "draussen.txt"), "/etc/passwd", str(knowledge_home / "Dokumente"), ""):
+        answer = view("/original", pfad=bad)
+        assert answer.status_code == 404 and "Kaltmiete" not in answer.text, bad
+    (knowledge_home / "Dokumente" / "Verträge" / "mietvertrag.md").unlink()
+    gone = view(**where)
+    assert gone.status_code == 404 and "mietvertrag.md" in gone.json()["detail"]
+    shared.studio.wissen.remove_folder(shared.folder)
+    assert view(pfad=str(knowledge_home / "Dokumente" / "rezepte.txt")).status_code == 404

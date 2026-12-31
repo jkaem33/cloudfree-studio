@@ -225,7 +225,7 @@ _MESSAGE = {
     "documents": [{**_NAMED, "kind": str, "text": str, "preview": str, "created_at": str, "pages": [{"n": _NUMBER, "text": str}],
                    **dict.fromkeys(("size", "page_count", "pages_total", "chars", "chars_total", "tokens"), _NUMBER)}],
     "images": [{**_NAMED, "width": _NUMBER, "height": _NUMBER}],
-    "wissen": [{**dict.fromkeys(("name", "rel", "pfad", "text", "chat_id", "message_id", "date"), str),
+    "wissen": [{**dict.fromkeys(("name", "rel", "pfad", "folder", "path", "text", "chat_id", "message_id", "date"), str),
                 **dict.fromkeys(("n", "score", "seite", "zeile"), _NUMBER)}],
     "chat_sources": [{"id": str, "title": str, "date": str, "text": str}],
     "calls": [{**dict.fromkeys(("id", "fn", "server", "server_name", "tool", "title", "state", "result"), str),

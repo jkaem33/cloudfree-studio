@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ArrowUp, BookOpenText, Check, ChevronDown, ChevronRight, Copy, Folder, FolderPlus, MessageSquare, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { ArrowUp, BookOpenText, Check, ChevronDown, ChevronRight, Copy, FileText, Folder, FolderPlus, MessageSquare, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { DescribeStatus, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, KnowledgeStatus, Settings, SettingsPatch, StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
@@ -110,10 +110,12 @@ export function MessageSources({
   )
 }
 
-/** The passage as Qwen got it, with where it lives on the Mac. */
-export function PassageDialog({ passage, onClose, onOpenChat }: {
+/** The passage as the chat model got it, with the file it comes from. */
+export function PassageDialog({ passage, onClose, onOpenChat, onOpenFile }: {
   passage: KnowledgePassage | null
   onClose: () => void
+  /** Shows the file at the passage; rejects with the reason why not. Missing where there is no room for it. */
+  onOpenFile?: (passage: KnowledgePassage) => Promise<void>
   /** The passage comes from an earlier chat: open it there. */
   onOpenChat?: (chatId: string, messageId: string | null) => void
 }) {
@@ -121,6 +123,8 @@ export function PassageDialog({ passage, onClose, onOpenChat }: {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const [copied, setCopied] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const mayCopy = useCopyAllowed()
   useToastHost(ref, !!passage)
   useEffect(() => {
@@ -129,6 +133,8 @@ export function PassageDialog({ passage, onClose, onOpenChat }: {
     if (passage && !d.open) d.showModal()
     if (!passage && d.open) d.close()
     setCopied(false)
+    setOpening(false)
+    setError(null)
   }, [passage])
   return (
     <dialog
@@ -179,6 +185,23 @@ export function PassageDialog({ passage, onClose, onOpenChat }: {
               </button>
             )}
           </p>}
+          {!passage.chat_id && onOpenFile && (
+            <button type="button" className="btn btn--secondary btn--sm ps-dialog__open" disabled={opening}
+              onClick={async () => {
+                setOpening(true)
+                setError(null)
+                try {
+                  await onOpenFile(passage)
+                } catch (err) {
+                  setError(errorText(err))
+                }
+                setOpening(false)
+              }}>
+              {opening ? <Spinner size={14} /> : <FileText width={15} height={15} strokeWidth={1.75} aria-hidden />}
+              {t('chat.knowledge.openFile')}
+            </button>
+          )}
+          {error && <ErrorNote>{error}</ErrorNote>}
           <div className="ps-dialog__text">{passage.text}</div>
           <p className="ci-dialog__note">{passage.chat_id ? t('chatTools.past.passageNote') : t('chat.knowledge.passageNote')}</p>
         </div>

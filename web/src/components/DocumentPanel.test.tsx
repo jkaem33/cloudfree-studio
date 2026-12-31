@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatDocument, Sheets } from '../api/types'
 import { setLang } from '../i18n'
+import type { KnowledgePassage } from '../api/types'
+import { passageLines } from '../lib/passageMark'
 import { DocumentPanel, type PanelView } from './DocumentPanel'
 import { setCopyOff } from './ui'
 
@@ -282,6 +284,68 @@ describe('what it shows', () => {
     await render({ type: 'made', chatId: 'c1', messageId: null, name: 'Chat', format: 'xlsx', seq: ++seq, opener: null })
     expect(button('Download as Excel')).toBeDefined()
   })
+})
+
+describe('a file of a shared folder, opened at a passage', () => {
+  const at = (more: Partial<KnowledgePassage>): KnowledgePassage =>
+    ({ n: 1, name: 'x', rel: 'x', pfad: '/home/x/x', folder: 'o-1', path: 'a b/x', score: 1, text: '', ...more })
+  const query = '?folder=o-1&path=a+b%2Fx&pfad=%2Fhome%2Fx%2Fx'
+  const file = (kind: ChatDocument['kind'], passage: KnowledgePassage, original = true): PanelView =>
+    ({ ...show(DOC({ id: passage.pfad, kind, original, pages_total: undefined })), passage, page: passage.seite ?? null }) as PanelView
+  const scrolled = () => host.querySelector('.dp-text')!.scrollTop
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return { top: this.classList.contains('dp-mark') ? 900 - this.parentElement!.scrollTop : 0, right: 0 } as DOMRect
+    })
+  })
+
+  it('shows a PDF on its page, straight from the folder', async () => {
+    replies = { [`/api/sources/view/original${query}`]: () => new Response('a whole file') }
+    await render(file('pdf', at({ seite: 7, text: 'Deposit' })), null)
+    expect(host.querySelector<HTMLElement>('.fake-pdf')!.dataset).toMatchObject({ page: '7', marked: 'true' })
+    expect(paths).toEqual([`/api/sources/view/original${query}`])
+    // the model did not get this file, only the passage
+    expect(host.textContent).not.toContain('Text for the model')
+  })
+
+  it('marks the lines of a text, and the paragraph of a laid out one', async () => {
+    const lines = Array.from({ length: 450 }, (_, i) => `Line ${i + 1}`)
+    lines.splice(299, 4, '# Deposit', '', 'The **deposit** is three months of rent.', '')
+    replies = { [`/api/sources/view/original${query}`]: () => new Response(lines.join('\n')) }
+    const passage = at({ zeile: 296, text: '# Deposit\n\nThe **deposit** is three months of rent.' })
+    await render(file('txt', passage), null)
+    expect([...host.querySelectorAll('.dp-mark')].map((e) => e.textContent)).toEqual([lines.slice(299, 302).join('\n')])
+    expect(host.querySelector('.dp-text')!.textContent!.replaceAll('\n', '')).toBe(lines.join(''))
+    expect(scrolled()).toBe(900)
+    await render(null)
+    await act(() => new Promise((r) => setTimeout(r, 260)))
+    await render(file('md', { ...passage, text: '# Deposit\n\nThe **deposit** is three months of' }), null)
+    expect([...host.querySelectorAll('.dp-mark')].map((e) => e.innerHTML)).toEqual(['Deposit', 'The <strong>deposit</strong> is three months of rent.'])
+    expect(scrolled()).toBe(900)
+  })
+
+  it('shows the text of a file the page cannot draw, and quotes the passage where nothing leads to it', async () => {
+    replies = {
+      [`/api/sources/view/text${query}`]: () => json({ pages: [{ n: 1, text: 'One\nThe deposit is 900 euros.\nThree' }] }),
+      [`/api/sources/view/original${query}`]: () => new Response('PK'),
+    }
+    await render(file('docx', at({ text: 'The deposit is 900 euros.' }), false), null)
+    expect(host.textContent).toContain('Here is its text.')
+    expect(host.querySelector('.dp-mark')!.textContent).toBe('The deposit is 900 euros.')
+    await render(null)
+    await act(() => new Promise((r) => setTimeout(r, 260)))
+    replies = { [`/api/sources/view/tabellen${query}`]: () => json(SHEETS) }
+    await render(file('xlsx', at({ text: 'Deposit\t900' })), null)
+    expect(host.textContent).toContain('This passage is meant: “Deposit 900”')
+  })
+})
+
+it('finds a passage again after the file has changed', () => {
+  const text = ['intro', 'The deposit', 'is three months.', 'end', 'The deposit', 'is new.']
+  expect(passageLines(text, { text: 'The deposit\nis three months.', zeile: 1 })).toEqual([1, 2])
+  expect(passageLines(text, { text: 'The deposit', zeile: 6 })).toEqual([4, 4])
+  expect(passageLines(text, { text: 'gone', zeile: 3 })).toEqual([2, 2])
+  expect(passageLines(text, { text: 'gone' })).toBeNull()
 })
 
 const SHEETS: Sheets = {

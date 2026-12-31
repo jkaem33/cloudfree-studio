@@ -10,7 +10,6 @@ import asyncio
 import logging
 import os
 import platform as _platform
-import re
 import secrets
 import sys
 import time
@@ -18,7 +17,6 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Awaitable, Callable, Literal
-from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -56,7 +54,9 @@ from .documents import (
     ORPHAN_AGE,
     DocumentError,
     DocumentStore,
-    clean_name,
+    DOC_TYPES,
+    as_download,
+    download_headers,
     extract_isolated,
     find_in_chat,
     prompt_tokens,
@@ -178,13 +178,6 @@ log = logging.getLogger("studio.app")
 
 # Documents in the chat: the upload may be larger than normal requests
 DOC_UPLOAD_PATH = "/api/dokumente"
-# Media types of documents, uploaded or made from a chat; every other kind is only a download
-DOC_TYPES = {
-    "pdf": "application/pdf",
-    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-}
 # Compare two documents: below the 2,000,000 at which office_text stops reading, so a cut always shows
 COMPARE_MAX_CHARS = 1_900_000
 if not any(prefix == DOC_UPLOAD_PATH for prefix, _ in PATH_BODY_LIMITS):
@@ -2505,13 +2498,6 @@ def create_app(
         found = studio.context.personas.get(chat["persona_id"]) if chat.get("persona_id") else None
         return str(found["name"]) if isinstance(found, dict) and found.get("name") else None
 
-    def download_headers(names: tuple[str, str]) -> dict[str, str]:
-        ascii_name, utf8_name = names
-        return {
-            "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(utf8_name, safe='')}",
-            "Cache-Control": "no-store",
-        }
-
     def chat_image(image_id: str) -> tuple[bytes, str] | None:
         path = studio.chat_images.path(image_id)
         return (path.read_bytes(), "image/jpeg") if path is not None else None
@@ -2782,11 +2768,7 @@ def create_app(
 
     def original_response(doc: dict[str, Any]) -> Response:
         """The uploaded file. Always a download: the page itself decides how to show it."""
-        name = clean_name(str(doc.get("name") or ""))
-        return Response(
-            studio.documents.read_original(doc["id"]), media_type=DOC_TYPES.get(str(doc.get("kind")), "application/octet-stream"),
-            headers=download_headers((re.sub(r'[^ -~]|["\\%]', "_", name), name)),
-        )
+        return Response(studio.documents.read_original(doc["id"]), **as_download(str(doc.get("name") or ""), str(doc.get("kind"))))
 
     async def document_sheets(doc: dict[str, Any]) -> dict[str, Any]:
         if doc.get("kind") != "xlsx":

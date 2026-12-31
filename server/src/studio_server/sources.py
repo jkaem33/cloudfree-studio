@@ -9,6 +9,11 @@
   and a file that is only in the cloud is not downloaded. `scan`: read the text in the pictures of a
   scanned PDF (`workflows.read_scan`).
 
+- `GET /api/sources/view?folder=&path=&pfad=`: is the file of a passage still there, and can the page draw it?
+  `/original` under it is the file, `/text` its text, `/tabellen` the sheets and `/slides` the slides, each like the
+  same route of an attached document. Nothing is stored. `pfad`: the whole path, for passages without `folder` and
+  `path` (stored by 4.0.1 and older) and for a folder that was shared anew.
+
 The chosen chats go along with the question (`MessageIn.chat_sources`, chat_sources.py). Enterprise shares
 no folders, so there are no files there; chats work.
 """
@@ -23,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -31,7 +36,10 @@ from . import documents, enterprise, i18n, platform_support, workflows
 from .chat_search import fold_plain
 from .chat_sources import find_chats
 from .i18n import msg
-from .knowledge import Folders, OnlyOnline, _fold, _shown_path, _within, has_text_name, left_out, read_shared
+from .knowledge import (
+    FILE_MAX_CHARS, Folders, OnlyOnline, _fold, _rel_parts, _shown_path, _within, has_text_name, left_out, read_shared,
+)
+from .office_text import fits_in_page
 
 if TYPE_CHECKING:  # pragma: no cover
     from .app import Studio
@@ -85,10 +93,8 @@ class File:
 
 
 def _chat_reads(name: str) -> bool:
-    """Would the chat take this file as an attachment? (documents._kind)"""
-    ext = os.path.splitext(name)[1].lower()
-    return (ext == ".pdf" or ext in documents.TEXT_EXTENSIONS or ext in documents.CHAT_TEXT_EXTENSIONS
-            or ext in documents.OFFICE_EXTENSIONS)
+    """Would the chat take this file as an attachment?"""
+    return documents.kind_of_name(name) is not None
 
 
 def _walk(folders: Folders, items: list[dict[str, Any]], out: list[File]) -> None:
@@ -200,6 +206,17 @@ def locate(folders: Folders, folder_id: str, rel: str) -> tuple[Path, Path]:
     return path, base
 
 
+def locate_passage(folders: Folders, folder_id: str, rel: str, whole: str) -> tuple[Path, Path]:
+    """Like `locate`, for the file of a passage: also by its whole path, if some shared folder holds it."""
+    if folder_id and folders.get(folder_id) is not None:
+        return locate(folders, folder_id, rel)
+    for item in list(folders.items):
+        base = folders.allowed(item) if whole else None
+        if base is not None and _within(Path(whole), base) and (parts := _rel_parts(Path(whole), base)):
+            return locate(folders, item["id"], "/".join(parts))
+    raise HTTPException(404, msg("sources.file_gone", name=(whole or rel).replace("\\", "/").rsplit("/", 1)[-1][:120]))
+
+
 def read_file(path: Path, base: Path) -> bytes:
     """The bytes of a file found by `locate`. It may have been swapped since: `read_shared` looks again."""
     try:
@@ -223,6 +240,21 @@ class FileIn(BaseModel):
 def register(app: FastAPI, studio: "Studio") -> None:
     files = FileList(studio.wissen.folders)
 
+    async def read(path: Path, base: Path) -> bytes:
+        try:
+            return await asyncio.to_thread(read_file, path, base)
+        except FileNotFoundError:
+            raise HTTPException(404, msg("sources.file_gone", name=path.name)) from None
+        except OSError:
+            raise HTTPException(403, msg("sources.no_access", name=path.name)) from None
+
+    async def of_passage(
+        folder: str = Query("", max_length=20), path: str = Query("", max_length=4096), pfad: str = Query("", max_length=4096)
+    ) -> tuple[str, bytes]:
+        """Name and bytes of the file a passage comes from."""
+        found, base = await asyncio.to_thread(locate_passage, studio.wissen.folders, folder, path, pfad)
+        return found.name, await read(found, base)
+
     @app.get("/api/sources/search")
     async def search_sources(q: str = Query("", max_length=QUERY_MAX), chat_id: str | None = Query(None, max_length=64)):
         """`folders`: is any folder shared at all; `more`: hits that are not shown; `reading`: still looking."""
@@ -238,12 +270,7 @@ def register(app: FastAPI, studio: "Studio") -> None:
     @app.post("/api/sources/files", status_code=201)
     async def attach_file(body: FileIn, request: Request):
         path, base = await asyncio.to_thread(locate, studio.wissen.folders, body.folder, body.path)
-        try:
-            data = await asyncio.to_thread(read_file, path, base)
-        except FileNotFoundError:
-            raise HTTPException(404, msg("sources.file_gone", name=path.name)) from None
-        except OSError:
-            raise HTTPException(403, msg("sources.no_access", name=path.name)) from None
+        data = await read(path, base)
         if body.scan:
             return await workflows.read_scan(request, studio, path.name, data, body.id)
         await asyncio.to_thread(studio.prune_documents)
@@ -255,3 +282,35 @@ def register(app: FastAPI, studio: "Studio") -> None:
             return JSONResponse(workflows.scan_answer(studio.models, exc.scan, len(data)), status_code=422)
         doc = await asyncio.to_thread(studio.documents.save, extracted, data)
         return documents.public(doc, studio.documents.has_original(doc["id"]))
+
+    @app.get("/api/sources/view")
+    async def passage_file(found: tuple[str, bytes] = Depends(of_passage)):
+        name, data = found
+        kind = documents.kind_of_name(name)
+        drawn = kind != "docx" or await asyncio.to_thread(fits_in_page, data)
+        return {"name": name, "kind": kind, "size": len(data), "original": drawn, "text_only": not drawn}
+
+    @app.get("/api/sources/view/original")
+    async def passage_original(found: tuple[str, bytes] = Depends(of_passage)):
+        name, data = found
+        return Response(data, **documents.as_download(name, documents.kind_of_name(name) or ""))
+
+    @app.get("/api/sources/view/text")
+    async def passage_text(found: tuple[str, bytes] = Depends(of_passage)):
+        return await documents.extract_isolated(*found, max_chars=FILE_MAX_CHARS)
+
+    @app.get("/api/sources/view/tabellen")
+    async def passage_sheets(found: tuple[str, bytes] = Depends(of_passage)):
+        if documents.kind_of_name(found[0]) != "xlsx":
+            raise HTTPException(409, msg("docs.not_xlsx"))
+        from .office_view import sheets_isolated
+
+        return await sheets_isolated(found[1])
+
+    @app.get("/api/sources/view/slides")
+    async def passage_slides(found: tuple[str, bytes] = Depends(of_passage)):
+        if documents.kind_of_name(found[0]) != "pptx":
+            raise HTTPException(409, msg("docs.not_pptx"))
+        from .pptx_text import slides_isolated
+
+        return await slides_isolated(found[1])

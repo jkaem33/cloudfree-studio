@@ -113,7 +113,7 @@ Studio can look up answers in folders you choose.
 1. Install **Qwen3 Embedding** on the Models page.
 2. Open Settings › **Knowledge** › **Add folder …**. Only folders inside your home folder are possible, not hidden ones and nothing inside Studio's own folder.
 3. Studio reads the folder right away and shows how far it is, for example "12 of 20 files read". An answer or an image goes first. Files that are added or changed later are read by themselves while nothing else runs and the computer is on power, or at once with **Read now**.
-4. Turn on **Knowledge** below the chat field and ask. The answer names its sources as W1, W2 and so on; a click shows the passage. **Knowledge collection** limits the search to some folders. A [project](#projects) can have its own folders.
+4. Turn on **Knowledge** below the chat field and ask. The answer names its sources as W1, W2 and so on; a click shows the passage, and **View document** opens the file beside the chat at that place. **Knowledge collection** limits the search to some folders. A [project](#projects) can have its own folders.
 
 It reads PDF, Word, Excel, PowerPoint, TXT and Markdown. Limits: 20 folders with 5,000 files each, 25 MB per file (text files 5 MB), and one million sections in all, more than 100,000 ordinary notes. The settings show how many files were skipped or could not be read, and why. Scanned PDFs are read with the text recognition, up to 25 pages and 20 MB each; on Windows and Linux the settings offer its download once a scan lies in one of your folders. It can misread, so check important numbers. **Try a question** shows what the model would get.
 

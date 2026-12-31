@@ -1879,9 +1879,17 @@ class Wissen:
             hits.sort(key=relevance, reverse=True)
         for n, hit in enumerate(hits[:k], 1):
             hit["n"] = n
+            self._place(hit)
         return hits[:k]
+
+    def _place(self, hit: dict[str, Any]) -> None:
+        """Which file it is, so that it can be opened: the shared folder and the path inside it (sources.py)."""
+        item = self.folders.get(str(hit.get("ordner")))
+        path = Path(str(hit.get("pfad")))
+        if item is not None and _within(path, Path(item["pfad"])):
+            hit["folder"], hit["path"] = item["id"], "/".join(_rel_parts(path, Path(item["pfad"])))
 
 
 def public_passage(p: dict[str, Any]) -> dict[str, Any]:
-    return {k: p.get(k) for k in ("n", "name", "rel", "pfad", "seite", "zeile", "text", "score")}
+    return {k: p.get(k) for k in ("n", "name", "rel", "pfad", "folder", "path", "seite", "zeile", "text", "score")}
 

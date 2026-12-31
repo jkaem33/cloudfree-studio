@@ -398,7 +398,14 @@
   overflow-wrap: anywhere;
   color: var(--ink);
   content-visibility: auto;
-  contain-intrinsic-size: auto 4200px;
+}
+.dp-mark {
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+}
+.dp-page__part {
+  display: block;
 }
 .dp-page {
   padding-bottom: var(--s-5);

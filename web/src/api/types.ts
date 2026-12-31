@@ -233,6 +233,9 @@ export interface KnowledgePassage {
   /** Path inside the shared folder, starting with its name ("Documents/Contracts/lease.pdf"; Finder names, so "Dokumente/…" on a German Mac). */
   rel: string
   pfad: string
+  /** Shared folder and path inside it, as in `SourceFile`; missing in answers from before 4.0.2. */
+  folder?: string | null
+  path?: string | null
   seite?: number | null
   zeile?: number | null
   text: string

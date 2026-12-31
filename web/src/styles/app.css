@@ -8268,6 +8268,12 @@ textarea {
   color: var(--ink-3);
   overflow-wrap: anywhere;
 }
+.ps-dialog__open {
+  align-self: flex-start;
+}
+.ps-dialog .error-note {
+  margin-right: var(--s-2);
+}
 .ps-dialog__text {
   max-height: min(52vh, 440px);
   overflow-y: auto;

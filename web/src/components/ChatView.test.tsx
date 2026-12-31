@@ -1172,6 +1172,31 @@ describe('folders for "Knowledge"', () => {
   })
 })
 
+describe('a source from the folders', () => {
+  const passage = { n: 1, name: 'lease.txt', rel: 'Contracts/lease.txt', pfad: '/home/x/Contracts/lease.txt', folder: 'f1', path: 'lease.txt', zeile: 1, text: 'The deposit is 900 euros.', score: 1 }
+
+  it('opens its file, or says in place why not', async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+    HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1200)
+    chat = CHAT([Q('q1', 'How much?', { wissen: [passage] }), A('a1', 'It is 900 euros [W1].')])
+    await open()
+    const pill = [...host.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent === 'W1')!
+    pill.focus()
+    act(() => pill.click())
+    let there = false
+    on('GET', /^\/api\/sources\/view\?/, () => there ? json({ name: 'lease.txt', kind: 'txt', size: 9, original: true }) : json({ detail: 'It is not in the shared folder any more.' }, 404))
+    on('GET', /^\/api\/sources\/view\/original\?/, () => new Response(passage.text))
+    await click('View document')
+    expect(document.querySelector('.ps-dialog')!.textContent).toContain('It is not in the shared folder any more.')
+    there = true
+    await click('View document')
+    await settle()
+    expect(document.querySelector('.ps-dialog__text')).toBeNull()
+    expect(host.querySelector('.dp .dp-mark')!.textContent).toBe(passage.text)
+  })
+})
+
 describe('small things', () => {
   it('a double click branches once', async () => {
     on('POST', /branch/, () => new Promise((done) => setTimeout(() => done(json({ id: 'c2' }, 201)), 20)))
