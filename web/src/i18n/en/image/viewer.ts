@@ -14,6 +14,7 @@ export const viewer = {
   restoreFailed: 'Could not restore: {error}',
   trashFailed: 'Could not move to the Trash: {error}',
   variantsQueued: '4 more like it are on the way: {first} to {last}',
+  variantsNoPhoto: 'Studio no longer has your photo, so the new pictures start from this one.',
   variantsFailed: 'That did not start: {error}',
   fitted: 'Fitted',
   zoom: 'Zoom {percent} %',

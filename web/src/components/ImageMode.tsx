@@ -934,7 +934,7 @@ function ImageTile({
   const [first] = useState(() => !entered.has(img.id))
   useEffect(() => void entered.add(img.id), [img.id])
   const ref = useRef<HTMLImageElement>(null)
-  const art = artLabel(img.art, img.upscale)
+  const art = artLabel(img.art, img.upscale, img.engine)
   const variant = variantLabel(img)
   // cached thumbnails are complete before the first paint: no fade for them
   useLayoutEffect(() => {

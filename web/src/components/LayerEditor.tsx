@@ -56,8 +56,11 @@ function trimBitmaps(past: Project[]) {
 const drafts = new Map<string, { project: Project; saved: Project; first?: Project }>()
 
 /** `draft` names the picture whose layers are kept. Without it they end with the picture they lie on. */
-export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000, disabled, onDirty, icon, place }: {
-  url?: string; blob?: Blob; draft?: string; onApply?: (file: File) => void; applyLimit?: number
+export function LayerEditor({ url, blob, source, draft, onApply, applyLimit = 8_000_000, disabled, onDirty, icon, place }: {
+  url?: string; blob?: Blob
+  /** Id of the gallery picture at `url`: a copy saved in the gallery keeps its description and origin. */
+  source?: string
+  draft?: string; onApply?: (file: File) => void; applyLimit?: number
   /** While the picture below may be replaced: layers begun now would go with it. */
   disabled?: boolean
   /** Unsaved layers have come or gone: without `draft` they end with the picture they lie on. */
@@ -535,7 +538,7 @@ export function LayerEditor({ url, blob, draft, onApply, applyLimit = 8_000_000,
           </details>
           <div className="layer-row layer-save">
             <button className="btn btn--primary" disabled={busy || !selected} onClick={download}>{t('models.workspace.saveImage')}</button>
-            <ToGallery disabled={busy || !selected} onSaved={() => setSaved(project)}
+            <ToGallery source={source} disabled={busy || !selected} onSaved={() => setSaved(project)}
               picture={() => new Promise<Blob | null>(ok => canvas.current!.toBlob(ok))}/>
             {onApply && <button className="btn btn--secondary" disabled={busy || !selected} onClick={() => void apply()}>{t('models.workspace.editAgain')}</button>}
           </div>

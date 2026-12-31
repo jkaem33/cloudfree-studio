@@ -895,8 +895,8 @@ class ImageEngine:
             raise EngineError(msg("engine.no_image_written"))
         return output
 
-    def describe(self, preset: str) -> dict[str, Any]:
-        """Model per preset (for /api/presets)."""
+    def describe(self, preset: str, kind: str | None = None) -> dict[str, Any]:
+        """Model per preset (for /api/presets) and kind of run."""
         p = PRESETS[preset]
         return {"model": p["model"], "model_name": p["model_name"], "steps": p["steps"]}
 
@@ -942,6 +942,10 @@ class ImageEngine:
             "references": True,
             "upscale": {str(f): self.upscaler_problem(f) is None for f in (2, 4)},
         }
+
+    def change_model(self, kind: str) -> dict[str, str] | None:
+        """{id, name} of the installed model that does this change because the chosen one cannot, else None."""
+        return None
 
     def art_problem(self, art: str, references: int = 0) -> str | None:
         """Reason why a job of this kind cannot run on this engine (job -> 409), else None."""

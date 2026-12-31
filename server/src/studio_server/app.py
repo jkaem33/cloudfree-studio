@@ -123,7 +123,7 @@ from . import memory_usage
 from . import backup, backup_api
 from .backup_api import BackupService
 from .storage import set_aside_view
-from .timing import Timing
+from .timing import Timing, change_kind
 from .templates import (
     MAX_PHOTO_BYTES,
     FigurenStore,
@@ -1572,6 +1572,10 @@ class Studio:
                                     else ("model_missing", msg("features.model_missing")))
         else:
             up_reason, up_detail = None, None
+        change_model = getattr(self.engine, "change_model", None)
+        changes = {kind: {**other, "seconds": round(self.timing.expected(change_kind(other["id"]), 1216, 896,
+                                                                         engine=self.engine.id))}
+                   for kind in ("bearbeiten", "retusche") if change_model and (other := change_model(kind))}
         images = {
             "supported": supported,
             "available": available,
@@ -1580,9 +1584,11 @@ class Studio:
             "detail": detail,
             "model": caps.get("model"),
             "img2img": bool(caps.get("img2img", True)),
-            "edit": bool(caps.get("edit", True)),
-            "inpaint": bool(caps.get("inpaint", True)),
+            "edit": bool(caps.get("edit", True)) or "bearbeiten" in changes,
+            "inpaint": bool(caps.get("inpaint", True)) or "retusche" in changes,
             "references": bool(caps.get("references", True)),
+            # A change another installed model does, because the chosen one cannot
+            "changes": changes,
         }
         upscale = {
             "supported": supported,
@@ -3250,6 +3256,38 @@ def create_app(
                                  prompt_scene=str(source.get("prompt_scene") or source.get("prompt") or "") or None,
                                  prompt_raw=source.get("prompt_raw"))
         return studio.jobs.view(job)
+
+    @app.post("/api/images/{image_id}/aehnliche", status_code=201)
+    async def similar_images(image_id: str):
+        """Four more like this one: its description, shape, project and own photo, with new seeds."""
+        source = studio.images.get(image_id)
+        if source is None:
+            raise HTTPException(404, msg("app.image_not_found"))
+        project = studio.projekte.store.get(source.get("projekt_id"))
+        raw = str(source.get("prompt_raw") or "")
+        # Without its project, only the full prompt still has the project's style in it. A "@Name"
+        # needs the typed one, so that the character's photo goes along again.
+        prompt = (raw if raw and (project or "@" in raw) else None) or source.get("prompt_scene") or source.get("prompt")
+        if not str(prompt or "").strip():
+            raise HTTPException(422, msg("app.prompt_empty"))
+        size = (int(source.get("width") or 1), int(source.get("height") or 1))
+        width, height = size if size in ALLOWED_SIZES else image_tools.working_size(*size)
+        photo, kept = source.get("vorlage"), True
+        if photo:
+            kept = studio.vorlagen.get(str(photo.get("id"))) is not None
+            if not kept:
+                # Studio keeps its copy of a photo for a day: after that the picture made from it stands in
+                path = studio.images.media_path(source["file"])
+                if path is None:
+                    raise HTTPException(404, msg("app.image_not_found"))
+                data = await asyncio.to_thread(path.read_bytes)
+                photo = {**photo, "id": (await asyncio.to_thread(studio.vorlagen.save, data, source["sheet"]))["id"]}
+        seed = source.get("seed")
+        jobs = studio.jobs.create_variants(
+            4, seed=None if seed is None else int(seed) + 1, prompt=str(prompt), preset="entwurf", width=width, height=height,
+            art="vorlage" if photo and photo.get("rolle") == "ausgang" else "text", vorlage=photo,
+            origin={"projekt_id": project["id"]} if project else None)
+        return {"group": jobs[0].get("group"), "jobs": [studio.jobs.view(j) for j in jobs], "photo_kept": kept}
 
     # ---- Trash (images) ------------------------------------------------------
     @app.get("/api/papierkorb")

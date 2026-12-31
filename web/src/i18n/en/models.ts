@@ -598,6 +598,12 @@ export const models = {
     noneChosen: 'No chat model is chosen yet. Choose one below with “Use for chat”.',
     fromEnv: 'Set by STUDIO_MODEL_DIR. Choosing another one here takes over.',
   },
+  get: {
+    load: 'Download {size}',
+    resume: 'Continue the download',
+    loading: '{percent} downloaded.',
+    progress: 'Download progress',
+  },
   disk: {
     low: 'Only {free} is free on this drive. A large model needs up to {need}.',
     notEnough: 'Not enough space: {need} needed, {free} free.',

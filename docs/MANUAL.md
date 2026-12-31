@@ -153,15 +153,15 @@ Click an image to open the viewer. The ⋯ button on a picture in the gallery ha
 
 | Action | What it does |
 | --- | --- |
-| **Change this picture** | an instruction such as "Change the sign so it reads …". With **Only in one area** you paint the spot; the rest stays as it was. **Show more around it** shrinks the picture to 75 % and paints the space around it |
-| More like this | four new pictures with the same description |
+| **Change this picture** | an instruction such as "Change the sign so it reads …". With **Only in one area** you paint the spot; the rest stays as it was. **Show more around it** shrinks the picture to 75 % and paints the space around it. What you wrote and painted stays with the picture until you send it |
+| More like this | four new pictures with the same description, project and own photo. Studio keeps its copy of a photo for about a day; after that they start from the picture |
 | Make a video from it | opens a new video with the picture as its first image |
 | Image editor | layers, masks, text and more, see [below](#image-editor) |
 | Talk about it in the chat, Suggest a better description | sends the image to a chat; needs a model that understands images |
 | Make larger | 2× or 4× larger, without new content |
 | Download | PNG with description and start number, or without any metadata |
 
-Changing works well for lettering and single objects, poorly for light and time of day. Which changes a PC can make depends on the image model. **All details** at the end has size, model, start number and time.
+Changing works well for lettering and single objects, poorly for light and time of day. Pictures of any size can be changed, also cut or enlarged ones: when only one area changes, the picture keeps its size; a large picture that changes as a whole gets smaller, and you can enlarge it again. On a PC, an image model may only be able to change one area. If another installed model can change the whole picture, Studio uses it for this one change; otherwise the panel offers one to download. **All details** at the end has size, model, start number and time.
 
 ### Gallery
 

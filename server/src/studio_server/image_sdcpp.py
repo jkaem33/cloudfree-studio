@@ -88,7 +88,7 @@ from .engine import (
 )
 from .i18n import msg
 from .model_download import installed_variant
-from .timing import register_guides
+from .timing import change_kind, register_guides
 
 log = logging.getLogger("studio.sdcpp")
 
@@ -99,6 +99,8 @@ SDCPP_DIR = "sd.cpp"
 CURRENT = "current"
 # Program names in a release (sd-cli since 2026; "sd" in older builds). Never sd-server.
 BINARY_NAMES = ("sd-cli", "sd")
+# What a model must be able to do for a change of a finished picture
+CHANGE_NEEDS = {"bearbeiten": "edit", "retusche": "inpaint"}
 # Platforms with a build (catalog.sdcpp_build)
 SDCPP_PLATFORMS = ("windows-x64", "linux-x64", "windows-arm64", "linux-arm64", "macos-x64")
 CPU_TIMEOUT_SECONDS = 120 * 60
@@ -618,6 +620,24 @@ class SdCppEngine(ImageEngine):
                 return e
         return None
 
+    def model_for(self, kind: str | None) -> Entry | None:
+        """The model that renders a run of this kind.
+
+        Changing a picture needs an ability not every model has. If the chosen model lacks it,
+        the smallest installed one that has it does this one change; the chosen one stays the standard.
+        """
+        active = self.active_model()
+        need = CHANGE_NEEDS.get(kind or "")
+        if active is None or need is None or self._caps(active)[need]:
+            return active
+        able = [e for e in self.image_entries()
+                if not e.id.startswith("hf-") and self._caps(e)[need] and self._installed(e)]
+        return min(able, key=lambda e: self._files_bytes(e, "entwurf"), default=active)
+
+    def change_model(self, kind: str) -> dict[str, str] | None:
+        active, entry = self.active_model(), self.model_for(kind)
+        return None if active is None or entry is None or entry.id == active.id else {"id": entry.id, "name": entry.name}
+
     def _model_dir(self, e: Entry) -> Path:
         return self._dirs().install_dir(e)
 
@@ -673,9 +693,11 @@ class SdCppEngine(ImageEngine):
             return float(value) if isinstance(value, (int, float)) and value > 0 else None
 
         text = guide("entwurf")
-        table: dict[str, float] = {}
+        # A change another installed model does has its own measurements
+        table = {change_kind(e.id): round(self.shot_seconds(e) * 1.2, 1) for e in self.image_entries()
+                 if not e.id.startswith("hf-")}
         if text:
-            table.update({"entwurf": text, "entwurf-bild": round(text * 1.2, 1)})
+            table.update({"entwurf": text, change_kind(): round(text * 1.2, 1)})
         table.update({"hochskalieren-x2": 60.0, "hochskalieren-x4": 90.0} if kind == "cpu"
                      else {"hochskalieren-x2": 10.0, "hochskalieren-x4": 15.0})
         register_guides(SDCPP_ID, table)
@@ -737,7 +759,7 @@ class SdCppEngine(ImageEngine):
         }
 
     def art_problem(self, art: str, references: int = 0) -> str | None:
-        entry = self.active_model()
+        entry = self.model_for(art)
         if entry is None:
             return None  # the job waits until a model is installed (engine not ready)
         caps = self._caps(entry)
@@ -768,7 +790,7 @@ class SdCppEngine(ImageEngine):
         if kind == "hochskalieren":
             sizes = [f.size for e in self.upscale_entries() if self._installed(e) for f in e.files]
             return max(sizes) + RUN_OVERHEAD_BYTES if sizes else None
-        entry = self.active_model()
+        entry = self.model_for(kind)
         if entry is None:
             return None
         weights = self._files_bytes(entry, preset)
@@ -803,8 +825,8 @@ class SdCppEngine(ImageEngine):
         """Guide time of a clip. The catalog's value is for 17 frames of 832 x 512."""
         return self.shot_seconds(entry) * frames / 17 * width * height / (832 * 512)
 
-    def describe(self, preset: str) -> dict[str, Any]:
-        entry = self.active_model()
+    def describe(self, preset: str, kind: str | None = None) -> dict[str, Any]:
+        entry = self.model_for(kind)
         if entry is None:
             return {"model": None, "model_name": None, "steps": int(PRESETS[preset]["steps"])}
         p = self._preset(entry, preset)
@@ -836,7 +858,7 @@ class SdCppEngine(ImageEngine):
             if up is not None:
                 base["upscale_model"] = up[0].name
             return base
-        entry = self.active_model()
+        entry = self.model_for(kind)
         if entry is None:
             return base
         p = self._render_preset(entry, preset, opts)
@@ -965,7 +987,7 @@ class SdCppEngine(ImageEngine):
             downscale = (width * factor, height * factor) if native != factor else None
             return RunPlan(kind=kind, entry=None, preset=None, steps=0, canvas=canvas, upscale_file=file,
                            upscale_native=native, upscale_factor=factor, downscale_to=downscale)
-        entry = self.active_model()
+        entry = self.model_for(kind)
         if entry is None:
             raise EngineError(msg("sdcpp.no_model"))
         p = self._render_preset(entry, preset, opts)

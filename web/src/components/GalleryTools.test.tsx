@@ -41,6 +41,9 @@ it.each([['', false], ['a red bridge', true]])('offers a new picture with the sa
   await act(async () => root.render(menu(make('one', { prompt, art: 'werkzeug', width: 40, height: 30 }))))
   expect(host.textContent).toContain('Open')
   expect(host.textContent!.includes('New picture with this description')).toBe(offered)
+  // Studio fits any size to the model itself
+  expect(host.textContent).toContain('Change this picture')
+  expect(host.textContent!.includes('More like this')).toBe(offered)
 })
 
 it('leads from a picture to its change and to a video', async () => {

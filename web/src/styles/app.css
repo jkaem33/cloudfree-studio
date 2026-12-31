@@ -5219,7 +5219,7 @@ textarea {
     background: var(--line-strong);
   }
   .viewer__actions > .btn,
-  .viewer__missing > .btn {
+  .viewer__need > .btn {
     height: 44px;
   }
   .confirm__actions .btn {
@@ -7262,6 +7262,31 @@ textarea {
   line-height: 1.45;
   color: var(--ink-3);
   text-wrap: pretty;
+}
+/* what is missing for a function, with its download, right where it is needed */
+.get-model {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-side);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--ink-2);
+  text-align: start;
+  text-wrap: pretty;
+}
+.get-model__names {
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.get-model__ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
 }
 .edit-panel__actions {
   display: flex;

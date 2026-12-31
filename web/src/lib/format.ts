@@ -111,6 +111,16 @@ export function expectedKind(kind: EstimateKind, w: number, h: number, status?: 
   return base * ((w * h) / BASE_PIXELS)
 }
 
+/** Expected seconds of a change. The server renders a picture of a size of its own at about one megapixel. */
+export function expectedChange(kind: 'bearbeiten' | 'retusche', w: number, h: number, status?: Status | null): number {
+  const pixels = SIZES.some((x) => x.w === w && x.h === h) ? w * h : BASE_PIXELS
+  const base = status?.features?.images?.changes?.[kind]?.seconds ?? expectedKind('entwurf-bild', 1216, 896, status)
+  return base * (pixels / BASE_PIXELS)
+}
+
+/** Changing all of a picture this large gives a smaller one (server: image_tools.KEEP_SIZE_UP_TO). */
+export const shrinksWhenChanged = (w: number, h: number) => w * h > 1.5 * BASE_PIXELS
+
 /**
  * The prompt to reuse for new pictures (variants, "Use prompt"): with "@Name"
  * so the server attaches the figure's photo again, and for edits the original scene, never the
@@ -127,13 +137,14 @@ export function shownPrompt(x: Pick<Job, 'prompt' | 'art' | 'anweisung' | 'promp
 }
 
 /** Short label for what a job or image is ("Edited", "2×"). Null for a plain image. */
-export function artLabel(art: JobArt | null | undefined, upscale?: number | null): string | null {
+export function artLabel(art: JobArt | null | undefined, upscale?: number | null, engine?: string | null): string | null {
   switch (art) {
     case 'bearbeiten':
     case 'retusche':
     case 'vorlage':
-    case 'werkzeug':
       return t(`format.art.${art}`)
+    case 'werkzeug':
+      return t(engine === 'editor' ? 'format.art.editor' : 'format.art.werkzeug')
     case 'hochskalieren':
       return t('format.art.hochskalieren', { factor: upscale ?? 2 })
     default:

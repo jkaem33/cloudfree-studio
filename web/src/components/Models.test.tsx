@@ -15,7 +15,8 @@ vi.mock('../state/studio', async (importOriginal) => ({
 
 const { LongChatNote } = await import('./ChatExtras')
 const { ModelPill } = await import('./ModelPill')
-const { LicenseDialog, ModelsPage } = await import('./Models')
+const { ModelsPage } = await import('./Models')
+const { LicenseDialog } = await import('./LicenseDialog')
 const { SETUP_EVENT, openModelsPage, takePurpose } = await import('../state/models')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true

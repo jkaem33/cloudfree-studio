@@ -19,6 +19,7 @@ export const format = {
     hochskalieren: '{factor}×',
     vorlage: 'From photo',
     werkzeug: 'Workspace',
+    editor: 'Image editor',
   },
   action: {
     bearbeiten: 'Changing{from}',

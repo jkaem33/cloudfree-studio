@@ -14,6 +14,7 @@ export const gallery = {
   open: 'Open',
   variants: 'More like this',
   variantsQueued: '4 more like it are on the way: {first} to {last}',
+  variantsNoPhoto: 'Studio no longer has your photo, so the new pictures start from this one.',
   variantsFailed: 'That did not start: {error}',
   usePrompt: 'New picture with this description',
   image: 'Image',

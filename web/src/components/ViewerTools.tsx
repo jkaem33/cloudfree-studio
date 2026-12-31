@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Brush, ChevronDown, Download, Eraser, Maximize, Undo2, WandSparkles, X } from 'lucide-react'
 import { downloadUrl } from '../api/client'
 import type { StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
-import { approx, expectedKind } from '../lib/format'
+import { approx, expectedChange, expectedKind, shrinksWhenChanged } from '../lib/format'
+import { editModel } from '../lib/models'
+import { useModelList } from '../state/models'
+import { GetModel } from './GetModel'
 import { MenuButton } from './ChatExtras'
 import { ErrorNote, IconButton, Spinner, modKey, useToast } from './ui'
 import { useT } from '../i18n'
@@ -228,7 +231,9 @@ export function EditPanel({
   useLayoutEffect(() => {
     area.current?.focus()
   }, [])
-  const est = approx(expectedKind('entwurf-bild', img.width, img.height, status))
+  const kind = where === 'whole' ? 'bearbeiten' : 'retusche'
+  const est = approx(expectedChange(kind, img.width, img.height, status))
+  const other = status?.features?.images?.changes?.[kind]
   const submit = async () => {
     if (!text.trim()) return
     if (masking && !strokes.length) {
@@ -340,6 +345,8 @@ export function EditPanel({
         </div>
       )}
       {masking && <p className="edit-panel__note">{t('image.tools.edit.markHint')}</p>}
+      {other && <p className="edit-panel__note">{t('image.tools.edit.otherModel', { name: other.name })}</p>}
+      {where === 'whole' && shrinksWhenChanged(img.width, img.height) && <p className="edit-panel__note">{t('image.tools.edit.shrinks')}</p>}
       <p className="edit-panel__note">
         {t('image.tools.edit.note')}
       </p>
@@ -354,6 +361,17 @@ export function EditPanel({
           <span className="btn__hint">~{est}</span>
         </button>
       </div>
+      {maskOnly && <EditModel>{t('image.tools.edit.wholeModel')}</EditModel>}
     </form>
   )
+}
+
+/** The download for changing a whole picture by instruction, where no installed model can. */
+export function EditModel({ children }: { children?: ReactNode }) {
+  const catalog = useModelList(true)
+  // Stays the same one while it loads
+  const [id, setId] = useState<string | null>(null)
+  const next = editModel(catalog.list?.models ?? [])?.id ?? null
+  if (!id && next) setId(next)
+  return id ? <GetModel ids={[id]} catalog={catalog} purpose="image">{children}</GetModel> : null
 }

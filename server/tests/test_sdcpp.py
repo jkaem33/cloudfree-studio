@@ -827,6 +827,56 @@ def test_image_job_through_the_api(make_app, sd, settings, log):
         assert not (settings.jobs_file.parent / "waerme.json").exists()
 
 
+def test_a_change_goes_to_the_installed_model_that_can_do_it(make_app, sd, settings, cat):
+    """The standard model only fills marked areas; another one, already installed, follows an instruction."""
+    from fastapi.testclient import TestClient
+
+    from conftest import wait_for
+    from studio_server.jobs import timing_kind
+
+    folder = install_model(settings, cat, "tiny-qwen")
+    app = make_app(engine=sd)
+    with TestClient(app, base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
+        studio = c.app.state.studio
+
+        def done(answer) -> dict:
+            assert answer.status_code == 201, answer.text
+            jid = answer.json()["id"]
+            job = wait_for(lambda: (j := studio.jobs.jobs[jid])["state"] in ("fertig", "fehler") and j, timeout=20)
+            assert job["state"] == "fertig", job
+            return job
+
+        first = done(c.post("/api/jobs", json={"prompt": "ein Leuchtturm", "preset": "entwurf"}))
+        assert studio.images.get(first["image_id"])["model_id"] == "tiny-z"
+        images = c.get("/api/status").json()["features"]["images"]
+        assert images["model"] == "tiny-z" and images["edit"] and images["inpaint"] and not images["references"]
+        assert images["changes"]["bearbeiten"]["name"] == "Tiny Qwen" and "retusche" not in images["changes"]
+        path = f"/api/images/{first['image_id']}/aendern"
+        whole = done(c.post(path, json={"anweisung": "rotes Dach"}))
+        argv = fake_log(sd.fake)[-1]["argv"]
+        assert argv[argv.index("--diffusion-model") + 1] == str(folder / "q-turbo.gguf") and "-r" in argv
+        assert whole["steps"] == 8 and studio.images.get(whole["image_id"])["model_id"] == "tiny-qwen"
+        # Measured on its own: the standard model takes differently long
+        assert timing_kind(whole) == "entwurf-bild-tiny-qwen"
+        # A marked area stays with the standard model, and so does the next picture
+        area = done(c.post(path, json={"anweisung": "rotes Dach", "mask_id": "outpaint"}))
+        assert timing_kind(area) == "entwurf-bild" and studio.images.get(area["image_id"])["model_id"] == "tiny-z"
+        assert studio.images.get(done(c.post("/api/jobs", json={"prompt": "ein Haus"}))["image_id"])["model_id"] == "tiny-z"
+
+
+def test_a_change_counts_the_model_that_does_it(sd, settings, cat):
+    assert sd.change_model("bearbeiten") is None and sd.art_problem("bearbeiten")
+    before = sd.memory_needed("entwurf", kind="bearbeiten")
+    install_model(settings, cat, "tiny-qwen")
+    assert sd.change_model("bearbeiten") == {"id": "tiny-qwen", "name": "Tiny Qwen"}
+    assert sd.art_problem("bearbeiten") is None and sd.active_model().id == "tiny-z"
+    assert sd.memory_needed("entwurf", kind="bearbeiten") > before
+    assert sd.describe("entwurf")["steps"] == 6 and sd.describe("entwurf", "bearbeiten")["steps"] == 8
+    sd.check()
+    from studio_server.timing import START_SECONDS, change_kind
+    assert START_SECONDS["sdcpp"][change_kind("tiny-qwen")] == round(sd.shot_seconds(cat.get("tiny-qwen")) * 1.2, 1)
+
+
 def _rmtree_retry(path: Path, seconds: float = 10.0) -> None:
     """rmtree that waits for Windows to release a file (Defender scans freshly written files)."""
     import time

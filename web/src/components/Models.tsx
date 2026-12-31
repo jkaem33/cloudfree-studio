@@ -41,6 +41,7 @@ import {
 } from '../lib/models'
 import { engineGroupTitle, engineGroups } from '../lib/platform'
 import { FileField } from './FileField'
+import { LicenseDialog } from './LicenseDialog'
 import { ConfirmDialog, ErrorNote, IconButton, Spinner, cx, useAnnounce, useToast } from './ui'
 import { formatList, t as translate, useLang, useT } from '../i18n'
 import '../styles/models.css'
@@ -1124,53 +1125,6 @@ export function LicenseLink({ license, plain }: { license: Pick<ModelLicense, 'n
     </a>
   )
 }
-
-/** The license step: the license is named and linked; the button is the acceptance. */
-export function LicenseDialog({
-  model,
-  busy,
-  error,
-  onCancel,
-  onAccept,
-}: {
-  model: Model | null
-  busy: boolean
-  error: string | null
-  onCancel: () => void
-  onAccept: () => void
-}) {
-  const tr = useT()
-  const last = useRef<Model | null>(null)
-  if (model) last.current = model
-  const m = model ?? last.current
-  return (
-    <ConfirmDialog
-      open={!!model}
-      title={m ? tr('models.license.title', { name: m.name }) : ''}
-      confirmLabel={tr('models.license.accept')}
-      busy={busy}
-      error={error}
-      onCancel={onCancel}
-      onConfirm={onAccept}
-    >
-      {m && (
-        <>
-          <p>{tr('models.license.body', { name: m.name, license: licenseName(m.license.name) })}</p>
-          {licenseNotice(m) && <p className="mm-lic__restricted">{licenseNotice(m)}</p>}
-          {[m.license, ...(m.license.more ?? [])].map((part) => (
-            <p key={part.url}>
-              <a className="mm-link" href={part.url} target="_blank" rel="noopener noreferrer">
-                {tr('models.license.read', { license: licenseName(part.name) })}
-                <ExternalLink width={12} height={12} strokeWidth={1.75} aria-hidden />
-              </a>
-            </p>
-          ))}
-        </>
-      )}
-    </ConfirmDialog>
-  )
-}
-
 
 /** All image and video models of Draw Things lie in one folder: say so once there is more than one. */
 const sharesFolder = (m: Model, byId: Map<string, Model>) =>

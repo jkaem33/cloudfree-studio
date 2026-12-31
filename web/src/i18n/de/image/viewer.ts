@@ -16,6 +16,7 @@ export const viewer: Shape<typeof en> = {
   restoreFailed: 'Zurückholen ging nicht: {error}',
   trashFailed: 'Papierkorb ging nicht: {error}',
   variantsQueued: '4 ähnliche Bilder sind unterwegs: {first} bis {last}',
+  variantsNoPhoto: 'Dein Foto hat Studio nicht mehr. Die neuen Bilder gehen deshalb von diesem Bild aus.',
   variantsFailed: 'Das ging nicht los: {error}',
   fitted: 'Eingepasst',
   zoom: 'Zoom {percent} %',

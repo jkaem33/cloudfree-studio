@@ -291,6 +291,9 @@ export const api = {
   /** ESRGAN 2× or 4× as its own job (~15 s, no sampling). 409 when the upscaler file is missing. */
   upscaleImage: (id: string, faktor: 2 | 4) => json<Job>(`/api/images/${encodeURIComponent(id)}/hochskalieren`, body({ faktor })),
   /** "Change …": an instruction on the picture; with a mask only there (retouch). */
+  /** Four more like it, with its description, shape, project and own photo. `photo_kept`: false if the photo is gone. */
+  similarImages: (id: string) =>
+    json<{ group: string; jobs: Job[]; photo_kept: boolean }>(`/api/images/${encodeURIComponent(id)}/aehnliche`, { method: 'POST' }),
   editImage: (id: string, anweisung: string, maskId?: string | null) =>
     json<Job>(`/api/images/${encodeURIComponent(id)}/aendern`, body(maskId ? { anweisung, mask_id: maskId } : { anweisung })),
   trash: async () => (await json<{ items: TrashItem[] }>('/api/papierkorb')).items,

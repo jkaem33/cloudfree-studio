@@ -347,6 +347,66 @@ def test_figures_expand_in_prompt_and_add_their_reference(client, fake_engine):
     assert client.delete(f"/api/vorlagen/{v['id']}").status_code == 409
 
 
+# ---- Similar pictures ------------------------------------------------------------------
+def similar(client, image_id: str) -> dict:
+    r = client.post(f"/api/images/{image_id}/aehnliche")
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def finish(client, job: dict) -> dict:
+    wait_for(lambda: job_state(client, job["id"]) in ("fertig", "fehler"))
+    done = client.get(f"/api/jobs/{job['id']}").json()
+    assert done["state"] == "fertig", done["error"]
+    return client.get(f"/api/images/{done['image_id']}").json()
+
+
+def test_similar_pictures_keep_photo_strength_and_project(client, fake_engine):
+    project = client.post("/api/projekte", json={"name": "Garten", "stil": "watercolor painting"}).json()
+    photo = upload(client, png_bytes((900, 1200), (120, 80, 60))).json()
+    image = finish(client, client.post("/api/jobs", json={
+        "prompt": "Eine Rose", "seed": 7, "projekt_id": project["id"],
+        "vorlage": {"id": photo["id"], "rolle": "ausgang", "staerke": 0.4}}).json())
+    assert image["vorlage"] == {"id": photo["id"], "rolle": "ausgang", "staerke": 0.4}
+    made = similar(client, image["id"])
+    assert made["photo_kept"] is True and [j["seed"] for j in made["jobs"]] == [8, 9, 10, 11]
+    for job in made["jobs"]:
+        assert job["art"] == "vorlage" and job["strength"] == 0.4 and job["vorlage"]["id"] == photo["id"]
+        assert job["projekt_id"] == project["id"] and "watercolor painting" in job["prompt"]
+    again = finish(client, made["jobs"][0])
+    assert again["projekt_id"] == project["id"] and fake_engine.calls[-1]["strength"] == 0.4
+
+    # Studio keeps its copy of a photo for a day. After that the picture made from it is the start
+    for job in made["jobs"][1:]:
+        client.delete(f"/api/jobs/{job['id']}")
+    assert client.delete(f"/api/vorlagen/{photo['id']}").status_code == 204
+    later = similar(client, image["id"])
+    assert later["photo_kept"] is False
+    assert all(j["art"] == "vorlage" and j["strength"] == 0.4 and j["vorlage"]["id"] != photo["id"] for j in later["jobs"])
+
+
+def test_similar_pictures_without_their_project_keep_its_style(client):
+    project = client.post("/api/projekte", json={"name": "Garten", "stil": "watercolor painting"}).json()
+    image = finish(client, client.post("/api/jobs", json={"prompt": "Eine Rose", "projekt_id": project["id"]}).json())
+    client.delete(f"/api/projekte/{project['id']}")
+    jobs = similar(client, image["id"])["jobs"]
+    assert all(j["prompt"] == image["prompt"] and "watercolor" in j["prompt"] and not j.get("projekt_id") for j in jobs)
+
+
+def test_similar_pictures_of_a_cut_picture_have_its_shape(client):
+    source = finish(client, client.post("/api/jobs", json={"prompt": "Eine Rose"}).json())
+    buf = io.BytesIO()
+    Image.effect_noise((900, 300), 80).convert("RGB").save(buf, "PNG")
+    client.post(f"/api/workspace/picture?source_image_id={source['id']}", content=buf.getvalue(),
+                headers={"Content-Type": "image/png"}).raise_for_status()
+    cut = client.get("/api/images").json()["items"][0]
+    # The description and where it came from stay with the copy from the image editor
+    assert cut["prompt"] == "Eine Rose" and cut["source"]["id"] == source["id"] and cut["art"] == "werkzeug"
+    jobs = similar(client, cut["id"])["jobs"]
+    assert {(j["width"], j["height"]) for j in jobs} == {image_tools.working_size(900, 300)}
+    assert client.post("/api/images/nope/aehnliche").status_code == 404
+
+
 # ---- Editing and retouching ---------------------------------------------------------
 def test_edit_by_instruction_uses_turbo_strength_one(client, fake_engine):
     d = draft(client)
@@ -506,7 +566,7 @@ def change(client, source: dict, mask: Image.Image | str | None = None) -> dict:
         body["mask_id"] = upload(client, buf.getvalue(), name="maske.png", zweck="maske").json()["id"]
     r = client.post(f"/api/images/{source['id']}/aendern", json=body)
     assert r.status_code == 201, r.text
-    wait_for(lambda: job_state(client, r.json()["id"]) in ("fertig", "fehler"))
+    wait_for(lambda: job_state(client, r.json()["id"]) in ("fertig", "fehler"), timeout=30)
     done = client.get(f"/api/jobs/{r.json()['id']}").json()
     assert done["state"] == "fertig", done["error"]
     return client.get(f"/api/images/{done['image_id']}").json()

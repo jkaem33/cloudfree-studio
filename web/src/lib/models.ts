@@ -318,6 +318,16 @@ export function lacksSpace(m: Pick<Model, 'missing_bytes'>, free: number | null 
   return m.missing_bytes + DISK_MARGIN_BYTES > free
 }
 
+/**
+ * The model to get for changing a whole picture by instruction (stable-diffusion.cpp only: on a Mac
+ * the image model can): the smallest one, first those without terms to agree to.
+ */
+export function editModel(models: Model[]): Model | undefined {
+  return models
+    .filter((m) => m.role === 'image' && m.edits && m.supported && !m.retired && !m.id.startsWith('hf-') && m.state !== 'installed')
+    .sort((a, b) => Number(a.license.requires_acceptance) - Number(b.license.requires_acceptance) || a.size_bytes - b.size_bytes)[0]
+}
+
 /* ---------- licenses ---------- */
 
 /** Hugging Face calls every license without a standard name "other": say what that means. */

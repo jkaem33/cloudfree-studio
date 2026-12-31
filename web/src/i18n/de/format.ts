@@ -18,6 +18,7 @@ export const format: Shape<typeof en> = {
     hochskalieren: '{factor}×',
     vorlage: 'Aus Foto',
     werkzeug: 'Arbeitsbereich',
+    editor: 'Bildeditor',
   },
   action: {
     bearbeiten: 'Ändert{from}',

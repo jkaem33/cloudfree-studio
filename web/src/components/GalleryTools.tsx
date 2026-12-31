@@ -8,7 +8,7 @@ import { CircleCheck, Clapperboard, FolderInput, Grid2x2, ImageIcon, PencilLine,
 import type { StudioImage } from '../api/types'
 import { imageUrl } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
-import { SIZES, basePrompt } from '../lib/format'
+import { basePrompt } from '../lib/format'
 import { useNameWithKeys } from './ShortcutKeys'
 import { IconButton, Kbd, Spinner, cx, modKey, undoHint, useToast } from './ui'
 import { useT } from '../i18n'
@@ -124,7 +124,6 @@ export function TileMenu({
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
   const { img } = target
 
-  const offered = SIZES.some((x) => x.w === img.width && x.h === img.height)
   const edited = img.art === 'bearbeiten' || img.art === 'retusche'
 
   const entries: Entry[] = []
@@ -162,17 +161,16 @@ export function TileMenu({
     )
   } else {
     entries.push({ key: 'open', label: t('image.gallery.open'), icon: <ImageIcon {...ICON} />, hint: <Kbd>↵</Kbd>, run: () => onOpen(img) })
-    if (offered)
-      entries.push({ key: 'change', label: t('image.gallery.change'), icon: <WandSparkles {...ICON} />, run: () => { askToChange(img.id); onOpen(img) } })
-    if (offered && !edited && basePrompt(img))
+    entries.push({ key: 'change', label: t('image.gallery.change'), icon: <WandSparkles {...ICON} />, run: () => { askToChange(img.id); onOpen(img) } })
+    if (!edited && basePrompt(img))
       entries.push({
         key: 'varianten',
         label: t('image.gallery.variants'),
         icon: <Grid2x2 {...ICON} />,
         run: async () => {
           try {
-            const made = await variantsFromImage(img)
-            toast(t('image.gallery.variantsQueued', { first: made[0]?.sheet ?? '', last: made[made.length - 1]?.sheet ?? '' }))
+            const { jobs, photoKept } = await variantsFromImage(img)
+            toast([t('image.gallery.variantsQueued', { first: jobs[0]?.sheet ?? '', last: jobs[jobs.length - 1]?.sheet ?? '' }), !photoKept && t('image.gallery.variantsNoPhoto')].filter(Boolean).join('. '))
           } catch (err) {
             toast(t('image.gallery.variantsFailed', { error: errorText(err) }), 'error')
           }

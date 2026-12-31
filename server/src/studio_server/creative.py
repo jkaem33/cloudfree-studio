@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from fastapi import HTTPException, Request, Response
+from fastapi import HTTPException, Query, Request, Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
@@ -505,6 +505,10 @@ class JobStream(Response):
                 self.close(delivered)
 
 
+# What a picture keeps of the one it was edited from in the image editor
+EDITED_KEEPS = ("prompt", "prompt_raw", "prompt_scene", "anweisung", "figuren", "vorlage", "projekt_id")
+
+
 async def keep(studio, path, meta):
     """Put a finished PNG with its settings into the gallery: (sheet, the bytes with the settings)."""
     sheet = studio.jobs.reserve_sheet()
@@ -737,8 +741,8 @@ def register(app, studio):
             raise HTTPException(422, i18n.msg("creative.invalid")) from exc
 
     @app.post(PICTURE)
-    async def picture(request: Request):
-        """A picture that was edited in the workspace (PNG) goes into the gallery."""
+    async def picture(request: Request, source_image_id: str | None = Query(default=None, max_length=128)):
+        """A picture from the image editor (PNG) goes into the gallery, with what is known about its source."""
         if not enterprise.tool_allowed("image"):
             raise HTTPException(403, i18n.msg(enterprise.denied()))
         studio.settings.work_dir.mkdir(parents=True, exist_ok=True)
@@ -756,8 +760,11 @@ def register(app, studio):
                     return image.size
             try:
                 width, height = await asyncio.to_thread(size)
-                sheet, _ = await keep(studio, path, dict(prompt="", width=width, height=height, preset=engine.DEFAULT_PRESET,
-                                                         art="werkzeug", engine="editor", engine_label="Studio"))
+                source = studio.images.get(source_image_id) if source_image_id else None
+                known = {k: source[k] for k in EDITED_KEEPS if source.get(k) is not None} if source else {}
+                sheet, _ = await keep(studio, path, dict({"prompt": ""} | known, width=width, height=height,
+                                                         preset=engine.DEFAULT_PRESET, art="werkzeug", engine="editor",
+                                                         engine_label="Studio", **({"source_image_id": source["id"]} if source else {})))
                 return {"sheet": sheet}
             except (ValueError, OSError, SyntaxError, Image.DecompressionBombError, image_tools.BildwerkError) as exc:
                 raise HTTPException(422, i18n.msg("creative.picture")) from exc

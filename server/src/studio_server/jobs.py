@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from .templates import FigurenStore, VorlagenStore
 from .llm import LLMService
 from .storage import now_iso, parse_json, replace, write_json
-from .timing import Timing, Waerme
+from .timing import Timing, Waerme, change_kind
 from .workbench import Holder, Workbench
 
 # Engine id of stable-diffusion.cpp (image_sdcpp.SDCPP_ID): no heat model for it
@@ -880,8 +880,8 @@ class JobManager:
             if art != "hochskalieren" and src_size not in ALLOWED_SIZES:
                 spec["width"], spec["height"] = image_tools.working_size(*src_size)
         if art in ("bearbeiten", "retusche"):
-            spec.update(preset="entwurf", strength=EDIT_STRENGTH, steps=self._preset_steps("entwurf"),
-                        model=TURBO_MODEL, seed=source.get("seed") if source else None)
+            spec.update(preset="entwurf", strength=EDIT_STRENGTH, steps=self._preset_steps("entwurf", art),
+                        change_model=self._change_model(art), model=TURBO_MODEL, seed=source.get("seed") if source else None)
             if art == "retusche" and mask_id == "outpaint":
                 spec["mask_id"] = "outpaint"
             elif art == "retusche":
@@ -935,11 +935,16 @@ class JobManager:
             raise JobError(409, problem)
         return spec
 
-    def _preset_steps(self, preset: str) -> int:
+    def _change_model(self, art: str) -> str | None:
+        find = getattr(self.engine, "change_model", None)  # test fakes may not have it
+        other = find(art) if find is not None else None
+        return other["id"] if other else None
+
+    def _preset_steps(self, preset: str, art: str | None = None) -> int:
         """Steps of a preset on this engine (Draw Things: PRESETS; sd.cpp: the model's preset)."""
         describe = getattr(self.engine, "describe", None)
         try:
-            steps = describe(preset).get("steps") if describe is not None else None
+            steps = describe(preset, art).get("steps") if describe is not None else None
         except Exception:  # noqa: BLE001 - fakes, a broken catalog: the Draw Things value
             steps = None
         return int(steps) if isinstance(steps, int) and not isinstance(steps, bool) and steps > 0 \
@@ -975,7 +980,8 @@ class JobManager:
             raise JobError(422, msg("jobs.photo_gone"))
         rolle = vorlage.get("rolle") or "ausgang"
         if rolle == "referenz":
-            return {"art": "text", "references": [{"art": "foto", "vorlage_id": meta["id"]}]}
+            return {"art": "text", "references": [{"art": "foto", "vorlage_id": meta["id"]}],
+                    "vorlage": {"id": meta["id"], "rolle": "referenz"}}
         if rolle != "ausgang":
             raise JobError(422, msg("jobs.unknown_role"))
         s = vorlage.get("staerke")
@@ -1034,6 +1040,7 @@ class JobManager:
         missing = self._missing_input(spec)
         if missing is not None:
             raise JobError(409, missing)
+        spec["change_model"] = self._change_model(art)
         seed = int(spec.pop("seed", 0) or 0) & MAX_SEED
         parent_id = spec.pop("parent_id", None)
         return self._enqueue(spec, seed=seed, parent_id=parent_id, spaeter=None)
@@ -1451,6 +1458,7 @@ class JobManager:
                 # Paused while Qwen was unloaded or while waiting for memory: do not start
                 return self._requeue(job, user_pause_gate())
 
+            job["change_model"] = self._change_model(job.get("art") or "text")
             job["expected_seconds"] = self.expected_for(job)
             try:
                 prep, options = await asyncio.to_thread(self._prepare_inputs, job)
@@ -1830,7 +1838,8 @@ class JobManager:
             if job.get(key) is not None:
                 meta[key] = job[key]
         if job.get("vorlage"):
-            meta["vorlage"] = {"rolle": "ausgang", "staerke": job["vorlage"].get("staerke")}
+            # The id finds the photo again for similar pictures, as long as Studio still has its copy
+            meta["vorlage"] = {k: job["vorlage"][k] for k in ("id", "rolle", "staerke") if k in job["vorlage"]}
         if job.get("references"):
             meta["referenzen"] = len(job["references"])
         if progress is not None and progress.steps and art != "text":
@@ -1843,7 +1852,7 @@ class JobManager:
             if source:
                 # Same image, only larger: model, steps and strength of the original
                 for key in ("model", "model_name", "steps", "strength", "prompt_raw", "prompt_scene", "anweisung",
-                            "figuren"):
+                            "figuren", "vorlage"):
                     if source.get(key) is not None:
                         meta[key] = source[key]
         try:
@@ -1913,7 +1922,7 @@ def timing_kind(job: dict[str, Any]) -> str:
     if art == "hochskalieren":
         return f"hochskalieren-x{int(job.get('upscale') or 2)}"
     if art in ("bearbeiten", "retusche", "vorlage"):
-        return "entwurf-bild"
+        return change_kind(job.get("change_model"))
     return preset_id(job.get("preset"))
 
 

@@ -4,7 +4,7 @@ import { api, ApiError, OfflineError, type BulkAction, type ImageQuery } from '.
 import { chunkText, detailText, postStream } from '../api/sse'
 import { createTextBatcher } from './chatStream'
 import type { GalleryCounts, Job, JobState, LaterMode, LlmStatus, NewJob, Settings, SettingsPatch, Status, StudioImage, TrashItem } from '../api/types'
-import { basePrompt, matchesView, sizeByKey, type GalleryFilter } from '../lib/format'
+import { matchesView, sizeByKey, type GalleryFilter } from '../lib/format'
 import { inChunks } from '../lib/palette'
 import { PROJEKT_EVENT, storeProjekt, storedProjekt } from '../lib/project'
 import { t } from '../i18n'
@@ -158,7 +158,8 @@ interface StudioValue {
   /** "Change …": instruction on the picture; with a painted mask only there. */
   editImage: (img: StudioImage, anweisung: string, mask?: Blob | 'outpaint' | null) => Promise<Job>
   /** Four images with seeds s+1…s+4 from an image's prompt and size. */
-  variantsFromImage: (img: StudioImage) => Promise<Job[]>
+  /** Four more like it. `photoKept`: false when they start from the picture because its photo is gone. */
+  variantsFromImage: (img: StudioImage) => Promise<{ jobs: Job[]; photoKept: boolean }>
   /** "Erneut" for a failed job, with its kind (edit, retouch, upscale). */
   retryJob: (job: Job) => Promise<Job>
   view: GalleryView
@@ -1120,12 +1121,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
 
   const variantsFromImage = useCallback(
     async (img: StudioImage) => {
-      const { jobs: made } = await api.createVariants(
-        { prompt: basePrompt(img), preset: 'entwurf', width: img.width, height: img.height, seed: (img.seed + 1) % 4294967296 },
-        4,
-      )
-      for (const j of made) upsertJob(j)
-      return made
+      const { jobs, photo_kept } = await api.similarImages(img.id)
+      for (const j of jobs) upsertJob(j)
+      return { jobs, photoKept: photo_kept }
     },
     [upsertJob],
   )

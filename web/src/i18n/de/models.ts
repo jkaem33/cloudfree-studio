@@ -598,6 +598,12 @@ export const models: Shape<typeof en> = {
     noneChosen: 'Es ist noch kein Chatmodell gewählt. Wähle unten eines mit „Für Chat nutzen“.',
     fromEnv: 'Über STUDIO_MODEL_DIR festgelegt. Wählst du hier ein anderes, gilt dieses.',
   },
+  get: {
+    load: '{size} laden',
+    resume: 'Weiter laden',
+    loading: '{percent} geladen.',
+    progress: 'Fortschritt des Downloads',
+  },
   disk: {
     low: 'Auf diesem Laufwerk sind nur {free} frei. Ein großes Modell braucht bis zu {need}.',
     notEnough: 'Nicht genug Platz: {need} nötig, {free} frei.',

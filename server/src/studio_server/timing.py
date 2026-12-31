@@ -56,6 +56,11 @@ def register_guides(engine_id: str, table: dict[str, float]) -> None:
             current[key] = float(value)
 
 
+def change_kind(model: str | None = None) -> str:
+    """Key of a run with an input image; `model`: another model than the chosen one does it."""
+    return f"entwurf-bild-{model}" if model else "entwurf-bild"
+
+
 def megapixels(width: int, height: int) -> float:
     return round(width * height / 1_000_000, 2)
 

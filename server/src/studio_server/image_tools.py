@@ -504,7 +504,7 @@ def _opaque(im):
 WORK_PIXELS = 1216 * 896
 WORK_STEP = 64
 WORK_MAX_RATIO = 4
-# Up to this many times the working size, a wholly changed picture keeps its own size. Beyond that
+# Up to this many times WORK_PIXELS, a wholly changed picture keeps its own size. Beyond that
 # it would only be blown up.
 KEEP_SIZE_UP_TO = 1.5
 # The part of a picture the engine sees around a marked area: at least this share of each side
@@ -556,7 +556,7 @@ def fit_for_change(src: Path, width: int, height: int, prep: Path, mask_png: Pat
     size = rgb.size
     if mask_png is None:
         _save_png(rgb.resize((width, height), Image.Resampling.LANCZOS), prep / "ausgang.png")
-        large = size[0] * size[1] > KEEP_SIZE_UP_TO * width * height
+        large = size[0] * size[1] > KEEP_SIZE_UP_TO * WORK_PIXELS
         return Refit(output=_same_shape(size, width * height) if large else size)
     mask = _load_mask(mask_png, size)
     box = mask.getbbox()

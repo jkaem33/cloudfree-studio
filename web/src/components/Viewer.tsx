@@ -9,13 +9,13 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clapperboard,
 import type { StudioImage } from '../api/types'
 import { imageSeconds, imageThumbUrl, imageUrl } from '../api/client'
 import { errorText, useStudio } from '../state/studio'
-import { SIZES, artLabel, basePrompt, modelOf, strengthText, duration, engineLabel, fullDate, integer, shortPrompt } from '../lib/format'
+import { artLabel, basePrompt, modelOf, strengthText, duration, engineLabel, fullDate, integer, shortPrompt } from '../lib/format'
 import { promptLang } from '../lib/promptTools'
 import { StarRating, variantLabel } from './ImageExtras'
 import { ImageDescription } from './Knowledge'
 import { takeChange } from './GalleryTools'
 import { MenuButton, type MenuEntry } from './ChatExtras'
-import { DownloadMenu, EditPanel, MaskCanvas, UpscaleMenu } from './ViewerTools'
+import { DownloadMenu, EditModel, EditPanel, MaskCanvas, UpscaleMenu } from './ViewerTools'
 import { IconButton, PHONE_QUERY, Spinner, copyText, cx, undoHint, useAnnounce, useMediaQuery, useToast, useToastHost } from './ui'
 import { useT } from '../i18n'
 import { editMode } from '../lib/platform'
@@ -589,13 +589,10 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   if (!img) return null
   const secs = imageSeconds(img)
   const engine = engineLabel(img.engine, img.engine_label)
-  const art = artLabel(img.art, img.upscale)
+  const art = artLabel(img.art, img.upscale, img.engine)
   const variant = variantLabel(img)
   // made by an earlier version from another picture: shown like any image from text
   const oldRefined = img.art === 'verfeinern'
-  // edits and upscales need a size Studio offers (an upscaled picture is large enough)
-  const offeredSize = SIZES.some((x) => x.w === img.width && x.h === img.height)
-  const canEdit = offeredSize && !failed
   // an edit's prompt is the wrapped instruction: no text-to-image variants from it
   const edited = img.art === 'bearbeiten' || img.art === 'retusche'
 
@@ -654,8 +651,8 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
   const variants = async () => {
     setVariantsBusy(true)
     try {
-      const made = await variantsFromImage(img)
-      toast(t('image.viewer.variantsQueued', { first: made[0]?.sheet ?? '', last: made[made.length - 1]?.sheet ?? '' }))
+      const { jobs, photoKept } = await variantsFromImage(img)
+      toast([t('image.viewer.variantsQueued', { first: jobs[0]?.sheet ?? '', last: jobs[jobs.length - 1]?.sheet ?? '' }), !photoKept && t('image.viewer.variantsNoPhoto')].filter(Boolean).join('. '))
     } catch (err) {
       toast(t('image.viewer.variantsFailed', { error: errorText(err) }), 'error')
     } finally {
@@ -902,23 +899,24 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
               />
             ) : (
               <div className="viewer__actions">
-                {canEdit && !editOpen && (
+                {!failed && !editOpen && (
                   <button ref={editButton} type="button" className="btn btn--primary btn--block" onClick={() => setEditOpen(true)}>
                     <WandSparkles {...ICON} />
                     {t('image.viewer.change')}
                     {change.started && ' · ' + t('image.viewer.changeStarted')}
                   </button>
                 )}
-                {canEdit && editOpen && (
-                  <div className="viewer__missing" role="status">
-                    <p>{t('image.viewer.changeMissing')}</p>
+                {!failed && editOpen && (
+                  <div className="viewer__need">
+                    <p role="status">{t('image.viewer.changeMissing')}</p>
+                    <EditModel />
                     <button type="button" className="btn btn--primary btn--block" autoFocus onClick={() => openModelsPage('image')}>
                       {t('image.viewer.changeModels')}
                     </button>
                   </div>
                 )}
                 <div className="viewer__actions-row">
-                  {canEdit && !edited && basePrompt(img) && (
+                  {!failed && !edited && basePrompt(img) && (
                     <button type="button" className="btn btn--secondary" disabled={variantsBusy} onClick={variants} title={t('image.viewer.variantsTitle')}>
                       {variantsBusy ? <Spinner size={14} /> : <Grid2x2 {...ICON} />}
                       <span className="btn__text">{t('image.viewer.variants')}</span>
@@ -937,7 +935,7 @@ export function Viewer({ list, index, onIndex, onClose, onUsePrompt, onOpenId, f
                   )}
                   {img.art !== 'hochskalieren' && !failed && <UpscaleMenu img={img} />}
                   <DownloadMenu img={img} />
-                  {!failed && <LayerEditor key={img.id} draft={img.id} url={imageUrl(img)} icon={<Layers {...ICON} />} />}
+                  {!failed && <LayerEditor key={img.id} draft={img.id} url={imageUrl(img)} source={img.id} icon={<Layers {...ICON} />} />}
                   {more.length === 1 && (
                     <button type="button" className="btn btn--secondary" disabled={more[0].disabled} onClick={more[0].onSelect}>
                       {more[0].icon}

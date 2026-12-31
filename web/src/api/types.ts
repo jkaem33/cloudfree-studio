@@ -383,6 +383,8 @@ export interface Features {
     edit: boolean
     inpaint: boolean
     references: boolean
+    /** Changes another installed model does because the chosen one cannot, and its time at 1216 × 896. */
+    changes?: Partial<Record<'bearbeiten' | 'retusche', { id: string; name: string; seconds: number }>>
   }
   upscale: FeatureState & { factors: { '2': boolean; '4': boolean } }
   knowledge: FeatureState & { backend: string | null }
@@ -835,7 +837,7 @@ export interface StudioImage {
   nachtschicht_id?: string | null
   upscale?: number | null
   figuren?: string[] | null
-  vorlage?: { rolle: 'ausgang'; staerke?: number | null } | null
+  vorlage?: { id?: string; rolle: 'ausgang' | 'referenz'; staerke?: number | null } | null
   /** "Change …": the instruction as typed (the prompt adds the scene or "keep the rest"). */
   anweisung?: string | null
   /** The prompt as typed, with "@Name" (the server resolves the figures again). */
