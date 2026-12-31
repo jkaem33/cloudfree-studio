@@ -3150,6 +3150,9 @@ textarea {
 }
 
 /* first run in Image mode: invitation, composer and ideas are one centred group, as in Chat */
+.pane.images--empty {
+  overflow-y: auto; /* a low or narrow window: the group is higher than the page */
+}
 .images--empty .feed-scroll {
   flex: none;
   overflow: visible;
@@ -3906,6 +3909,10 @@ textarea {
 .composer__bar[data-wrap] {
   flex-wrap: wrap;
   row-gap: 6px;
+}
+/* the icon has the shape of the format */
+.composer__bar[data-wrap] .chip--shape .chip-label {
+  display: none;
 }
 .composer__bar[data-wrap] > .send {
   margin-left: auto;
@@ -4684,6 +4691,7 @@ textarea {
   left: 50%;
   /* above the composer bar (ChatView/ImageMode measure it), so no toast covers its chips */
   bottom: calc(var(--composer-h, 0px) + var(--s-6));
+  width: max-content; /* or half the window is all a toast gets, because it starts in the middle */
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -9764,12 +9772,6 @@ textarea {
   }
 }
 
-/* first run: the group scrolls when it is higher than the window */
-@media (max-height: 640px) {
-  .pane.images--empty {
-    overflow-y: auto;
-  }
-}
 /* Images and videos in a low window (640 × 400 CSS px at 200 % zoom, 320 × 256 at 400 %): the page
    scrolls as a whole, so the composer never lies over the text above it or the tab bar, and the
    gallery keeps at least a row. Compact paddings and a one-line engine note (its full text stays

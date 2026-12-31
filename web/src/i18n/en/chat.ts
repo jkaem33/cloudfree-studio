@@ -489,6 +489,7 @@ export const chat = {
   /** Dictation with Whisper. */
   dictation: {
     label: 'Dictate',
+    needsModel: 'You can speak instead of typing. That needs a small speech model first.',
     working: 'Whisper is transcribing …',
     nothing: 'Nothing understood. Speak a little closer to the microphone and try again.',
     nothingShort: 'Nothing understood.',

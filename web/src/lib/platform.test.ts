@@ -116,9 +116,9 @@ describe('Mac stays as it was', () => {
     expect(upscaleProblem(noUpscaler, 2)).toBeNull()
   })
 
-  it('the Mac dictation chip: ready with Whisper, hidden without (as before)', () => {
+  it('the Mac dictation chip: ready with Whisper, offers a model without, hidden where the browser cannot record', () => {
     expect(dictationMode({ diktat: { model: 'w', state: 'unloaded', available: true }, features: macFeatures() }, true)).toBe('ready')
-    expect(dictationMode({ diktat: { model: 'w', state: 'fehlt', available: false }, features: macFeatures() }, true)).toBe('hidden')
+    expect(dictationMode({ diktat: { model: 'w', state: 'fehlt', available: false }, features: { ...macFeatures(), dictation: noModel } }, true)).toBe('missing')
     expect(dictationMode({ diktat: { model: 'w', state: 'fehlt', available: false } }, true)).toBe('hidden')
     expect(dictationMode({ diktat: { model: 'w', state: 'unloaded', available: true } }, false)).toBe('hidden')
   })
@@ -156,10 +156,11 @@ describe('Windows and Linux', () => {
     expect(osName({ platform: { os: 'other', arch: 'x64', key: 'other-x64', apple_silicon: false } })).toBe('diesem System')
   })
 
-  it('dictation: ready with Whisper, hidden without, a dimmed chip where it does not exist', () => {
+  it('dictation: ready with Whisper, offers a model without, a dimmed chip where it does not exist', () => {
     const missing = { model: 'w', state: 'fehlt' as const, available: false }
     expect(dictationMode({ diktat: { model: 'w', state: 'unloaded', available: true }, features: windowsFeatures({ dictation: ok }) }, true)).toBe('ready')
-    expect(dictationMode({ diktat: missing, features: windowsFeatures() }, true)).toBe('hidden')
+    expect(dictationMode({ diktat: missing, features: windowsFeatures() }, true)).toBe('missing')
+    expect(dictationMode({ diktat: missing, features: windowsFeatures() }, false)).toBe('hidden')
     const status = { diktat: missing, features: windowsFeatures({ dictation: notHere }) }
     expect(dictationMode(status, true)).toBe('platform')
     expect(featureReason(status.features, 'dictation')).toBe('Dictation is not available on Windows in this version.')

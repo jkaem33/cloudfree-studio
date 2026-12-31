@@ -1,9 +1,25 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { it, expect, vi } from 'vitest'
+import { afterEach, it, expect, vi } from 'vitest'
 import { getLang } from '../i18n'
+import { MODELS_PAGE_EVENT } from '../state/models'
 import { AutoRead, Speech } from './Speech'
+import { ToastProvider } from './ui'
+
+const studio = vi.hoisted(() => ({ status: null as unknown }))
+const sound = vi.hoisted(() => ({ made: [] as string[], played: [] as (() => void)[], fail: '' }))
+vi.mock('../state/studio', async original => ({ ...await original<object>(), useStatus: () => studio.status }))
+vi.mock('../lib/audioTools', async original => ({
+  ...await original<object>(),
+  speechBlob: async (text: string, voice: string, speed: number) => {
+    if (sound.fail) throw Error(sound.fail)
+    sound.made.push(`${voice} ${speed} ${text}`)
+    return new Blob()
+  },
+  playBlob: (_: Blob, signal: AbortSignal) => new Promise<void>(ok => { sound.played.push(ok); signal.addEventListener('abort', () => ok()) }),
+}))
+afterEach(() => { studio.status = null; sound.made = []; sound.played = []; sound.fail = '' })
 
 it('only reads new completed local turns while it is on, and cancels on exit', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -127,6 +143,66 @@ it('reads the same cleaned text by itself and with the button', () => {
     expect(synth.speak.mock.calls.map(([speech]) => speech.text)).toEqual([aloud, aloud])
   } finally {
     act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('reads with an installed voice piece by piece, also by itself, and one text at a time', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('speechSynthesis', undefined) // Linux often has none
+  studio.status = { voices: [{ id: 'piper-thorsten', name: 'Thorsten · Deutsch' }, { id: 'piper-lessac', name: 'Lessac · English' }] }
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const long = Array.from({ length: 12 }, (_, i) => `This is sentence number ${i} of a long answer.`).join(' ')
+  const render = (pending: boolean) => act(async () => root.render(<ToastProvider>
+    <AutoRead on live={pending} message={{ role: 'assistant', key: 'id', content: 'Read by itself.', pending }} />
+    <Speech text={long} />
+  </ToastProvider>))
+  const button = () => container.querySelector('button')!
+  try {
+    await render(true)
+    await render(false)
+    expect(sound.made).toEqual(['piper-lessac 1 Read by itself.'])
+    await act(async () => button().click())
+    // the next piece is made while the first one plays
+    expect(sound.made).toHaveLength(3)
+    expect(sound.made[1].length).toBeLessThan(430)
+    expect(button().getAttribute('aria-label')).toBe('Stop reading')
+    await act(async () => sound.played[1]())
+    await act(async () => sound.played[2]())
+    expect(button().getAttribute('aria-label')).toBe('Read aloud locally')
+    expect(sound.made.slice(1).map(s => s.slice(15)).join('').replace(/\s+/g, ' ')).toBe(long)
+    sound.fail = 'Not enough memory.'
+    await act(async () => button().click())
+    expect(document.body.textContent + container.textContent!).toContain('Not enough memory.')
+    expect(button().getAttribute('aria-label')).toBe('Read aloud locally')
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('stays without any voice and leads to the Models page, except where the policy allows none', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('speechSynthesis', undefined)
+  studio.status = { voices: [] }
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  const opened = vi.fn()
+  window.addEventListener(MODELS_PAGE_EVENT, opened)
+  try {
+    await act(async () => root.render(<ToastProvider><Speech text="one" /></ToastProvider>))
+    await act(async () => container.querySelector<HTMLButtonElement>('.msg__copy')!.click())
+    expect(container.textContent).toContain('Reading aloud needs a voice.')
+    await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Get a voice')!.click())
+    expect(opened).toHaveBeenCalledOnce()
+    studio.status = { voices: [{ id: 'piper-lessac', name: 'Lessac · English' }], protection: { mode: 'enterprise', profile: 'own', tools: [] } }
+    await act(async () => root.render(<ToastProvider><Speech key="blocked" text="one" /></ToastProvider>))
+    expect(container.querySelector('.msg__copy')).toBeNull()
+  } finally {
+    window.removeEventListener(MODELS_PAGE_EVENT, opened)
+    act(() => root.unmount())
+    container.remove()
     vi.unstubAllGlobals()
   }
 })

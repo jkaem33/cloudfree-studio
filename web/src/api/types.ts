@@ -315,6 +315,8 @@ export interface Status {
   helper?: HelperStatus
   /** Dictation (Whisper). Optional only to survive an older server. */
   diktat?: DiktatStatus
+  /** Installed voices that read aloud (Models page). Optional only to survive an older server. */
+  voices?: { id: string; name: string }[]
   /** Power, memory, disk, worker. Optional only to survive an older server. */
   betrieb?: BetriebStatus
   /** Local-only checks. Optional only to survive an older server. */

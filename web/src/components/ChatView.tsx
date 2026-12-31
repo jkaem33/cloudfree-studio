@@ -7,7 +7,7 @@ import { AnswerEditor } from './AnswerEditor'
 import { AnswerVersions, InterruptedEdit } from './AnswerVersions'
 import { Collections, useFolderChoice } from './Collections'
 import { Prompts, savedPrompts } from './Prompts'
-import { AutoRead, Speech, useLocalVoice } from './Speech'
+import { AutoRead, Speech, useReader } from './Speech'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
@@ -217,8 +217,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   /** Reading own folders needs one small model that is not there yet. */
   const researchMissing = !knowledge?.available && status?.features?.knowledge?.reason === 'model_missing' && status?.protection?.mode !== 'enterprise'
   const knowledgeOffered = !!knowledge?.available && knowledge.folders > 0 && status?.protection?.mode !== 'enterprise'
-  /** New answers are read aloud by the voice of the computer. */
-  const voice = useLocalVoice()
+  /** New answers are read aloud. */
+  const reader = useReader()
   const [readAloud, setReadAloud] = useState(false)
   /** "Earlier chats": search them for the next questions, also when a question does not ask about them. */
   const [withChats, setWithChats] = useState(false)
@@ -1133,7 +1133,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     ...mannerItems,
     { key: 'free', separated: true, label: t('chat.style.free'), hint: profileLabel(chats.profile), icon: <SlidersHorizontal {...icon} />, onSelect: NOTHING, items: profileItems },
     { key: 'persona', label: t('chat.style.persona'), hint: persona?.name ?? t('chat.style.noPersona'), icon: <UserRound {...icon} />, onSelect: NOTHING, items: personaItems },
-    ...(voice ? [{ key: 'aloud', label: t(readAloud ? 'chat.style.readOff' : 'chat.style.readOn'), icon: <Volume2 {...icon} />, onSelect: () => setReadAloud(!readAloud) }] : []),
+    ...(reader.possible ? [{ key: 'aloud', label: t(readAloud ? 'chat.style.readOff' : 'chat.style.readOn'), icon: <Volume2 {...icon} />, onSelect: () => (reader.voice || readAloud ? setReadAloud(!readAloud) : reader.offer()) }] : []),
     ...surface.manner.items.filter((m) => m.key === 'manner-edit'),
   ]
 

@@ -53,8 +53,8 @@ export async function turns(data: Float32Array, count: number, signal: AbortSign
 export const SPEECH_CHARS = 4000
 
 /** A long text in pieces the server takes, cut at the end of a sentence, or else between two words. */
-export const speechPieces = (text: string) =>
-  (text.match(/[\s\S]{1,3999}(?:[.!?…](?=\s)|\n|$)|[\s\S]{1,3999}(?:\s|$)|[\s\S]{1,4000}/g) ?? []).filter((piece) => piece.trim())
+export const speechPieces = (text: string, most = SPEECH_CHARS) =>
+  (text.match(new RegExp(`[\\s\\S]{1,${most - 1}}(?:[.!?…](?=\\s)|\\n|$)|[\\s\\S]{1,${most - 1}}(?:\\s|$)|[\\s\\S]{1,${most}}`, 'g')) ?? []).filter((piece) => piece.trim())
 
 export async function playSpeech(text: string, voice: string, speed: number, signal: AbortSignal) {
   for (const piece of speechPieces(text)) {

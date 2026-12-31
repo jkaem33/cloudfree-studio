@@ -91,19 +91,20 @@ export function featureList(keys: readonly FeatureKey[]): string {
 
 /* ---------- the dictation chip ---------- */
 
-export type DictationMode = 'hidden' | 'ready' | 'platform' | 'notApproved'
+export type DictationMode = 'hidden' | 'ready' | 'missing' | 'platform' | 'notApproved'
 
 /**
  * How the composer shows the microphone: `ready` when Whisper is there and the browser can
- * record, `platform` and `notApproved` (a disabled chip that says why) when this version has no
- * dictation on this system or the Enterprise policy does not list its model, else hidden (no
- * Whisper model: the settings say so on Windows and Linux).
+ * record, `missing` (the same microphone, a click leads to the Models page) when only the model or
+ * its engine is not here yet, `platform` and `notApproved` (a disabled chip that says why) when this
+ * version has no dictation on this system or the Enterprise policy does not list its model, else hidden.
  */
 export function dictationMode(status: Pick<Status, 'features' | 'diktat'> | null | undefined, canRecord: boolean): DictationMode {
   if (status?.diktat?.available && canRecord) return 'ready'
   if (!isMacUI(status) && offPlatform(status?.features?.dictation)) return 'platform'
-  if (status?.features?.dictation?.reason === 'not_approved') return 'notApproved'
-  return 'hidden'
+  const why = status?.features?.dictation?.reason
+  if (why === 'not_approved') return 'notApproved'
+  return canRecord && (why === 'model_missing' || why === 'engine_missing') ? 'missing' : 'hidden'
 }
 
 /* ---------- image tools ---------- */

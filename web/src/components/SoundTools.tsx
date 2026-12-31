@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Model } from '../api/models'
 import { formatNumber, useT } from '../i18n'
 import { SPEECH_CHARS, separateMusic, speechBlob } from '../lib/audioTools'
+import { hush } from '../lib/readAloud'
 import { speak } from '../lib/conversation'
 import { useDraft } from '../lib/drafts'
 import { TEXT_FILES } from '../lib/readFiles'
@@ -66,7 +67,7 @@ export function ReadAloud({ voices, take, busy, blocked, listen, perform, progre
     {(!none || blocked) && <Go label={t('work.sound.read')} disabled={busy} why={why} onClick={() => void perform(async signal => {
       if (!chosen) {
         progress(t('work.sound.reading'))
-        window.speechSynthesis.cancel()
+        hush()
         return speak(text, system!, signal, speed)
       }
       progress(t('work.sound.making'))

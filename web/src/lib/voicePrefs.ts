@@ -4,6 +4,7 @@
  * persist.ts, in Studio's data. An unknown or broken value counts as not set.
  */
 import { useSyncExternalStore } from 'react'
+import { getLang } from '../i18n'
 import { SEND_WORDS, wordCount } from './longRecording'
 
 export const VOICE_KEY = 'studio.voice.v1'
@@ -64,6 +65,19 @@ function subscribe(listener: () => void) {
 }
 
 export const useVoicePrefs = () => useSyncExternalStore(subscribe, voicePrefs)
+
+export const SYSTEM_VOICE = 'system'
+
+/**
+ * Which of the installed voices speaks: the chosen one, else one for the language of the interface.
+ * undefined: the voice of the computer (`system`: there is one), or none at all.
+ */
+export function installedVoice<V extends { id: string; name: string }>(voices: V[], system: boolean, chosen: string): V | undefined {
+  if (chosen === SYSTEM_VOICE && system) return undefined
+  return voices.find((v) => v.id === chosen)
+    ?? voices.find((v) => v.name.includes(getLang() === 'de' ? 'Deutsch' : 'English'))
+    ?? (system ? undefined : voices[0])
+}
 
 /** "Send right after dictating": is it on, and are these enough words for it? */
 export const sendsDictation = (text: string) => voicePrefs().send && wordCount(text) >= SEND_WORDS

@@ -1407,6 +1407,7 @@ class Studio:
             "llm": self.llm_view(),
             "helper": {**self.helper.view(), "prompt": self.prompt_helper_view()},
             "diktat": self.diktat_view(),
+            "voices": self.voices_view(),
             "leerlauf": self.leerlauf_view(),
             "engine": self.engine_view(),
             "queue": self.jobs.queue_status(),
@@ -1451,6 +1452,16 @@ class Studio:
             return None
         self._embedding_support = (now, value)
         return value
+
+    def voices_view(self) -> list[dict[str, str]]:
+        """The installed voices that read aloud; without one the page takes a voice of the computer."""
+        manager = getattr(self, "models", None)
+        if manager is None:
+            return []
+        return [{"id": e.id, "name": e.name} for e in manager.cat.entries
+                if e.role == "tts" and e.backend == "sherpa" and not e.retired and e.supports(manager.platform)
+                and manager.entry_verified(e) and manager.state.license_accepted(e)
+                and manager.install(e)[0] == "complete"]
 
     def features_view(self) -> dict[str, Any]:
         """`features` in /api/status: what this computer can do, and why not.

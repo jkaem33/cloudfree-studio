@@ -34,6 +34,17 @@ def test_scheduled_steps_permission_history_and_pause(client, settings, fake_llm
     assert client.post(item + "/resume").status_code == 404
 
 
+def test_status_names_the_voices_that_can_read_aloud(client, monkeypatch):
+    manager = client.app.state.studio.models
+    voices = lambda: [v["id"] for v in client.get("/api/status").json()["voices"]]  # noqa: E731
+    assert voices() == []
+    monkeypatch.setattr(manager, "entry_verified", lambda e: e.id in ("piper-thorsten", "piper-lessac"))
+    monkeypatch.setattr(manager.state, "license_accepted", lambda e: e.id != "piper-lessac")
+    assert voices() == []  # checked once, but the file is gone
+    monkeypatch.setattr(manager, "install", lambda e: ("complete", []))
+    assert voices() == ["piper-thorsten"]
+
+
 def test_audio_approval_and_output(client, monkeypatch):
     path = audio_tools.PREFIX
     body = dict(voice="piper-thorsten", text="Hallo")

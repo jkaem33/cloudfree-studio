@@ -463,6 +463,7 @@ export const chat: Shape<typeof en> = {
   },
   dictation: {
     label: 'Diktieren',
+    needsModel: 'Du kannst sprechen, statt zu tippen. Dafür fehlt noch ein kleines Modell für Sprache.',
     working: 'Whisper schreibt ab …',
     nothing: 'Nichts verstanden. Sprich etwas näher am Mikrofon und versuch es noch einmal.',
     nothingShort: 'Nichts verstanden.',

@@ -27,6 +27,8 @@ vi.mock('../lib/dictation', async (importOriginal) => {
 
 const { DictateChip } = await import('./Dictation')
 const { PlatformSection } = await import('./PlatformInfo')
+const { ToastProvider } = await import('./ui')
+const { MODELS_PAGE_EVENT } = await import('../state/models')
 
 const ok: FeatureState = { supported: true, available: true, reason: null, detail: null }
 const noModel: FeatureState = { supported: true, available: false, reason: 'model_missing', detail: null }
@@ -65,14 +67,21 @@ function Chip() {
 }
 
 describe('dictation chip', () => {
-  it('on Windows with Whisper: the microphone; without it: nothing', () => {
+  it('on Windows with Whisper: the microphone; without it: the same one, which leads to a model', () => {
     studio.status = { diktat: { model: 'Whisper Small', state: 'unloaded', available: true }, features: { ...windows(), dictation: ok } }
     act(() => root.render(<Chip />))
     expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('Dictate message')
     expect(host.querySelector('button')?.title).toContain('on this computer')
     studio.status = { diktat: { model: 'Whisper', state: 'fehlt', available: false }, features: windows() }
-    act(() => root.render(<Chip key="without" />))
-    expect(host.querySelector('button')).toBeNull()
+    const opened = vi.fn()
+    window.addEventListener(MODELS_PAGE_EVENT, opened)
+    act(() => root.render(<ToastProvider><Chip key="without" /></ToastProvider>))
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('Dictate message')
+    act(() => host.querySelector('button')!.click())
+    expect(host.textContent).toContain('You can speak instead of typing')
+    act(() => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Choose a model')!.click())
+    expect(opened).toHaveBeenCalledOnce()
+    window.removeEventListener(MODELS_PAGE_EVENT, opened)
   })
 
   it('where this version has no dictation: a focusable, aria-disabled chip that says why, in both languages', () => {
@@ -93,13 +102,13 @@ describe('dictation chip', () => {
     expect(document.getElementById(btn.getAttribute('aria-describedby')!)?.textContent).toContain('unter Windows nicht verfügbar')
   })
 
-  it('on a Mac without the Whisper model: nothing, as before', () => {
+  it('on a Mac without the Whisper model: the microphone too', () => {
     studio.status = {
       diktat: { model: 'Whisper', state: 'fehlt', available: false },
       features: { ...windows(), platform: { os: 'macos', arch: 'arm64', key: 'macos-arm64', apple_silicon: true }, dictation: { ...ok, available: false, reason: 'model_missing' } },
     }
     act(() => root.render(<Chip />))
-    expect(host.querySelector('button')).toBeNull()
+    expect(host.querySelector('button')?.title).toContain('small speech model')
   })
 
   it('in Enterprise without an approved model: a disabled chip that names IT', () => {

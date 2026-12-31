@@ -249,7 +249,7 @@ function SizeChip({ sizes, value, onChange }: { sizes: readonly string[]; value:
   const items: MenuEntry[] = sizes.map((size) => ({
     key: size, label: SIZE_NAMES[size](), hint: size.replace('x', ' × '), icon: shapeIcon(size), checked: size === value, onSelect: () => onChange(size),
   }))
-  return <ChipMenu icon={shapeIcon(value)} text={SIZE_NAMES[value]()} label={`${tr('video.size.label')}: ${SIZE_NAMES[value]()}`} items={items} />
+  return <ChipMenu icon={shapeIcon(value)} text={SIZE_NAMES[value]()} label={`${tr('video.size.label')}: ${SIZE_NAMES[value]()}`} items={items} className="chip--shape" />
 }
 
 /* ---------- a clip from a video model ---------- */

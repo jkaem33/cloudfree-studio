@@ -9,13 +9,12 @@ import { toolBlocked } from '../lib/policy'
 import { shellApp } from '../lib/shellApp'
 import { readable, talk, type TalkNote, type TalkPhase, type TalkState } from '../lib/talk'
 import { openEar, prepareVoice, writeDown } from '../lib/talkEar'
-import { setVoicePrefs, useVoicePrefs } from '../lib/voicePrefs'
-import { formatNumber, getLang, t as translate, useT, type MessageKey } from '../i18n'
+import { hush } from '../lib/readAloud'
+import { SYSTEM_VOICE, installedVoice, setVoicePrefs, useVoicePrefs } from '../lib/voicePrefs'
+import { formatNumber, t as translate, useT, type MessageKey } from '../i18n'
 import { useLocalVoice } from './Speech'
 import { cx } from './ui'
 import './talk.css'
-
-const SYSTEM = 'system'
 
 /** What a conversation needs and what of it is here. `missing`: why it cannot start, null = ready. */
 function useTalkParts() {
@@ -29,9 +28,7 @@ function useTalkParts() {
   const voices = usable.filter((m) => m.role === 'tts')
   const whisper = !!status?.diktat?.available
   const cpu = whisper ? '' : usable.find((m) => m.role === 'asr')?.id ?? ''
-  const native = voices.find((v) => v.name.includes(getLang() === 'de' ? 'Deutsch' : 'English'))
-  const chosen = voices.find((v) => v.id === prefs.voice)
-  const installed = prefs.voice === SYSTEM && system ? undefined : chosen ?? native ?? (system ? undefined : voices[0])
+  const installed = installedVoice(voices, !!system, prefs.voice)
   const voice: SpeechSynthesisVoice | string | undefined = installed?.id ?? system
   const blocked = toolBlocked(status, 'audio')
   const chat = status?.features?.chat
@@ -101,7 +98,7 @@ export function TalkPanel({ message, busy, onSend, onStopAnswer, onClose }: Prop
     setStarting(true)
     setState({ phase: 'listen' })
     now.current.echo = false
-    window.speechSynthesis?.cancel()
+    hush()
     const hide = () => {
       if (!document.hidden) return
       setEnded(translate('appMore.talk.hidden'))
@@ -209,8 +206,8 @@ export function TalkPanel({ message, busy, onSend, onStopAnswer, onClose }: Prop
       {active && state.heard && <p className="talk__heard"><span>{t('appMore.talk.heard')}</span> {state.heard}</p>}
       {options && !parts.missing && <div id={optionsId} className="talk__options">
         {(parts.voices.length > 0) && <label>{t('appMore.talk.voice')}
-          <select className="input" value={parts.installed?.id ?? SYSTEM} onChange={(e) => setVoicePrefs({ voice: e.target.value })}>
-            {parts.system && <option value={SYSTEM}>{t('appMore.talk.systemVoice')}</option>}
+          <select className="input" value={parts.installed?.id ?? SYSTEM_VOICE} onChange={(e) => setVoicePrefs({ voice: e.target.value })}>
+            {parts.system && <option value={SYSTEM_VOICE}>{t('appMore.talk.systemVoice')}</option>}
             {parts.voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
         </label>}

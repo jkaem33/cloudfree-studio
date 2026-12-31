@@ -6,6 +6,7 @@ import { canDictate, insertDictation, micErrorText, recordClock, recordingToWavs
 import { LONG_SECONDS, PartRecorder, type Part } from '../lib/longRecording'
 import { dictationMode, featureReason } from '../lib/platform'
 import { ariaKeys, pressed, type ShortcutId } from '../lib/shortcuts'
+import { openModelsPage } from '../state/models'
 import { getLang, t as translate, useT } from '../i18n'
 import { Spinner, cx, useToast } from './ui'
 import { SendAfterChip } from './VoiceChips'
@@ -67,8 +68,9 @@ interface Props {
  * to stop; local Whisper writes the text in, at the caret. Esc while recording discards the recording.
  * A long recording is written in parts (lib/longRecording.ts), some of them while the person still
  * speaks. When one fails, the text before it goes into the field and the rest waits for another try.
- * Hidden when Whisper is not installed or the browser cannot record. Where this version has no
- * dictation, or the Enterprise policy no model for it, a dimmed chip says why instead of a dead button.
+ * Without its model the click says so and leads to the Models page. Hidden when the browser cannot
+ * record. Where this version has no dictation, or the Enterprise policy no model for it, a dimmed chip
+ * says why instead of a dead button.
  */
 export function DictateChip({ inputRef, onInsert, onDone, sprache, disabled, keys, label }: Props) {
   const { status, connection } = useStudio()
@@ -357,6 +359,13 @@ export function DictateChip({ inputRef, onInsert, onDone, sprache, disabled, key
     return <DictationUnavailable
       label={t(mode === 'platform' ? 'platform.dictation.chipLabel' : 'platform.dictation.chipNotApproved')}
       reason={featureReason(status?.features, 'dictation') ?? t('platform.reason.generic')} />
+  if (mode === 'missing') {
+    const need = t('chat.dictation.needsModel')
+    return <button ref={chip} type="button" className="chip dictate chip--icon" aria-label={label ?? t('chat.dictation.label')} title={need}
+      aria-description={need} aria-keyshortcuts={keys && ariaKeys(keys)} onClick={() => toast(need, 'neutral', { label: t('appMore.talk.getModel'), onClick: () => openModelsPage('voice') })}>
+      <Mic width={15} height={15} strokeWidth={1.75} aria-hidden />
+    </button>
+  }
   if (!available) return null
 
   const recording = phase === 'recording'
