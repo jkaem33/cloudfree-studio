@@ -189,14 +189,14 @@ class Voice:
             raise ValueError("Voice configuration")
         self.sherpa, self.root = s, root
         self.tts = s.OfflineTts(config)
-        self.sample_rate = self.tts.sample_rate
+        self.sample_rate, self.language = self.tts.sample_rate, self.tts.lang
 
     def generate(self, text, speed):
         from studio_server.phonemes import phonemize
         config = self.sherpa.GenerationConfig()
         config.speed = speed
         config.phoneme_codepoints = [[ord(char) for char in sentence]
-                                     for sentence in phonemize(text, self.tts.lang, self.root)]
+                                     for sentence in phonemize(text, self.language, self.root)]
         return self.tts.generate("", config)
 
 
@@ -207,6 +207,8 @@ def synthesize(s, archive, payload, work=None):
     stays in `work/voice` for the server to keep (audio_tools.Voices).
     """
     import numpy as np
+
+    from studio_server.spoken import spoken
 
     with tempfile.TemporaryDirectory(dir=work) as temp:
         ready = payload.get("unpacked")
@@ -223,7 +225,7 @@ def synthesize(s, archive, payload, work=None):
         if "notes" in payload:
             return perform_score(voice, payload)
         # Before an empty line a sentence would lose its mark, and with it the tone of a question (`phonemes.clause_end`)
-        text = re.sub(r"([.!?])[ \t]*\n\s*\n\s*", r"\1\n", re.sub(r"\r\n?", "\n", payload["text"]))
+        text = re.sub(r"([.!?])[ \t]*\n\s*\n\s*", r"\1\n", spoken(payload["text"], voice.language))
         output = voice.generate(text, speed=payload["speed"])
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wav:

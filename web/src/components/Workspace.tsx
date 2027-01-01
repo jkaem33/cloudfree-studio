@@ -251,6 +251,7 @@ export function Workspace() {
   }, [produced])
   const opener = useRef<HTMLElement | null>(null)
   const stop = useRef<HTMLButtonElement>(null)
+  const written = useRef(new Map<string, string>()) // what each recording wrote into a text
   const busy = !!controller
   const message = progress || [done && (done !== 'done' || !notice) ? t('work.done') : '', notice].filter(Boolean).join(' ')
   const running = { busy, text: message, error, stop: () => controller?.abort() }
@@ -433,8 +434,19 @@ export function Workspace() {
       for (const file of good) {
         signal.throwIfAborted()
         // whose words these are: in every recording the first person is "Speaker 1"
-        let title = named || good.length > 1 ? file.name : ''
-        const add = (text: string) => { append(title, text); title = '' }
+        let title = named || good.length > 1 ? file.name : '', begun = ''
+        // the same recording again, after an error or with other settings: its words take the place of those from the last time
+        const recording = [file.name, file.size, file.lastModified].join()
+        const add = (text: string) => {
+          const before = written.current.get(recording), part = [title, text].filter(Boolean).join('\n\n')
+          const all = begun = [begun, part].filter(Boolean).join('\n\n')
+          written.current.set(recording, all)
+          title = ''
+          put(now => {
+            const at = before ? now.lastIndexOf(before) : -1
+            return at < 0 ? [now, part].filter(Boolean).join('\n\n') : now.slice(0, at) + all + now.slice(at + before!.length)
+          })
+        }
         try {
           if (fileKind(file) === 'audio') await writeDown(file, { recognizer: cpu, speakers: speakers && { model: neural, count }, signal, progress: setProgress, add })
           else {

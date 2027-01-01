@@ -471,8 +471,8 @@ Add clips and sound, or send results here with **Add to timeline**. Limits: 12 c
 
 Install the models you need under **Models › Extras**.
 
-- **Read a text aloud:** Piper voices read up to 4,000 characters and save a WAV file. There are voices for German, English, French, Italian, Spanish, Dutch and Portuguese. A system voice can only read aloud.
-- **Recording to text:** up to 100 MB and 30 minutes. **Work with this text** takes the result to the workflows. With the model for speaker changes, turns are marked Voice 1, Voice 2 and so on. Check them: short replies and people talking at the same time cause errors. With several recordings, each one begins with its file name, because the voices are counted anew.
+- **Read a text aloud:** Piper voices read up to 4,000 characters and save a WAV file. There are voices for German, English, French, Italian, Spanish, Dutch and Portuguese. A system voice can only read aloud. The German voices read dates, times, amounts and common short forms in full ("am 14. Juni um 18:30 Uhr", "z. B."), and every voice pauses after each point of a list.
+- **Recording to text:** up to 100 MB and 30 minutes. **Work with this text** takes the result to the workflows. With the model for speaker changes, turns are marked Voice 1, Voice 2 and so on. Check them: short replies, similar voices and people talking at the same time cause errors. If you write the same recording down again, its new text takes the place of the old one, unless you have changed that. With several recordings, each one begins with its file name, because the voices are counted anew.
 - **Dictation:** if a recording could not be turned into text, it is kept: **Try again** or **Discard**.
 - **Talk with the model:** speak, wait for the answer, speak again, without a chat. To keep the conversation, [talk in the chat](#talk-with-the-chat-model). It ends after 15 seconds of silence, ten answers, or if nothing was understood three times. It also ends when the window is hidden, and says so.
 - **Separate voice and music:** a song of 1 second to 5 minutes, up to 100 MB. Expect small artifacts.

@@ -99,13 +99,16 @@ def test_people_are_numbered_in_the_order_they_speak():
 
 def test_a_question_before_an_empty_line_keeps_its_mark(monkeypatch, tmp_path):
     read = []
-    voice = SimpleNamespace(generate=lambda text, speed: read.append(text) or SimpleNamespace(sample_rate=RATE, samples=np.zeros(9)))
+    voice = SimpleNamespace(language="de", generate=lambda text, speed: read.append(text) or SimpleNamespace(sample_rate=RATE, samples=np.zeros(9)))
     monkeypatch.setattr(audio_worker, "Voice", lambda *_: voice)
     (tmp_path/"voice.onnx").touch()
     text = "Kommst du mit?\n\nIch freue mich!  \n \n\nEin Titel\n\nBis dann."
     audio_worker.synthesize(None, None, {"text": text, "speed": 1, "unpacked": str(tmp_path)})
     audio_worker.synthesize(None, None, {"text": text.replace("\n", "\r\n"), "speed": 1, "unpacked": str(tmp_path)})
     assert read == ["Kommst du mit?\nIch freue mich!\nEin Titel\n\nBis dann."] * 2
+    # and the text is written out as a person would read it
+    audio_worker.synthesize(None, None, {"text": "- 6 Decken\n\n- am 14. Juni", "speed": 1, "unpacked": str(tmp_path)})
+    assert read[2] == "6 Decken.\nam vierzehnten Juni."
 
 
 def test_silence_and_invented_closing_lines_are_left_out(client, monkeypatch):
