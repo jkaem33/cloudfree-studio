@@ -5,18 +5,85 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 ## [Unreleased]
 
 ### Added
+- **Change an earlier question without losing anything:** the old question stays with everything after it, one arrow away. Earlier answers stand in the place of the answer, as "1 of 2".
+- **"Edit as a document"** shows an answer as it will look, and you write in it like in a word processor, with buttons for headings, bold, italic, lists and tables, and with undo. "Plain text" shows the same text with its signs.
+- **Long documents are used as a whole.** For every question Studio picks the parts that fit, says which pages they were, and shares the room between several long documents.
+- **More files can be read:** LibreOffice files, old Word files (.doc) and RTF in the chat and in folders, tables (CSV) and scanned PDFs in folders. For other formats Studio says what to save the file as.
+- **Folders on a second disk, an external disk or a stick** can be shared with Knowledge, schedules and the agent for a folder. System folders, other people's folders, whole drives and network drives stay closed. If a drive is unplugged, Studio keeps what it has read, names the missing drive and goes on by itself when it is back.
+- **The file behind a source** from your folders opens beside the chat, at the page or the lines of the passage.
+- **The agent for a folder** reads and searches Word, Excel, PowerPoint and PDF files. Before the start it says how many files it can change, only read or not read, and at the end how many it opened. "Change several files" takes Word and PDF files too and saves all results at once.
+- **Notes that contradict each other:** Studio shows the older ones and asks whether to replace them or keep all. A replaced note can be brought back. The model learns the day of each note, and the newer one counts.
+- **Schedules can be changed** in all their details, and they can read one file or a whole folder anew at every run, for example for an overview of your open points every Monday. Every run knows the date, and the result says which files were read.
+- **Results in the workspace lead on:** Copy, Save (as a Word document or as plain text) and "Go on in the chat" stand under every text. The last results of the workflow tools and of the comparison are still there after a reload.
+- **Learn** remembers your last score and what was hard, and offers to practice only that. You can change or take out a wrong question or card, and save a set as a sheet to print.
+- **Image editor:** cropping with a frame you drag with the mouse, a finger or the arrow keys, with ready-made shapes. "Earlier pictures" keeps the one before with all its layers, also the work of another window. A picture that is larger than the canvas can get the room it needs.
+- **The right model for a change:** if your image model cannot make a change but another installed one can, Studio uses that one and says so. If none is installed, it offers the matching model right there.
+- **Gallery:** several pictures can be saved together as a ZIP, the stars you give stand on the pictures and filter them, and the trash can be emptied. Studio asks first and says how many pictures and how much space it is; the files go to the Trash or Recycle Bin of your computer. "Cancel all" empties the queue after one question, and every cancel can be undone.
+- **A storyboard as a book:** print it or save it as a PDF, with a cover and one page for each scene.
+- **Videos** can be searched, selected together, renamed and cut together. A clip and the one it goes on from become one video with "Join into one video". The timeline takes your own videos, both ends of a clip can be dragged, and music or speech made in the workspace goes into a film from pictures.
+- **A skill for one question** is chosen from the "+" menu or with "Use now". **Saved texts** can have a name, can be searched and changed.
+- **Continue** also goes on with an answer you stopped or that broke off. A question in a new chat waits in line while another chat is answered.
+- **Word and PowerPoint files** contain the pictures of the chat, and the file of a single answer lists its sources. **The archive** also takes your videos and the files you sent in chats, and says what is not included.
+- **A package with many entries** is settled with one click. Afterwards Studio lists by name what is new, replaced, switched off and left out.
+- **If your version is two months old** and you have not looked for a new one, Studio reminds you. It does not go online by itself for this.
+- **The Windows and Linux app** says where a file was saved and opens the folder with one click. **On a Mac**, a document or picture opened with Studio or dropped on its icon in the Dock is attached to a new chat; Studio has to be open for this.
 - **More MLX chat models can be added** from the model search, for example Nemotron Cascade: some models name Python files of their maker in their settings, although Studio has everything they need. Studio takes these models now and never runs such files.
 
 ### Changed
+- **A new Studio starts in the language of your computer**, says so, and changes it with one click. Existing installations keep their language.
+- **"Search and commands"** (⌘K, Ctrl+K) finds every page, tool, setting and every function of the open chat by its name and by everyday words such as "backup", "print" or "dark". The search in the settings puts the best match first.
+- **While you wait, the chat says what happens:** which chat or picture comes first, that the model loads, or how much of your message it has read. Answers that failed offer "Try again" and "Try another model", and look the same after a reload.
+- **What a persona sets**, such as thinking or "Precise", counts only in the chat with that persona.
+- **"Copy answer"** pastes formatted into Word and mail and as clean text elsewhere. The text with its signs of formatting is in the menu of the answer.
+- **Plain words:** each thing has one name on every page, amounts are in percent, pages and words instead of tokens, sources are plain numbers, and about 70 error messages say what happened and what to do next. Windows and Linux no longer read of the Mac, the MacBook or the Finder.
+- **On a computer without a graphics card** the Models page marks the best choice instead of warning at every model.
+- **Pictures of every size can be changed**, also cropped, enlarged and edited ones; with a marked area only that part is made anew. "Keep the outline" asks what should stay: pose, lines or depth. Your own photo brings its shape along.
+- **On Windows, Linux and Macs with an Intel processor**, a picture that goes by the photo of a character is made by an installed model that can use the photo. If there is none, Studio says so and offers one. Until now the photo was left out without a word.
+- **Failed pictures** say which ones they are and why. Several that failed for the same reason share one card and one notice.
+- **Storyboards:** the sidebar can show all of them, not only the newest, and a scene whose text was changed after its picture was made is marked.
+- **A film from the timeline is written in the background** as an MP4. You can hide or close the window. In the Enterprise mode with the highest profile, where no media work is allowed, such a film can no longer be made.
+- **The video page says how long a clip takes**, roughly even before the first one. From one hour on it warns and names what is faster.
+- **Answers are read aloud with the voice you installed.** Without a voice or a speech model, the buttons stay and lead to one.
+- **Workflows with branches** are saved under a name, the map shows what each step does, and a condition is a sentence instead of a code. A template can take the result of any earlier step.
+- **A tool in its own window** stays open when you close the workspace. New files in a watched folder run directly one after the other.
+- **In a browser**, the workspace and every section of the settings have their own address, so Back, a reload and a bookmark work.
+- **A folder you just shared** is read right away. Studio shows how far it is, and "Read now" also works on battery.
+- **If a file is damaged**, Studio keeps a copy, goes on with what can still be read and says in plain words what is missing. This now also covers settings, the image queue, storyboards, pictures and videos.
+- **The one-line installers** check first whether Node.js is there and change nothing if it is missing. In a ready-made app, the update page names the right file for your computer and explains the steps.
 - **"Simpler" keeps conditions:** words like "if", "provided that" or "unless" must not become a duty for everyone. The chat model is told so, checks its suggestion for each condition of your text, and above the suggestion Studio says when one is gone.
 - **Clips in parts keep what is finished.** If you stop a clip of 4 seconds or more, **Try again** goes on after the last finished part. After a restart or a crash it goes on by itself. Until now everything began again. If a part fails, the finished ones still become a shorter clip, and **Make the missing parts** now makes the rest.
 - **Continue this video** puts the words and the format of that video into the field, and chooses a model that takes a picture. **Change and make again** also brings the start number back.
 
 ### Fixed
+- **The ready-made app for Windows did not start Studio:** its window opened, but the program behind it ended at once. The installed apps for Windows and Linux are now opened once with their real server before every release.
+- **The chat no longer jumps to the end** while you read, when the suggested questions arrive. A long text of your own is folded so that the answer is in view.
+- **A chat model that hangs** no longer blocks Studio: it is ended and started again, the answer comes by itself where possible, and Stop always works. On a Mac, where the model cannot be ended, the chat says what helps.
+- **When the disk is full**, a finished answer stays in the chat and is saved by itself once there is space again.
+- **With a photo in the chat**, the model can still make pictures, suggest notes and use skills and connections.
+- **The next answer begins sooner** in long chats: on Windows and Linux the model read the whole chat again when a minute had passed, on a Mac this happened in chats with a photo.
+- **Typing in a very long chat** is as quick as in a new one, and such a chat shows its end at once.
+- **If Studio itself stops during an answer**, the chat says so within a second and says what is saved.
+- **Without an image model**, a picture you ask for in the chat no longer waits for ever, a paused queue can be resumed there, and "Try again" brings the new picture into the same card.
+- **Word, Excel and PowerPoint files:** formulas are real formulas in Word, amounts and percentages in Excel are numbers you can add up, wide tables lose no columns, and footnotes stand at the end.
+- **A chat saved as Markdown** can be brought back in, also from files saved with earlier versions.
+- **Comparing two PDFs** marks only the words that really changed.
+- **Printed pages:** checklists show their ticks, a long answer no longer leaves the first page almost empty, and wide tables fit.
+- **Searching the chats** with several words shows the message that has all of them first and opens it there. A second chat beside the first shows its pictures.
+- **Answers keep what they say:** the stars in words such as "Bürger*innen", the numbers of dates and the dollar signs in code stay, also in copies and exports.
+- **A started change of a picture** keeps its text and painted area until you send it, and every stroke can be taken back. "More like this" keeps your photo, the project and the shape.
+- **The timeline:** shortening or removing a clip leaves no black gap, a long song no longer adds minutes of black picture, and the film keeps the size of its videos.
+- **Sorting, removing duplicates and templates** in the workspace keep every line and sign of your own text. Until now "14. May" below "3. May" became the 4th. "Use as input" can be undone.
+- **The model you choose under "More settings"** is now used in workflows with branches, in schedules and in "Change several files".
+- **Text files of older Windows programs** keep their umlauts in every tool.
+- **Notes:** a correction such as "I no longer work there" is suggested instead of being dropped because a similar note exists.
+- **A new project** is open as soon as you have made it, and the question before deleting shows the right number of chats and pictures.
+- **An update that stopped halfway** no longer counts as finished: the next start completes it or goes back to the version before. On Windows, an installation from source can be updated while Studio is open.
+- **The question before closing** names every video, tool, download and answer that is still running, and says that waiting pictures go on at the next start.
+- **On a Mac**, the title bar, the start screen and the recovery screen are dark when Studio is.
+- **Smaller ones:** menus open whole at every width, a file copied in its folder can be pasted into the message field, Stop works while Studio is still looking through your folders, Delete and Backspace move selected pictures to the trash again, notices fit on a phone, and the focus stays in place when a button disappears.
 - **Clips on slower Macs** were stopped after 30 minutes for each part, so longer or larger ones could never be finished. The limit is now 6 hours for each part.
 - **Going on from a 4K video** or a very detailed picture failed each time, without a reason.
 - **The time left of a clip** is right more often: the first part takes longer on a Mac than the others, waiting does not count, and on Windows and Linux your own clips count instead of a guess. While a clip waits between two parts, the page says why.
-- **Closing the app on Windows or Linux** while a video is being made now asks first, as on a Mac.
 - **A full disk** no longer ends the list of videos or keeps Studio from quitting. The computer stays awake while a film from pictures is made.
 - **Dictating and writing down recordings on Windows and Linux**, and with Whisper Tiny on a Mac, left out the end of short or fast sentences without a word about it. Whisper Tiny also skipped whole sentences when somebody spoke fast; Studio notices that now and reads the place again.
 - **Who is speaking:** when two people spoke at once, the words were written twice, and one person's talk fell into many short lines. The first word after a change of speakers stood with the person before. A quiet person was left out if the model for speakers was not installed. The first person is always Voice 1 now, and with several recordings each one begins with its file name.
