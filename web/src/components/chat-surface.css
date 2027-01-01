@@ -681,9 +681,9 @@
     display: none;
   }
 }
-/* the narrowest phones: the names of the chips go before the send button wraps */
+/* the narrowest phones: the names of the chips go before the send button wraps, only a persona is always named */
 @media (max-width: 359px) {
-  .composer__bar .chip--menu .chip-label {
+  .composer__bar .chip--menu:not(.chip--persona) .chip-label {
     display: none;
   }
 }
@@ -755,6 +755,24 @@
 }
 .composer__bar--chat[data-wrap] > .send {
   margin-left: 0;
+}
+/* a persona with a very long name takes several lines instead of being cut off */
+.composer__bar--chat[data-wrap] > .menu-anchor,
+.composer__bar--chat[data-wrap] .chip--persona {
+  max-width: 100%;
+}
+.composer__bar--chat[data-wrap] .chip--persona {
+  height: auto;
+  min-height: 30px;
+  padding-block: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+@media (pointer: coarse), (max-width: 743px) {
+  .composer__bar--chat[data-wrap] .chip--persona {
+    min-height: 40px;
+  }
 }
 .composer__gap {
   flex: 1;
@@ -869,6 +887,7 @@
 }
 .saved-texts__edit textarea.input {
   height: auto;
+  min-height: 78px; /* three lines: below that the form scrolls */
   padding: 8px 12px;
   resize: vertical;
 }
@@ -876,4 +895,20 @@
   display: flex;
   justify-content: flex-end;
   gap: 6px;
+}
+/* a low window, such as 200 % zoom: the names stand beside the fields, so that Save is in view */
+.saved-texts:has(> .saved-texts__edit) {
+  max-height: min(460px, max(52vh, min(240px, 100vh - 130px)));
+}
+@media (max-height: 520px) and (min-width: 560px) {
+  .saved-texts > .saved-texts__edit {
+    grid-template-columns: max-content 1fr;
+    column-gap: 12px;
+  }
+  .saved-texts__edit label {
+    align-self: center;
+  }
+  .saved-texts__go {
+    grid-column: 2;
+  }
 }

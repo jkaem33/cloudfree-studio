@@ -98,6 +98,19 @@ describe('MenuButton', () => {
       }
       expect(await openAt(400)).toEqual(['400px', ''])
       expect(await openAt(900)).toEqual(['', `${window.innerWidth - 920}px`])
+
+      // a group of it is narrower and would fit on the other side: it stays where the menu is
+      act(() => root.render(<div style={{ overflowY: 'auto' }}><MenuButton float label="Mehr" className="chip" items={[{ key: 'g', label: 'Gruppe', items: styleItems(() => {}), onSelect: () => {} }]}>…</MenuButton></div>))
+      const more = host.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!
+      host.querySelector<HTMLElement>('div')!.getBoundingClientRect = list.getBoundingClientRect
+      more.getBoundingClientRect = () => ({ left: 480, right: 500, top: 100, bottom: 120 }) as DOMRect
+      act(() => more.click())
+      await flushFrames()
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 200 })
+      act(() => host.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click())
+      await flushFrames()
+      expect(host.querySelector('[role="menu"]')!.textContent).toContain('Präzise')
+      expect(host.querySelector<HTMLElement>('[role="menu"]')!.style.left).toBe('480px')
     } finally {
       delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth
     }

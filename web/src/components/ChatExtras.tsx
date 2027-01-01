@@ -91,6 +91,8 @@ export function MenuButton({
   back.current = group ? () => goTo(null, group.key) : null
   /** The side with room: the wanted one, unless the menu does not fit there and the other has more. */
   const [side, setSide] = useState(placement)
+  /** A floating menu goes to the right of its trigger. */
+  const rightwards = useRef(false)
   const opened = useRef(onOpen)
   opened.current = onOpen
   useEffect(() => { if (open) opened.current?.() }, [open])
@@ -209,10 +211,10 @@ export function MenuButton({
       return
     }
     if (float) {
-      const rightwards = tr.right - el.offsetWidth < scrollArea(t).getBoundingClientRect().left + pad
-      el.style.left = rightwards ? `${tr.left}px` : ''
-      el.style.right = rightwards ? '' : `${Math.max(pad, view.innerWidth - tr.right)}px`
-      el.style.transformOrigin = `${side === 'up' ? 'bottom' : 'top'} ${rightwards ? 'left' : 'right'}`
+      if (page === null) rightwards.current = tr.right - el.offsetWidth < scrollArea(t).getBoundingClientRect().left + pad
+      el.style.left = rightwards.current ? `${tr.left}px` : ''
+      el.style.right = rightwards.current ? '' : `${Math.max(pad, view.innerWidth - tr.right)}px`
+      el.style.transformOrigin = `${side === 'up' ? 'bottom' : 'top'} ${rightwards.current ? 'left' : 'right'}`
       el.style.top = side === 'up' ? '' : `${tr.bottom + 4}px`
       el.style.bottom = side === 'up' ? `${view.innerHeight - tr.top + 4}px` : ''
     }
