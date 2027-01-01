@@ -163,7 +163,6 @@ export const agent = {
       one: 'The agent changed 1 proposal after you looked at it. Open it first, it is not accepted along with the others.',
       other: 'The agent changed {count} proposals after you looked at them. Open them first, they are not accepted along with the others.',
     },
-    lines: '{added} lines added, {removed} lines removed',
     toTrash: 'The file goes to the Trash.',
     moveTo: 'New name: {name}',
     noText: 'There is no text to show for this file.',

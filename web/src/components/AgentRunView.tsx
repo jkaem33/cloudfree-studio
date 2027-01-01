@@ -75,7 +75,7 @@ function Change({ run, change, open, choose, unread, busy, onSeen, act, comment 
       <Icon {...ICON} />
       <span className="agent-change__name">{name}</span>
       <span className="agent-change__kind">{t(`agent.folder.kind.${change.kind}`)}</span>
-      {(change.added > 0 || change.removed > 0) && <span className="agent-change__lines" aria-label={t('agent.folder.lines', { added: change.added, removed: change.removed })}>
+      {(change.added > 0 || change.removed > 0) && <span className="agent-change__lines" aria-label={(['added', 'removed'] as const).filter(kind => change[kind]).map(kind => t(`work.texts.${kind}`, { count: change[kind] })).join(', ')}>
         <span className="is-in">+{change.added}</span> <span className="is-out">−{change.removed}</span></span>}
       <span className="agent-badge" data-tone={waits ? 'wait' : change.state === 'stale' ? 'err' : change.state === 'rejected' ? undefined : 'ok'}>
         {t(unread ? 'agent.folder.unread' : `agent.folder.state.${change.partial ? 'partly' : change.state}`)}</span>

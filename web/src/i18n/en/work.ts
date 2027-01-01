@@ -177,7 +177,7 @@ export const work = {
     promptExample: 'For example: a quiet lake at sunrise, soft light',
     text: 'Your text',
     optional: 'Your text (optional)',
-    drop: 'Type or paste a text, or drop files here: text, PDF, Word, Excel, PowerPoint, a picture or a recording',
+    drop: 'Type or paste a text, or drop files here: text, PDF, Word, Excel, PowerPoint, LibreOffice, a picture or a recording',
     add: 'Insert files',
     clear: 'Clear',
     cleared: 'The text was cleared.{hint}',

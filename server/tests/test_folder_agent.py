@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from studio_server import agent_files, agent_protocol, folder_agent
+from studio_server import agent_files, agent_protocol, folder_agent, i18n
 from studio_server.agent_protocol import Watch, parse, parse_verdict, plan_text, system_prompt, tasks_of
 from studio_server.folder_agent import counts
 from studio_server.text_edits import EditError
@@ -388,7 +388,7 @@ def test_a_folder_that_only_a_proposal_makes(client, work, fake_llm):
         '{"do":"rename","path":"p.jpg","to":"neu/tief/p.jpg"}', '{"do":"list","path":"neu/tief"}', '{"do":"search","text":"x","path":"neu/tief"}',
         '{"do":"list","path":"ne"}', '{"do":"search","text":"x","path":"ne"}', finish(), OK]))
     results = [s["result"] for s in run["steps"]]
-    assert results[1] == "neu/a.txt (new, proposed by you)" and run["steps"][1]["note"] == "1 Einträge"
+    assert results[1] == "neu/a.txt (new, proposed by you)" and run["steps"][1]["note"] == "1 Eintrag"
     assert results[2] == "neu/a.txt\n  1: Hallo" and results[3].startswith("Nothing found")
     assert "neu/a.txt already exists" in results[4]  # into the folder, not a file called "neu"
     assert results[6] == "neu/tief/p.jpg (new, proposed by you)" and results[7].startswith("Nothing found")
@@ -549,6 +549,21 @@ def test_keys_and_passwords_stay_closed_in_documents_too(client, work, fake_llm)
     assert "Brief.docx" in steps[3]["result"] and "server.rtf" not in steps[3]["result"] and "Zugang.docx" not in steps[3]["result"]
     assert "PRIVATE KEY" not in str(fake_llm.messages) and "Büro" not in str(fake_llm.messages)
     assert {row["path"] for row in run["skipped"] if row["why"] == "secret"} == {"key.pem", "server.rtf", "Zugang.docx", "Passwörter.xlsx"}
+
+
+@pytest.mark.parametrize("note, de, en", [
+    (["agent.step.search", {"n": 1, "files": 1, "left": 0}], "1 Stelle in 1 Datei", "1 place in 1 file"),
+    (["agent.step.search_left", {"n": 3, "files": 1, "left": 1}], "3 Stellen in 1 Datei; 1 Datei ließ sich nicht durchsuchen",
+     "3 places in 1 file; 1 file could not be searched"),
+    (["agent.step.search_rest", {"n": 0, "files": 0, "left": 2}], "0 Stellen in 0 Dateien; 2 Dateien sind noch nicht gelesen",
+     "0 places in 0 files; 2 files are still to be read"),
+    (["agent.step.search_early", {"n": 50, "files": 2}], "50 Stellen in 2 Dateien; es kann noch mehr geben", "50 places in 2 files; there may be more"),
+    (["agent.step.plan", {"n": 1}], "Plan mit 1 Aufgabe", "Plan with 1 task"), (["agent.step.tasks", {"n": 2}], "2 Aufgaben", "2 tasks"),
+])
+def test_what_a_step_says_has_its_singular(note, de, en):
+    for lang, text in (("de", de), ("en", en)):
+        with i18n.use_lang(lang):
+            assert folder_agent._localized(note) == text
 
 
 @pytest.mark.parametrize("rights", ["ask", "allow"])

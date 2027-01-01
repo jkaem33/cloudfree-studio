@@ -163,7 +163,6 @@ export const agent: Shape<typeof en> = {
       one: 'Der Agent hat 1 Vorschlag geändert, nachdem du ihn angesehen hast. Öffne ihn zuerst, er wird nicht mit den anderen angenommen.',
       other: 'Der Agent hat {count} Vorschläge geändert, nachdem du sie angesehen hast. Öffne sie zuerst, sie werden nicht mit den anderen angenommen.',
     },
-    lines: '{added} Zeilen dazu, {removed} Zeilen weg',
     toTrash: 'Die Datei kommt in den Papierkorb.',
     moveTo: 'Neuer Name: {name}',
     noText: 'Für diese Datei gibt es keinen Text zu zeigen.',

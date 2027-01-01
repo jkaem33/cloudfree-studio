@@ -101,19 +101,19 @@ _NOT_READABLE = tuple(f"agent.file.{why}" for why in ("scan", "locked", "no_word
 _ID = re.compile(r"[0-9a-f]{12}")
 
 i18n.register({
+    # A note is kept with its numbers (`_step`), and the words for them are chosen when it is shown (`_localized`)
     "agent.step.list": {"en": "{n} entries", "de": "{n} Einträge"},
-    "agent.step.search": {"en": "{n} places in {files} files", "de": "{n} Stellen in {files} Dateien"},
-    "agent.step.search_early": {
-        "en": "{n} places in {files} files; there may be more", "de": "{n} Stellen in {files} Dateien; es kann noch mehr geben"},
+    "agent.step.list.one": {"en": "1 entry", "de": "1 Eintrag"},
+    "agent.found.one": {"en": "1 place in 1 file", "de": "1 Stelle in 1 Datei"},
+    "agent.found.one_file": {"en": "{n} places in 1 file", "de": "{n} Stellen in 1 Datei"},
+    "agent.found.other": {"en": "{n} places in {files} files", "de": "{n} Stellen in {files} Dateien"},
+    "agent.step.search": {"en": "{found}", "de": "{found}"},
+    "agent.step.search_early": {"en": "{found}; there may be more", "de": "{found}; es kann noch mehr geben"},
     "agent.step.search_left": {
-        "en": "{n} places in {files} files; {left} files could not be searched",
-        "de": "{n} Stellen in {files} Dateien; {left} Dateien ließen sich nicht durchsuchen"},
-    "agent.step.search_left_one": {
-        "en": "{n} places in {files} files; 1 file could not be searched",
-        "de": "{n} Stellen in {files} Dateien; 1 Datei ließ sich nicht durchsuchen"},
-    "agent.step.search_rest": {
-        "en": "{n} places in {files} files; {left} files are still to be read",
-        "de": "{n} Stellen in {files} Dateien; {left} Dateien sind noch nicht gelesen"},
+        "en": "{found}; {left} files could not be searched", "de": "{found}; {left} Dateien ließen sich nicht durchsuchen"},
+    "agent.step.search_left.one": {"en": "{found}; 1 file could not be searched", "de": "{found}; 1 Datei ließ sich nicht durchsuchen"},
+    "agent.step.search_rest": {"en": "{found}; {left} files are still to be read", "de": "{found}; {left} Dateien sind noch nicht gelesen"},
+    "agent.step.search_rest.one": {"en": "{found}; 1 file is still to be read", "de": "{found}; 1 Datei ist noch nicht gelesen"},
     "agent.step.read": {"en": "Lines {a} to {b} of {n}", "de": "Zeilen {a} bis {b} von {n}"},
     "agent.step.read_guessed": {
         "en": "Lines {a} to {b} of {n}, read as an older Windows text file",
@@ -123,7 +123,9 @@ i18n.register({
     "agent.step.written": {"en": "Written", "de": "Geschrieben"},
     "agent.step.same": {"en": "Nothing to change", "de": "Nichts zu ändern"},
     "agent.step.tasks": {"en": "{n} tasks", "de": "{n} Aufgaben"},
+    "agent.step.tasks.one": {"en": "1 task", "de": "1 Aufgabe"},
     "agent.step.plan": {"en": "Plan with {n} tasks", "de": "Plan mit {n} Aufgaben"},
+    "agent.step.plan.one": {"en": "Plan with 1 task", "de": "Plan mit 1 Aufgabe"},
     "agent.step.finish": {"en": "The agent is done", "de": "Der Agent ist fertig"},
     "agent.step.unclear": {
         "en": "The answer was not usable, the agent asks again", "de": "Die Antwort war nicht brauchbar, der Agent fragt noch einmal"},
@@ -194,13 +196,22 @@ _CLOSED = ("agent.file.secret", "agent.file.binary", "agent.file.too_big", "agen
            "agent.file.broken")
 
 
+_COUNTED = tuple(f"agent.step.{what}" for what in ("list", "tasks", "plan", "search_left", "search_rest"))
+
+
 def _localized(note: Any) -> str | None:
     """A stored [key, values] in the language of now."""
     if not note:
         return None
     if isinstance(note, str):
         return note
-    return msg(note[0], **note[1])
+    key, values = note
+    if "files" in values:
+        found = "one" if values["n"] == 1 else "one_file" if values["files"] == 1 else "other"
+        values = {**values, "found": msg(f"agent.found.{found}", **values)}
+    if key in _COUNTED and values.get("left", values.get("n")) == 1:
+        key += ".one"
+    return msg(key, **values)
 
 
 def _refused(exc: Refused) -> list[Any]:
@@ -1020,8 +1031,7 @@ class FolderAgent:
             more += "\nNot searched:\n" + "\n".join(closed[:20]) + (f"\n… and {len(closed) - 20} more files" if len(closed) > 20 else "")
         if job.unfinished:
             more += f"\n{len(rest)} files are not read yet, so they are not searched either. Do the same search again to go on with them."
-        key = ("agent.step.search_early" if early else "agent.step.search_rest" if rest else "agent.step.search" if not closed
-               else "agent.step.search_left" if len(closed) > 1 else "agent.step.search_left_one")
+        key = "agent.step.search_early" if early else "agent.step.search_rest" if rest else "agent.step.search_left" if closed else "agent.step.search"
         return True, [key, {"n": len(hits), "files": files, "left": len(rest or closed)}], (
             "\n".join(rows) + more if rows else f"Nothing found for \"{text[:200]}\"." + more)
 

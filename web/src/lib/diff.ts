@@ -120,9 +120,17 @@ export function diffLines(before: string, after: string): Row[] {
 }
 
 export interface DiffCount { added: number; removed: number; changed: number }
+/** The end of the last line is no line of its own: a new file with three lines has three, as the server counts them (folder_agent.py). */
 export function countDiff(rows: Row[]): DiffCount {
   const count = (kind: Row['kind']) => rows.filter(row => row.kind === kind).length
-  return { added: count('added'), removed: count('removed'), changed: count('changed') }
+  const found = { added: count('added'), removed: count('removed'), changed: count('changed') }
+  const old = rows.findLast(row => row.kind !== 'added'), now = rows.findLast(row => row.kind !== 'removed')
+  const ends = (row?: Row) => !!row && row.kind !== 'changed' && !row.text
+  if (found.added + found.removed + found.changed > 1 && ends(old) !== ends(now)) {
+    if (now?.kind === 'added' && ends(now)) found.added--
+    if (old?.kind === 'removed' && ends(old)) found.removed--
+  }
+  return found
 }
 
 /** The changed places, one for each run of differences: [from, to, new from, new to], lines counted from 0, the end is not part of it. */

@@ -171,7 +171,7 @@ export const work: Shape<typeof en> = {
     promptExample: 'Zum Beispiel: ein stiller See bei Sonnenaufgang, weiches Licht',
     text: 'Dein Text',
     optional: 'Dein Text (freiwillig)',
-    drop: 'Schreib oder füg einen Text ein, oder leg Dateien hier ab: Text, PDF, Word, Excel, PowerPoint, ein Bild oder eine Aufnahme',
+    drop: 'Schreib oder füg einen Text ein, oder leg Dateien hier ab: Text, PDF, Word, Excel, PowerPoint, LibreOffice, ein Bild oder eine Aufnahme',
     add: 'Dateien einfügen',
     clear: 'Leeren',
     cleared: 'Der Text wurde geleert.{hint}',

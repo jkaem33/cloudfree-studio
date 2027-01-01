@@ -22,6 +22,12 @@ it('finds nothing in equal texts, also with other line ends, and handles empty o
   expect(countDiff(diffLines('a\r\nb', 'a\nb'))).toEqual({ added: 0, removed: 0, changed: 0 })
   expect(diffLines('', '')).toEqual([])
   expect(countDiff(diffLines('', 'a\nb'))).toEqual({ added: 2, removed: 0, changed: 0 })
+  // the end of the last line is no line, unless nothing else is different
+  expect(countDiff(diffLines('', 'a\nb\n'))).toEqual({ added: 2, removed: 0, changed: 0 })
+  expect(countDiff(diffLines('a\nb\n', ''))).toEqual({ added: 0, removed: 2, changed: 0 })
+  expect(countDiff(diffLines('a\n', 'a\nb'))).toEqual({ added: 1, removed: 0, changed: 0 })
+  expect(countDiff(diffLines('a', 'a\n'))).toEqual({ added: 1, removed: 0, changed: 0 })
+  expect(countDiff(diffLines('x\na\n\n', 'y\na\n'))).toEqual({ added: 1, removed: 2, changed: 0 })
 })
 
 it('always contains both texts completely, with numbers in order', () => {
