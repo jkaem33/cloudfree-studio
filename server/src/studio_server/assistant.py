@@ -285,6 +285,8 @@ class Run:
     task: asyncio.Task | None = None
     # "waiting" (for the workbench) -> "loading" (model) -> "generating" (reading the prompt, then writing)
     phase: str = "waiting"
+    # it has written or called something, also while the model loads once more in the middle of it
+    begun: bool = False
     finished: bool = False
     finished_at: float | None = None
     closed: bool = False
@@ -1744,7 +1746,7 @@ class Assistant:
                 del self.summary_runs[chat_id]
             return True
         run.request_stop()
-        if run.phase != "generating":
+        if run.phase != "generating" and not run.begun:
             # still waiting for the workbench or loading the model: this answer saves nothing
             # more, the chat is free again at once. Otherwise every new message would get
             # 409 until the image job is done.
@@ -1955,6 +1957,7 @@ class Assistant:
         awake = ExitStack()
         answer: list[str] = []
         thought: list[str] = []
+        stats: dict[str, Any] = {}
         loaded_now = False
         load_seconds = 0.0
         fallback_messages = gen.pop("tools_fallback", None)
@@ -1995,8 +1998,9 @@ class Assistant:
             refresher = asyncio.create_task(refresh_waiting())
 
         def end_stopped() -> None:
-            stopped = {"finish_reason": "stopped", "tokens": 0}
-            run.emit("done", {"stats": stopped, **finish("", "", stopped)})
+            stopped = _join_stats(stats, {"finish_reason": "stopped", "tokens": 0})
+            result = finish("".join(answer), "".join(thought), stopped)
+            run.emit("done", {"stats": result.pop("_stats", stopped), **result})
 
         async def load() -> bool:
             """Load the model if it is not there as this answer needs it. False: stopped meanwhile, the answer has ended."""
@@ -2034,6 +2038,9 @@ class Assistant:
                 # its end in the worker thread. Only then the workbench becomes free
                 # (memory rule).
                 end_stopped()
+                if run.begun and self.chat_runs.get(run.chat_id or "") is run:  # otherwise `stop_chat` did it
+                    del self.chat_runs[run.chat_id or ""]
+                    self._chat_changed(run)
                 run.close()
                 try:
                     await loader
@@ -2077,7 +2084,6 @@ class Assistant:
                     messages = fallback_messages
             announced = started_again = False
             run.phase = "generating"
-            stats: dict[str, Any] = {}
             last_save = time.monotonic()
             dirty = False
 
@@ -2124,8 +2130,12 @@ class Assistant:
                         raise
                     # it hung before the first word: nobody needs to ask again for that, once
                     started_again = True
+                    run.begun = bool(answer or thought or run.calls)
                     run.stop.clear()  # `generate` sets it when it ends
                     if not await load():
+                        return
+                    if run.stop_async.is_set():
+                        end_stopped()
                         return
                     run.phase = "generating"
                     continue

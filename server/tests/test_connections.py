@@ -14,7 +14,7 @@ from studio_server import connections, enterprise, mcp_client, peer, skills
 from studio_server.chats import has_foreign_text, has_skill_text
 from studio_server.mcp_client import loopback, result_text
 from studio_server.visible_text import Marks
-from test_chats_33 import Rounds
+from test_chats_33 import HangsAfter, Rounds
 from test_marks_back import marked
 
 SERVER = str(Path(fake_mcp_server.__file__))
@@ -365,6 +365,15 @@ def test_an_answer_that_broke_off_still_counts(ready, fake_llm):
     question.click()
     question.end()
     assert kept[-1]["partial"] and has_foreign_text({"messages": kept[-1:]})
+
+
+def test_stop_while_a_hung_model_starts_again_keeps_the_call(ready, fake_llm):
+    client, _, chat = ready
+    Sending(client, chat).end()
+    hangs = HangsAfter(fake_llm, ["Ich sehe nach. " + tool_call("echo", text="x")])
+    view = hangs.stop(client, chat, lambda: Sending(client, chat).click())
+    answer = view["messages"][-1]
+    assert answer["content"] == "Ich sehe nach." and answer["stopped"] is True and answer["calls"][0]["state"] == "done"
 
 
 def test_a_failure_is_text_of_the_program_too(ready, fake_llm):

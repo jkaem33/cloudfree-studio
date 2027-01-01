@@ -1,15 +1,17 @@
 """3.3: deleted chats, temporary chats, earlier chats as knowledge, skills, answers as documents."""
 
 import json
+import threading
 
 import pytest
 from PIL import Image as PILImage
 
-from conftest import read_sse
+from conftest import read_sse, wait_for
 from studio_server import chat_tool, skills
 from test_knowledge import open_client, vision_app  # noqa: F401 - fixture
 from studio_server.chat_search import ChatSearch, asks_back
 from studio_server.chats import ChatStore
+from studio_server.llm import Unresponsive
 
 
 def send(client, chat_id, content="Hallo", **body):
@@ -339,6 +341,48 @@ def test_a_skill_fetched_twice_is_named_once(client, fake_llm):
     assert [e for e, _ in events].count("skill") == 1
     answer = client.get(f"/api/chats/{cid}").json()["messages"][-1]
     assert answer["content"] == "Fertig." and [s["name"] for s in answer["skills"]] == ["Angebot"]
+
+
+class HangsAfter(Rounds):
+    """The model hangs at the start of the round after these and has to load again, which waits for `gate`."""
+
+    def __init__(self, fake, rounds):
+        super().__init__(fake, rounds)
+        fake.alive = lambda: fake.loaded
+        self.gate = threading.Event()
+
+    def __call__(self, prompt, max_tokens, **opts):
+        if self.rounds:
+            return super().__call__(prompt, max_tokens, **opts)
+        self.fake.loaded, self.fake.load_gate = False, self.gate
+        raise Unresponsive("hung")
+
+    def stop(self, client, chat, ask):
+        """Stop in the middle of that second load. Gives the chat as it is then."""
+        loads = self.fake.log.count("llm.load")
+        question = threading.Thread(target=ask)
+        question.start()
+        try:
+            wait_for(lambda: self.fake.log.count("llm.load") > loads)
+            assert client.post(f"/api/chats/{chat}/stop").json() == {"stopped": True}
+            return wait_for(lambda: not (view := client.get(f"/api/chats/{chat}").json())["generating"] and view)
+        finally:
+            self.gate.set()
+            question.join(5)
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_stop_while_a_hung_model_starts_again_keeps_what_was_written(client, fake_llm, again):
+    client.post("/api/skills", json=SKILL)
+    chat = new_chat(client)
+    send(client, chat, "Hallo")
+    hangs = HangsAfter(fake_llm, ["Einen Moment. " + call("Angebot")])
+    view = hangs.stop(client, chat, lambda: client.post(f"/api/chats/{chat}/regenerate") if again else send(client, chat, "Angebot"))
+    *before, question, answer = view["messages"]
+    assert (answer["content"], answer["stopped"], answer["stats"]["tokens"]) == ("Einen Moment.", True, 1)
+    assert [s["name"] for s in answer["skills"]] == ["Angebot"]
+    assert (len(before), question.get("answer_versions")) == ((0, ["Hallo Welt!"]) if again else (2, None))
+    assert client.get(f"/api/chats/{chat}").json()["messages"] == view["messages"]
 
 
 def test_switched_off_skills_are_not_offered(client, fake_llm):
