@@ -177,6 +177,20 @@ def test_the_joint_of_two_parts_does_not_jump():
     assert abs(joined[-1].mean()-other[-1].mean()) < 1.5  # and later it looks as the model made it
 
 
+def test_stripes_that_repeat_in_every_cell_go_and_the_picture_stays():
+    clip = moving(scene((840, 500)), 9)
+    cell = Image.fromarray(np.random.default_rng(5).normal(0, 1, (8, 8)).astype(np.float32)).resize((16, 16), Image.Resampling.BICUBIC)
+    lines = np.tile(np.asarray(cell), (32, 53))[:500, :840, None]
+    y = np.arange(500)[:, None, None]
+    striped = [np.clip(frame+lines*(1+y/250)*at/2+.5, 0, 255).astype(np.uint8) for at, frame in enumerate(clip)]
+
+    def off(frames):
+        return np.abs(np.stack(frames)[:, :496, :832].astype(float)-np.stack(clip)[:, :496, :832]).mean(axis=(1, 2, 3))
+    assert (off(wan_clips.plain(striped))[2:] < off(striped)[2:]*.4).all()
+    assert off(wan_clips.plain(clip)).max() < .1
+    assert np.array_equal(wan_clips.plain(clip[:1])[0].shape, clip[0].shape)
+
+
 def test_what_the_model_drew_differently_comes_bit_by_bit_and_moves_along():
     """Measured on a Mac at the joints of a 6 second clip: a jump of 7.2 and 6.1 levels, between other frames 1.7."""
     start, size = scene((320, 192), 1), (320, 192)
@@ -196,6 +210,32 @@ def test_what_the_model_drew_differently_comes_bit_by_bit_and_moves_along():
     # another scene right after the first frame: nothing of the start picture is left in it
     other = scene(size, 9)
     assert off(wan_clips.led_over([new]+[other]*3, start)[2], other) < 6
+
+
+def test_what_only_the_start_picture_shows_stays_where_it_belongs():
+    def wrong(shown, frame):
+        return np.abs(shown.astype(int)-frame).mean(axis=2) > 20
+    # something at the left edge that the clip has not, and the camera moves on: it is not drawn on into what comes into view
+    noise = np.random.default_rng(1)
+    stones = sum(np.asarray(Image.fromarray(noise.integers(0, 256, (192//cell, 640//cell), np.uint8)).resize((640, 192), Image.Resampling.BICUBIC)).astype(int)
+                 for cell in (4, 8, 16))
+    wall = np.repeat(np.clip(150+(stones-382)*.15, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
+    clip = [wall[:, 300-6*i:620-6*i] for i in range(12)]
+    start = clip[0].copy()
+    start[60:130, :12] = (60, 40, 30)
+    shown = wan_clips.led_over(clip, start)
+    assert max(wrong(shown[i], clip[i])[:, :6*i-10].mean() for i in range(4, 12)) < .02
+    # a red ball as light as the lawn rolls on. In the start picture it has a white stripe: that does not stay on the lawn
+    y, x = np.mgrid[:192, :320]
+    lawn = np.clip(np.array([70, 150, 60])+scene((320, 192), 3).mean(axis=2, keepdims=True)*.15-19, 0, 255)
+
+    def frame(at, stripe):
+        ball = (y-96)**2+(x-90-8*at)**2 < 30**2
+        picture = np.where(ball[..., None], (200, 45, 45), lawn)
+        return np.where((ball & (np.abs(x-90-8*at) < 9))[..., None] & stripe, 235, picture).astype(np.uint8), ball
+    clip, balls = zip(*(frame(at, False) for at in range(16)), strict=True)
+    shown = wan_clips.led_over(list(clip), frame(0, True)[0])
+    assert max((wrong(shown[i], clip[i]) & ~balls[i]).sum() for i in range(1, 16)) < 60
 
 
 class Engine:

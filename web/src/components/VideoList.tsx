@@ -18,15 +18,16 @@ const day = (s: string) => {
 export function useVideoProgress(video: Video): { line: string; percent: number | null; left: number | null } {
   const t = useT()
   const now = useNow(video.state === 'running')
-  const since = video.started_at ? Math.max(0, (now - (parseDate(video.started_at)?.getTime() ?? now)) / 1000) : 0
+  const began = (video.started_at && parseDate(video.started_at)?.getTime()) || now
+  const since = Math.max(0, (now - began) / 1000)
   const p = video.percent
-  const [mark, setMark] = useState({ p, since })
-  if (mark.p !== p) setMark({ p, since })
+  // how long it took to the last percent: the same for everybody who looks, also after the page was loaded again
+  const reached = Math.max(0, (((video.percent_at && parseDate(video.percent_at)?.getTime()) || now) - began) / 1000)
   if (video.state === 'waiting') return { line: video.hold ?? t('video.state.waiting'), percent: null, left: null }
   // between two parts it waits as well, and that says nothing about the time it takes
   if (video.hold) return { line: video.hold, percent: video.percent, left: null }
   // what this order did so far says more than an estimate, as soon as there is enough of it. Until the next percent it counts down
-  const rest = p != null && p >= 12 && mark.since > 4 ? (mark.since * (100 - p)) / p + mark.since - since : (video.expected ?? 0) - since
+  const rest = p != null && p >= 12 && reached > 4 ? (reached * (100 - p)) / p + reached - since : (video.expected ?? 0) - since
   const left = rest > 0 ? rest : null
   const line = p == null ? t('video.state.starting') : t('video.state.running', { percent: p })
   return { line, percent: p, left }

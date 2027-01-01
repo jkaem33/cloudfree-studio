@@ -36,6 +36,25 @@ GERMAN = {
     "am 5.12.25, 01.02.26": "am fünften Dezember 25, erster Februar 26",
     "vom 24.12. - 2.1. zu, am 31.12. und 1.1. auch": "vom vierund zwanzigsten Dezember bis zweiten Januar zu, am einund dreißigsten Dezember und am ersten Januar auch",
     "bis spätestens 15. März, am **14. Juni**, am 1., 2. und 3. Mai": "bis spätestens fünfzehnten März, am **vierzehnten Juni**, am ersten, zweiten und dritten Mai",
+    "Ferien: 24.07. - 06.09.2027, vom 10.-12.5. zu, am 30.4./1.5. auf": "Ferien: vierund zwanzigster Juli bis sexten September 2027, vom zehnten bis zwölften Mai zu, am dreißigsten April und erster Mai auf",
+    "auf 5. Mai verschoben, per 31. Dezember": "auf fünften Mai verschoben, per einund dreißigsten Dezember",
+    # times
+    "endet 18:30 Uhr, endet 18:30, RE 5 (14:05)": "endet 18 Uhr 30, endet 18 Uhr 30, RE 5 (14 Uhr 5)",
+    "ab 13 h frei, Einlass 18 h, von 9 h bis 13 h": "ab 13 Uhr frei, Einlass 18 Uhr, von 9 Uhr bis 13 Uhr",
+    "Mo 9:00-12:00, 18:30 - 20:00: Yoga": "Mo 9 Uhr bis 12 Uhr, 18 Uhr 30 bis 20 Uhr: Yoga",
+    "8.30-12.00 Uhr, um 10.00, 12.00 und 14.00 Uhr": "8 Uhr 30 bis 12 Uhr, um 10 Uhr, 12 Uhr und 14 Uhr",
+    "in 1:58,40 Minuten, 2:05 Stunden, 3:45 lang": "in einer Minute 58,40, 2 Stunden 5, 3 Minuten 45 lang",
+    # results
+    "schlägt Dänemark 24:23, mit 24:21 (12:10), ein 21:18-Sieg": "schlägt Dänemark 24 zu 23, mit 24 zu 21 (12 zu 10), ein 21 zu 18-Sieg",
+    "1:10 mit Wasser verdünnen, Seitenverhältnis 16:10": "1 zu 10 mit Wasser verdünnen, Seitenverhältnis 16 zu 10",
+    # more ranks
+    "Im 1. und 2. Semester, die 5./6. Klasse, vom 3. bis 10. weg": "Im ersten und zweiten Semester, die fünfte und sexte Klasse, vom dritten bis zehnten weg",
+    "zu deinem 50. Geburtstag, unsere 2. Mahnung, sein 3. Tor, zum 100. Mal": "zu deinem fünfzigsten Geburtstag, unsere zweite Mahnung, sein drittes Tor, zum hundertsten Mal",
+    "Ein 2. Schreiben, ein 1. Ergebnis, ein 2. Baum. Kommt der 2. Bus?": "Ein zweites Schreiben, ein erstes Ergebnis, ein zweiter Baum. Kommt der zweite Bus?",
+    "15 - 25 km/h, in 3 - 5 Tagen, 10.000-15.000 €, 0,5-1,0 mg, 49 €-89 €":
+        "15 bis 25 Kilometer pro Stunde, in 3 bis 5 Tagen, 10.000 bis 15.000 Euro, 0,5 bis 1,0 Milligramm, 49 Euro bis 89 Euro",
+    "Nach 1 Std. in 1 km, von 1 Mrd. Euro": "Nach einer Stunde in einem Kilometer, von einer Milliarde Euro",
+    "Hr. Müller und Fr. Schmidt": "Herr Müller und Frau Schmidt",
     "§ 433 Abs. 1 S. 1 BGB, siehe S. 5": "§ 433 Absatz 1 Satz 1 BGB, siehe Seite 5",
     "Um 18 h, Beginn 18:30 h, Dauer 3 h": "Um 18 Uhr, Beginn 18 Uhr 30, Dauer 3 Stunden",
     "3-4 Eier, 100-200 €, 1914-1918 war Krieg": "3 bis 4 Eier, 100 bis 200 Euro, 1914 bis 1918 war Krieg",
@@ -52,11 +71,12 @@ GERMAN = {
     "Das Treffen ist am\n12. Mai. Er holt den\n3. Platz": "Das Treffen ist am\nzwölften Mai. Er holt den\ndritten Platz",
 }
 SAME = [
-    "Er wurde 14. Dann ging er.", "1995 Euro", "Version 3.5.2 und 192.168.178.1", "Version 3.5.27", "16:9 und 2:05 Stunden", "So ist es. So, 3 Leute",
+    "Er wurde 14. Dann ging er.", "1995 Euro", "Version 3.5.2 und 192.168.178.1", "Version 3.5.27", "16:9 im Bild", "So ist es. So, 3 Leute",
     # what looks like a date, a span, a unit or an abbreviation, but is something else
     "A 5 – 3 Verletzte", "10 – 4 = 6", "Im Jahr 2026 – 10 Jahre danach", "Python 3.11.12, v2.10.15, PHP 8.2.15", "Kapitel 3.2.10",
     "Rechnung 2025-118 liegt bei", "Boeing 737-800 der Ryanair", "Nummer 1234-5678 finden", "3-1 gewonnen", "§ 100g StPO, § 4h EStG", "Klasse 7g, Lindenweg 5g",
     "Aufgabe 3 g) lösen", "§ 3 m. w. N.", "Er hat eine 2.", "Drücken Sie die 1. Für alles andere die 2.", "3x = 12, 2x + 3 = 7", "Fr. 50.– im Monat",
+    "der 5g, die Klassen 5g und 7h", "Lindenring 5g, 10115 Berlin", "offen bis 18 h", "Telefon 030–1234567", "Rechnung 2027–118", "Kapitel 1.2.-1.4. lesen", "3–1 gewonnen",
     "max.mustermann@example.de", "www.bergstr.de/angebote", "info@bahnhofstr.de, bergstr.de", "Schmidt u.a.m. und Registr.-Nr. 5",
     "Tel 030-12345 und 0151-23456", "Kapitel 1.2. Anfang", "Diese Art. Max. Heinrich VIII. kam", "A4-Blatt, COVID-19-Test, 10-jährige", "",
 ]
@@ -78,6 +98,10 @@ def test_english_and_other_languages():
         "Dr Smith met Miz Lee, number 5, for 5 dollars 50 in 3 to 5 days. No. That is versus St Paul")
     assert spoken("I paid $100, then $1, pages 10–20.\nHe lives on Main St. The street is approx.\n5 km", "en-us") == (
         "I paid 100 dollars, then 1 dollar, pages 10 to 20.\nHe lives on Main St. The street is approximately\n5 km")
+    assert spoken("$5-10 or $50–$100, a $5 bill, US$500, 9:00 AM - 5:00 PM, at 8:00", "en-us") == (
+        "5 to 10 dollars or 50 to 100 dollars, a 5 dollar bill, US$500, 9 AM to 5 PM, at 8 o'clock")
+    for same in ("I said no. 10 minutes later", "Call 1–800–555–1234", "The phone number is 555–1234", "won 3–1"):
+        assert spoken(same, "en-us") == same
     for text in ("$1.25 million, $5M, $10k and $3bn", "In 2026 – 10 years on", "Call 555-1234 or mail", "The Boeing 747-400 is old"):
         assert spoken(text, "en-us") == text
     assert spoken("- du 3. mai\n- 18:30", "fr") == "du 3. mai.\n18:30."

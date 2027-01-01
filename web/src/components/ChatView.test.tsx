@@ -1198,21 +1198,46 @@ describe('an answer as a document', () => {
     }
 
     it('and takes the corrected one', async () => {
-      answers(() => json({ text: 'the condition is a duty now\n<wrong>Pay Ann. Ben must agree.</wrong>\n<right>Pay Ann if Ben agrees.</right>', truncated: false }))
+      answers(() => json({ text: 'old: pay Ann only if Ben agrees | new: pay Ann, Ben must agree | different\n<wrong>Pay Ann. Ben must agree.</wrong>\n<right>Pay Ann if Ben agrees.</right>', truncated: false }))
       await chip('Simpler')
-      expect(sent(/workspace\/step$/)[1].body).toMatchObject({ text: `<old>${passage}</old>\n<new>${first}</new>\n<conditions>\n- only if Ben agrees\n</conditions>`, profile: 'praezise' })
+      expect(sent(/workspace\/step$/)[1].body).toMatchObject({ text: `<old>${passage}</old>\n<new>${first}</new>\n<look>\n- only if Ben agrees\n</look>`, profile: 'praezise' })
       expect(notes()).toEqual([])
       expect(await taken()).toBe('Pay Ann if Ben agrees.')
     })
 
-    it('with the conditions that stand apart, and warns if one stays behind a "not"', async () => {
+    it('first makes one sentence of a condition that stands apart, and warns if it stays behind a "not"', async () => {
       const apart = 'Do not pay Ann. This is only if Ben agrees.'
-      type(area(), 'Do not pay Ann unless Ben agrees.')
-      on('POST', /workspace\/step$/, (call) => json({ text: String(call.body!.instruction).includes('two versions') ? '<none/>' : apart, truncated: false }))
+      const whole = 'Do not pay Ann, unless Ben agrees.'
+      const reply = (joined: string) => on('POST', /workspace\/step$/, ({ body }) => {
+        const asked = String(body!.instruction)
+        return json({ text: asked.includes('two versions') ? '<none/>' : asked.includes('with its number') ? joined : apart, truncated: false })
+      })
+      type(area(), 'Never pay Ann unless Ben agrees.')
+      reply(`<1>${whole}</1>`)
       await chip('Simpler')
-      expect(sent(/workspace\/step$/)[1].body!.text).toContain(`<new>${apart}</new>\n<apart>\n- ${apart}\n</apart>`)
-      expect(notes()).toEqual(['Check the meaning. This condition may belong to the wrong sentence: “This is only if Ben agrees.”'])
+      const [, join, compare] = sent(/workspace\/step$/)
+      expect(join.body!.text).toBe(`<old>Never pay Ann unless Ben agrees.</old>\n<1>${apart}</1>`)
+      expect(compare.body!.text).toBe(`<old>Never pay Ann unless Ben agrees.</old>\n<new>${whole}</new>`)
+      expect(notes()).toEqual([])
+      await chip('Discard')
+      reply('<1>Ben must agree.</1>')
+      await chip('Simpler')
+      expect(sent(/workspace\/step$/)[5].body!.text).toContain(`<new>${apart}</new>\n<look>\n`)
+      expect(notes()).toContain('Check the meaning. This condition may belong to the wrong sentence: “This is only if Ben agrees.”')
       expect(await taken()).toBe(apart)
+    })
+
+    it('warns when a "may" became a "must", and offers no text that is the old one', async () => {
+      type(area(), 'The tenant may pay the deposit in three instalments.')
+      const reply = (text: string) => on('POST', /workspace\/step$/, ({ body }) => json({ text: String(body!.instruction).includes('two versions') ? '<none/>' : text, truncated: false }))
+      reply('The tenant must pay the deposit in three parts.')
+      await chip('Simpler')
+      expect(sent(/workspace\/step$/)[1].body!.text).toContain('<look>\n- The tenant must pay the deposit in three parts.\n</look>')
+      expect(notes()).toEqual(['Check the meaning. Perhaps “may” became “must” here, or the other way round: “The tenant must pay the deposit in three parts.”'])
+      await chip('Discard')
+      reply('The tenant may pay the deposit in three instalments.')
+      await chip('Simpler')
+      expect(text()).toContain('found no simpler version that says the same')
     })
 
     it('and says so when that gave nothing to go by', async () => {

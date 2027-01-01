@@ -94,7 +94,8 @@ export function joined(turns: Turn[], samples: Float32Array): Turn[] {
 
 /**
  * `now` after a recording was written down again: `fresh`, which stands at its end, goes to the place of what the recording wrote
- * the times before. Only where that stands unchanged, as whole lines and once: everything else is the work of the person.
+ * the times before. Only where that stands unchanged, as whole lines and not more often than it was written: everything else is
+ * the work of the person.
  */
 export function inPlace(now: string, fresh: string, earlier: string[]): string {
   const find = (text: string, words: string) => {
@@ -107,11 +108,15 @@ export function inPlace(now: string, fresh: string, earlier: string[]): string {
   const end = find(now, fresh).at(-1)
   if (end === undefined) return now
   let rest = without(now, end, fresh), placed = false
-  for (const words of [...earlier].sort((a, b) => b.length - a.length)) {
+  for (const words of [...new Set(earlier)].sort((a, b) => b.length - a.length)) {
     const at = find(rest, words)
-    if (at.length !== 1) continue
-    rest = placed ? without(rest, at[0], words) : rest.slice(0, at[0]) + '\0' + rest.slice(at[0] + words.length)
-    placed = true
+    // two runs that were stopped at the same place left the same words
+    if (at.length > earlier.filter(each => each === words).length) continue
+    for (const place of at.reverse()) {
+      if (placed || place !== at.at(-1)) rest = without(rest, place, words)
+      else rest = rest.slice(0, place) + '\0' + rest.slice(place + words.length)
+    }
+    placed ||= at.length > 0
   }
   return placed ? rest.replace('\0', () => fresh) : now
 }

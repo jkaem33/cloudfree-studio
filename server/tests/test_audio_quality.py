@@ -113,6 +113,12 @@ def test_sentences_whisper_left_out_are_found_in_the_halves(monkeypatch):
     # slow speech has few words: nothing says more, so the whole stays, and so it does if a half only repeats itself
     assert heard("Ja. Gut so.", "Ja.", "Gut, so.", "", "Ja.", "Gut.", "so.") == ("Ja. Gut so.", all_lengths)
     assert heard("Ja. Gut so.", "Ja.", "[Spring] " * 30, *[""]*4)[0] == "Ja. Gut so."
+    # nor does a name for a sound count as a word
+    assert heard("Ja. Gut so.", "Ja. Gut so.", "(upbeat music) [Musik] *traurige Musik* ♪♪", *[""]*4)[0] == "Ja. Gut so."
+    # what a small model writes again and again stands there once; people may repeat themselves
+    for said, kept in (("Nein. " + "9. "*13, "Nein. 9."), ("Ja, "*7 + "ja!", "Ja, "*7 + "ja!"), ("[Musik] "*9, "[Musik]"),
+                       ("Hol den Hund. "*4, "Hol den Hund. "*4), ("Gut. " + "Hol den Hund. "*5 + "Ja.", "Gut. Hol den Hund. Ja.")):
+        assert audio_worker.once(said) == kept.strip()
     # and a slow computer does not read again
     with monkeypatch.context() as slow:
         clock = iter(range(0, 99, 4))  # 4 s for each reading: two more do not fit into 10 s

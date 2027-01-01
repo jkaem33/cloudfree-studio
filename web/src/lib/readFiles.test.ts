@@ -45,6 +45,9 @@ it('puts a recording in the place of its words from before only if they stand th
   expect(again('Yes.', 'Yes.', 'Yes.')).toBe('Yes.')
   // what a stopped run left goes as well, also if it is the beginning of the complete one
   expect(again('Hello.\n\nBye.\n\nMine.\n\nHello.', 'Hi.', 'Hello.\n\nBye.', 'Hello.')).toBe('Hi.\n\nMine.')
+  // also after two runs that were stopped at the same place
+  expect(again('Hello.\n\nMine.\n\nHello.\n\nYours.', 'Hello.\n\nBye.', 'Hello.', 'Hello.')).toBe('Hello.\n\nBye.\n\nMine.\n\nYours.')
+  expect(again('Hello.\n\nBye.\n\nMine.\n\nHello.\n\nHello.', 'Hi.', 'Hello.\n\nBye.', 'Hello.', 'Hello.')).toBe('Hi.\n\nMine.')
   // part of a sentence, twice there, or changed: nobody knows what belongs to whom
   for (const now of ['My notes: Yes. But only on Monday.', 'Yes.\n\nYes.', 'Yes, he said.']) expect(again(now, 'Yes!', 'Yes.')).toBe(`${now}\n\nYes!`)
   // two recordings that begin alike

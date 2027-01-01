@@ -257,7 +257,7 @@ class Videos:
 
     def save(self, row: dict[str, Any], tell: bool = True) -> None:
         self.folder(row).mkdir(parents=True, exist_ok=True)
-        stored = {k: v for k, v in row.items() if k not in ("id", "percent", "hold", "part", "refused")}
+        stored = {k: v for k, v in row.items() if k not in ("id", "percent", "percent_at", "hold", "part", "refused")}
         write_json(self.path(row, ".json"), stored)
         if tell:
             self.tell(row)
@@ -266,8 +266,10 @@ class Videos:
         self.studio.bus.publish("video", self.view(row))
 
     def progress(self, row: dict[str, Any], share: float) -> None:
-        percent = max(0, min(99, int(share * 100)))
-        if percent == row.get("percent") and time.monotonic() - self.told.get(row["id"], 0) < 5:
+        percent = max(row.get("percent") or 0, min(99, int(share * 100)))  # a slower part never takes back what was shown
+        if percent != row.get("percent"):
+            row["percent_at"] = now_iso()
+        elif time.monotonic() - self.told.get(row["id"], 0) < 5:
             return
         row["percent"], self.told[row["id"]] = percent, time.monotonic()
         self.tell(row)
@@ -286,7 +288,7 @@ class Videos:
             "width": row.get("width") or 0, "height": row.get("height") or 0, "duration": row.get("duration") or 0,
             "parts": row.get("parts") or 1, "seed": row.get("seed"), "seconds": row.get("seconds"),
             "strength": None if entry and entry.backend == "sdcpp" else row.get("strength"),  # it had no effect there
-            "percent": row.get("percent"), "expected": self.expected(row), "hold": row.get("hold"),
+            "percent": row.get("percent"), "percent_at": row.get("percent_at") if row.get("percent") is not None else None, "expected": self.expected(row), "hold": row.get("hold"),
             "error": " ".join(filter(None, (row.get("error"), goes_on))) or None, "note": row.get("note"),
             "unfinished": bool(parts) and row["state"] == DONE, "favorite": bool(row.get("favorite")), "deleted_at": row.get("deleted_at"),
             "url": base + "/file" if path else None, "poster": base + "/poster" if poster else None,
@@ -883,10 +885,11 @@ class Videos:
 
     @staticmethod
     def _shift(row: dict[str, Any], seconds: float) -> None:
-        """Moves the start of the work: the page reckons the time left from it."""
-        with contextlib.suppress(ValueError, TypeError):
-            began = datetime.fromisoformat(str(row.get("started_at"))) + timedelta(seconds=seconds)
-            row["started_at"] = began.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        """Moves the start of the work, and when the last percent was reached: the page reckons the time left from them."""
+        for key in ("started_at", "percent_at"):
+            with contextlib.suppress(ValueError, TypeError):
+                moment = datetime.fromisoformat(str(row.get(key))) + timedelta(seconds=seconds)
+                row[key] = moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
     def _weights(self, row: dict[str, Any]) -> list[float]:
         """How much of the work each part is. After one from the words alone, the others are shorter with Draw Things."""
