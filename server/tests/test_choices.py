@@ -42,3 +42,41 @@ def test_the_instruction_shows_the_block_and_its_example_is_no_question(lang):
     with i18n.use_lang(lang):
         tool = chat_tool.tool_spec()["function"]["description"]
     assert ("buttons" if lang == "en" else "Auswahlknöpfe") in tool
+
+
+CHOICE = '\n\n```choice\n{"question": "Was nun?", "options": ["Ein Bild machen", "Mehr dazu"]}\n```'
+LONG = "Auf dem Foto stehen drei Berge hinter einem See." * 6
+
+
+def talk(*texts):
+    return [{"role": "assistant" if i % 2 else "user", "content": t} for i, t in enumerate(texts)]
+
+
+@pytest.mark.parametrize("unwanted,texts", [
+    (True, ["Wie viele Berge sind das?", LONG + CHOICE, "Wie hoch ist der linke davon?"]),
+    (True, ["Wie viele Berge sind das?", LONG + CHOICE, "Wie hoch ist der linke?", LONG, "Und wie heißt der See?"]),
+    (False, ["Wie viele Berge sind das?", LONG, "Wie hoch ist der linke davon?"]),  # the first one may come
+    (False, ["Wie viele Berge sind das?", LONG + CHOICE, "mehr dazu"]),  # used
+    (False, ["Wie viele Berge sind das?", LONG + CHOICE, "- Ein Bild machen\n- Mehr dazu"]),
+    (False, ["Wie viele Berge sind das?", LONG + CHOICE, "das zweite bitte"]),  # answered in other words
+    (False, ["Frag mich nacheinander fünf Dinge ab", LONG + CHOICE, "Ich glaube, das war im Jahr 1871"]),
+    (False, ["Wie viele Berge sind das?", LONG + CHOICE, "Lass mich bitte zwischen drei Titeln auswählen"]),
+    (False, ["How many mountains are there?", LONG + CHOICE, "Now make a quiz about this photo for me"]),
+])
+def test_buttons_somebody_passed_over_do_not_come_back(unwanted, texts):
+    assert choices.unwanted(talk(*texts)) is unwanted
+    assert choices.unwanted(talk(*texts), "Ende jede Antwort mit einer Auswahl.") is False
+
+
+def test_a_question_without_buttons_is_a_sentence():
+    assert choices.as_sentence(LONG + CHOICE) == LONG + "\n\nWas nun?"
+    assert choices.as_sentence("Gern." + CHOICE) == "Gern.\n\n**Was nun?**\n\n- Ein Bild machen\n- Mehr dazu"  # it is the answer
+    assert choices.as_sentence(LONG) == LONG
+
+
+def test_a_chat_keeps_its_answers_without_unwanted_buttons(client, fake_llm):
+    chat = client.post("/api/chats", json={}).json()["id"]
+    for question, content in (("Wie viele Berge sind das?", LONG + CHOICE), ("Wie hoch ist der linke davon?", LONG + "\n\nWas nun?")):
+        fake_llm.script = [LONG + CHOICE]
+        assert client.post(f"/api/chats/{chat}/messages", json={"content": question}).status_code == 200
+        assert client.get(f"/api/chats/{chat}").json()["messages"][-1]["content"] == content

@@ -35,6 +35,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **While you wait, the chat says what happens:** which chat or picture comes first, that the model loads, or how much of your message it has read. Answers that failed offer "Try again" and "Try another model", and look the same after a reload.
 - **What a persona sets**, such as thinking or "Precise", counts only in the chat with that persona.
 - **"Copy answer"** pastes formatted into Word and mail and as clean text elsewhere. The text with its signs of formatting is in the menu of the answer.
+- **Questions with buttons** no longer come under every answer. If you pass over one, the next answers bring none unless you ask for them.
 - **Plain words:** each thing has one name on every page, amounts are in percent, pages and words instead of tokens, sources are plain numbers, and about 70 error messages say what happened and what to do next. Windows and Linux no longer read of the Mac, the MacBook or the Finder.
 - **On a computer without a graphics card** the Models page marks the best choice instead of warning at every model.
 - **Pictures of every size can be changed**, also cropped, enlarged and edited ones; with a marked area only that part is made anew. "Keep the outline" asks what should stay: pose, lines or depth. Your own photo brings its shape along.

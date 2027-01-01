@@ -503,20 +503,28 @@ def test_an_image_call_that_was_not_offered_orders_nothing(client, fake_llm, tem
 @pytest.mark.parametrize("wanted,texts", [
     ("words", ["Wie viele Berge siehst du, und wo steht die Sonne?", "Welche Farben kommen auf dem Foto vor?", "Was machen die Leute auf dem Bild?",
                "Beschreib bitte das Foto.", "What is written on the sign?", "Kannst du lesen, was auf dem Schild steht?", "Count the boats",
-               "Ist das ein Hund?", "welche Blumen sind das da vorne links", "Erzähl mir was über die Burg", "Was ist das da noch mal?"]),
+               "Ist das ein Hund?", "welche Blumen sind das da vorne links", "Erzähl mir was über die Burg", "Was ist das da noch mal?",
+               "Gib dem Bild einen Titel.", "Zeig mir, wo der Baum steht.", "Show me where the tree is"]),
     ("picture", ["Mach daraus ein Ölgemälde", "Mal es als Comic", "Kannst du das als Comic zeigen?", "Könntest du mir so ein Bild machen?",
-                 "Ich hätte das gern im Winter", "Draw this as a cartoon"]),
-    ("both", ["Wie würde das bei Nacht aussehen?", "Wie sähe das im Winter aus?", "Wie wäre es mit Schnee?", "How about a version in winter?",
-              "What would it look like in winter?", "Und jetzt bei Nacht", "Was würdest du an dem Zimmer ändern?", "Peux-tu me dessiner ce chat ?",
+                 "Ich hätte das gern im Winter", "Draw this as a cartoon", "Wie würde das bei Nacht aussehen?", "Wie sähe das im Winter aus?",
+                 "Wie wäre es mit Schnee?", "Wie wär's mit Schnee?", "How about a version in winter?", "What would it look like in winter?",
+                 "Was, wenn da statt dem Auto ein Pferd stehen würde?"]),
+    ("both", ["Und jetzt bei Nacht", "Wie hoch würdest du den Turm schätzen?", "How would you sort the things in this picture?", "Was würdest du an dem Zimmer ändern?", "Peux-tu me dessiner ce chat ?",
               "und in 50 jahren, wenn alles zugewachsen ist?", "Steht da irgendwo ein Datum?", ""]),
 ])
 def test_what_a_message_about_a_photo_wants(wanted, texts):
     assert {t: chat_tool.picture_or_words(t) for t in texts} == dict.fromkeys(texts, wanted)
 
 
+def test_words_beside_a_suggested_picture_are_in_the_language_of_the_question():
+    call = "<tool_call>\n<function=bild_erzeugen>\n<parameter=prompt>\na fox\n</parameter>\n</function>\n</tool_call>"
+    for question, words in (("What would you change in this room?", "does not exist yet"), ("Was würdest du an dem Zimmer ändern?", "gibt es noch nicht")):
+        assert words in chat_tool.words_too(call, question)[-1]["content"]
+
+
 @pytest.mark.parametrize("text,said,card,words", [
     ("Was ist das?", "", False, "Ein rotes Quadrat."), ("Mal es als Comic", "", True, ""), ("Was ist das?", "Ein Quadrat. ", True, "Ein Quadrat."),
-    ("Wie sähe das im Winter aus?", "", True, "Ein rotes Quadrat."),
+    ("Wie sähe das im Winter aus?", "", True, ""), ("Und jetzt bei Nacht, with the moon and the stars", "", True, "Ein rotes Quadrat."),
 ])
 def test_a_question_about_a_photo_gets_words(vision_app, tmp_path, text, said, card, words):  # noqa: F811
     llm = vision_app.llm
@@ -534,6 +542,7 @@ def test_a_question_about_a_photo_gets_words(vision_app, tmp_path, text, said, c
         assert all(chat_tool.TOOL_NAME not in n for n in names[1:])
         if card and len(names) == 2:  # the model knows what it has suggested
             assert [m["role"] for m in llm.messages[-1][-2:]] == ["assistant", "tool"]
+            assert "does not exist yet" in llm.messages[-1][-1]["content"]  # in the language of the question
         send(client, cid, "Mal es als Comic")  # the next question has the tool again
         assert chat_tool.TOOL_NAME in [t["function"]["name"] for t in llm.tools[-1]]
 

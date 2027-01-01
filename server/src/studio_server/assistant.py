@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, ContextManager, Coroutine
 
-from . import chat_tool, condense, connections, i18n, note_tool, platform_support, skills, talk
+from . import chat_tool, choices, condense, connections, i18n, note_tool, platform_support, skills, talk
 from .api_tools import ToolsUnsupported
 from .i18n import msg
 from .chat_images import MAX_IMAGES_IN_CONTEXT, TOKENS_PER_IMAGE
@@ -667,15 +667,25 @@ class Assistant:
             out.append(item)
         return out
 
+    def _own_instructions(self, chat: dict[str, Any]) -> str:
+        """What the person has laid down for this chat: persona and project."""
+        if self.context is None:
+            return ""
+        persona = self.context.persona_for(chat) or {}
+        projekt = (self.context.project_for(chat) if self.context.project_for is not None else None) or {}
+        return "\n".join(str(x or "") for x in (persona.get("prompt"), projekt.get("kontext"), projekt.get("stil")))
+
     def _only_suggests(self, run: Run, gen: dict[str, Any], answer: str) -> str:
         """`chat_tool.picture_or_words` for an answer that is nothing but a suggested picture, in a chat with a photo the
         model sees. About every sixth answer about a photo was one, whatever the description of the tool said."""
         if (run.kind != "chat" or run.wrong_tools or not gen.get("images") or answer.strip() or run.stop_async.is_set()
                 or {c.get("name") for c in chat_tool.parse_calls(run.tool_raw)} != {chat_tool.TOOL_NAME}):
             return "picture"
+        return chat_tool.picture_or_words(self._asked(run))
+
+    def _asked(self, run: Run) -> str:
         messages = (self.chats.get(run.chat_id or "") or {}).get("messages") or []
-        question = next((m for m in reversed(messages) if m.get("role") == "user"), {})
-        return chat_tool.picture_or_words(str(question.get("content") or ""))
+        return str(next((m for m in reversed(messages) if m.get("role") == "user"), {}).get("content") or "")
 
     def _with_tools(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Image jobs and fetched skills as tool calls followed by a `tool` result (chat template).
@@ -1414,6 +1424,9 @@ class Assistant:
                     "continued": int(prev.get("continued") or 0) + 1,
                     **{k: True for k in THINKING_NOTES if prev.get(k)},
                 }
+            if cont is None and not run.skills and '"options"' in answer and choices.unwanted(
+                    (self.chats.get(chat_id) or chat).get("messages") or [], self._own_instructions(chat)):
+                answer = choices.as_sentence(answer)
             if guest is not None or self.llm.model_name:
                 # the name above the answer and in exports: a chat can switch models in between
                 stats = {**stats, "model": guest[2] if guest is not None else self.llm.model_name}
@@ -2179,7 +2192,7 @@ class Assistant:
                     gen["tools"] = [t for t in gen["tools"] if t["function"]["name"] != chat_tool.TOOL_NAME] or None
                     if wanted == "both":
                         suggested = run.tool_raw
-                        messages = [*messages, *chat_tool.words_too(suggested)]
+                        messages = [*messages, *chat_tool.words_too(suggested, self._asked(run))]
                     run.tool_raw = ""
                     run.stop.clear()
                     if gen.get("cache") is not None:

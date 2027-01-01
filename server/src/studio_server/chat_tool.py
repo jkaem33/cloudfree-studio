@@ -330,24 +330,43 @@ _MAL = re.compile(r"\b(einmal|noch mal|nochmal|mal (bitte|kurz|eben|genau|was|et
 _PLEADS = re.compile(r"^\W*(kannst|könnt\w*|würdest|magst|can|could|would|will) (du|ihr|you)\b", re.IGNORECASE)
 _WHAT_IF = re.compile(r"\b(würde\w*|wäre\w*|sähe\w*|käme\w*|stünde\w*|wenn|statt|stattdessen|would|could|if|instead|how about|what about)\b",
                       re.IGNORECASE)
+# "How would it look in winter?": the suggested picture is the answer. Words beside it told of a picture that was not there.
+_OTHERWISE = re.compile(
+    r"\b(wie (sähe|käme)\w*|wie wär\w* (es|das|so was|sowas|'s)\b.{0,20}\b(mit|in|im|bei|als)|(wie|was) (würde|könnte)\b.{0,60}\b(aussehen|wirken)|"
+    r"was(,| wäre,?)? wenn|how about|how (would|could) (it|this|that|he|she|they|the|my)\b.{0,60}\blook|what if|what would\b.{0,40}\blook)\b|"
+    r"\bwie wär's mit\b", re.IGNORECASE)
+_SAYS = re.compile(  # "show" and "give" that want words
+    r"\b(zeige?|sage?) (mir|uns)\b,? (mal )?(wo|was|wie|wer|welche\w*|warum)\b|\bgib\b.*\b(titel|namen?|überschrift|text|tipps?|feedback|beschreibung)\b|"
+    r"\bshow (me|us) (where|what|how|who|which|why)\b|\bgive\b.*\b(titles?|names?|caption|text|tips?|feedback|description)\b", re.IGNORECASE)
 
 
 def picture_or_words(text: str) -> str:
     """The model only suggests a picture, although it sees a photo in the chat. What did the person want?
     "picture", "words" (a question about what is there), or "both" if that is not certain."""
     text = _MAL.sub("", _WHAT_THEY_DO.sub("was", text[:2000]))
+    if _SAYS.search(text):
+        return "words"
+    if _OTHERWISE.search(text):
+        return "picture"
     asks, wishes = bool(_ASKS.search(text)), bool(_WISHES.search(text))
     if wishes and (not asks or _PLEADS.match(text)):
         return "picture"
     return "words" if (asks or _TELLS.match(text)) and not wishes and not _WHAT_IF.search(text) else "both"
 
 
-def words_too(raw: str) -> list[dict[str, Any]]:
-    """The suggested pictures stay: the messages for one more round, in which the model also answers in words."""
+_ENGLISH = re.compile(r"\b(the|is|are|and|how|what|where|with|of|would|it|for|you|this|that|there|do|does|to|my)\b", re.IGNORECASE)
+_GERMAN = re.compile(r"\b(der|die|das|ist|sind|und|wie|was|wo|nicht|ein|eine|einen|mit|dem|den|auf|für|ich|du|es|da|zu|im|am|mir)\b|[äöüß]", re.IGNORECASE)
+
+
+def words_too(raw: str, question: str = "") -> list[dict[str, Any]]:
+    """The suggested pictures stay: the messages for one more round, in which the model also answers in words. Their
+    language is that of the question, because the model takes over the language of the last thing it reads."""
+    english, german = len(_ENGLISH.findall(question)), len(_GERMAN.findall(question))
+    lang = None if english == german else "en" if english > german else "de"
     calls = [c for c in parse_calls(raw) if c.get("name") == TOOL_NAME][:MAX_CALLS]
     return [{"role": "assistant", "content": "", "tool_calls": [{"type": "function", "function": {
                 "name": TOOL_NAME, "arguments": c.get("arguments") or {}}} for c in calls]},
-            *({"role": "tool", "content": msg("tool.result.words_too")} for _ in calls)]
+            *({"role": "tool", "content": msg("tool.result.words_too", lang)} for _ in calls)]
 
 
 def clean_call(call: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
