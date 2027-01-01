@@ -207,6 +207,10 @@ def test_what_the_model_drew_differently_comes_bit_by_bit_and_moves_along():
     inner = slice(16, -16), slice(40, -16)
     moved, still = (np.abs(shown[6].astype(int)-other)[inner].mean() for other in (np.roll(start, 12, axis=1), start))
     assert moved < .5*still
+    # the model draws a place anew: the detail of the start picture goes over some frames and not at once
+    place = scene(size, 7)//2+60
+    left = [off(shown, place) for shown in wan_clips.led_over([start//2+60]+[place]*5, start)]
+    assert left[1] > 10 and left[2] > 4 and left[3] < 1
     # another scene right after the first frame: nothing of the start picture is left in it
     other = scene(size, 9)
     assert off(wan_clips.led_over([new]+[other]*3, start)[2], other) < 6
