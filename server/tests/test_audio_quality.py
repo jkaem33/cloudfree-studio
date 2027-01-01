@@ -22,11 +22,16 @@ RATE = 16000
 VOICE = "piper-thorsten"
 
 
+def voice(seconds):
+    """A tone that glides up and down, as a voice does and an instrument does not."""
+    t = np.arange(round(seconds*RATE))/RATE
+    return .4*np.sin(2*np.pi*(220*t + 4*np.sin(2*np.pi*1.3*t)))
+
+
 def words_and_gaps(seconds, word=.4, gap=.1):
     """Tone words with short pauses: (samples, True where a word sounds)."""
-    t = np.arange(seconds*RATE)/RATE
-    sounding = (t % (word+gap)) < word
-    return (.4*np.sin(2*np.pi*220*t)*sounding).astype(np.float32), sounding
+    sounding = (np.arange(seconds*RATE)/RATE % (word+gap)) < word
+    return (voice(seconds)*sounding).astype(np.float32), sounding
 
 
 class Recognizer:
@@ -117,11 +122,12 @@ def test_sentences_whisper_left_out_are_found_in_the_halves(monkeypatch):
     samples[int(5.3*RATE):] = 0
     text, lengths = heard("Ja.", "Ja. Gut so.", *[""]*6)
     assert text == "Ja. Gut so." and sum(lengths[2:4]) == lengths[1] < 11*RATE
-    # nor about one with somebody's breath, for which Whisper invents a sentence. A short word is read
+    # nor about one with somebody's breath or a melody, for which Whisper invents a sentence. A short word is read
     t = np.arange(len(samples)-int(5.3*RATE))/RATE
     breath = np.random.default_rng(1).normal(0, .02, len(t)) * np.sin(np.pi*t/2.5)**2
-    for end, text in ((0, "Ja. Gut so."), (.3, "Ja. Gut so. Nein.")):
-        samples[int(5.3*RATE):] = breath + .4*np.sin(2*np.pi*220*t)*(np.abs(t-9) < end/2)
+    melody = .3*np.sin(2*np.pi*220*2**((t//.3*5 % 12)//1/12)*t)*np.exp(-(t % .3)*6)
+    for sound, text in ((breath, "Ja. Gut so."), (melody, "Ja. Gut so."), (breath + voice(len(t)/RATE)*(np.abs(t-9) < .15), "Ja. Gut so. Nein.")):
+        samples[int(5.3*RATE):] = sound
 
         def writes(part, whole=len(samples)):
             loud = np.count_nonzero(np.abs(part) > .2)/RATE

@@ -9,6 +9,7 @@ import { setShortcut } from '../lib/shortcuts'
 import { anyUnsaved } from '../lib/unsaved'
 import { VIDEO_EVENT, loadVideos, showShelf } from '../state/videos'
 import { filmSeconds, guessClip, nameWith, nextPart, sizeFor } from '../lib/videoDraft'
+import { useVideoProgress } from './VideoList'
 import { VideoMode, type VideoModeProps } from './VideoMode'
 import { VideoNav } from './VideoNav'
 import { ToastProvider } from './ui'
@@ -323,6 +324,22 @@ it('says why a clip waits between two parts, and promises no time', async () => 
   expect(shows('Image generation is paused.')).toBe(true)
   expect(clean(document.body.textContent)).not.toMatch(/ h \d+ min/)
   expect(get('progressbar').getAttribute('aria-valuenow')).toBe('40')
+})
+
+it('counts the time left down until the next percent', () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  try {
+    const half = video({ state: 'running', percent: 80, url: null, poster: null, started_at: new Date(Date.now() - 240_000).toISOString() })
+    const Left = ({ of }: { of: Video }) => String(Math.round(useVideoProgress(of).left ?? -1))
+    const page = render(<Left of={half} />), left = () => document.body.textContent
+    expect(left()).toBe('60')
+    act(() => { vi.advanceTimersByTime(40_000) })
+    expect(left()).toBe('20')
+    act(() => { vi.advanceTimersByTime(30_000) })
+    expect(left()).toBe('-1') // it takes longer: no promise instead of a wrong one
+    page.rerender(<Left of={{ ...half, percent: 90 }} />)
+    expect(left()).toBe('34')
+  } finally { vi.useRealTimers() }
 })
 
 it('asks again when a video changed while the list was on its way', async () => {

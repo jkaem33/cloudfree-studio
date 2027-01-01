@@ -7,6 +7,7 @@ of the next one (`Order`).
 
 A clip from a picture also turns dull and dark after its first frames, because the picture is only the template for all
 of them. The engine can hold its colours (`HOLD_COLOURS`); `steady` takes back what is left and leads over at the joints.
+For the same reason the first frame is not the picture but a new drawing of it, with other details: `led_over`.
 """
 import logging
 from collections import deque
@@ -133,6 +134,71 @@ def steady(frames, start=None):
     return result
 
 
+def _box(field, reach):
+    """The mean of the square around each place."""
+    padded = np.pad(field, ((reach+1, reach), (reach+1, reach)), mode="edge").astype(np.float64).cumsum(0).cumsum(1)
+    side = 2*reach+1
+    return ((padded[side:, side:]-padded[:-side, side:]-padded[side:, :-side]+padded[:-side, :-side])/side**2).astype(np.float32)
+
+
+def _resized(field, size):
+    return np.asarray(Image.fromarray(field.astype(np.float32)).resize((size[1], size[0]), Image.Resampling.BILINEAR))
+
+
+def _taken(field, flow):
+    """`field` read where each place was before (`flow`: how far away, down and right), between the pixels too."""
+    height, width = field.shape[:2]
+    down, right = np.indices((height, width), np.float32)
+    down, right = (down+flow[0]).clip(0, height-1), (right+flow[1]).clip(0, width-1)
+    top, left = np.minimum(down.astype(np.int32), height-2), np.minimum(right.astype(np.int32), width-2)
+    down, right = down-top, right-left
+    if field.ndim == 3:
+        down, right = down[..., None], right[..., None]
+    return ((field[top, left]*(1-right)+field[top, left+1]*right)*(1-down)
+            + (field[top+1, left]*(1-right)+field[top+1, left+1]*right)*down)
+
+
+def _followed(first, now, flow):
+    """Where each place of `now` was in `first` (light at half the size), beginning with the answer for the frame before."""
+    for scale in (8, 4, 2, 1):
+        size = tuple(max(8, side//scale) for side in first.shape)
+        before, after = _resized(first, size), _resized(now, size)
+        part = np.stack([_resized(way, size)/scale for way in flow])
+        for _ in range(2):
+            moved = _taken(before, part)
+            down, right = np.gradient(moved)
+            rest = after-moved
+            a, b, c = _box(down*down, 3)+4, _box(right*right, 3)+4, _box(down*right, 3)
+            y, x = _box(down*rest, 3), _box(right*rest, 3)
+            whole = a*b-c*c
+            part += np.clip(np.stack([(b*y-c*x)/whole, (a*x-c*y)/whole]), -1, 1)
+        part = np.stack([_box(way, 2) for way in part])
+        flow = np.stack([_resized(way, first.shape)*scale for way in part])
+    return flow
+
+
+def led_over(frames, start):
+    """The frames of a clip that begins as exactly this picture: what the model drew differently comes bit by bit.
+
+    The difference moves along with what is seen in the clip, and ends where something new comes into view."""
+    size = frames[0].shape[:2]
+    half = tuple(side//2 for side in size)
+    lights = [_resized(frame.mean(axis=2), half) for frame in frames[:LEAD]]
+    first = frames[0].astype(np.float32)
+    missing = start.astype(np.float32)-first
+    flow, trust = np.zeros((2, *half), np.float32), np.ones(half, np.float32)
+    result = [start]
+    for at in range(1, min(LEAD, len(frames))):
+        flow = _followed(lights[0], lights[at], flow)
+        unlike = _box(np.abs(_taken(lights[0], flow)-lights[at]), 2)
+        trust = np.minimum(trust, _box(np.exp(-(unlike/12)**2), 2))
+        whole = np.stack([_resized(way, size)*2 for way in flow])
+        share = _resized(trust, size)*(1+np.cos(np.pi*at/LEAD))/2
+        shown = frames[at]+_taken(missing, whole)*share[..., None]
+        result.append(np.clip(shown+.5, 0, 255).astype(np.uint8))
+    return result+list(frames[LEAD:])
+
+
 def put_right(frames):
     """(picture or sound, time) of a film as it is read. A clip from before this repair is put right on the way,
     before anybody changes its size. The first picture tells."""
@@ -172,7 +238,8 @@ def mend(clip, output, order, start=None):
         frames = [uncrossed(frame) for frame in made] if mixed else made
         if start is not None:
             with Image.open(start) as image:
-                frames = steady(frames, np.asarray(image.convert("RGB")))
+                picture = np.asarray(image.convert("RGB"))
+            frames = led_over(steady(frames, picture), picture)
         picture_film.write(frames, output, fps, BIT_RATE)
         return output, True
     except (ValueError, OSError, FFmpegError) as exc:

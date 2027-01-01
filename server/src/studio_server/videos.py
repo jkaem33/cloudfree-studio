@@ -73,6 +73,7 @@ TEXT_LENGTHS = {1: (1, 17), 2: (1, 33), 3: (1, 49)}  # 16 frames a second
 START_SIDE = 1600  # twice what a clip needs; a frame of a 4K film is too large for a request to the engine
 STALE = timedelta(days=2)  # an older order does not start by itself any more
 RETRY = (3, 10, 20, 40, 60)
+FINISH = 4  # so many steps does it take to make the pictures of a part after its last step (measured: 45 s of 210)
 REFUSALS = 6  # so often too little memory (about two minutes): the order ends, the next one gets its turn
 
 VIDEO_PROMPT_SYSTEM = (
@@ -256,7 +257,7 @@ class Report(creative.Progress):
             self.row["expected"] = more["estimate"] * len(self.weights)
         if done is not None and total:
             self.row.pop("hold", None)  # not before: a new try can end in the same reason at once
-            share = sum(self.weights[:self.part]) + self.weights[self.part] * min(1, done / total)
+            share = sum(self.weights[:self.part]) + self.weights[self.part] * min(1, done / (total + FINISH))
             self.videos.progress(self.row, share / sum(self.weights))
 
 
@@ -1069,7 +1070,6 @@ class Videos:
             self._shift(row, -sum(row["times"]))  # the time left is reckoned from the work, not from the last start
         elif start:
             start = await asyncio.to_thread(self._readable, lambda source=start: self._small(source, work / "start.png"))
-        weights = self._weights(row)
         for part in range(len(clips), row["parts"]):
             body = creative.Render(
                 name=model.name, sha256=model.sha256, license=model.license, consent=True, prompt=row["prompt"],
@@ -1077,7 +1077,7 @@ class Videos:
                 image=base64.b64encode(start.read_bytes()).decode() if start else None)
             clip = work / f"{part}.mp4"
             try:
-                answer, began = await self._turn(row, body, cancel, part, weights)
+                answer, began = await self._turn(row, body, cancel, part, self._weights(row))
                 await asyncio.to_thread(clip.write_bytes, answer.body)
                 if part + 1 < row["parts"]:
                     start = await asyncio.to_thread(self._last_frame, clip, work / "start.png")
@@ -1135,6 +1135,9 @@ class Videos:
         strength = row.get("strength")
         if strength is None or row.get("start"):
             return [1.0] * row["parts"]
+        first, *later = row.get("times") or (0,)
+        if first and later:  # what this clip took so far says the most
+            return [1.0] + [sum(later) / len(later) / first] * (row["parts"] - 1)
         words, picture = self.pace(row.get("model"), strength)
         return [1.0] + [picture / words if words and picture else strength] * (row["parts"] - 1)
 
