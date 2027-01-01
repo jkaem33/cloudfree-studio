@@ -188,7 +188,7 @@ def test_real_server_context_overflow(backend):
             chunks = list(backend.stream("word " * 2000, 8))
         except RuntimeError as exc:
             print("overflow error:", exc)
-            assert "context" in str(exc).lower()
+            assert "longer than what the model can keep in view" in str(exc)
             return
     # Some builds shorten the prompt instead of rejecting it; Studio then still gets an answer
     print("overflow: no error, chunks:", chunks[-1:] if chunks else None)

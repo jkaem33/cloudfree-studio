@@ -349,6 +349,7 @@ def test_api_manual_unload(client, fake_llm):
         "unload_at": None,
         "last_unload_reason": None,
         "vision": False,
+        "tools": True,
         "mode": None,
         "backend": "custom",
         "cpu_reason": None,

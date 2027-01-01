@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -627,7 +628,8 @@ def test_generate_crash(sd):
     configure(sd.fake, crash_after_step=1)
     with pytest.raises(EngineError) as info:
         _generate(sd)
-    assert "abgestürzt" in str(info.value) or "crashed" in str(info.value)
+    # A name of a signal on macOS and Linux, a code on Windows
+    assert re.search("abgestürzt|crashed|unerwartet aufgehört", str(info.value))
 
 
 def test_cancel_stops_the_process(sd):
@@ -784,6 +786,7 @@ def test_each_model_has_its_own_times(make_app, sd, settings, cat, tmp_path):
     with TestClient(make_app(engine=sd), base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
         studio = c.app.state.studio
         studio.models.cat = cat
+        studio.models.detect = lambda: gpu_hw(12)  # the test models are made for an x64 PC
         c.patch("/api/warteschlange", json={"pausiert": True})
         jid = c.post("/api/jobs", json={"prompt": "ein Leuchtturm"}).json()["id"]
         waits = lambda: c.get(f"/api/jobs/{jid}").json()["expected_seconds"]  # noqa: E731

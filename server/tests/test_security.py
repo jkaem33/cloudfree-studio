@@ -358,7 +358,7 @@ def test_engine_sha256_mismatch_blocks_images(make_app, settings, fake_engine):
     with local(make_app(engine=eng)) as c:
         status = c.get("/api/status").json()
         assert status["engine"]["ready"] is False
-        assert "weicht von der geprüften Fassung" in status["engine"]["detail"]
+        assert "nicht die Fassung, die für Studio geprüft ist" in status["engine"]["detail"]
         assert status["security"]["integrity"]["engine"]["state"] == "abweichend"
         r = c.post("/api/jobs", json={"prompt": "Ein Haus"})
         job = r.json()

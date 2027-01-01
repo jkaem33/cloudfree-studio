@@ -124,7 +124,7 @@ const TESTS = {
       await page.waitForTimeout(300)
       await rows(page, `${where} ${width - less}px`)
     }
-    if ((await page.locator('.feed .tile--failed').count()) !== 1) say(where, 'the failed job has no tile')
+    if ((await page.locator('.feed .failed').count()) !== 1) say(where, 'the failed job has no card')
 
     // the viewer gives the focus to the picture shown last, although its row was not drawn
     await page.locator('.feed [data-image-id]').first().click()

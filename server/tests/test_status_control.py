@@ -401,7 +401,7 @@ def test_prompt_helper_queues_behind_image_job(make_app, fake_engine, fake_llm):
         waits = [d for e, d in events if e == "waiting"]
         assert waits, events
         assert waits[0]["holder"] == "bild"
-        assert waits[0]["reason"] == f"Bildauftrag {job['sheet']} rechnet · Verbessern startet danach"
+        assert waits[0]["reason"] == f"Bildauftrag {job['sheet']} entsteht gerade · Verbessern startet danach"
         assert events[-1][0] == "done" and events[-1][1]["prompt"] == "A lighthouse in fog."
         assert client.get(f"/api/jobs/{job['id']}").json()["state"] == "fertig"
 

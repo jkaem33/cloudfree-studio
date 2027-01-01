@@ -254,7 +254,7 @@ def test_a_long_prompt_leaves_a_shorter_answer_and_a_too_long_one_is_refused(let
     list(letters.stream("x" * 900, 500))
     list(letters.stream("x" * 100, 500))
     assert [limit for _, limit in mlx] == [100, 500]
-    with pytest.raises(ContextFull, match="länger als der Kontext") as full:
+    with pytest.raises(ContextFull, match="länger, als das Modell im Blick behalten kann") as full:
         list(letters.stream("x" * 1200, 500))
     assert full.value.tokens == (1200, 1000)
     assert len(mlx) == 2
@@ -451,12 +451,12 @@ def test_a_community_model_with_such_a_tokenizer_is_not_loaded(tmp_path, monkeyp
         model = MlxBackend(folder)
         (folder / "tokenizer.model").write_bytes(b"rules that nobody has counted")
         if name == "hf-x":
-            with pytest.raises(RuntimeError, match="fehlt die Datei tokenizer.json"):
+            with pytest.raises(RuntimeError, match="Diesem Modell fehlt eine Datei, deshalb kann Studio es nicht prüfen"):
                 model.load()
         for content in (json.dumps(GROWING["replace"]), "[" * 200_000, "{", '{"decoder": {"type": "Fuse", "type": "Fuse"}}'):
             (folder / "tokenizer.json").write_text(content, encoding="utf-8")
             if name == "hf-x":
-                with pytest.raises(RuntimeError, match="Tokenizer dieses Modells"):
+                with pytest.raises(RuntimeError, match="Eine Datei dieses Modells enthält Regeln, die Studio lahmlegen könnten"):
                     model.load()
                 assert not loaded and model.model is None
         (folder / "tokenizer.json").write_text(json.dumps({"normalizer": {"type": "NFC"}}), encoding="utf-8")

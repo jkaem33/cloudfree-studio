@@ -169,7 +169,7 @@ def test_check_reports_incomplete_unreadable_and_invalid_files(tmp_path):
     assert status.models_missing == [
         "qwen_image_2.1_turbo_i8x.ckpt", "qwen_3_vl_8b_instruct_i8x.ckpt", "qwen_image_2.1_vae_f16.ckpt"]
     assert "unvollständig" in status.detail
-    assert "nicht lesbar" in status.detail
+    assert "Studio darf qwen_3_vl_8b_instruct_i8x.ckpt nicht lesen" in status.detail
     assert "keine gültige Modelldatei" in status.detail
     assert status.blocking("entwurf") is not None  # Turbo itself is broken, and it lacks the VAE and the text encoder too
 
