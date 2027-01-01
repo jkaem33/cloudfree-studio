@@ -326,6 +326,40 @@ def test_night_shift_waits_for_the_night_and_can_start_now_or_cancel(night_app, 
         assert client.post("/api/nachtschicht", json={"prompts": [{"prompt": "x", "anzahl": 1}], "start": "nacht"}).status_code == 201
 
 
+def test_undo_of_cancel_all_brings_a_night_shift_back(night_app, settings):
+    """The images of a night shift that wait are among those "Cancel all" takes out of the queue."""
+    from datetime import datetime
+
+    app = night_app(betrieb=quiet_betrieb(settings.home, cooldown_seconds=0, now=lambda: datetime(2026, 12, 16, 14, 0)))
+    app.llm.script = ['{"punkte": 8, "grund": "Gut."}']
+    with open_client(app) as client:
+        ns = nacht(client, start="nacht", prompts=[{"prompt": "A red fox", "anzahl": 3}])
+        ids = [d["job_id"] for d in ns["entwuerfe"]]
+        # one of three: the night shift still waits for the night
+        assert client.delete(f"/api/jobs/{ids[0]}").status_code == 200
+        client.portal.call(app.state.studio.nachtschicht.step)
+        assert phase(client, ns["id"]) == "geplant"
+        assert client.post("/api/jobs/abbrechen", json={"ids": ids}).json()["ids"] == ids[1:]
+        wait_for(lambda: phase(client, ns["id"]) == "abgebrochen")
+        assert "abgebrochen" in client.get(f"/api/nachtschicht/{ns['id']}").json()["hinweis"]
+        client.post("/api/jobs/zuruecklegen", json={"ids": ids})
+        view = client.get(f"/api/nachtschicht/{ns['id']}").json()
+        assert view["phase"] == "geplant" and view["finished_at"] is None and {d["state"] for d in view["entwuerfe"]} == {"wartet"}
+        # one image is made and rated, the others are cancelled: that ends it, and "Undo" goes on again
+        client.patch("/api/warteschlange", json={"pausiert": True})
+        client.post(f"/api/nachtschicht/{ns['id']}/jetzt")
+        client.post("/api/jobs/abbrechen", json={"ids": ids[1:]})
+        client.patch("/api/warteschlange", json={"pausiert": False})
+        wait_for(lambda: phase(client, ns["id"]) == "fertig", timeout=20)
+        assert client.get(f"/api/nachtschicht/{ns['id']}").json()["zahlen"]["auswahl"] == 1
+        client.post("/api/jobs/zuruecklegen", json={"ids": ids[1:]})
+        view = client.get(f"/api/nachtschicht/{ns['id']}").json()
+        assert view["phase"] in ("entwuerfe", "bewerten") and view["zahlen"]["auswahl"] == 0
+        wait_for(lambda: phase(client, ns["id"]) == "fertig", timeout=20)
+        numbers = client.get(f"/api/nachtschicht/{ns['id']}").json()["zahlen"]
+        assert numbers["bewertet"] == numbers["auswahl"] == 3
+
+
 def test_night_shift_validation_and_estimate(night_app):
     app = night_app()
     with open_client(app) as client:

@@ -511,12 +511,24 @@ class Nachtschicht:
         if all(entry.get(k) == v for k, v in new.items()):
             return
         entry.update(new)
-        if ns["phase"] == PLANNED and job["state"] not in (WAITING,):
+        if job["state"] == WAITING and entry in ns["entwuerfe"] and ns["phase"] not in (PLANNED, DRAFTING) \
+                and ns["id"] not in self._cancelled:
+            self._reopen(ns)
+            return
+        if ns["phase"] == PLANNED and job["state"] not in (WAITING, CANCELLED):
             ns["phase"] = DRAFTING
             ns["started_at"] = ns.get("started_at") or now_iso()
         self.store.save(ns)
         if job["state"] in TERMINAL_STATES:
             self.wake()
+
+    def _reopen(self, ns: dict[str, Any]) -> None:
+        """"Undo" put a cancelled image back into the queue: the night shift waits for it again. Ratings stay."""
+        for d in ns["entwuerfe"]:
+            d.pop("auswahl", None)
+        ns.update(phase=DRAFTING if ns.get("started_at") else PLANNED, hinweis=None, rated_at=None, finished_at=None,
+                  gesehen=False, bewertung={"modus": "qwen" if self.studio.llm.vision else "keine"})
+        self._save(ns)
 
     # ---- Steps ------------------------------------------------------------------------
     async def run(self) -> None:
@@ -559,15 +571,15 @@ class Nachtschicht:
         self.store.save(ns)
         self.studio.bus.publish("nachtschicht", self.summary(ns))
 
-    def _finish(self, ns: dict[str, Any], hinweis: str | None) -> None:
-        ns.update(phase=FINISHED, finished_at=now_iso(), hinweis=hinweis)
+    def _finish(self, ns: dict[str, Any], hinweis: str | None, phase: str = FINISHED) -> None:
+        ns.update(phase=phase, finished_at=now_iso(), hinweis=hinweis)
         self._save(ns)
 
     async def advance(self, ns: dict[str, Any]) -> None:
         self._sync(ns)
         drafts = ns["entwuerfe"]
         if ns["phase"] in (PLANNED, DRAFTING):
-            if any(d.get("state") not in (WAITING, None) for d in drafts) and ns["phase"] == PLANNED:
+            if any(d.get("state") not in (WAITING, CANCELLED, None) for d in drafts) and ns["phase"] == PLANNED:
                 ns["phase"] = DRAFTING
                 ns["started_at"] = ns.get("started_at") or now_iso()
             if not all(d.get("state") in TERMINAL_STATES for d in drafts):
@@ -575,7 +587,10 @@ class Nachtschicht:
                 return
             ready = [d for d in drafts if d.get("image_id")]
             if not ready:
-                self._finish(ns, msg("nightshift.no_draft_ready"))
+                if all(d.get("state") == CANCELLED for d in drafts):  # one by one or with "Cancel all"
+                    self._finish(ns, msg("nightshift.cancelled"), CANCELLED)
+                else:
+                    self._finish(ns, msg("nightshift.no_draft_ready"))
                 return
             if not ns.get("finals"):
                 self._finish(ns, None)
