@@ -102,9 +102,16 @@ def test_sentences_whisper_left_out_are_found_in_the_halves(monkeypatch):
     assert text == f"{a} {b} {c} {d}"
     assert lengths[1] + lengths[2] == len(samples) and lengths[3] + lengths[4] == lengths[1]
     assert not sounding[lengths[1]] and not sounding[lengths[3]]
-    # slow speech has few words: the halves say nothing more, so the whole stays, and so it does if a half only repeats itself
-    assert heard("Ja. Gut so.", "Ja.", "Gut, so.") == ("Ja. Gut so.", [len(samples), *lengths[1:3]])
-    assert heard("Ja. Gut so.", "Ja.", "[Spring] " * 30)[0] == "Ja. Gut so."
+    # the halves say nothing more, but one of their halves does
+    text, all_lengths = heard(d, "", d, a, b, "", "Hund.")
+    assert text == f"{a} {b} {d}" and all_lengths[:5] == lengths and sum(all_lengths[5:]) == lengths[2]
+    # slow speech has few words: nothing says more, so the whole stays, and so it does if a half only repeats itself
+    assert heard("Ja. Gut so.", "Ja.", "Gut, so.", "", "Ja.", "Gut.", "so.") == ("Ja. Gut so.", all_lengths)
+    assert heard("Ja. Gut so.", "Ja.", "[Spring] " * 30, *[""]*4)[0] == "Ja. Gut so."
+    # and a slow computer does not read again
+    with monkeypatch.context() as slow:
+        slow.setattr(audio_worker, "PATIENCE", -1)
+        assert heard(d) == (d, [len(samples)])
     # nothing is asked about a half without a voice
     samples[6*RATE:] = 0
     text, lengths = heard("Ja.", "Ja. Gut so.", "", "")
@@ -133,18 +140,27 @@ def test_people_are_numbered_in_the_order_they_speak():
     assert [t["speaker"] for t in found] == [1, 2, 1]
 
 
-def test_a_question_before_an_empty_line_keeps_its_mark(monkeypatch, tmp_path):
+def test_a_voice_stops_after_a_paragraph_and_after_each_entry_of_a_list(monkeypatch, tmp_path):
     read = []
-    voice = SimpleNamespace(language="de", generate=lambda text, speed: read.append(text) or SimpleNamespace(sample_rate=RATE, samples=np.zeros(9)))
+    voice = SimpleNamespace(language="de", sample_rate=RATE, generate=lambda text, speed: read.append(text) or SimpleNamespace(samples=np.ones(RATE)))
     monkeypatch.setattr(audio_worker, "Voice", lambda *_: voice)
     (tmp_path/"voice.onnx").touch()
-    text = "Kommst du mit?\n\nIch freue mich!  \n \n\nEin Titel\n\nBis dann."
-    audio_worker.synthesize(None, None, {"text": text, "speed": 1, "unpacked": str(tmp_path)})
-    audio_worker.synthesize(None, None, {"text": text.replace("\n", "\r\n"), "speed": 1, "unpacked": str(tmp_path)})
-    assert read == ["Kommst du mit?\nIch freue mich!\nEin Titel\n\nBis dann."] * 2
-    # and the text is written out as a person would read it
-    audio_worker.synthesize(None, None, {"text": "- 6 Decken\n\n- am 14. Juni", "speed": 1, "unpacked": str(tmp_path)})
-    assert read[2] == "6 Decken.\nam vierzehnten Juni."
+
+    def said(text, speed=1):
+        """What the voice reads in one go, and the seconds of silence between that."""
+        read.clear()
+        with wave.open(io.BytesIO(audio_worker.synthesize(None, None, {"text": text, "speed": speed, "unpacked": str(tmp_path)}))) as wav:
+            sound = np.frombuffer(wav.readframes(wav.getnframes()), "<i2")
+        edges = np.flatnonzero(np.diff(np.concatenate([[0], sound != 0, [0]])))
+        return list(read), [round(float(gap), 2) for gap in (edges[2::2]-edges[1:-1:2])/RATE]
+
+    # Each paragraph on its own: before an empty line a question would lose its mark, and with it the tone
+    text = "Kommst du mit?\n\nIch freue mich! Sehr.  \n \n\nEin Titel\n\n---\n\nBis\ndann."
+    paragraphs = ["Kommst du mit?", "Ich freue mich! Sehr.", "Ein Titel", "Bis\ndann."], [.4, .4, .4]
+    assert said(text) == said(text.replace("\n", "\r\n")) == said(f"\n{text}\n\n") == paragraphs
+    # the text is written out as a person would read it, and a list is read entry by entry
+    assert said("Einkauf:\n- 6 Decken\n- am 14. Juni", speed=2) == (["Einkauf:\n6 Decken.", "am vierzehnten Juni."], [.1])
+    assert said("Er rief „Komm!“\nUnd ging.\n\n") == (["Er rief „Komm!“", "Und ging."], [.2])
 
 
 def test_silence_and_invented_closing_lines_are_left_out(client, monkeypatch):
