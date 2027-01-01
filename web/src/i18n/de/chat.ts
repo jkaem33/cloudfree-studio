@@ -527,7 +527,7 @@ export const chat: Shape<typeof en> = {
     indexLabel: 'Ordner einlesen',
     indexHint: 'Einen neuen Ordner liest Studio gleich. Neue und geänderte Dateien darin liest es später von selbst, wenn der Computer gerade nichts anderes tut.',
     folders: 'Freigegebene Ordner',
-    foldersHint: 'Der Chat kann aus deinen Dateien antworten: PDF, Word, Excel, PowerPoint und Text. Alles bleibt auf diesem Computer.',
+    foldersHint: 'Der Chat kann aus deinen Dateien antworten: PDF, Word, Excel, PowerPoint, LibreOffice, RTF, Text und Tabellen (CSV). Alles bleibt auf diesem Computer.',
     rescan: 'Neu durchsehen',
     rescanToast: 'Cloudfree Studio sieht die Ordner neu durch.',
     readNow: 'Jetzt einlesen',

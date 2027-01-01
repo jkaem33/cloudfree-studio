@@ -441,7 +441,7 @@ export function KnowledgeSection({
                       {f.fehler > 0 && <span className="is-warn"> · {t('chat.knowledge.unreadableCount', { count: f.fehler })}</span>}
                       {!!f.uebersprungen && <span className="is-warn"> · {t('chatMore.folders.skipped', { count: f.uebersprungen })}</span>}
                       {!!f.andere && <> · {t('chatMore.folders.otherFormats', { count: f.andere })}</>}
-                      {!!f.other_office && <>. {t('chatMore.folders.saveAs', { count: f.other_office })}</>}
+                      {!!f.other_office && <>. {t(f.other_office === f.andere ? 'chatMore.folders.saveAll' : 'chatMore.folders.saveAs', { count: f.other_office })}</>}
                     </span>
                   )}
                   {f.gesperrt && !f.fehlt && <span className="kn-folder__meta is-warn">{t(f.ersetzt ? 'chatMore.folders.replaced' : 'chatMore.folders.noAccess')}</span>}

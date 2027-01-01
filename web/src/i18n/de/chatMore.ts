@@ -40,7 +40,7 @@ export const chatMore: Shape<typeof en> = {
   plus: {
     label: 'Hinzufügen',
     title: 'Datei anhängen und mehr. Im Feld öffnet / die Befehle.',
-    attachHint: 'PDF, Word, Excel, PowerPoint, Text',
+    attachHint: 'PDF, Word, Excel, PowerPoint, LibreOffice, Text',
     attachHintVision: 'auch ins Fenster ziehen',
     helperHint: 'macht aus deiner Idee einen genauen Text für ein Bild',
     own: 'Eigenes einbeziehen',
@@ -84,6 +84,7 @@ export const chatMore: Shape<typeof en> = {
     enterprise: 'Im Enterprise-Modus lassen sich keine Ordner freigeben: Cloudfree Studio liest dort nichts außerhalb des verschlüsselten Laufwerks.',
     skipped: { one: '1 weitere Datei wird nicht durchsucht (Grenze erreicht)', other: '{count} weitere Dateien werden nicht durchsucht (Grenze erreicht)' },
     otherFormats: { one: '1 Datei in einem anderen Format', other: '{count} Dateien in anderen Formaten' },
+    saveAll: { one: 'Speichere sie als .docx, .xlsx, .pptx oder PDF, dann liest Studio sie.', other: 'Speichere sie als .docx, .xlsx, .pptx oder PDF, dann liest Studio sie.' },
     saveAs: { one: '1 davon könnte Studio lesen: Speichere sie als .docx, .xlsx, .pptx oder PDF.', other: '{count} davon könnte Studio lesen: Speichere sie als .docx, .xlsx, .pptx oder PDF.' },
     noAccess: 'Kein Zugriff auf diesen Ordner oder einen Teil davon. Was schon gelesen ist, bleibt auffindbar. Prüfe die Zugriffsrechte des Ordners.',
     replaced: 'Hier wird nichts mehr gelesen: Der Ordner ist jetzt versteckt, oder an seiner Stelle steht eine Verknüpfung zu einem anderen Ort. Entferne ihn hier und gib den richtigen wieder frei.',

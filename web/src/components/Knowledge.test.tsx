@@ -6,6 +6,7 @@ import type { Settings } from '../api/types'
 import { KnowledgeSection } from './Knowledge'
 import { LocalApiSection } from './LocalApiSection'
 import { ToastProvider } from './ui'
+import { setLang } from '../i18n'
 
 /* Settings › Knowledge and Local API: what a mode forbids is off with a reason, skipped files are named. */
 
@@ -53,11 +54,27 @@ it('switches the folder controls off in Enterprise and says why', async () => {
 })
 
 it('names skipped files, other formats and missing access per folder', async () => {
-  await show(section, 'standard', { uebersprungen: 2200, andere: 1, other_office: 1, gesperrt: true })
+  await show(section, 'standard', { uebersprungen: 2200, andere: 4, other_office: 1, gesperrt: true })
   expect(button('Add folder').disabled).toBe(false)
   expect(host.textContent).toContain('2,200 more files are not searched')
-  expect(host.textContent).toContain('1 file in another format. Studio could read 1 of them: save it as .docx')
+  expect(host.textContent).toContain('4 files in other formats. Studio could read 1 of them: save it as .docx')
   expect(host.textContent).toContain('No access to this folder')
+})
+
+it.each([
+  ['en', 1, '1 file in another format. Save it as .docx, .xlsx, .pptx or PDF, then Studio reads it.'],
+  ['en', 3, '3 files in other formats. Save them as .docx, .xlsx, .pptx or PDF, then Studio reads them.'],
+  ['de', 1, '1 Datei in einem anderen Format. Speichere sie als .docx, .xlsx, .pptx oder PDF, dann liest Studio sie.'],
+] as const)('says in one go what to do with files in other formats when that helps all of them (%s, %i)', async (lang, n, text) => {
+  setLang(lang, { persist: false })
+  await show(section, 'standard', { andere: n, other_office: n })
+  expect(host.textContent).toContain(text)
+  setLang('en', { persist: false })
+})
+
+it('names the kinds of files it reads', async () => {
+  await show(section, 'standard')
+  for (const kind of ['PDF', 'LibreOffice', 'RTF', 'tables (CSV)']) expect(host.querySelector('.set-row__hint')!.textContent).toContain(kind)
 })
 
 it('says how far a folder is read, and reads the rest on a click', async () => {

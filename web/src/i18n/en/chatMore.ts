@@ -38,7 +38,7 @@ export const chatMore = {
   plus: {
     label: 'Add',
     title: 'Attach a file and more. In the field, / opens the commands.',
-    attachHint: 'PDF, Word, Excel, PowerPoint, text',
+    attachHint: 'PDF, Word, Excel, PowerPoint, LibreOffice, text',
     attachHintVision: 'or drop it on the window',
     helperHint: 'turns your idea into an exact text for a picture',
     own: 'Bring in something of yours',
@@ -82,6 +82,7 @@ export const chatMore = {
     enterprise: 'Folders cannot be shared in the Enterprise mode: Cloudfree Studio reads nothing outside the encrypted drive there.',
     skipped: { one: '1 more file is not searched (limit reached)', other: '{count} more files are not searched (limit reached)' },
     otherFormats: { one: '1 file in another format', other: '{count} files in other formats' },
+    saveAll: { one: 'Save it as .docx, .xlsx, .pptx or PDF, then Studio reads it.', other: 'Save them as .docx, .xlsx, .pptx or PDF, then Studio reads them.' },
     saveAs: { one: 'Studio could read 1 of them: save it as .docx, .xlsx, .pptx or PDF.', other: 'Studio could read {count} of them: save them as .docx, .xlsx, .pptx or PDF.' },
     noAccess: 'No access to this folder or a part of it. What was read before stays searchable. Check the folder permissions.',
     replaced: 'Nothing in here is read any more: the folder is hidden now, or a link to another place stands where it was. Remove it here and share the right one again.',

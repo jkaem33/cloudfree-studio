@@ -554,7 +554,7 @@ export const chat = {
     indexLabel: 'Read folders',
     indexHint: 'Studio reads a new folder right away. New and changed files in it are read later on their own, while the computer is not busy with anything else.',
     folders: 'Shared folders',
-    foldersHint: 'The chat can answer from your files: PDF, Word, Excel, PowerPoint and text. Everything stays on this computer.',
+    foldersHint: 'The chat can answer from your files: PDF, Word, Excel, PowerPoint, LibreOffice, RTF, text and tables (CSV). Everything stays on this computer.',
     rescan: 'Look through again',
     rescanToast: 'Cloudfree Studio is looking through the folders again.',
     readNow: 'Read now',
