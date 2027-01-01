@@ -198,6 +198,11 @@ def _sound(video_id: str, data: Any) -> dict[str, Any] | None:
     return filled(row, {"title": "", "prompt": "", "created_at": ""})
 
 
+def _whole(row: dict[str, Any]) -> bool:
+    """A finished video with all that was ordered: one that ended early has a note that says so."""
+    return row["state"] == DONE and not row.get("note")
+
+
 def first_words(text: str, most: int = NAME) -> str:
     """A title from the description: its first few words."""
     line = " ".join(text.split())
@@ -315,11 +320,14 @@ class Videos:
             return None
 
     def _tidy(self) -> None:
-        """Pictures and songs that were sent more than a day ago: an order has its own copy."""
+        """Pictures and songs that were sent more than a day ago: an order has its own copy. And the parts of whole clips."""
         for left in self.root.glob("*.upload"):
             with contextlib.suppress(OSError):
                 if time.time() - left.stat().st_mtime > 86400:
                     left.unlink()
+        for ident in {left.name.partition(".")[0] for left in self.root.glob("*.part")}:
+            if (row := self.rows.get(ident)) and row["kind"] == "clip" and _whole(row):
+                self._drop_parts(row)
 
     def _after_restart(self, row: dict[str, Any]) -> None:
         """What was waiting goes on. What brought Studio down twice does not, and neither does an old order."""
@@ -1044,9 +1052,12 @@ class Videos:
         return self.settings.work_dir
 
     def _parts(self, row: dict[str, Any]) -> list[Path]:
-        """The finished parts of a clip, without a gap. What was not written down with its time does not count."""
+        """The finished parts of a clip, without a gap. What was not written down with its time does not count, and neither does
+        what lies beside a whole one: 4.0.1 makes a clip that waited here from the start and leaves them there."""
         found: list[Path] = []
-        while row["kind"] == "clip" and len(found) < min(len(row.get("times") or ()), row["parts"]) and self.path(row, f".{len(found)}.part").is_file():
+        if row["kind"] != "clip" or _whole(row):
+            return found
+        while len(found) < min(len(row.get("times") or ()), row["parts"]) and self.path(row, f".{len(found)}.part").is_file():
             found.append(self.path(row, f".{len(found)}.part"))
         return found
 

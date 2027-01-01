@@ -6,6 +6,7 @@ import errno
 import io
 import json
 import os
+import shutil
 import threading
 import time
 import wave
@@ -17,10 +18,10 @@ from types import SimpleNamespace
 import av
 import numpy as np
 import pytest
-from conftest import wait_for
 from fastapi import Response
 from PIL import Image
 
+from conftest import wait_for
 from studio_server import backup, creative, enterprise, film, i18n, picture_film, platform_support, temporal, videos
 
 pytestmark = pytest.mark.usefixtures("on_mac")
@@ -319,6 +320,22 @@ def left_behind(area, **more):
         "times": [300, 200], **more}), encoding="utf-8")
     studio.load()
     return ident
+
+
+def test_a_clip_that_an_earlier_version_finished_is_whole(area):
+    """4.0.1 makes a clip that waited between two parts from the start, and leaves the parts beside it."""
+    root = area.app.state.studio.videos.root
+    root.mkdir(parents=True, exist_ok=True)
+    clip(root / f"{'b' * 16}.mp4", 145)
+    made = {"state": "done", "error": None, "suffix": ".mp4", "finished_at": videos.now_iso()}
+    ident = left_behind(area, **made)
+    assert not list(root.glob("*.part"))
+    for part in (0, 1):
+        shutil.copy(root / f"{ident}.mp4", root / f"{ident}.{part}.part")
+    assert listed(area)["videos"][0]["state"] == "done" and not listed(area)["videos"][0]["unfinished"]
+    assert area.post(f"{videos.ENDPOINT}/{ident}/again?finish=true").status_code == 409
+    left_behind(area, **made, note="Nur 2 von 3 Teilen sind fertig: Kaputt")  # one that ended early keeps them
+    assert listed(area)["videos"][0]["unfinished"] and len(list(root.glob("*.part"))) == 2
 
 
 def test_two_clicks_make_a_clip_go_on_once(area):
