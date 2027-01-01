@@ -54,6 +54,7 @@ LOOK_BYTES = 16 * 1024**2  # after so much written, look at the free space again
 TITLE_MAX = 120
 
 _CONVERSATIONS = re.compile(r"conversations(?:[-_]\d+)?\.json", re.I)
+_OWN_CHAT = re.compile(r"(?:^|/)chats/[0-9a-f]{16,32}\.(?:json|md)$")  # export.py
 # belong to an export and hold no chats
 _NO_CHATS = re.compile(r"(?:users?|projects|memories|message_feedback|shared_conversations|model_comparisons|cloudfree-backup|"
                        r"export_manifest|user_settings)\.json|(?:readme|liesmich|license)(?:\.\w+)?", re.I)
@@ -616,10 +617,13 @@ class Work:
                 raise zipfile.BadZipFile
             files = [e for e in entries if "__MACOSX" not in e.filename and not e.filename.rpartition("/")[2].startswith(".")]
             base = {id(e): e.filename.rpartition("/")[2] for e in files}
-            chosen = [e for e in files if _CONVERSATIONS.fullmatch(base[id(e)])]
+            own = [e for e in files if _OWN_CHAT.search(e.filename)]
+            # Whatever else Studio's own archive holds was sent in a chat, or it describes a picture or a clip
+            looked = own if any(e.filename.endswith(".json") for e in own) else files
+            chosen = [e for e in looked if _CONVERSATIONS.fullmatch(base[id(e)])]
             if not chosen:
-                jsons = {e.filename.lower().removesuffix(".json") for e in files if e.filename.lower().endswith(".json")}
-                chosen = [e for e in files if not _NO_CHATS.fullmatch(base[id(e)]) and (
+                jsons = {e.filename.lower().removesuffix(".json") for e in looked if e.filename.lower().endswith(".json")}
+                chosen = [e for e in looked if not _NO_CHATS.fullmatch(base[id(e)]) and (
                     e.filename.lower().endswith(".json") and not re.search(r"(?:^|/)(?:images|bilder)/", e.filename)
                     or e.filename.lower().endswith((".md", ".markdown")) and e.filename.lower().rpartition(".")[0] not in jsons)]
             left = [e for e in files if e not in chosen]

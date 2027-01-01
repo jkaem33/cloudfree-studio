@@ -212,9 +212,13 @@ def test_the_chats_of_an_archive(tmp_path):
     own = {"id": "a" * 32, "title": "Eigener", "auto_title": False, "created_at": "2026-01-01T00:00:00.000Z", "updated_at": "2026-01-02T00:00:00.000Z",
            "messages": [{"role": "user", "content": "Hi", "documents": [{"name": "a.pdf"}]}, {"role": "assistant", "content": "Ja", "stats": {"model": "M"}}]}
     chats, skipped, _ = scan(tmp_path, packed({f"chats/{'a' * 32}.json": own, f"chats/{'a' * 32}.md": "# Eigener\n\n## Du\n\nHi",
-                                               "images/i1.json": {"prompt": "x"}, "README.txt": "x", "notizen.md": "# Nur Text"}), "studio-export.zip")
-    assert [(c["key"], c["source"]) for c in chats] == [("a" * 32, "studio")] and chats[0]["messages"][1]["model"] == "M"
-    assert skipped == [{"reason": "unknown", "title": "notizen"}]
+                                               f"chats/{'b' * 32}.md": "# Nur Text\n\n## Du\n\nHallo", "images/i1.json": {"prompt": "x"}, "README.txt": "x",
+                                               # what was sent in the chats, and a clip: none of it is a chat
+                                               "dateien/Eigener/conversations.json": [PLAIN], "dateien/Eigener/daten.json": {"a": 1},
+                                               "dateien/Eigener/interview.md": "**Frage:** Wer?\n\n**Antwort:** Ich.", "videos/Boot.json": {"title": "Boot"}}),
+                              "studio-export.zip")
+    assert [(c["key"], c["source"]) for c in chats][0] == ("a" * 32, "studio") and chats[0]["messages"][1]["model"] == "M"
+    assert [c["title"] for c in chats] == ["Eigener", "Nur Text"] and not skipped
 
 
 # ---- Limits ------------------------------------------------------------------------------------

@@ -544,6 +544,7 @@ def test_export_takes_the_files_of_the_chats_and_the_videos_along(client, settin
     readme = zf.read("LIESMICH.txt").decode()
     assert "Dateien und Fotos aus den Chats: 5 (" in readme and "Videos: 1 (" in readme and "nicht ausgewählt" not in readme
     assert "nur den Text aufgehoben, er steht im Chat:\n- Vertrag.txt\n" in readme
+    assert "stehen auch frühere Antworten und frühere Fassungen von Fragen" in readme
     assert "Storyboards" in readme and "Einstellungen > Sicherung" in readme
 
     small = zipfile.ZipFile(io.BytesIO(client.get("/api/export?dateien=false&videos=false").content))

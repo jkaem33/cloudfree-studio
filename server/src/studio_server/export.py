@@ -67,11 +67,13 @@ i18n.register({
     "export.readme": {
         "en": "Cloudfree Studio export from {stamp}\n\n"
               "Chats: {chats} (chats/*.json to restore, chats/*.md to read)\n"
+              "The .json files of the chats also hold earlier answers and earlier versions of questions you changed.\n"
               "Files and photos from the chats: {files} ({files_dir}/, one folder for each chat)\n"
               "Images: {images} ({dir}/*.png, metadata in {dir}/*.json)\n"
               "Videos: {videos} (videos/, metadata in videos/*.json)\n\n",
         "de": "Cloudfree-Studio-Export vom {stamp}\n\n"
               "Chats: {chats} (chats/*.json zum Wiederherstellen, chats/*.md zum Lesen)\n"
+              "In den .json-Dateien der Chats stehen auch frühere Antworten und frühere Fassungen von Fragen, die du geändert hast.\n"
               "Dateien und Fotos aus den Chats: {files} ({files_dir}/, ein Ordner je Chat)\n"
               "Bilder: {images} ({dir}/*.png, Metadaten in {dir}/*.json)\n"
               "Videos: {videos} (videos/, Metadaten in videos/*.json)\n\n",
