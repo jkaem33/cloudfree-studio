@@ -23,6 +23,7 @@ import math
 import secrets
 import threading
 import time
+import traceback
 from contextlib import ExitStack, aclosing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -2184,6 +2185,9 @@ class Assistant:
             raise
         except Exception as exc:  # noqa: BLE001
             detail = isinstance(exc, FileNotFoundError) and self.missing_model and self.missing_model() or _error_text(exc)
+            # The kind and the places in the code: the text of an error could quote the chat
+            log.warning("No answer (%s): %s at %s", run.kind, type(exc).__name__, " < ".join(
+                f"{Path(f.filename).name}:{f.lineno}" for f in reversed(traceback.extract_tb(exc.__traceback__)[-6:])))
             if interrupted is not None:
                 interrupted("".join(answer), "".join(thought), detail)
             error: dict[str, Any] = {"detail": detail}

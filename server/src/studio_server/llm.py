@@ -636,7 +636,8 @@ class MlxBackend:
         end = self._thinking_end() if in_thinking else None
         if end is None:
             return None
-        turn = set(getattr(self.tokenizer, "eos_token_ids", None) or ())
+        ends = getattr(self.tokenizer, "eos_token_ids", None)  # in image mode a tokenizer of transformers: one number, not a set
+        turn = {ends} if isinstance(ends, int) else set(ends or ())
         turn |= {ids[0] for mark in (IM_END, "<|endoftext|>") if len(ids := self._encode(mark)) == 1}
         return ThinkingFirst(end, sorted(turn - {end})) if turn - {end} else None
 
@@ -876,11 +877,13 @@ class MlxBackend:
         images = list(images or [])
         # A held mlx-lm cache no longer fits. The one of mlx-vlm counts again after a whole answer
         self.session = None
-        held, self.seen = self.seen, None
-        if held is not None and cache is not None:
-            prompt, held = self._after_seen(prompt, images, cache, held)
-        else:
-            held = None
+        held = None
+        if cache is not None:
+            held, self.seen = self.seen, None
+            if held is not None:
+                prompt, held = self._after_seen(prompt, images, cache, held)
+        # else a title or a hint beside the chat: what was read of the chat stays. mlx-vlm works out the positions of the
+        # pictures anew when it goes on from there
         # mlx-vlm puts the tokens of the images in later, so they are only estimated here
         room = self.room(len(self._encode(prompt)) + TOKENS_PER_IMAGE * len(images or []))
         kwargs: dict[str, Any] = {

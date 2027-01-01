@@ -40,17 +40,17 @@ i18n.register({
         "en": (
             "Creates an image in Cloudfree Studio ({model}, {time}) from an English "
             "prompt; the image appears in the chat and in the gallery. Only call it when the user "
-            "explicitly wants an image, photo or illustration, not for questions about images. Never call "
-            "it for a question, a choice, buttons or a list: they belong in your answer as text. "
-            "At most 4 calls per answer. Write nothing after the call: Cloudfree Studio reports the "
+            "explicitly wants a new image, photo or illustration, not for questions about images or an attached "
+            "photo: answer those in words. Never call it for a question, a choice, buttons or a list: they "
+            "belong in your answer as text. At most 4 calls per answer. Write nothing after the call: Cloudfree Studio reports the "
             "result itself."
         ),
         "de": (
             "Erzeugt in Cloudfree Studio ein Bild ({model}, {time}) aus einem englischen "
             "Prompt; das Bild erscheint im Chat und in der Galerie. Nur aufrufen, wenn der Nutzer "
-            "ausdrücklich ein Bild, Foto oder eine Illustration haben will, nicht bei "
-            "Fragen über Bilder. Nie aufrufen für eine Frage, eine Auswahl, Auswahlknöpfe oder eine Liste: "
-            "Die gehören als Text in deine Antwort. Höchstens 4 Aufrufe pro Antwort. Nach dem Aufruf nichts mehr schreiben: "
+            "ausdrücklich ein neues Bild, Foto oder eine Illustration haben will, nicht bei "
+            "Fragen über Bilder oder ein angehängtes Foto: Die beantwortest du mit Worten. Nie aufrufen für "
+            "eine Frage, eine Auswahl, Auswahlknöpfe oder eine Liste: Die gehören als Text in deine Antwort. Höchstens 4 Aufrufe pro Antwort. Nach dem Aufruf nichts mehr schreiben: "
             "Cloudfree Studio meldet das Ergebnis selbst."
         ),
     },

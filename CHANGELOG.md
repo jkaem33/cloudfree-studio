@@ -60,6 +60,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **A chat model that hangs** no longer blocks Studio: it is ended and started again, the answer comes by itself where possible, and Stop always works. On a Mac, where the model cannot be ended, the chat says what helps.
 - **When the disk is full**, a finished answer stays in the chat and is saved by itself once there is space again.
 - **With a photo in the chat**, the model can still make pictures, suggest notes and use skills and connections.
+- **Thinking about a photo on a Mac** ended with an error ("'int' object is not iterable") instead of an answer. The next question about the same photo is answered at once, because the photo is no longer read again.
 - **The next answer begins sooner** in long chats: on Windows and Linux the model read the whole chat again when a minute had passed, on a Mac this happened in chats with a photo.
 - **Typing in a very long chat** is as quick as in a new one, and such a chat shows its end at once.
 - **If Studio itself stops during an answer**, the chat says so within a second and says what is saved.

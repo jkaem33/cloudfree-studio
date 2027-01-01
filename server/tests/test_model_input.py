@@ -483,6 +483,12 @@ def test_a_question_after_a_picture_goes_on_from_there(letters, mlx):
     assert not letters.commit_cache("c2", "k1") and letters.commit_cache("c1", "k1")
     # the answer and what the model thought before it stay as they were read
     assert ask("ALLES" + question, "k1") == "FOTO" + "a" + question
+    # the title and the questions Studio suggests are written in between, without a cache: the chat is not read again after them
+    ask("FOTO", None)
+    letters.commit_cache("c1", "k1")
+    list(letters.stream("TITEL", 20))
+    assert mlx[-1][0] == "TITEL" and letters.seen.key == "k1"
+    assert ask("ALLES" + question, "k1").startswith("FOTO")
     # not confirmed (stopped, a call of a tool), another history, another picture, or a prompt that ends differently: all of it
     assert ask("ALLES" + question, "k1") == "ALLES" + question
     for prompt, key, images in (("ALLES" + question, "k2", ("a.png",)), ("ALLES" + question, "k1", ("b.png",)), ("ALLES", "k1", ("a.png",))):

@@ -166,6 +166,14 @@ def test_load_error_is_reported_in_german(client, fake_llm):
     assert client.get("/api/status").json()["llm"]["state"] == "unloaded"
 
 
+def test_an_error_while_answering_leaves_its_place_in_the_log(client, fake_llm, caplog):
+    fake_llm.fail_load = TypeError("Herzdiagnose")
+    chat = client.post("/api/chats").json()
+    assert send(client, chat["id"], "Hallo")[-1][0] == "error"
+    lines = [r.getMessage() for r in caplog.records if "No answer" in r.getMessage()]
+    assert len(lines) == 1 and "TypeError at conftest.py:" in lines[0] and "Herzdiagnose" not in lines[0]
+
+
 def test_prompt_helper_streams_and_returns_prompt(client, fake_llm, settings):
     fake_llm.script = ["A red fox ", "in fresh snow, ", "golden hour."]
     with client.stream("POST", "/api/prompt-helper", json={"idea": "Fuchs im Schnee"}) as r:

@@ -500,6 +500,16 @@ def test_only_an_open_thinking_is_ended(backend, monkeypatch):  # noqa: F811
     assert backend._thinking_first(True) is None
 
 
+@pytest.mark.parametrize("ends", [SPECIAL["<|im_end|>"], 77, {77}, [77, 78], None])
+def test_image_mode_names_the_end_of_a_turn_as_one_number(ends):
+    """A tokenizer of transformers makes `eos_token_ids` out of `eos_token`: a single number."""
+    b = MlxBackend(Path("model"))
+    b.tokenizer, b.mode = Letters(), "vision"
+    b.tokenizer.eos_token_ids = ends
+    named = {ends} if isinstance(ends, int) else set(ends or ())
+    assert set(b._thinking_first(True).turn) == {SPECIAL["<|im_end|>"], *named}
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("level", ["full", "short"])
 async def test_an_mlx_model_that_stops_in_its_thinking_still_answers(backend, monkeypatch, level):  # noqa: F811
