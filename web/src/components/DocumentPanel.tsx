@@ -469,23 +469,45 @@ const BLOCK_LINES = 200
 const MARKDOWN_MAX = 300_000
 const LAID_OUT_MAX = 600_000
 
-/** The text of a file or a page in blocks; the one with the passage stands out. */
-function inBlocks(text: string, passage?: KnowledgePassage): { text: string; mark: boolean }[] {
-  const lines = text.split(/\r\n?|\n/)
-  const at = passage && passageLines(lines, passage)
-  const cuts = new Set([...(at ? [at[0], at[1] + 1] : []), lines.length])
-  for (let i = 0; i < lines.length; i += BLOCK_LINES) cuts.add(i)
-  return [...cuts].sort((a, b) => a - b).slice(0, -1).map((from, i, all) => (
-    { text: lines.slice(from, all[i + 1] ?? lines.length).join('\n'), mark: !!at && from >= at[0] && from <= at[1] }))
+interface TextPart {
+  text: string
+  /** `dp-mark` stands out; `dp-spot` only says where the passage was: it is not there any more. */
+  className?: 'dp-mark' | 'dp-spot'
 }
 
-/** Scrolls to the passage once it is drawn. */
-function usePassage(box: React.RefObject<HTMLElement | null>, passage: KnowledgePassage | undefined, drawn: unknown) {
+/** The text of a file or a page in blocks; the one with the passage stands out. `gone`: the passage is not in it. */
+function inBlocks(text: string, passage?: KnowledgePassage): { parts: TextPart[]; gone: boolean } {
+  const lines = text.split(/\r\n?|\n/)
+  const at = passage ? passageLines(lines, passage) : null
+  const gone = !!passage && !at && !!shortQuote(passage.text)
+  const old = gone && passage?.zeile ? Math.min(passage.zeile, lines.length) - 1 : -1
+  const cuts = new Set([...(at ? [at[0], at[1] + 1] : []), ...(old > 0 ? [old] : []), lines.length])
+  for (let i = 0; i < lines.length; i += BLOCK_LINES) cuts.add(i)
+  const parts = [...cuts].sort((a, b) => a - b).slice(0, -1).map((from, i, all): TextPart => ({
+    text: lines.slice(from, all[i + 1] ?? lines.length).join('\n'),
+    className: at && from >= at[0] && from <= at[1] ? 'dp-mark' : from === old ? 'dp-spot' : undefined,
+  }))
+  return { parts, gone }
+}
+
+/** The passage an answer used is not in the file any more. */
+function PassageGone({ passage }: { passage: KnowledgePassage }) {
+  const t = useT()
+  return (
+    <p className="dp-note dp-note--cut" role="status">
+      <CircleAlert width={14} height={14} strokeWidth={1.75} aria-hidden />
+      <span>{t('chat.docs.passageGone', { text: shortQuote(passage.text) })}</span>
+    </p>
+  )
+}
+
+/** Scrolls to the passage once it is drawn, or to where it was. `gone`: nothing of it gets a mark. */
+function usePassage(box: React.RefObject<HTMLElement | null>, passage: KnowledgePassage | undefined, drawn: unknown, gone: boolean) {
   useEffect(() => {
     const area = box.current
     if (!passage || !drawn || !area) return
-    const marked = area.querySelector<HTMLElement>('.dp-mark')
-    const found = marked ? [] : findPassage(area, passage)
+    const marked = area.querySelector<HTMLElement>('.dp-mark, .dp-spot')
+    const found = marked || gone ? [] : findPassage(area, passage)
     const el = marked ?? found[0]
     if (!el) return
     found.forEach((block) => block.classList.add('dp-mark'))
@@ -501,7 +523,7 @@ function usePassage(box: React.RefObject<HTMLElement | null>, passage: Knowledge
       cancelAnimationFrame(again)
       found.forEach((block) => block.classList.remove('dp-mark'))
     }
-  }, [box, passage, drawn])
+  }, [box, passage, drawn, gone])
 }
 
 function TextFile({ bytes, markdown, passage }: { bytes: ArrayBuffer; markdown: boolean; passage?: KnowledgePassage }) {
@@ -509,13 +531,16 @@ function TextFile({ bytes, markdown, passage }: { bytes: ArrayBuffer; markdown: 
   const box = useRef<HTMLDivElement>(null)
   const text = useMemo(() => readText(bytes).text, [bytes])
   const laidOut = markdown && text.length <= MARKDOWN_MAX
-  const blocks = useMemo(() => (laidOut ? [] : inBlocks(text, passage)), [laidOut, text, passage])
-  usePassage(box, passage, text)
+  const { parts, gone } = useMemo(() => inBlocks(text, passage), [text, passage])
+  usePassage(box, passage, text, gone)
   return (
-    <div className="dp-scroll dp-text" ref={box} tabIndex={0} role="group" aria-label={t('chat.docs.document')}>
-      {laidOut ? <Markdown text={text} streaming={false} /> : blocks.map((b, i) => <pre key={i} className={b.mark ? 'dp-mark' : undefined}
-        style={{ containIntrinsicHeight: `auto ${(b.text.split('\n').length * 1.6).toFixed(1)}em` }}>{b.text}</pre>)}
-    </div>
+    <>
+      {gone && passage && <PassageGone passage={passage} />}
+      <div className="dp-scroll dp-text" ref={box} tabIndex={0} role="group" aria-label={t('chat.docs.document')}>
+        {laidOut ? <Markdown text={text} streaming={false} /> : parts.map((b, i) => <pre key={i} className={b.className}
+          style={{ containIntrinsicHeight: `auto ${(b.text.split('\n').length * 1.6).toFixed(1)}em` }}>{b.text}</pre>)}
+      </div>
+    </>
   )
 }
 
@@ -524,14 +549,18 @@ function LaidOut({ text, cut, passage }: { text: string; cut: boolean; passage?:
   const t = useT()
   const box = useRef<HTMLDivElement>(null)
   const blocks = useMemo(() => (text.length <= LAID_OUT_MAX ? textBlocks(text) : null), [text])
-  const plain = useMemo(() => (blocks ? [] : inBlocks(text, passage)), [blocks, text, passage])
-  usePassage(box, passage, text)
+  const { parts, gone } = useMemo(() => inBlocks(text, passage), [text, passage])
+  usePassage(box, passage, text, gone)
   return (
-    <div className="dp-scroll dp-text" ref={box} tabIndex={0} role="group" aria-label={t('chat.docs.document')}>
-      {blocks ? <div className="dp-laid">{blocks.map((block, i) => <Block key={i} block={block} />)}</div>
-        : plain.map((b, i) => <p key={i} className={cx('dp-page__text', b.mark && 'dp-mark')}>{b.text}</p>)}
-      {cut && <p className="dp-laid__cut">{t('chat.docs.sheetCut')}</p>}
-    </div>
+    <>
+      {/* it can stand in the part that is left out here */}
+      {gone && !cut && passage && <PassageGone passage={passage} />}
+      <div className="dp-scroll dp-text" ref={box} tabIndex={0} role="group" aria-label={t('chat.docs.document')}>
+        {blocks ? <div className="dp-laid">{blocks.map((block, i) => <Block key={i} block={block} />)}</div>
+          : parts.map((b, i) => <p key={i} className={cx('dp-page__text', b.className)}>{b.text}</p>)}
+        {cut && <p className="dp-laid__cut">{t('chat.docs.sheetCut')}</p>}
+      </div>
+    </>
   )
 }
 
@@ -581,7 +610,9 @@ function ModelText({ places, doc, jump, passage, opened }: { places: Place[]; do
     if (passage && !target) return
     el.scrollTop = target ? target.offsetTop - el.offsetTop - 8 : 0
   }, [full, jump, page, passage])
-  usePassage(box, page ? undefined : passage, full)
+  const here = useMemo(() => (passage && full && !paged ? full.pages.map((p) => inBlocks(p.text, passage)) : null), [passage, full, paged])
+  const gone = !!here && here.every((p) => p.gone)
+  usePassage(box, page ? undefined : passage, full, gone)
 
   const missing = paged && marked && page && full && !full.pages.some((p) => p.n === page)
   const cut = docCut(doc)
@@ -606,14 +637,15 @@ function ModelText({ places, doc, jump, passage, opened }: { places: Place[]; do
           </span>
         </p>
       )}
+      {gone && passage && !full?.truncated && <PassageGone passage={passage} />}
       <div className="dp-scroll dp-text" ref={box} tabIndex={0} role="group" aria-label={t(passage ? 'chat.docs.document' : 'chat.docs.modelText')}>
         {!full && !error && <Loading />}
         {error && <ErrorNote onRetry={() => setReload((n) => n + 1)}>{t('chat.docs.loadFailed', { error })}</ErrorNote>}
-        {full?.pages.map((p) => (
+        {full?.pages.map((p, i) => (
           <section key={p.n} className={cx('dp-page', paged && marked && page === p.n && 'is-target')} data-page={p.n}
             aria-label={paged ? pageName(p.n) : undefined}>
             {paged && <h3 className="dp-page__label">{pageName(p.n)}</h3>}
-            <p className="dp-page__text">{passage && !paged ? inBlocks(p.text, passage).map((b, i) => <span key={i} className={cx('dp-page__part', b.mark && 'dp-mark')}>{b.text}</span>) : p.text || <span className="dp-page__empty">{t(slides ? 'share.slides.empty' : 'chat.docs.emptyPage')}</span>}</p>
+            <p className="dp-page__text">{here ? here[i].parts.map((b, k) => <span key={k} className={cx('dp-page__part', b.className)}>{b.text}</span>) : p.text || <span className="dp-page__empty">{t(slides ? 'share.slides.empty' : 'chat.docs.emptyPage')}</span>}</p>
           </section>
         ))}
       </div>

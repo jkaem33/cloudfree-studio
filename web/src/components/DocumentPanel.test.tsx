@@ -229,7 +229,7 @@ describe('what it shows', () => {
       await render(show(DOC({ kind, name, page_count: null, pages_total: null })))
       expect(paths).toEqual(['/api/chats/c1/dokumente/d1/text'])
       expect(host.querySelector('.dp-meta')!.textContent).toBe(label)
-      expect(host.querySelector('.dp-note')!.textContent).toContain(`exact look show in ${kind === 'odt' ? '' : 'Word or '}LibreOffice`)
+      expect(host.querySelector('.dp-note')!.textContent).toContain(`${kind === 'odt' ? '' : 'Word or '}LibreOffice shows its pictures and exact look.`)
       expect(host.querySelector('.dp-laid')!.innerHTML.replace(/ (class|style)="[^"]*"/g, '')).toBe(
         '<h3>Lease</h3><ul><li>Cellar</li></ul><div><table><tbody><tr><td>Rent</td><td>840</td></tr><tr><td>Heat</td><td>90</td></tr></tbody></table></div><p>Signed *here*</p>')
       expect(button('Download the document')).toBeDefined()
@@ -362,6 +362,32 @@ describe('a file of a shared folder, opened at a passage', () => {
     expect(scrolled()).toBe(900)
   })
 
+  it('marks nothing and says so when the file no longer has the passage', async () => {
+    const lines = Array.from({ length: 450 }, (_, i) => `Line ${i + 1}`)
+    replies = {
+      [`/api/sources/view/original${query}`]: () => new Response(lines.join('\n')),
+      [`/api/sources/view/text${query}`]: () => json({ truncated: false, pages: [{ n: 1, text: '# Rent\n\nIt is 950 euros.' }] }),
+    }
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      return { top: this.classList.contains('dp-spot') ? 700 - this.parentElement!.scrollTop : 0, right: 0 } as DOMRect
+    })
+    const passage = at({ zeile: 296, text: '# Rent\n\nIt is 900 euros.' })
+    for (const kind of ['txt', 'md', 'doc'] as const) {
+      await render(file(kind, passage), null)
+      expect(host.querySelector('.dp-mark')).toBeNull()
+      expect(host.querySelector('.dp-note--cut')!.textContent).toBe('The file no longer says this: “Rent It is 900 euros.” It was changed after Cloudfree Studio read it.')
+      // the old line is the best place to look for what stands there now
+      if (kind === 'txt') expect([host.querySelector('.dp-spot')!.textContent!.split('\n')[0], scrolled()]).toEqual(['Line 296', 700])
+      await render(null)
+      await act(() => new Promise((r) => setTimeout(r, 260)))
+    }
+    // it can stand in what a very long file leaves out here
+    replies = { [`/api/sources/view/text${query}`]: () => json({ truncated: true, pages: [{ n: 1, text: 'The beginning' }] }) }
+    await render(file('odt', passage), null)
+    expect(host.textContent).toContain('The beginning')
+    expect(host.querySelector('.dp-note--cut')).toBeNull()
+  })
+
   it('shows the text of a file the page cannot draw, and quotes the passage where nothing leads to it', async () => {
     replies = {
       [`/api/sources/view/text${query}`]: () => json({ pages: [{ n: 1, text: 'One\nThe deposit is 900 euros.\nThree' }] }),
@@ -389,12 +415,21 @@ it('finds a passage again after the file has changed', () => {
   const text = ['intro', 'The deposit', 'is three months.', 'end', 'The deposit', 'is new.']
   expect(passageLines(text, { text: 'The deposit\nis three months.', zeile: 1 })).toEqual([1, 2])
   expect(passageLines(text, { text: 'The deposit', zeile: 6 })).toEqual([4, 4])
-  expect(passageLines(text, { text: 'gone', zeile: 3 })).toEqual([2, 2])
+  expect(passageLines(text, { text: 'gone', zeile: 3 })).toBeNull()
+  // a short first line that stands in other words is not the passage
+  expect(passageLines(['January', 'x', 'Jan', 'rent'], { text: 'Jan\nrent', zeile: 1 })).toEqual([2, 3])
+  // its beginning or a part of it has changed; a heading alone is not the passage
+  const rent = ['# Rent', 'It is 900 euros a month.', 'Heating comes on top.', 'Cellar']
+  expect(passageLines(['# Flat', '', ...rent.slice(1)], { text: rent.slice(0, 3).join('\n'), zeile: 1 })).toEqual([2, 3])
+  expect(passageLines(['# Rent', 'Nothing is known.', 'Cellar'], { text: rent.slice(0, 3).join('\n'), zeile: 1 })).toBeNull()
   expect(passageLines(text, { text: 'gone' })).toBeNull()
   // a part of a CSV file repeats the first row of the table
   const table = ['Day;Sum', '1;10', '2;20', '3;30', '4;40']
   expect(passageLines(table, { text: 'Day;Sum\n3;30\n4;40', zeile: 4 })).toEqual([3, 4])
   expect(passageLines(table, { text: 'Day;Sum\n1;10', zeile: 1 })).toEqual([0, 1])
+  // rows moved down by a new one, and rows that are gone
+  expect(passageLines(['Day;Sum', '0;5', ...table.slice(1)], { text: 'Day;Sum\n3;30\n4;40', zeile: 4 })).toEqual([4, 5])
+  expect(passageLines(table, { text: 'Day;Sum\n7;70\n8;80', zeile: 4 })).toBeNull()
 })
 
 const SHEETS: Sheets = {

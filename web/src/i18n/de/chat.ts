@@ -453,6 +453,7 @@ export const chat: Shape<typeof en> = {
     laidOutOpen: 'Das ist der Text der Datei. Bilder und das genaue Aussehen zeigt LibreOffice.',
     fileAsText: 'Diese Datei lässt sich nicht im Original zeigen. Hier steht ihr Text.',
     passageHere: 'Gemeint ist diese Stelle: „{text}“',
+    passageGone: 'Das steht so nicht mehr in der Datei: „{text}“ Sie wurde geändert, nachdem Cloudfree Studio sie gelesen hat.',
     cannotShow: 'Dieses Dokument lässt sich nicht im Original anzeigen.',
     textInstead: 'Darunter steht sein Text.',
     lostPictures: 'Einige Bilder fehlen hier: Ihr Format zeigt nur Office an, oder sie sind zu groß.',
