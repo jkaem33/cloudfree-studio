@@ -55,9 +55,9 @@ function sameStem(a: string, b: string): boolean {
 
 /**
  * The commands that fit, best first. Its own name counts more than the other words it is known by. When nothing
- * fits to the letter, other forms of the words do.
+ * fits to the letter, other forms of the words do. `label`: what the list shows, if that is more than the name.
  */
-export function rankCommands<T>(items: readonly T[], query: string, name: (item: T) => string, words: (item: T) => string): T[] {
+export function rankCommands<T>(items: readonly T[], query: string, name: (item: T) => string, words: (item: T) => string, label = name): T[] {
   const split = (text: string) => foldSearch(text).split(/[\s,;:()„“”"/-]+/).filter(Boolean)
   const terms = split(query)
   if (!terms.length) return [...items]
@@ -65,11 +65,14 @@ export function rankCommands<T>(items: readonly T[], query: string, name: (item:
   // several words that stand like this in the name, or first in the others (the name of its menu), belong together: "answer style"
   const phrase = terms.length > 1 ? ` ${terms.join(' ')} ` : null
   const together = (x: (typeof all)[number]) => (phrase && (` ${split(x.name).join(' ')} `.includes(phrase) || ` ${x.words.join(' ')} `.startsWith(phrase)) ? 3 : 0)
+  // "Antwortstil" means the entries that begin with it, not one that only stands in the menu of that name
+  const typed = foldSearch(query).trim()
+  const begins = (item: T) => (foldSearch(label(item)).startsWith(typed) ? 1 : 0)
   const by = (score: (x: (typeof all)[number], term: string) => number) =>
     all
       .map((x) => ({ x, scores: terms.map((term) => score(x, term)) }))
       .filter(({ scores }) => scores.every((s) => s > 0))
-      .map(({ x, scores }) => ({ ...x, s: scores.reduce((sum, s) => sum + s, together(x)) }))
+      .map(({ x, scores }) => ({ ...x, s: scores.reduce((sum, s) => sum + s, together(x) + begins(x.item)) }))
       .sort((a, b) => b.s - a.s || a.i - b.i)
       .map((x) => x.item)
   const fits = by((x, term) =>
