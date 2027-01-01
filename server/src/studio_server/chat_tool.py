@@ -86,8 +86,11 @@ i18n.register({
         "de": "Bild vorgeschlagen; Cloudfree Studio erstellt es erst, wenn der Nutzer es bestellt.",
     },
     "tool.result.words_too": {
-        "en": "The image is suggested to the user with a button. Now also answer in words what the user wrote about the photo.",
-        "de": "Das Bild ist dem Nutzer mit einem Knopf vorgeschlagen. Antworte jetzt auch mit Worten auf das, was der Nutzer zum Foto geschrieben hat.",
+        "en": "The user now sees a button that would make this image. The image does not exist yet: do not describe it as finished, and do "
+              "not offer it again. Answer in words what the user wrote about the photo, in the language of the user.",
+        "de": "Der Nutzer sieht jetzt einen Knopf, der dieses Bild machen würde. Das Bild gibt es noch nicht: Beschreibe es nicht, als wäre "
+              "es fertig, und biete es nicht noch einmal an. Antworte mit Worten auf das, was der Nutzer zum Foto geschrieben hat, in der "
+              "Sprache des Nutzers.",
     },
     "tool.result.no_model": {
         "en": "Image noted, not made: this computer has no image model yet. With the button at the image the user adds one and orders the image after that.",
