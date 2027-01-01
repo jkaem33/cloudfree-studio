@@ -917,8 +917,9 @@ class Assistant:
         if len(fitting) < len(found):
             question["wissen"] = fitting
             question["wissen_hinweis"] = (
-                msg("assistant.passages_some", n=len(fitting), total=len(found)) if fitting
-                else msg("assistant.passages_none")
+                # what the search itself said (files that are not read yet) stays true
+                " ".join(filter(None, (msg("assistant.passages_some", n=len(fitting), total=len(found)), question.get("wissen_hinweis"))))
+                if fitting else msg("assistant.passages_none")
             )
         attached = bool(documents or images or chats)
         if not attached:
@@ -1039,7 +1040,7 @@ class Assistant:
         level = thinking_level(thinking, level) or _stored_level(last_user)
         if profile is None:
             profile = last_user.get("profile")
-        question = dict(last_user)
+        question = {**last_user, "wissen_hinweis": None}  # no new search: the old note is not part of a new one
         self._check_room(chat, msgs[:at], question, level)
         self.chats.truncate_after_last_user(chat_id)
         self.chats.update_message(chat_id, last_user["id"], {
@@ -1082,7 +1083,7 @@ class Assistant:
             # new question: its own passages, or none; the old ones and their note no longer apply
             extra["wissen"], extra["wissen_hinweis"], extra["wissen_chats"] = passages
         extra.update(documents or {})
-        question = {**old, **extra, "content": content}
+        question = {**old, "wissen_hinweis": None, **extra, "content": content}
         self._check_room(chat, chat["messages"][: chat["messages"].index(old)], question, level)
         if "document_parts" in question:
             extra["document_parts"] = question["document_parts"]

@@ -1668,6 +1668,11 @@ class Wissen:
             return None
         return sum(1 for t in self.todo if folders is None or t["ordner"] in folders)
 
+    def new_folders(self, folders: list[str] | None = None) -> int:
+        """Shared folders (of `folders`) Studio has not looked into and knows nothing of."""
+        new = {i for i in self._folder_ids() if folders is None or i in folders} - self.scanned.keys() - self._away
+        return len(new - {e.get("ordner") for e in self.index.snapshot().values()}) if new else 0
+
     def _folder_ids(self) -> set[str]:
         return {i["id"] for i in self.folders.items}
 

@@ -459,7 +459,7 @@ def test_passages_never_block_a_question(client, fake_llm, monkeypatch):
     passages = [{"n": n, "name": "a.txt", "rel": "a.txt", "text": "Wort " * 150, "score": 0.9} for n in range(1, 7)]
 
     async def found(_question, _folders=None):
-        return [dict(p) for p in passages], None
+        return [dict(p) for p in passages], "3 Dateien fehlen noch."
 
     monkeypatch.setattr(app.state.studio, "find_knowledge", found)
     chat = client.post("/api/chats").json()["id"]
@@ -467,9 +467,16 @@ def test_passages_never_block_a_question(client, fake_llm, monkeypatch):
     events = send(client, chat, "Was steht da?", wissen=True, thinking=True)
     question = messages(client, chat)[0]
     assert events[-1][0] == "done" and 0 < len(question["wissen"]) < 6
-    assert f"Nur {len(question['wissen'])} von 6" in question["wissen_hinweis"]
+    assert question["wissen_hinweis"].startswith(f"Nur {len(question['wissen'])} von 6")
+    assert question["wissen_hinweis"].endswith("3 Dateien fehlen noch.")  # one note does not push out the other
     shown = next(d for e, d in events if e == "wissen")
     assert len(shown["wissen"]) == len(question["wissen"]) and shown["hinweis"] == question["wissen_hinweis"]
+    # writing the answer again does not search again: with less room there is only the note about the room
+    monkeypatch.setattr(assistant, "CONTEXT_LIMIT", 16384 + 1024 + 1250)
+    assert post(client, f"/api/chats/{chat}/regenerate")[-1][0] == "done"
+    again = messages(client, chat)[0]
+    assert 0 < len(again["wissen"]) < len(question["wissen"])
+    assert again["wissen_hinweis"] == f"Nur {len(again['wissen'])} von {len(question['wissen'])} Stellen aus deinen Ordnern passen noch in diesen Chat."
 
     monkeypatch.setattr(assistant, "CONTEXT_LIMIT", 16384)
     chat = client.post("/api/chats").json()["id"]

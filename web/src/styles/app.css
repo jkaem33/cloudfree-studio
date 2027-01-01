@@ -8396,6 +8396,14 @@ textarea {
   line-height: 1.5;
   color: var(--ink-3);
 }
+.msg-sources__note {
+  max-width: min(560px, 86%);
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  text-align: right;
+  text-wrap: pretty;
+}
 .msg-sources__hint {
   display: flex;
   align-items: center;

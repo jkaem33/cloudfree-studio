@@ -106,6 +106,7 @@ export function MessageSources({
           ))}
         </ol>
       )}
+      {hint && <p className="msg-sources__note">{hint}</p>}
     </div>
   )
 }

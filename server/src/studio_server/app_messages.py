@@ -74,6 +74,31 @@ i18n.register({
         "en": "Nothing relevant was found in what Cloudfree Studio has read so far. One file is not read yet.",
         "de": "In dem, was Cloudfree Studio schon gelesen hat, stand nichts Passendes. Eine Datei ist noch nicht gelesen.",
     },
+    "app.knowledge.nothing_yet_folders": {
+        "en": "Nothing relevant was found in what Cloudfree Studio has read so far. {n} folders are not read yet.",
+        "de": "In dem, was Cloudfree Studio schon gelesen hat, stand nichts Passendes. {n} Ordner sind noch nicht gelesen.",
+    },
+    "app.knowledge.nothing_yet_folder": {
+        "en": "Nothing relevant was found in what Cloudfree Studio has read so far. One folder is not read yet.",
+        "de": "In dem, was Cloudfree Studio schon gelesen hat, stand nichts Passendes. Ein Ordner ist noch nicht gelesen.",
+    },
+    # shown below the passages that were found, also long after the files have been read
+    "app.knowledge.not_all": {
+        "en": "{n} files were not read yet during this search. Ask again later, then Cloudfree Studio looks there too.",
+        "de": "{n} Dateien waren beim Suchen noch nicht gelesen. Frag später noch einmal, dann sucht Cloudfree Studio auch dort.",
+    },
+    "app.knowledge.not_all_one": {
+        "en": "One file was not read yet during this search. Ask again later, then Cloudfree Studio looks there too.",
+        "de": "Eine Datei war beim Suchen noch nicht gelesen. Frag später noch einmal, dann sucht Cloudfree Studio auch dort.",
+    },
+    "app.knowledge.not_all_folders": {
+        "en": "{n} folders were not read yet during this search. Ask again later, then Cloudfree Studio looks there too.",
+        "de": "{n} Ordner waren beim Suchen noch nicht gelesen. Frag später noch einmal, dann sucht Cloudfree Studio auch dort.",
+    },
+    "app.knowledge.not_all_folder": {
+        "en": "One folder was not read yet during this search. Ask again later, then Cloudfree Studio looks there too.",
+        "de": "Ein Ordner war beim Suchen noch nicht gelesen. Frag später noch einmal, dann sucht Cloudfree Studio auch dort.",
+    },
     "app.task.ended": {"en": "Task ended", "de": "Aufgabe hat sich beendet"},
     # HTTP errors
     "app.not_found": {"en": "Not found.", "de": "Nicht gefunden."},

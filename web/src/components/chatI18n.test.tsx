@@ -34,6 +34,13 @@ const passage = (n: number): KnowledgePassage =>
   ({ n, name: 'lease.pdf', rel: 'docs/lease.pdf', pfad: '/Users/x/docs/lease.pdf', text: 'Deposit: three months.' }) as KnowledgePassage
 
 describe('chat texts', () => {
+  it('say below the passages what the search could not look at yet', () => {
+    act(() => root.render(<MessageSources passages={[passage(1)]} hint="One file was not read yet." onOpen={() => {}} />))
+    expect(host.textContent).toBe('1 source from your foldersOne file was not read yet.')
+    act(() => root.render(<MessageSources passages={[]} hint="One file was not read yet." onOpen={() => {}} />))
+    expect(host.textContent).toBe('One file was not read yet.')
+  })
+
   it('render in English by default', () => {
     act(() =>
       root.render(

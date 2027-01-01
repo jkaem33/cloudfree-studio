@@ -250,7 +250,7 @@ class Research:
             """What was found so far, as fields of the question. The page shows them at once."""
             kept, notes = choose(passages, state["notes"])
             fields: dict[str, Any] = {
-                "wissen": kept, "wissen_hinweis": None if kept else msg("app.knowledge.nothing_found"),
+                "wissen": kept, "wissen_hinweis": studio.knowledge_note(folders, found=bool(kept)),
                 "research": {"state": how, "rounds": state["round"], "questions": state["questions"], "found": state["found"],
                              "files": state["files"], "notes": notes, "open": [renumber(o, {}) for o in state["open"]],
                              "seconds": round(time.monotonic() - started)},

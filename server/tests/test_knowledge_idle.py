@@ -550,6 +550,33 @@ def test_a_new_folder_is_read_right_away_and_a_later_file_on_request(wissen_app,
         assert row()["dateien"] == 5 and wissen.state == "aus" and not wissen.asked
 
 
+def test_found_passages_say_that_more_is_not_read_yet(wissen_app, knowledge_home):
+    """Passages from one folder must not look as if Studio had searched the new one as well."""
+    app = wissen_app(start_workers=False)
+    studio, wissen = app.state.studio, app.state.studio.wissen
+    first = wissen.add_folder(str(knowledge_home / "Dokumente"))["id"]
+    run_until(studio, "fertig")
+    new = knowledge_home / "Neu"
+    new.mkdir()
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (new / name).write_text(f"Notiz {name}\n", encoding="utf-8")
+
+    def note(question="Kaltmiete", folders=None):
+        return asyncio.run(studio.find_knowledge(question, folders))[1]
+
+    assert note() is None
+    wissen.add_folder(str(new))  # Studio has not looked into it yet
+    assert note().startswith("Ein Ordner war beim Suchen noch nicht gelesen.")
+    assert note("Zwetschgenknödel").endswith("Ein Ordner ist noch nicht gelesen.")
+    assert note(folders=[first]) is None
+    asyncio.run(wissen.step())
+    assert note().startswith("2 Dateien waren beim Suchen noch nicht gelesen.") and note(folders=[first]) is None
+    asyncio.run(wissen.step())
+    assert note().startswith("Eine Datei war beim Suchen noch nicht gelesen.")
+    run_until(studio, "fertig")
+    assert note() is None and note("Zwetschgenknödel") == "In deinen Ordnern stand nichts Passendes."
+
+
 def test_folders_are_read_before_images_are_described(wissen_app, knowledge_home):
     seher = FakeSeher(pieces=60, delay=0.05)
     app = wissen_app(start_workers=False, seher_backend=seher)

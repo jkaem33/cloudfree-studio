@@ -1343,9 +1343,7 @@ class Studio:
             log.exception("Knowledge search failed")
             return [], msg("wissen.search_broken")
         self.idle_gate.touch()
-        if hits:
-            return [public_passage(h) for h in hits], None
-        return [], self._nothing_found(folders)
+        return [public_passage(h) for h in hits], self.knowledge_note(folders, found=bool(hits))
 
     def documents_room(self, chat: dict[str, Any], question: dict[str, Any], level: str) -> int:
         """Tokens a question may still take in this chat for documents. A long chat condenses its older part first."""
@@ -1374,16 +1372,21 @@ class Studio:
             out["document_parts"] = more
         return out
 
-    def _nothing_found(self, folders: list[str] | None) -> str:
-        """Why a question got no passages: nothing fits, or Studio does not know the files yet."""
+    def knowledge_note(self, folders: list[str] | None, *, found: bool) -> str | None:
+        """What to know about a search in the folders: nothing fits, or Studio does not know all files yet.
+        None: passages were found, and everything is read."""
         unread = self.wissen.unread(folders)
-        if self.wissen.index.stats()["chunks"] == 0:
+        if not found and self.wissen.index.stats()["chunks"] == 0:
             if unread == 0:
                 return msg("app.knowledge.nothing_readable")
             return msg("app.knowledge.being_read" if self.wissen.asked else "app.knowledge.not_indexed")
+        key = "app.knowledge.not_all" if found else "app.knowledge.nothing_yet"
         if unread:
-            return msg("app.knowledge.nothing_yet" if unread > 1 else "app.knowledge.nothing_yet_one", n=unread)
-        return msg("app.knowledge.nothing_found")
+            return msg(key if unread > 1 else f"{key}_one", n=unread)
+        new = self.wissen.new_folders(folders) if unread is None else 0
+        if new:
+            return msg(f"{key}_folders" if new > 1 else f"{key}_folder", n=new)
+        return None if found else msg("app.knowledge.nothing_found")
 
     async def find_passages(
         self, question: str, *, knowledge: bool, folders: list[str] | None, chats: bool | None, chat_id: str
