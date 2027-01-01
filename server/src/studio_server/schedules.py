@@ -79,8 +79,8 @@ IDLE_SECONDS = 15  # between two looks at what is due
 # What a row holds only while it runs, is due by hand or will be tried again
 RUN_KEYS = ("manual", "by_hand", "started", "file", "tries", "hand_tries")
 FOLDERS = ("watch", "read", "save")
-# What starts a run. For Studio 4.0.1, which knows no `read`, it stands aside in the file (`to_disk`)
-STARTS = ("enabled", "manual")
+# What starts a run or brings one back. For Studio 4.0.1, which knows no `read`, it stands aside in the file (`to_disk`)
+STARTS = ("enabled", *RUN_KEYS)
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _LAST_MOMENT = 253_402_300_799  # the year 9999: no clock and no page knows a later one
 _RUN = {**dict.fromkeys(("text", "form", "model", "error", "file", "saved", "save_error"), str),

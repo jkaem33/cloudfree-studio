@@ -564,6 +564,13 @@ def test_a_schedule_that_reads_files_is_a_paused_one_for_the_version_before(clie
     assert row["enabled"] is True and row["manual"] and row["text"] == "" and "held" not in row
     tick(client, tasks)
     assert view(client, uid)["history"][0]["read"] == ["a.txt"]
+    # closed during a run by hand: 4.0.1 would start that one again
+    change(tasks, uid, started=time.time() - 9, by_hand=True, hand_tries=1)
+    stored = json.loads(tasks.path.read_text())[0]
+    assert not {*schedules.RUN_KEYS} & {*stored} and stored["held"]["by_hand"] is True
+    tick(client, tasks)
+    row = tasks.read()[0]
+    assert row["manual"] > time.time() and row["hand_tries"] == 2 and "error" in row["history"][0]
     client.post(f"{PATH}/{uid}/pause")
     assert view(client, uid)["enabled"] is False
     client.post(f"{PATH}/{uid}/resume")
