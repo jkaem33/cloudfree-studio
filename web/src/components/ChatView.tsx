@@ -1,7 +1,7 @@
 import { wordRate, wordsIn } from '../lib/amount'
 import { clearView, hiddenBelow, useDock } from '../lib/underlap'
 import { redactDraft } from '../lib/redact'
-import { TEMPORARY_DRAFT, chatDraft, draftWriter, moveDraft, quotedIn, returnDraft, setDraft, useDraft } from '../lib/drafts'
+import { TEMPORARY_DRAFT, chatDraft, draftWriter, moveDraft, quotedIn, returnDraft, sentAfter, setDraft, setSentAfter, useDraft } from '../lib/drafts'
 import { usePreload } from '../lib/preload'
 import { useUnsaved } from '../lib/unsaved'
 import type { OpenedFiles } from '../lib/openedFiles'
@@ -10,7 +10,7 @@ import { AnswerVersions, EarlierAnswer, InterruptedEdit, Pager, useEarlierAnswer
 import { Collections, useFolderChoice } from './Collections'
 import { Prompts, savedLabel, savedTexts } from './Prompts'
 import { AutoRead, Speech, useReader } from './Speech'
-import { Fragment, memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, startTransition, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
   ArrowDown,
@@ -54,7 +54,7 @@ import {
   WandSparkles,
   X,
 } from 'lucide-react'
-import { ApiError, api } from '../api/client'
+import { ApiError, OfflineError, api } from '../api/client'
 import type { ChatDocument, KnowledgePassage, Note, Persona, SamplerProfile, Skill, ThinkingLevel } from '../api/types'
 import { BusyError, CHATS_NOTE, CONDENSE_NOTE, KNOWLEDGE_NOTE, TOOL_NOTE, VISION_NOTE, asked, canContinue, type ChatsApi, type SendMode, type StreamState, type UiMessage } from '../state/chats'
 import { QUEUE_MAX, enqueue, queued } from '../state/queue'
@@ -688,6 +688,24 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const { talking, start: startTalk, end: endTalk, follow: talkFollows } = useTalk(here, visible, useCallback(() => {
     requestAnimationFrame(() => inputRef.current?.focus())
   }, []))
+  const inField = asked(text, docs.ready.length, images.ready.length)
+  const lastQuestion = messages.findLast((m) => m.role === 'user')
+  /** After a reload: Studio has this message already, and still looks for what goes along with it. */
+  const underway = remoteHere && !!lastQuestion && !lastQuestion.id && lastQuestion.content === inField
+  const clearSent = useEffectEvent(() => {
+    const after = sentAfter(here)
+    if (!after || streamingHere) return
+    const sent = messages.slice(messages.findIndex((m) => m.id === after) + 1).find((m) => m.id && m.role === 'user' && m.content === inField)
+    const unknown = (ready: { id: string }[], there: { id: string }[] = []) => ready.some((f) => !there.some((t) => t.id === f.id))
+    if (!sent || unknown(docs.ready, sent.documents) || unknown(images.ready, sent.images)) return
+    setSentAfter(here, null)
+    setText('')
+    setSendError(here, null)
+    docs.take()(true)
+    images.take()(true)
+    refs.take()(true, here)
+  })
+  useEffect(() => clearSent(), [here, messages, inField, streamingHere])
   /**
    * `said`: spoken, not typed; what stands in the field stays there. True once the answer is complete.
    * While an answer runs, the message waits; `now` stops that answer first.
@@ -696,12 +714,13 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const msg = (said ?? text).trim()
     const attached = docs.ready
     const pics = images.ready
-    if ((!msg && attached.length === 0 && pics.length === 0) || docs.uploading || images.uploading || offline) return
+    if ((!msg && attached.length === 0 && pics.length === 0) || docs.uploading || images.uploading || offline || underway) return
     const waits = !!stream || remoteHere || flow.condensing
     if (waits && said !== undefined) return
     if (tooLong(msg)) return
     setSendError(here, null)
     setSendNote(here, null)
+    setSentAfter(here, null)
     // back into the field of its chat, before anything written there meanwhile
     let home = here
     const quotes = quotedIn(here)
@@ -741,6 +760,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     } catch (err) {
       pinNext.current = false
       putBack()
+      if (err instanceof OfflineError) setSentAfter(home, messages.findLast((m) => m.id)?.id ?? '-')
       if (err instanceof BusyError) setSendNote(home, err.message)
       else setSendError(home, errorText(err))
     } finally {
@@ -949,7 +969,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   /** Something is written that could go out, now or after the running answer. */
   const written =
     (!!text.trim() || docs.ready.length > 0 || images.ready.length > 0) &&
-    !docs.uploading && !images.uploading && !offline && !chatFull && !summaryHere?.running
+    !docs.uploading && !images.uploading && !offline && !chatFull && !summaryHere?.running && !underway
   const waiting = !!stream || remoteHere || flow.condensing
   // which documents an answer's "(p. 3)" points to: those of the nearest own message before it, and first of all those
   // that question got more of

@@ -64,7 +64,7 @@ def sentences(studio: Any) -> list[str]:
     if agent:
         found.append(msg("closing.agent"))
     # A model that only loads has begun nothing: Studio may do that while the person types
-    if studio.assistant.chat_runs or studio.llm.state == "generating" and not agent:
+    if studio.assistant.chat_runs or studio.assistant.preparing or studio.llm.state == "generating" and not agent:
         found.append(msg("closing.answer"))
     active = [job for job in studio.models.jobs.values() if job.state in ("queued", "running")]
     downloads = [job.entry.name for job in active if job.kind == "download"]

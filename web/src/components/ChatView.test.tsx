@@ -245,6 +245,18 @@ describe('a refused message', () => {
     expect(alerts()).toContain('Studio is not running')
   })
 
+  it('comes back with its text when it is stopped while Studio still looks for what goes along', async () => {
+    let refuse = (_: Response) => {}
+    on('POST', /messages$/, () => new Promise((resolve) => { refuse = resolve }))
+    on('POST', /stop$/, () => { refuse(json({ detail: 'Stopped before.', code: 'stopped' }, 409)); return json({ stopped: true }) })
+    await open()
+    await send('Not this')
+    expect([field().value, host.querySelectorAll('.msg--user').length]).toEqual(['', 3])
+    await click('Stop answer')
+    expect([field().value, host.querySelectorAll('.msg--user').length, alerts()]).toEqual(['Not this', 2, ''])
+    expect(button('Stop answer')).toBeUndefined()
+  })
+
   it('waits quietly only when an answer is already running', async () => {
     on('POST', /messages$/, () => json({ detail: 'An answer is already running in this chat.', code: 'busy' }, 409))
     await open()
@@ -1365,6 +1377,37 @@ describe('an unsent message', () => {
     expect(field().value).toBe('half a thought')
     await click('Send')
     expect([field().value, key('c1')]).toEqual(['', null])
+  })
+
+  it('leaves the field when it did arrive although the connection broke', async () => {
+    on('POST', /messages$/, () => Promise.reject(new TypeError('network')))
+    on('GET', /stream/, () => new Promise(() => {}))
+    await open()
+    const before = chat.messages
+    await send('Second') // the same words as an earlier question
+    await reload()
+    expect(field().value).toBe('Second')
+    // Studio has it and still looks for what goes along with it: nothing goes out twice
+    chat = CHAT([...before, { role: 'user', content: 'Second' }], { generating: true })
+    await reload()
+    expect([field().value, host.querySelectorAll('.msg--user').length]).toEqual(['Second', 3])
+    expect(button('Send after this answer')).toBeUndefined()
+    act(() => host.querySelector('form.composer')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await settle()
+    expect([sent(/messages$/).length, localStorage.getItem('studio.queue.v1'), field().value]).toEqual([1, null, 'Second'])
+    chat = CHAT([...before, Q('q3', 'Second')], { generating: true })
+    await reload()
+    expect([field().value, key('c1'), localStorage.getItem('studio.text.sent.chat.c1')]).toEqual(['', null, null])
+  })
+
+  it('stays when it was changed since, although the earlier form of it arrived', async () => {
+    on('POST', /messages$/, () => Promise.reject(new TypeError('network')))
+    await open()
+    await send('Third')
+    type(field(), 'Third, and more')
+    chat = CHAT([...chat.messages, Q('q3', 'Third'), A('a3', 'Three')])
+    await reload()
+    expect(field().value).toBe('Third, and more')
   })
 
   it('belongs to its chat, and a refusal puts it back there', async () => {

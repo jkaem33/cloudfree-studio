@@ -25,8 +25,10 @@ const ATTACHED = ['files.documents.', 'files.images.', 'files.chats.']
 const FROM = 'from.'
 /** What a field shows and holds: the text, and for a message its quotes. */
 const held = (name: string) => (name.startsWith('chat.') ? [name, FROM + name] : [name])
+/** Before the name of a message: see `sentAfter`. */
+const SENT = 'sent.'
 /** `queue.`: files of messages that wait in the chat (state/queue.ts). */
-const ofMessage = (name: string) => name.replace(/^((files|queue)\.(documents|images|chats)|from)\./, '')
+const ofMessage = (name: string) => name.replace(/^((files|queue)\.(documents|images|chats)|from|sent)\./, '')
 /** Is anything written or attached there? */
 export const hasDraft = (message: string) => ['', ...ATTACHED].some((kind) => !!draftOf(kind + message))
 /** A message of a temporary chat: nothing about it is stored. */
@@ -138,6 +140,13 @@ export function leaveDraft(id: string): () => void {
  */
 export const quotedIn = (message: string) => draftOf(FROM + message).split(' ').filter(Boolean)
 export const addQuoted = (message: string, chats: string[]) => setDraft(FROM + message, [...new Set([...quotedIn(message), ...chats])].join(' '))
+
+/**
+ * The connection broke while this message went out, by a reload for example. It is back in its field, but it can be in
+ * the chat as well: then it stands there behind this message ("-": behind none). Empty: nothing of that kind.
+ */
+export const sentAfter = (message: string) => draftOf(SENT + message)
+export const setSentAfter = (message: string, last: string | null) => setDraft(SENT + message, last ?? '')
 
 /** A chat that exists was made with the quotes of its first message. */
 const isNew = (message: string) => message === chatDraft(null) || message === TEMPORARY_DRAFT

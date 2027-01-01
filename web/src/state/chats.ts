@@ -713,7 +713,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
    * Rejects when the server refused it (BusyError: an answer is running; else the server's
    * reason, for example that another window wrote on in this chat and nothing was replaced) and when a new answer for "Regenerate" or "Edit" failed. The conversation is then
    * what it was before, and the caller keeps text and attachments. Resolves with false when
-   * nothing was sent, or when an edit was stopped before the first word.
+   * nothing was sent, also because it was stopped in time, or when an edit was stopped before the first word.
    */
   const send = useCallback(
     async (text: string, mode: SendMode = { kind: 'message' }) => {
@@ -849,6 +849,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       let refused: Error | null = null
       /** "Regenerate" and "Edit" without a new answer: the server put the old messages back. */
       let putBack = false
+      let unsent = false
       const replaces = mode.kind === 'regenerate' || mode.kind === 'edit'
       const onEvent = (ev: SseEvent) => {
         if (!gate.accept(ev.id)) return
@@ -1069,6 +1070,11 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           resync = true
           setOutcome('failed')
           patchConv(chatId, (c) => ({ ...c, messages: before }))
+        } else if (err instanceof ApiError && err.code === 'stopped') {
+          // the server was still looking for what goes along with the question: it is not in the chat
+          unsent = true
+          setOutcome('stopped')
+          patchConv(chatId, (c) => ({ ...c, messages: before }))
         } else if (err instanceof ApiError || err instanceof OfflineError) {
           // nothing was saved: back to what was there. Not reachable: once it is, look again
           refused = err
@@ -1088,7 +1094,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         remoteChats.current.add(chatId)
         patchConv(chatId, (c) => ({ ...c, remote: true }))
         syncRef.current(chatId)
-      } else if (refused || putBack) {
+      } else if (refused || putBack || unsent) {
         // show what the server really has, not what this page assumed
         syncRef.current(chatId)
       } else if (ended) {
@@ -1111,7 +1117,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
       }
       if (busy) throw new BusyError()
       if (refused) throw refused
-      return !(putBack && mode.kind === 'edit')
+      return !unsent && !(putBack && mode.kind === 'edit')
     },
     [activeId, styleOf, start, patchConv, reloadChats],
   )

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -257,6 +261,75 @@ def test_other_words_and_another_language_find_the_page(client, fake_llm, manual
     started = time.monotonic()
     prompt = ask(client, fake_llm, chat, "Wo ist der Abstand zur Wand genannt?")
     assert "=== Seite 23 ===" in prompt and time.monotonic() - started < 5
+
+
+# ---- On the way into the chat ------------------------------------------------------------------------------
+@pytest.fixture
+def searching(client, monkeypatch):
+    """The search for the parts of a document takes as long as the test wants."""
+    began, goes_on = threading.Event(), threading.Event()
+
+    async def by_meaning(self, docs, question):
+        began.set()
+        while not goes_on.is_set():
+            await asyncio.sleep(0.01)
+        return {}
+
+    monkeypatch.setattr(long_documents.LongDocuments, "_by_meaning", by_meaning)
+    with ThreadPoolExecutor() as pool:
+        yield SimpleNamespace(began=began, goes_on=goes_on, post=lambda *args, **kw: pool.submit(client.post, *args, **kw),
+                              get=lambda *args: pool.submit(client.get, *args))
+        goes_on.set()
+
+
+def test_a_question_is_stopped_while_studio_looks_through_the_document(client, fake_llm, manual, searching):
+    meta = upload(client, "Anleitung.pdf", manual).json()
+    url = f"/api/chats/{client.post('/api/chats').json()['id']}"
+    question = {"content": "Wie lange gilt die Garantie?", "documents": [meta["id"]]}
+    sent = searching.post(f"{url}/messages", json=question)
+    assert searching.began.wait(10)
+    chat = client.get(url).json()  # also a page that was reloaded meanwhile sees what is going on
+    assert chat["generating"] and [m["content"] for m in chat["messages"]] == [question["content"]]
+    assert chat["messages"][0]["documents"][0]["name"] == "Anleitung.pdf" and "id" not in chat["messages"][0]
+    assert client.post(f"{url}/messages", json={"content": "Hallo?"}).json()["code"] == "busy"
+
+    assert client.post(f"{url}/stop").json() == {"stopped": True}
+    answer = sent.result(10)
+    assert answer.status_code == 409 and answer.json()["code"] == "stopped"
+    chat = client.get(url).json()
+    assert not chat["generating"] and chat["messages"] == [] and not fake_llm.messages
+    # nothing is lost: the same question goes out again with its document
+    searching.goes_on.set()
+    assert "=== Seite 118 ===" in ask(client, fake_llm, chat, question["content"], documents=question["documents"])
+
+
+def test_a_stopped_edit_leaves_the_chat_as_it_was(client, fake_llm, manual, searching):
+    searching.goes_on.set()
+    meta = upload(client, "Anleitung.pdf", manual).json()
+    chat = client.post("/api/chats").json()
+    ask(client, fake_llm, chat, "Was bedeutet der Fehlercode E17?", documents=[meta["id"]])
+    url = f"/api/chats/{chat['id']}"
+    before = client.get(url).json()["messages"]
+    searching.goes_on.clear()
+    searching.began.clear()
+    sent = searching.post(f"{url}/messages/{before[0]['id']}/edit", json={"content": "Wohin zur Entsorgung?"})
+    assert searching.began.wait(10)
+    assert [m["content"] for m in client.get(url).json()["messages"]] == ["Wohin zur Entsorgung?"]
+    client.post(f"{url}/stop")
+    assert sent.result(10).json()["code"] == "stopped"
+    assert client.get(url).json()["messages"] == before
+
+
+def test_a_reloaded_page_follows_the_answer_that_is_to_come(client, fake_llm, manual, searching):
+    meta = upload(client, "Anleitung.pdf", manual).json()
+    url = f"/api/chats/{client.post('/api/chats').json()['id']}"
+    sent = searching.post(f"{url}/messages", json={"content": "Wie lange gilt die Garantie?", "documents": [meta["id"]]})
+    assert searching.began.wait(10)
+    follows = searching.get(f"{url}/stream")
+    searching.goes_on.set()
+    assert sent.result(10).status_code == 200 and "event: done" in follows.result(10).text
+    chat = client.get(url).json()
+    assert [m["role"] for m in chat["messages"]] == ["user", "assistant"] and not chat["generating"]
 
 
 def test_message_text_of_an_old_chat_is_as_before():

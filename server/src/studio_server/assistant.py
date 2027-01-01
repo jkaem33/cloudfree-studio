@@ -26,7 +26,7 @@ import time
 from contextlib import ExitStack, aclosing
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, AsyncIterator, Awaitable, Callable, ContextManager
+from typing import Any, AsyncIterator, Awaitable, Callable, ContextManager, Coroutine
 
 from . import chat_tool, condense, connections, i18n, note_tool, platform_support, skills, talk
 from .api_tools import ToolsUnsupported
@@ -171,6 +171,10 @@ i18n.register({
               "Free some space on the drive and try again. Nothing is lost.",
         "de": "Frühere Nachrichten dieses Chats sollen zurück an ihren Platz, aber das ließ sich nicht speichern. "
               "Schaff etwas Speicherplatz und versuch es noch einmal. Es ist nichts verloren.",
+    },
+    "assistant.not_sent": {
+        "en": "You stopped the question before it was in the chat.",
+        "de": "Du hast die Frage gestoppt, bevor sie im Chat war.",
     },
     "assistant.already_answering": {
         "en": "An answer is already running in this chat.",
@@ -345,9 +349,18 @@ class Run:
         self.stop_async.set()
 
 
+@dataclass
+class Preparing:
+    """A question that has arrived while Studio still looks for what goes along with it. It is not in its chat yet."""
+
+    question: dict[str, Any]  # with an id: the changed form of this message
+    stop: asyncio.Event = field(default_factory=asyncio.Event)
+    over: asyncio.Event = field(default_factory=asyncio.Event)
+
+
 class AssistantError(Exception):
-    """`code` "busy": an answer or a summary is running in this chat. The interface waits then;
-    every other refusal is shown to the person."""
+    """`code` "busy": an answer or a summary is running in this chat. The interface waits then. "stopped": the person
+    stopped the question before it was in the chat. Every other refusal is shown to the person."""
 
     def __init__(self, status: int, detail: str, code: str | None = None) -> None:
         super().__init__(detail)
@@ -511,13 +524,39 @@ class Assistant:
         self.connections: connections.Connections | None = None
         # condensing a part of a chat (condense.py), likewise
         self.condenser: condense.Condenser | None = None
+        # questions on their way into a chat (by chat id)
+        self.preparing: dict[str, Preparing] = {}
         # finished chat runs (by run id), still resumable for a short while
         self._recent: dict[str, Run] = {}
         self.resume_keep_seconds = RESUME_KEEP_SECONDS
         self._tasks: set[asyncio.Task] = set()
 
     def is_generating(self, chat_id: str) -> bool:
-        return chat_id in self.chat_runs
+        return chat_id in self.chat_runs or chat_id in self.preparing
+
+    async def prepare(self, chat_id: str, question: dict[str, Any], work: Coroutine[Any, Any, Any]) -> Any:
+        """Does `work` before `question` goes into its chat. Nothing else starts there meanwhile, and a stop ends it:
+        then nothing was sent (409 `stopped`)."""
+        try:
+            self._check_free(chat_id)
+        except AssistantError:
+            work.close()
+            raise
+        mine = self.preparing[chat_id] = Preparing(question)
+        task, stopper = asyncio.ensure_future(work), asyncio.ensure_future(mine.stop.wait())
+        try:
+            await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)
+            if mine.stop.is_set():
+                raise AssistantError(409, msg("assistant.not_sent"), "stopped")
+            return task.result()
+        finally:
+            for waiting in (task, stopper):
+                if not waiting.done():
+                    waiting.cancel()
+            await asyncio.gather(task, stopper, return_exceptions=True)
+            if self.preparing.get(chat_id) is mine:
+                del self.preparing[chat_id]
+            mine.over.set()
 
     def is_summarizing(self, chat_id: str) -> bool:
         return chat_id in self.summary_runs
@@ -560,7 +599,7 @@ class Assistant:
         return chat
 
     def _check_free(self, chat_id: str) -> None:
-        if chat_id in self.chat_runs:
+        if self.is_generating(chat_id):
             raise AssistantError(409, msg("assistant.already_answering"), "busy")
         if chat_id in self.summary_runs:
             raise AssistantError(409, msg("assistant.summarizing"), "busy")
@@ -1680,6 +1719,10 @@ class Assistant:
     def stop_chat(self, chat_id: str) -> bool:
         run = self.chat_runs.get(chat_id)
         if run is None:
+            question = self.preparing.pop(chat_id, None)
+            if question is not None:
+                question.stop.set()
+                return True
             summary = self.summary_runs.get(chat_id)
             if summary is None:
                 return False

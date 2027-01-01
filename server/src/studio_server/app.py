@@ -125,7 +125,7 @@ from .security import PATH_BODY_LIMITS, LocalOnlyMiddleware, api_error_payload, 
 from . import memory_usage
 from . import backup, backup_api
 from .backup_api import BackupService
-from .storage import set_aside_view
+from .storage import now_iso, set_aside_view
 from .timing import Timing, change_kind
 from .templates import (
     MAX_PHOTO_BYTES,
@@ -1795,8 +1795,6 @@ class Studio:
             delay = RESTART_DELAYS[min(info["restarts"], len(RESTART_DELAYS) - 1)]
             info["restarts"] += 1
             info["last_error"] = problem
-            from .storage import now_iso
-
             info["last_restart"] = now_iso()
             if name == "studio-jobs":
                 try:
@@ -2409,6 +2407,10 @@ def create_app(
         if generating:
             # The UI shows the continuously saved partial answer itself (live or "answering …")
             messages = [m for m in messages if not m.get("partial")]
+        if coming := studio.assistant.preparing.get(chat["id"]):
+            changed = coming.question.get("id")
+            at = next((i for i, m in enumerate(messages) if changed and m.get("id") == changed), len(messages))
+            messages = [*messages[:at], coming.question]
         return {
             # `replaced` only waits on disk for the new answer (ChatStore.put_back), `courses` until one is asked for
             **{k: v for k, v in chat.items() if k not in ("replaced", "courses")},
@@ -2757,22 +2759,29 @@ def create_app(
                     content = msg("app.default_question.doc" if len(docs) == 1 else "app.default_question.docs")
             folders = studio.projekte.search_folders(chat, body.folders)
             begin = studio.research.begin_with(folders) if body.research else None
-            found, note, from_chats = ([], None, False) if begin else await studio.find_passages(
-                content, knowledge=body.wissen, folders=folders, chats=body.chats, chat_id=chat_id)
             level = body.thinking_level or ("full" if body.thinking else "off")
-            more: list[dict[str, Any]] = []
-            if docs or long_ones(chat["messages"]):
-                free = studio.documents_room(
-                    chat, {"role": "user", "content": content, "documents": docs, "images": images, "wissen": found}, level)
-                if docs:
-                    docs = await studio.long_documents.attach(docs, content, free * 2 // 3 if body.chat_sources else free)
-                    free -= prompt_tokens(docs)
-                more = await studio.long_documents.follow(chat, chat["messages"], content, free)
-            earlier: list[dict[str, Any]] = []
-            if body.chat_sources:
-                room = studio.assistant.room(chat, level) - prompt_tokens(docs) - text_tokens(content)
-                earlier = await asyncio.to_thread(
-                    quote_chats, studio.chats, chat_id, body.chat_sources, content, room)
+
+            async def what_goes_along():
+                found, note, from_chats = ([], None, False) if begin else await studio.find_passages(
+                    content, knowledge=body.wissen, folders=folders, chats=body.chats, chat_id=chat_id)
+                sent = docs
+                more: list[dict[str, Any]] = []
+                if docs or long_ones(chat["messages"]):
+                    free = studio.documents_room(
+                        chat, {"role": "user", "content": content, "documents": docs, "images": images, "wissen": found}, level)
+                    if docs:
+                        sent = await studio.long_documents.attach(docs, content, free * 2 // 3 if body.chat_sources else free)
+                        free -= prompt_tokens(sent)
+                    more = await studio.long_documents.follow(chat, chat["messages"], content, free)
+                earlier: list[dict[str, Any]] = []
+                if body.chat_sources:
+                    room = studio.assistant.room(chat, level) - prompt_tokens(sent) - text_tokens(content)
+                    earlier = await asyncio.to_thread(
+                        quote_chats, studio.chats, chat_id, body.chat_sources, content, room)
+                return found, note, from_chats, sent, more, earlier
+
+            found, note, from_chats, docs, more, earlier = await studio.assistant.prepare(
+                chat_id, {"role": "user", "content": content, "created_at": now_iso(), "documents": docs, "images": images}, what_goes_along())
             run = studio.assistant.start_chat(
                 chat_id,
                 content,
@@ -3030,11 +3039,15 @@ def create_app(
             if asked.get("folders") or old.get("research"):
                 await folders_allowed(request)
             begin = studio.research.begin_with(folders) if old.get("research") else None
-            passages = ([], None, False) if begin else await studio.find_passages(
-                content, knowledge=bool(asked.get("folders")), folders=folders,
-                chats=asked.get("chats"), chat_id=chat_id)
-            documents = await studio.parts_for_edit(
-                chat, old, content, passages[0], body.thinking_level or ("full" if body.thinking else "off"))
+            level = body.thinking_level or ("full" if body.thinking else "off")
+
+            async def what_goes_along():
+                passages = ([], None, False) if begin else await studio.find_passages(
+                    content, knowledge=bool(asked.get("folders")), folders=folders,
+                    chats=asked.get("chats"), chat_id=chat_id)
+                return passages, await studio.parts_for_edit(chat, old, content, passages[0], level)
+
+            passages, documents = await studio.assistant.prepare(chat_id, {**old, "content": content}, what_goes_along())
         run = studio.assistant.start_edit(
             chat_id, message_id, content, body.thinking, body.profile, level=body.thinking_level, passages=passages, documents=documents,
             last_seen=body.last_message_id, begin=begin,
@@ -3060,7 +3073,11 @@ def create_app(
         """Resume the answer stream: missing events after `after`, then live."""
         if studio.chats.get(chat_id) is None:
             raise HTTPException(404, msg("app.chat_not_found"))
-        found = studio.assistant.find_run(chat_id, run)
+        if run is None and (coming := studio.assistant.preparing.get(chat_id)):
+            await coming.over.wait()
+            found = studio.assistant.chat_runs.get(chat_id)
+        else:
+            found = studio.assistant.find_run(chat_id, run)
         if found is None:
             raise HTTPException(404, msg("app.no_running_answer"))
         return EventSourceResponse(
