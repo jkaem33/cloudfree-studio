@@ -32,7 +32,8 @@ from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from . import i18n, platform_support
 from .agent_files import Folder, Refused, decode, digest
-from .knowledge import _fold
+from .folder_drives import is_note
+from .knowledge import Folders, _fold
 from .storage import now_iso, read_json, replace, write_json
 
 log = logging.getLogger("studio.agent")
@@ -122,7 +123,8 @@ class States:
                     planned[write.path] = rows[0]["after"], write.path
             if not todo:
                 return None, problems
-            point = {"id": self._next(), "at": now_iso(), "folder": str(folder.root), "reason": reason, "files": files}
+            point = {"id": self._next(), "at": now_iso(), "folder": str(folder.root), "disk": folder.folders.disk(folder.root),
+                     "reason": reason, "files": files}
             note = self.points_dir / f"{point['id']}.json"
             try:
                 write_json(note, point, mode=0o600)
@@ -303,7 +305,8 @@ class States:
 
     def _point(self, pid: str) -> dict[str, Any] | None:
         point = read_json(self.points_dir / f"{pid}.json") if _ID.fullmatch(pid) else None
-        ok = isinstance(point, dict) and isinstance(point.get("folder"), str) and isinstance(point.get("files"), list) and all(
+        ok = isinstance(point, dict) and isinstance(point.get("folder"), str) and isinstance(point.get("files"), list) and (
+            point.get("disk") is None or is_note(point["disk"])) and all(
             isinstance(f, dict) and isinstance(f.get("path"), str) and all(
                 f.get(k) is None or isinstance(f[k], str) and form.fullmatch(f[k])
                 for k, form in (("before", _SHA), ("after", _SHA), ("traits", _TRAITS))) for f in point["files"])
@@ -315,11 +318,17 @@ class States:
         return [{**p, "files": [{k: f[k] for k in ("path", "kind", "from") if k in f} for f in p["files"] if f.get("kind") != "moved"]}
                 for p in found if p]
 
-    def folder_of(self, pid: str) -> str:
+    def folder_of(self, pid: str, folders: Folders) -> Folder:
         point = self._point(pid)
         if point is None:
             raise Refused("agent.state.gone")
-        return point["folder"]
+        return Folder(Path(point["folder"]), folders.own(point["folder"], point.get("disk")))
+
+    @staticmethod
+    def _in(folder: Folder, point: dict[str, Any]) -> bool:
+        """Was it this folder? Another drive can have had its place, and its own drive another letter."""
+        there = folder.folders.own(point["folder"], point.get("disk")).allowed({"pfad": point["folder"]})
+        return there is not None and _fold(there) == _fold(folder.root)
 
     def _targets(self, folder: Folder, pid: str) -> list[dict[str, Any]]:
         """What going back changes: [{path, now, target, changed, traits}]. `changed`: not as the last write left it."""
@@ -329,7 +338,7 @@ class States:
         last: dict[str, str | None] = {}
         for other in self._ids():
             point = self._point(other) if other >= pid else None
-            if point is None or _fold(point["folder"]) != _fold(folder.root):
+            if point is None or not self._in(folder, point):
                 continue
             for f in point["files"]:
                 first.setdefault(f["path"], f)

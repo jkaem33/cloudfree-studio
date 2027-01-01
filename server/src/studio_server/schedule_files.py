@@ -17,7 +17,6 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
-from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -217,12 +216,12 @@ async def file_text(folders: knowledge.Folders, raw: str, name: str, room: int =
     return text, bool(doc.get("truncated"))
 
 
-async def read_anew(inbox: Inbox, read: dict[str, Any], stopped: Callable[[], bool]) -> tuple[str, dict[str, Any]]:
+async def read_anew(inbox: Inbox, folders: knowledge.Folders, read: dict[str, Any],
+                    stopped: Callable[[], bool]) -> tuple[str, dict[str, Any]]:
     """What a run works on, as it is in the folder now, and what the result says about it. WissenError, DocumentError: why not."""
-    folders = inbox.folders
     shown = folders.display(Path(read["folder"]))
     one = read.get("file")
-    present = await asyncio.to_thread(partial(files_in, folders) if one else inbox.material, read["folder"])
+    present = await asyncio.to_thread(files_in if one else inbox.material, folders, read["folder"])
     if one:
         if one not in present:
             raise WissenError(404, i18n.msg("schedule.read.file", name=one, folder=shown))
@@ -260,7 +259,8 @@ class Inbox:
 
     `known[uid]["files"]`: name -> "size:date", with "-" in front while the file is gone. So a file counts once, also
     after a change; a new file under the name of one that was taken away counts again.
-    `known[RESULTS + folder]`: what schedules saved in the folder they work on, so that no run gets its old results again."""
+    `known[RESULTS + folder]`: what schedules saved in the folder they work on, so that no run gets its old results again.
+    Each row has the drive of its folder (`disk`): another one with the same letter has other files."""
 
     def __init__(self, path: Path, folders: knowledge.Folders) -> None:
         self.path, self.folders = path, folders
@@ -287,24 +287,24 @@ class Inbox:
         wait = 0 if self.ready.get(uid) else QUIET_SECONDS if self.pending.get(uid) else LOOK_SECONDS
         return not 0 <= now - self.looked.get(uid, float("-inf")) < wait
 
-    def look(self, uid: str, watch: dict[str, Any], quiet: float = QUIET_SECONDS) -> str | None:
+    def look(self, uid: str, watch: dict[str, Any], disk: dict[str, Any] | None = None, quiet: float = QUIET_SECONDS) -> str | None:
         """The name of a new file nobody writes to any more (as at the last look), the oldest first; or None.
 
         The first look only remembers what is there. A look sooner than `quiet` seconds after the last one cannot tell
         whether a file is complete: it finds only the ones that were. WissenError: the folder cannot be watched."""
         with self.lock:
-            return self._look(uid, watch, quiet)
+            return self._look(uid, watch, disk, quiet)
 
-    def _look(self, uid: str, watch: dict[str, Any], quiet: float) -> str | None:
+    def _look(self, uid: str, watch: dict[str, Any], disk: dict[str, Any] | None, quiet: float) -> str | None:
         now = time.time()
         soon = 0 <= now - self.looked.get(uid, float("-inf")) < quiet
         complete = self.ready.pop(uid, [])
         if not soon:
             self.looked[uid] = now
-        present = files_in(self.folders, watch["folder"], watch["types"])
+        present = files_in(self.folders.own(watch["folder"], disk), watch["folder"], watch["types"])
         row = self.known.get(uid)
-        if row is None or row.get("folder") != watch["folder"] or row.get("types") != watch["types"]:
-            self.known[uid] = {"folder": watch["folder"], "types": watch["types"], "endings": list(_endings(watch["types"])), "files": present}
+        if row is None or any(row.get(key) != value for key, value in {**watch, "disk": disk}.items()):
+            self.known[uid] = {**watch, **({"disk": disk} if disk else {}), "endings": list(_endings(watch["types"])), "files": present}
             self.pending.pop(uid, None)
             self.store()
             return None
@@ -348,15 +348,19 @@ class Inbox:
             waiting.pop(name, None)
             self.ready[uid] = [other for other in self.ready.get(uid, ()) if other != name]
 
-    def wrote(self, path: Path, source: str | None = None) -> None:
+    def _now(self, row: dict[str, Any]) -> Path | None:
+        return folder_of(self.folders.own(row["folder"], row.get("disk")), row["folder"])
+
+    def wrote(self, path: Path, source: Path | None = None) -> None:
         """Studio's own result is no new file, for no schedule: two of them could keep each other busy for ever.
         `source`: the folder the run worked on."""
         st = path.stat()
         with self.lock:
-            rows = [row for uid, row in self.known.items() if not uid.startswith(RESULTS) and folder_of(self.folders, row["folder"]) == path.parent]
-            if source and folder_of(self.folders, source) == path.parent:
-                folder = str(path.parent)
-                results = self.known.setdefault(RESULTS + folder, {"folder": folder, "types": [], "files": {}})
+            rows = [row for uid, row in self.known.items() if not uid.startswith(RESULTS) and self._now(row) == path.parent]
+            if source == path.parent:
+                folder, disk = str(source), self.folders.disk(source)
+                results = self.known.setdefault(f"{RESULTS}{disk['id']}:{folder}" if disk else RESULTS + folder,
+                                                {"folder": folder, **({"disk": disk} if disk else {}), "types": [], "files": {}})
                 for name in list(results["files"])[:-MAX_FILES]:
                     del results["files"][name]  # a folder with so many files is not read at all
                 rows.append(results)
@@ -365,16 +369,13 @@ class Inbox:
             if rows:
                 self.store()
 
-    def material(self, raw: str, folder: Path | None = None) -> dict[str, str]:
+    def material(self, folders: knowledge.Folders, raw: str, folder: Path | None = None) -> dict[str, str]:
         """`files_in` without the results saved there by the schedules that work on this folder. One that somebody changed since
         counts: only its size tells, because a copy or a cloud folder can give a file another date."""
-        present = files_in(self.folders, raw, folder=folder)
-        folder = folder or folder_of(self.folders, raw)
+        present = files_in(folders, raw, folder=folder)
+        folder = folder or folder_of(folders, raw)
         with self.lock:
             # each row says where the folder was when they were saved; its drive can have another letter since
-            results = {name: sign for key, row in self.known.items() if key.startswith(RESULTS)
-                       and folder in (Path(row["folder"]), folder_of(self.folders, row["folder"])) for name, sign in row["files"].items()}
+            results = {name: sign for key, row in self.known.items() if key.startswith(RESULTS) and folder and self._now(row) == folder
+                       for name, sign in row["files"].items()}
             return {name: sign for name, sign in present.items() if sign.split(":")[0] != str(results.get(name)).split(":")[0]}
-
-    async def text(self, watch: dict[str, Any], name: str) -> tuple[str, bool]:
-        return await file_text(self.folders, watch["folder"], name)

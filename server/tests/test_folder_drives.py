@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from studio_server import enterprise, folder_agent, folder_drives, i18n, knowledge, platform_support
 from studio_server.agent_files import Folder, Refused
+from studio_server.agent_states import States, Write
 from studio_server.folder_drives import is_foreign
 from studio_server.knowledge import Folders, WissenError
 from studio_server.platform_support import Drive
@@ -275,7 +276,7 @@ def test_a_folder_keeps_the_name_and_the_mark_of_its_own_drive(tmp_path, home, p
     drive = plug.list["Archive"]
     # today the system does not say which drive it is: Studio still knows it
     plug.list["Archive"] = drive._replace(id=None)
-    folders.remember(papers)
+    folders.move(item, str(papers))
     assert folders.disks[knowledge._fold(papers)]["id"] == "A-1" and folders.allowed(item) == papers
     # another drive under this letter has another name; the folder still belongs to the first one
     plug.list["Archive"] = drive._replace(id="B-2", name="Holiday")
@@ -393,8 +394,9 @@ def test_the_agent_works_on_a_drive_under_the_same_rules(tmp_path, home, plug, p
         (papers / "copy" / part).mkdir()
     (papers / "Studio backup").mkdir()
     (papers / "Studio backup" / "cloudfree-backup.json").touch()
-    folder = Folder(folders.check(str(papers)), folders)
-    folders.remember(folder.root)
+    root = folders.check(str(papers))
+    rules = folders.own(root, folders.disk(root))
+    folder = Folder(root, rules)
     folder.still_there()
     assert folder.read("lease.md").text.startswith("The lease")
     left = {}
@@ -410,9 +412,15 @@ def test_the_agent_works_on_a_drive_under_the_same_rules(tmp_path, home, plug, p
     assert error.value.text() == "The drive “Archive” with this folder is not connected."
     # the same drive has another letter now: its folder is found for going back to an earlier state
     now = plug.back("Archive", "Archive1") / "Contracts"
-    later = Folder(papers, folders)
+    later = Folder(papers, rules)
     later.still_there()
     assert later.root == now
+    # another one that took its new letter while the agent worked is not that folder
+    plug.out("Archive1")
+    (plug.add("Archive1", "B-2") / "Contracts").mkdir()
+    with pytest.raises(Refused) as error:
+        later.still_there()
+    assert error.value.key == "agent.file.drive_gone"
 
 
 # ---- Schedules and routes -----------------------------------------------------------------------
@@ -467,11 +475,13 @@ def test_a_schedule_reads_and_saves_on_a_drive_and_says_when_it_is_away(client, 
 def test_a_schedule_is_changed_only_with_its_own_drive(client, tasks, plug, papers):
     uid = add(client, tasks, save={"folder": str(papers), "format": "txt"})
     spec = {**{key: view(client, uid)[key] for key in Spec.model_fields if key in view(client, uid)}, "name": "Another name"}
+    reads = add(client, tasks, due=False, name="Reads", text="", read={"folder": str(papers)})
     plug.out("Archive")
     refused = client.put(f"/api/workspace/schedules/{uid}", json=spec)
     assert refused.status_code == 404
     assert refused.json()["detail"] == "Not saved: the folder Archive/Contracts is on the drive “Archive”, which is not connected."
-    assert "“Archive”, which is not connected" in client.get("/api/workspace/schedules/files", params={"folder": str(papers)}).json()["detail"]
+    gone = client.get("/api/workspace/schedules/files", params={"folder": str(papers), "schedule": reads})
+    assert "“Archive”, which is not connected" in gone.json()["detail"]
     # a drive of somebody else in its place: the schedule does not simply go on there
     other = plug.add("Archive", "B-2") / "Contracts"
     other.mkdir()
@@ -482,6 +492,13 @@ def test_a_schedule_is_changed_only_with_its_own_drive(client, tasks, plug, pape
     assert [f["name"] for f in client.get("/api/workspace/schedules/files", params={"folder": str(papers)}).json()["files"]] == ["strange.txt"]
     other_uid = add(client, tasks, name="Other", save={"folder": str(other), "format": "txt"})
     assert view(client, other_uid)["shown"]["save"] == "Archive/Contracts"
+    # also in the schedule that is there already
+    assert client.put(f"/api/workspace/schedules/{uid}", json={**spec, "picked": ["save"]}).status_code == 200
+    answers(tasks, {"text": "Summary"})
+    change(tasks, uid, next=time.time() - 1)
+    change(tasks, other_uid, next=time.time() + 999)
+    tick(client, tasks)
+    assert "save_error" not in view(client, uid)["history"][0] and len(list(other.glob("Another name*.txt"))) == 1
 
 
 def test_a_schedule_is_changed_while_its_drive_has_another_letter(client, tasks, plug, papers):
@@ -491,7 +508,11 @@ def test_a_schedule_is_changed_while_its_drive_has_another_letter(client, tasks,
     spec = {**{key: view(client, uid)[key] for key in Spec.model_fields if key in view(client, uid)}, "name": "Another name"}
     assert client.put(f"/api/workspace/schedules/{uid}", json=spec).status_code == 200
     assert view(client, uid)["name"] == "Another name"
-    assert client.get("/api/workspace/schedules/files", params={"folder": str(papers)}).json()["count"] == 1
+    uid = add(client, tasks, name="Reads", text="", read={"folder": str(plug.base / "Archive1" / "Contracts")})
+    plug.out("Archive1")
+    plug.back("Archive1", "Archive")
+    files = {"folder": str(plug.base / "Archive1" / "Contracts"), "schedule": uid}
+    assert client.get("/api/workspace/schedules/files", params=files).json()["count"] == 1
 
 
 def test_a_schedule_keeps_its_drive_when_knowledge_follows_it(client, tasks, plug, papers):
@@ -521,7 +542,8 @@ def test_a_schedule_keeps_its_drive_when_knowledge_follows_it(client, tasks, plu
     assert "“Archive”, which is not connected" in str(run())
     assert [path.name for path in other.iterdir()] == ["strange.txt"]
     # and after a restart
-    assert Folders(wissen.folders.path, wissen.folders.root, []).unplugged(str(papers)) == "Archive"
+    row = next(row for row in json.loads(tasks.path.read_text()) if row["id"] == uid)
+    assert {key: disk["id"] for key, disk in row["disks"].items()} == {"read": "A-1", "save": "A-1"}
 
 
 def test_the_agent_starts_in_the_folder_that_was_chosen(client, plug, papers, monkeypatch):
@@ -538,6 +560,74 @@ def test_the_agent_starts_in_the_folder_that_was_chosen(client, plug, papers, mo
     monkeypatch.setattr(folder_agent, "Folder", folder)
     assert client.post("/api/agent/runs", json={"folder": str(papers), "goal": "Tidy up"}).status_code == 409
     assert roots == [papers]
+
+
+def test_a_folder_on_another_stick_changes_nothing_for_the_others(client, tasks, plug, papers, monkeypatch):
+    """Two sticks with the same letter and the same folder: each user of the folder stays with the stick it was chosen on."""
+    wissen = client.app.state.studio.wissen
+    client.post("/api/wissen/ordner", json={"pfad": str(papers)})
+    answers(tasks, {"text": "Summary"})
+    uid = add(client, tasks, save={"folder": str(papers), "format": "txt"})
+    plug.out("Archive")
+    first = (plug.away / "Archive").rename(plug.away / "first"), plug.gone
+    other = plug.add("Archive", "B-2") / "Contracts"
+    other.mkdir()
+    (other / "strange.txt").write_text("x")
+    item = wissen.folders.items[0]
+
+    # the agent starts on the second stick
+    monkeypatch.setattr(folder_agent.FolderAgent, "_model_there", lambda self: None)
+    monkeypatch.setattr(folder_agent.FolderAgent, "_go", lambda self, job, work: work.close() or job.save())
+    started = client.post("/api/agent/runs", json={"folder": str(papers), "goal": "Tidy up"})
+    assert started.status_code == 201 and started.json()["folder_shown"] == "Archive/Contracts" and "disk" not in started.json()
+    agent = client.app.state.studio.folder_agent
+    work = agent._folder(agent.job(started.json()["id"]))
+    work.still_there()
+    # and a new schedule reads there
+    new = add(client, tasks, name="New", text="", read={"folder": str(papers)})
+    tick(client, tasks)
+    tick(client, tasks)
+    assert view(client, new)["history"][0]["read"] == ["strange.txt"]
+
+    assert wissen.folders.allowed(item) is None and wissen.folders.away(item).startswith("Another drive is connected")
+    assert "which is not connected" in view(client, uid)["history"][0]["save_error"] and [p.name for p in other.iterdir()] == ["strange.txt"]
+    # the first stick is back: what was chosen on it goes on, what was chosen on the second one waits for that
+    plug.out("Archive")
+    first[0].rename(plug.base / "Archive")
+    plug.list["Archive"] = first[1]
+    assert wissen.folders.allowed(item) == papers
+    for one in (uid, new):
+        change(tasks, one, next=time.time() - 1)
+        tick(client, tasks)
+    assert view(client, uid)["history"][0]["saved"].startswith("Archive/Contracts/")
+    assert "“Archive”, which is not connected" in view(client, new)["history"][0]["error"]
+    with pytest.raises(Refused) as error:
+        work.still_there()
+    assert error.value.key == "agent.file.drive_gone"
+
+
+def test_earlier_states_of_two_sticks_do_not_mix(tmp_path, home, plug, papers):  # noqa: F811
+    folders = folders_in(tmp_path, home)
+    states = States(tmp_path / "agent")
+
+    def write(text: str) -> tuple[str, Folder]:
+        folder = Folder(papers, folders.own(papers, folders.disk(papers)))
+        point, problems = states.write_all(folder, [Write("note.txt", text.encode(), None)], {"kind": "run"})
+        assert point and not problems
+        return point, folder
+
+    first, _ = write("first stick")
+    plug.out("Archive")
+    (plug.add("Archive", "B-2") / "Contracts").mkdir()
+    second, _ = write("second stick")
+    preview = states.preview(states.folder_of(second, folders), second)
+    assert [(f["before"], f["after"], f["changed"]) for f in preview["files"]] == [("second stick", "", False)]
+    with pytest.raises(Refused):  # its stick is not there
+        states.preview(states.folder_of(first, folders), first)
+    now = plug.back("Archive", "Archive1") / "Contracts"  # under another letter it is
+    folder = states.folder_of(first, folders)
+    preview = states.preview(folder, first)
+    assert folder.root == now and [(f["before"], f["after"], f["changed"]) for f in preview["files"]] == [("first stick", "", False)]
 
 
 def test_the_new_place_of_a_folder_over_the_api(client, plug, papers, home, monkeypatch):  # noqa: F811

@@ -97,5 +97,10 @@ class Drives:
 
 
 def note(drive: Drive) -> dict[str, Any]:
-    """What Studio keeps in its list to know a drive again."""
+    """What Studio keeps with a folder to know its drive again."""
     return {"id": drive.id, "name": drive.name, "path": str(drive.path)}
+
+
+def is_note(value: Any) -> bool:
+    return isinstance(value, dict) and isinstance(value.get("path"), str) and isinstance(value.get("name"), str) and isinstance(
+        value.get("id"), str | None)

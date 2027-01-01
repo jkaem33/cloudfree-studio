@@ -214,7 +214,7 @@ it('changes a schedule with everything it has, and keeps what the server did not
   vi.stubGlobal('fetch', before)
   await act(async () => within(form, 'Save the changes').click())
   expect(sent).toEqual([{ url: '/api/workspace/schedules/x', method: 'PUT', body: { name: 'Daily', steps: ['Do'], text: 't', profile: 'normal', knowledge: false, model: 'big',
-    at: '08:00', days: [0], notify: false, save: { folder: '/h/Out', format: 'docx' }, approved: true } }])
+    at: '08:00', days: [0], notify: false, save: { folder: '/h/Out', format: 'docx' }, approved: true, picked: [] } }])
   expect(card().querySelector('input[type=time]')).toBeNull()
 })
 
@@ -234,6 +234,26 @@ it('lets a schedule read files anew, and says what a run read', async () => {
   await act(async () => within(card(), 'Save the changes').click())
   expect(sent[0].body).toMatchObject({ text: '', read: { folder: '/h/Notes' }, at: '07:30' })
   expect(sent[0].body.read).toEqual({ folder: '/h/Notes' })
+})
+
+it('says which folder was chosen anew: on another stick it has the same path', async () => {
+  const sent = server([{ ...row, minutes: null, at: '07:30', text: '', read: { folder: '/m/Stick/Notes' }, save: { folder: '/m/Stick/Out', format: 'md' }, shown: { read: 'Stick/Notes', save: 'Stick/Out' } }])
+  const other = globalThis.fetch, asked: string[] = []
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    asked.push(url)
+    return url.startsWith('/api/wissen') ? Response.json({ pfad: '/m/Stick/Notes', name: 'Notes', anzeige: 'Stick/Notes', eltern: null, ordner: [], mehr: 0, waehlbar: true }) : other(url, init)
+  })
+  await open()
+  const card = () => host.querySelector('article')!
+  await act(async () => within(card(), 'Change').click())
+  expect(asked.at(-1)).toBe('/api/workspace/schedules/files?folder=%2Fm%2FStick%2FNotes&schedule=x') // where its own stick is now
+  await act(async () => within(card(), 'Choose another folder').click())
+  await act(async () => within(card(), 'Use “Notes”').click())
+  expect(asked.at(-1)).toBe('/api/workspace/schedules/files?folder=%2Fm%2FStick%2FNotes')
+  await act(async () => within(card(), 'Save the changes').click())
+  expect(sent[0].body).toMatchObject({ read: { folder: '/m/Stick/Notes' }, save: { folder: '/m/Stick/Out' }, picked: ['read'] })
 })
 
 it('changes the steps of a workflow with branches and says when its model is gone', async () => {

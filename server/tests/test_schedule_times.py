@@ -600,7 +600,7 @@ def test_a_file_that_becomes_a_link_after_the_look_is_not_read(client, tasks, ho
     (home / "In" / "a.txt").symlink_to(home / "secret.txt")
     monkeypatch.setattr(schedule_files.Path, "is_symlink", lambda self: False)  # as it was a moment ago
     with pytest.raises(schedule_files.WissenError):
-        client.portal.call(tasks.inbox.text, {"folder": str(home / "In"), "types": ["text"]}, "a.txt")
+        client.portal.call(schedule_files.file_text, tasks.inbox.folders, str(home / "In"), "a.txt")
 
 
 def test_enterprise_reads_and_writes_no_folder(client, tasks, home, monkeypatch):

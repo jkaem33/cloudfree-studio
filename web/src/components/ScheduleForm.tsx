@@ -13,7 +13,8 @@ import { Segmented } from './ui'
 const KINDS = ['time', 'every', 'once', 'file'] as const
 const FORMATS = ['md', 'txt', 'docx'] as const
 const WORKDAYS = [0, 1, 2, 3, 4]
-type Chosen = { pfad: string; anzeige: string }
+/** `of`: the schedule that has this folder already. It stays on its own drive, until the person chooses a folder anew. */
+type Chosen = { pfad: string; anzeige: string; of?: string }
 
 export interface ScheduleDraft {
   kind: (typeof KINDS)[number]
@@ -51,9 +52,9 @@ export function draftOfSchedule({ shown, ...item }: Scheduled, files: boolean): 
   const start = newSchedule()
   return { ...start, kind: watch ? 'file' : item.once ? 'once' : item.minutes ? 'every' : 'time',
     minutes: item.minutes ?? start.minutes, at: item.at ?? start.at, days: item.days ? [...item.days].sort() : start.days, once: item.once ?? start.once,
-    ...(watch && { folder: { pfad: watch.folder, anzeige: shown?.watch ?? watch.folder }, types: watch.types }),
-    ...(read && { fresh: true, source: { pfad: read.folder, anzeige: shown?.read ?? read.folder }, file: read.file ?? '' }),
-    notify: !!item.notify, ...(save && { save: true, target: { pfad: save.folder, anzeige: shown?.save ?? save.folder }, format: save.format as ScheduleDraft['format'] }) }
+    ...(watch && { folder: { pfad: watch.folder, anzeige: shown?.watch ?? watch.folder, of: item.id }, types: watch.types }),
+    ...(read && { fresh: true, source: { pfad: read.folder, anzeige: shown?.read ?? read.folder, of: item.id }, file: read.file ?? '' }),
+    notify: !!item.notify, ...(save && { save: true, target: { pfad: save.folder, anzeige: shown?.save ?? save.folder, of: item.id }, format: save.format as ScheduleDraft['format'] }) }
 }
 
 /** What the server gets: the work, exactly one time, and what happens with the result. */
@@ -67,6 +68,11 @@ export function scheduleBody({ name, text, steps, nodes, profile, knowledge, fol
     text: fresh || kind === 'file' ? '' : text, ...(fresh && draft.source && { read: { folder: draft.source.pfad, ...(draft.file && { file: draft.file }) } }),
     profile, knowledge, ...(knowledge && folders && { folders }), ...(model && { model }), ...timing,
     notify: draft.notify, ...(draft.save && draft.target && { save: { folder: draft.target.pfad, format: draft.format } }), approved: true }
+}
+
+/** The folders that were chosen anew: the same path can be on another drive now. */
+export function pickedFolders({ folder, source, target }: ScheduleDraft) {
+  return ([['watch', folder], ['read', source], ['save', target]] as const).filter(([, chosen]) => chosen && !chosen.of).map(([key]) => key)
 }
 
 /** What is still missing, or null. `once`: a time that may have passed, because the schedule had it before. */
@@ -128,11 +134,11 @@ export function ScheduleSource({ draft, change, files, on = true, children }: { 
   const id = useId()
   const [found, setFound] = useState<{ folder: string; names: string[]; count: number; error?: string }>()
   const fresh = on && files && draft.fresh
-  const folder = fresh ? draft.source?.pfad : undefined
+  const folder = fresh && draft.source ? encodeURIComponent(draft.source.pfad) + (draft.source.of ? '&schedule=' + draft.source.of : '') : undefined
   useEffect(() => {
     if (!folder) return
     let gone = false
-    request('/api/workspace/schedules/files?folder=' + encodeURIComponent(folder)).then(res => res.json()).then(
+    request('/api/workspace/schedules/files?folder=' + folder).then(res => res.json()).then(
       (data: { files: { name: string }[]; count: number }) => { if (!gone) setFound({ folder, names: data.files.map(file => file.name), count: data.count }) },
       e => { if (!gone) setFound({ folder, names: [], count: 0, error: errorText(e) }) })
     return () => { gone = true }

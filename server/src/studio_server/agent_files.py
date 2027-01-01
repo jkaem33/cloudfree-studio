@@ -231,20 +231,21 @@ def decode(data: bytes, path: str) -> TextFile:
 
 
 class Folder:
-    """`root` was checked by `folders.check` (the rules of the shared folders)."""
+    """`root` was checked by `folders.check` (the rules of the shared folders). `folders` knows the drive it was chosen on."""
 
     def __init__(self, root: Path, folders: Folders) -> None:
+        self.chosen = str(root)
         self.root = folders.current(root)
         self.folders = folders
         self.excluded = [*map(_resolved, folders.excluded), *own_program()]
 
     def still_there(self) -> None:
-        """The folder is still the one that was chosen: not replaced by a link, still one that may be used."""
-        if self.folders.allowed({"pfad": str(self.root)}) != self.root or self._own(self.root):
+        """The folder is still the one that was chosen: not replaced by a link, still on its drive and one that may be used."""
+        if self.folders.allowed({"pfad": self.chosen}) != self.root or self._own(self.root):
             raise self._gone()
 
     def _gone(self) -> Refused:
-        drive = self.folders.unplugged(str(self.root))
+        drive = self.folders.unplugged(self.chosen)
         return Refused("agent.file.drive_gone", path=drive) if drive else Refused("agent.file.folder_gone", path=self.root.name)
 
     def _own(self, path: Path) -> bool:

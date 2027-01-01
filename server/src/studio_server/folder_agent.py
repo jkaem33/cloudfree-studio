@@ -61,8 +61,9 @@ from .agent_protocol import (
 from .agent_states import States, Write
 from .assistant import Run
 from .documents import MAX_UPLOAD_BYTES, PAGED, DocumentError, estimate_tokens, extract_isolated, text_tokens
+from .folder_drives import is_note
 from .i18n import msg
-from .knowledge import WissenError, _fold
+from .knowledge import Folders, WissenError, _fold
 from .llm import CacheUse
 from .prefix_cache import MIN_TOKENS as CACHE_FROM
 from .storage import now_iso, read_json, write_json
@@ -470,6 +471,7 @@ class FolderAgent:
                 and all(isinstance(data.get(k), list) and all(isinstance(row, dict) for row in data[k])
                         for k in ("steps", "changes", "tasks", "skipped"))
                 and all(isinstance(data.get(k), list) for k in ("notes", "wishes", "seen"))
+                and (data.get("disk") is None or is_note(data["disk"]))
                 and all(isinstance(data.get(k), int) for k in ("round", "rounds_max", "budget", "tokens", "read_tokens")))
 
     @property
@@ -482,22 +484,25 @@ class FolderAgent:
             raise HTTPException(404, msg("agent.run.gone"))
         return found
 
+    def _rules(self, job: Job) -> Folders:
+        return self.studio.wissen.folders.own(job.data["folder"], job.data.get("disk"))
+
     def _folder(self, job: Job) -> Folder:
-        return Folder(Path(job.data["folder"]), self.studio.wissen.folders)
+        return Folder(Path(job.data["folder"]), self._rules(job))
 
     async def start(self, body: "Start") -> Job:
         self._free()
         folders = self.studio.wissen.folders
         root = await asyncio.to_thread(folders.check, body.folder)
-        await asyncio.to_thread(folders.remember, root)  # first: another drive can have had this letter
-        folder = Folder(root, folders)
+        disk = await asyncio.to_thread(folders.disk, root)
+        folder = Folder(root, folders.own(root, disk))
         if folder._own(root):
             raise HTTPException(422, Refused("agent.file.studio", path=folders.display(root)).text())
         self._model_there()
         self._free()  # the checks above gave another window time to start one
         run_id = secrets.token_hex(6)
         job = Job(self.root / "runs" / run_id, {
-            "id": run_id, "created": now_iso(), "ended": None, "goal": body.goal.strip(), "folder": str(root), "rights": body.rights,
+            "id": run_id, "created": now_iso(), "ended": None, "goal": body.goal.strip(), "folder": str(root), "disk": disk, "rights": body.rights,
             "plan_first": body.plan_first, "rounds_max": body.rounds, "round": 1, "status": "planning" if body.plan_first else "working",
             "plan": "", "tasks": [], "steps": [], "budget": STEPS_MAX, "tokens": 0, "read_tokens": 0, "changes": [], "last_change": 0, "report": None,
             "check": None, "reason": None, "skipped": [], "notes": [], "wishes": [], "seen": [], "files": None, "opened": [], "unreadable": [],
@@ -1374,9 +1379,9 @@ class FolderAgent:
     def head(self, job: Job) -> dict[str, Any]:
         """A run without its steps: for the list and for every change of state."""
         data, files, opened = job.data, job.data.get("files"), len(job.data.get("opened") or [])
-        view = {k: v for k, v in data.items() if k not in ("steps", "notes", "wishes", "seen", "budget", "last_change", "unreadable")}
+        view = {k: v for k, v in data.items() if k not in ("steps", "notes", "wishes", "seen", "budget", "last_change", "unreadable", "disk")}
         return {
-            **view, "folder_shown": self.studio.wissen.folders.display(Path(data["folder"])),
+            **view, "folder_shown": self._rules(job).display(Path(data["folder"])),
             "folder_name": Path(data["folder"]).name, "reason": _localized(data["reason"]), "steps_n": len(data["steps"]),
             "active": job.task is not None and not job.task.done(), "waiting_wishes": len(data["wishes"]),
             "skipped": [{"path": s["path"], "why": s["why"].rsplit(".", 1)[-1]} for s in data["skipped"]],
@@ -1458,8 +1463,9 @@ def register(app: FastAPI, studio: Any) -> FolderAgent:
     async def agent_folder(path: str = Query(min_length=1, max_length=4096)):
         """Before a run: what the agent could do with the files in there."""
         def look():
-            folder = Folder(studio.wissen.folders.check(path), studio.wissen.folders)
-            return folder.survey()
+            folders = studio.wissen.folders
+            root = folders.check(path)
+            return Folder(root, folders.own(root, folders.disk(root))).survey()
         try:
             return await asyncio.to_thread(look)
         except Refused as exc:
@@ -1525,8 +1531,7 @@ def register(app: FastAPI, studio: Any) -> FolderAgent:
         return agent.view(job)
 
     def folder_of(point: str) -> Folder:
-        root = Path(agent.states.folder_of(point))
-        return Folder(root, studio.wissen.folders)
+        return agent.states.folder_of(point, studio.wissen.folders)
 
     def shown(problems: dict[str, Refused]) -> dict[str, str]:
         return {path: problem.text() for path, problem in problems.items()}
@@ -1534,8 +1539,12 @@ def register(app: FastAPI, studio: Any) -> FolderAgent:
     @app.get("/api/agent/states")
     async def agent_states():
         rows = await asyncio.to_thread(agent.states.listing)
-        display = studio.wissen.folders.display
-        return {"states": [{**row, "folder_shown": display(Path(row["folder"]))} for row in rows]}
+
+        def view(row: dict[str, Any]) -> dict[str, Any]:
+            rules = studio.wissen.folders.own(row["folder"], row.pop("disk", None))
+            return {**row, "folder_shown": rules.display(Path(row["folder"]))}
+
+        return {"states": [view(row) for row in rows]}
 
     @app.get("/api/agent/states/{point}")
     async def agent_state(point: str):

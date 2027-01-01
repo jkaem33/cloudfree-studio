@@ -16,9 +16,22 @@ from pydantic import BaseModel, Field, model_validator
 
 from . import enterprise, i18n
 from .documents import DocumentError
+from .folder_drives import is_note
 from .knowledge import WissenError
 from .models import ModelError
-from .schedule_files import SETTLE_SECONDS, Inbox, Read, SaveTo, Watch, changed, folder_of, newest, no_folder, read_anew
+from .schedule_files import (
+    SETTLE_SECONDS,
+    Inbox,
+    Read,
+    SaveTo,
+    Watch,
+    changed,
+    file_text,
+    folder_of,
+    newest,
+    no_folder,
+    read_anew,
+)
 from .schedule_files import save as save_file
 from .schedule_times import missed, moment, upcoming
 from .storage import PART_DEPTH, fitting, load_or_set_aside, too_deep, write_json
@@ -63,6 +76,7 @@ LISTED_FILES = 300  # of a folder, to choose one
 IDLE_SECONDS = 15  # between two looks at what is due
 # What a row holds only while it runs, is due by hand or will be tried again
 RUN_KEYS = ("manual", "by_hand", "started", "file", "tries", "hand_tries")
+FOLDERS = ("watch", "read", "save")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _LAST_MOMENT = 253_402_300_799  # the year 9999: no clock and no page knows a later one
 _RUN = {**dict.fromkeys(("text", "form", "model", "error", "file", "saved", "save_error"), str),
@@ -104,7 +118,9 @@ class Spec(BaseModel):
     knowledge: bool = False
     folders: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(default=None, min_length=1, max_length=20)
     approved: Literal[True]
-
+    # Folders the person chose anew in a schedule that is there already. The path alone does not tell: on another drive
+    # with the same letter it is the same one
+    picked: list[Literal["watch", "read", "save"]] = Field(default_factory=list, max_length=3, exclude=True)
 
     @model_validator(mode="after")
     def check_steps(self):
@@ -294,6 +310,7 @@ def sound(row):
                     and is_moment(row.get("manual", 0)) and isinstance(row.get("file", ""), str)
                     and all(type(row.get(key, 0)) is int for key in ("tries", "hand_tries"))
                     and (row.get("started") is None or is_moment(row["started"])) and isinstance(row["history"], list)
+                    and isinstance(row.get("disks", {}), dict) and all(map(is_note, row.get("disks", {}).values()))
                     and all(fitting(run, _RUN) == run and is_moment(run["at"]) and is_moment(run.get("late", 0))
                             and type(run.get("left", 0)) is int for run in row["history"]))
     except (ValueError, TypeError, KeyError):
@@ -370,7 +387,6 @@ class Schedules:
 
     def view(self):
         now = time.time()
-        folders = self.studio.wissen.folders
         why = self.waiting()
         rows = []
         for row in self.read():
@@ -380,47 +396,57 @@ class Schedules:
                                                          or watch and (uid in self.arrivals or why not in (None, "busy")))
             rows.append(dict(
                 shown(row), running=runs, waiting=("next" if self.behind() else None) if runs else why if due else None,
-                shown={key: folders.display(Path(row[key]["folder"])) for key in ("watch", "read", "save") if row.get(key)},
+                shown={key: self.rules(row, key).display(Path(row[key]["folder"])) for key in FOLDERS if row.get(key)},
                 **{"looked": self.inbox.looked.get(uid), "note": self.notes.get(uid),
                    "files_waiting": len(self.inbox.pending.get(uid, ())) if row["enabled"] else 0} if watch else {}))
         return rows
 
+    def rules(self, row, key):
+        """What `folders` says about the folder of a schedule. Each one goes with the drive it was chosen on."""
+        return self.studio.wissen.folders.own(row[key]["folder"], row.get("disks", {}).get(key))
+
     def check_folders(self, uid, spec, before=None):
-        """May this schedule use its folders? What is in a watched one now is not new. `before`: the entry as it was. A folder
-        that stays needs its own drive: another one in its place was not chosen."""
-        same = {before[key]["folder"] for key in ("watch", "read", "save") if before.get(key)} if before else set()
+        """May this schedule use its folders? Returns their drives. What is in a watched one now is not new. `before`: the
+        entry as it was. A folder that stays needs its own drive: another one in its place was not chosen."""
+        disks = {}
         try:
-            for target in (spec.watch, spec.read, spec.save):
-                if target:
-                    if enterprise.managed():
-                        raise WissenError(403, i18n.msg("schedule.no_files"))
-                    folders = self.studio.wissen.folders
-                    if target.folder in same:
-                        if folder_of(folders, target.folder):
-                            continue
-                        if folders.unplugged(target.folder) is not None:
-                            raise no_folder(folders, target.folder, "save" if target is spec.save else "watch")
-                    folders.remember(folders.check(target.folder))
+            for key in FOLDERS:
+                target = getattr(spec, key)
+                if not target:
+                    continue
+                if enterprise.managed():
+                    raise WissenError(403, i18n.msg("schedule.no_files"))
+                folders, disk = self.studio.wissen.folders, None
+                if before and (before.get(key) or {}).get("folder") == target.folder and key not in spec.picked:
+                    own = self.rules(before, key)
+                    if folder_of(own, target.folder):
+                        disk = before.get("disks", {}).get(key)
+                    elif own.unplugged(target.folder) is not None:
+                        raise no_folder(own, target.folder, "save" if key == "save" else "watch")
+                if disk := disk or folders.disk(folders.check(target.folder)):
+                    disks[key] = disk
             if spec.watch:
-                self.inbox.look(uid, spec.watch.model_dump())
+                self.inbox.look(uid, spec.watch.model_dump(), disks.get("watch"))
         except WissenError as exc:
             raise HTTPException(exc.status, exc.detail) from exc
+        return disks
 
-    def files(self, raw):
-        """The files a run could read in this folder, the newest first."""
+    def files(self, raw, uid=None):
+        """The files a run could read in this folder, the newest first. `uid`: the schedule that reads it already."""
         folders = self.studio.wissen.folders
         try:
             if enterprise.managed():
                 raise WissenError(403, i18n.msg("schedule.no_files"))
-            try:
-                folder = folders.check(raw)
-            except WissenError:  # the drive of a folder chosen earlier can have another letter now, or not be connected
+            row = next((row for row in self.read() if row["id"] == uid and (row.get("read") or {}).get("folder") == raw), None)
+            if row:  # its drive can have another letter now, or not be connected
+                folders = self.rules(row, "read")
                 folder = folder_of(folders, raw)
-                if folder is None and folders.unplugged(raw) is not None:
-                    raise no_folder(folders, raw) from None
                 if folder is None:
-                    raise
-            present = self.inbox.material(str(folder), folder)
+                    raise no_folder(folders, raw)
+            else:
+                folder = folders.check(raw)
+                folders = folders.own(raw, folders.disk(folder))
+            present = self.inbox.material(folders, raw, folder)
         except WissenError as exc:
             raise HTTPException(exc.status, exc.detail) from exc
         names = newest(present)
@@ -428,15 +454,14 @@ class Schedules:
 
     async def add(self, spec):
         uid = uuid4().hex
-        if spec.watch or spec.read or spec.save:
-            await asyncio.to_thread(self.check_folders, uid, spec)
+        disks = await asyncio.to_thread(self.check_folders, uid, spec)
         rows = self.read()
         if len(rows) >= 20:
             raise HTTPException(409, i18n.msg("schedule.limit"))
         due = upcoming(spec.model_dump(), time.time())
         if spec.once and due is None:
             raise HTTPException(422, i18n.msg("schedule.past"))
-        rows.append(dict(spec.model_dump(), id=uid, history=[], enabled=True, next=due or 0))
+        rows.append(dict(spec.model_dump(), id=uid, history=[], enabled=True, next=due or 0, **({"disks": disks} if disks else {})))
         self.save(rows)
 
     def find(self, uid, damaged=False):
@@ -451,8 +476,7 @@ class Schedules:
     async def edit(self, uid, spec):
         """Other details for the same entry: its results stay, a run with the old ones ends."""
         _, before = self.find(uid)
-        if spec.watch or spec.read or spec.save:
-            await asyncio.to_thread(self.check_folders, uid, spec, before)
+        disks = await asyncio.to_thread(self.check_folders, uid, spec, before)
         rows, row = self.find(uid)
         now, new = time.time(), spec.model_dump()
         due = upcoming(new, now)
@@ -467,8 +491,10 @@ class Schedules:
             self.active[uid].stopped = True
         self.arrivals.pop(uid, None)
         self.notes.pop(uid, None)
-        for key in RUN_KEYS:
+        for key in (*RUN_KEYS, "disks"):
             row.pop(key, None)
+        if disks:
+            row["disks"] = disks
         # The time of a single run was over, now it has another one: it is on again. A paused entry stays paused
         row.update(new, next=due or 0, enabled=(row["enabled"] or over) and (due is not None or bool(spec.watch)))
         self.save(rows)
@@ -604,7 +630,7 @@ class Schedules:
             if not watch or not wanted and not (row["enabled"] and self.inbox.due(uid, now)):
                 continue
             try:
-                look = partial(self.inbox.look, uid, watch, **{"quiet": 0} if wanted else {})
+                look = partial(self.inbox.look, uid, watch, row.get("disks", {}).get("watch"), **{"quiet": 0} if wanted else {})
                 name = await asyncio.to_thread(look)
                 if wanted and name is None and self.inbox.pending.get(uid):
                     await asyncio.sleep(SETTLE_SECONDS)  # is somebody still writing to it?
@@ -691,11 +717,11 @@ class Schedules:
         try:
             text = spec.text
             if spec.watch:
-                text, result["file_cut"] = await self.inbox.text(row["watch"], row["file"])
+                text, result["file_cut"] = await file_text(self.rules(row, "watch"), row["watch"]["folder"], row["file"])
             elif spec.read:
                 if enterprise.managed():
                     raise WissenError(403, i18n.msg("schedule.no_files"))
-                text, about = await read_anew(self.inbox, row["read"], lambda: run.stopped)
+                text, about = await read_anew(self.inbox, self.rules(row, "read"), row["read"], lambda: run.stopped)
                 result.update(about)
             if spec.knowledge:
                 text, result["sources"] = with_passages(text, await s.wissen.search(text[:1000], folder=spec.folders))
@@ -705,7 +731,7 @@ class Schedules:
             result["text"] = text[:KEPT_CHARS]
             result["shortened"] = len(text) > KEPT_CHARS
             if spec.save and text.strip() and not run.stopped:
-                await self.keep(spec, text, result)
+                await self.keep(row, spec, text, result)
         except CutOff as exc:
             result["text"] = exc.text[:KEPT_CHARS]
             result["truncated"] = True
@@ -762,9 +788,8 @@ class Schedules:
                 bench.turn = False
                 self.studio.jobs.wake()
 
-    async def keep(self, spec, text, result):
+    async def keep(self, row, spec, text, result):
         """Save the whole result as a new file. If that fails, the result is still in the list."""
-        folders = self.studio.wissen.folders
         name = f"{spec.name} {Path(result['file']).stem}" if spec.watch else spec.name
         try:
             if enterprise.managed():
@@ -772,10 +797,11 @@ class Schedules:
             form = result.get("form")
             if form == "mixed" or form and spec.save.format == "md":
                 text = line_by_line(text)
+            folders = self.rules(row, "save")
             path = await asyncio.to_thread(save_file, folders, spec.save.model_dump(), name, text, lines=form == "lines")
             result["saved"] = folders.display(path)
-            source = spec.read or spec.watch
-            await asyncio.to_thread(self.inbox.wrote, path, source and source.folder)
+            source = "read" if spec.read else "watch" if spec.watch else None
+            await asyncio.to_thread(self.inbox.wrote, path, source and folder_of(self.rules(row, source), row[source]["folder"]))
         except WissenError as exc:
             result["save_error"] = exc.detail
 
@@ -804,8 +830,8 @@ def register(app, studio, infer):
         return schedules.view()
 
     @app.get(path + "/files")
-    async def files(folder: str = Query(min_length=1, max_length=2000)):
-        return await asyncio.to_thread(schedules.files, folder)
+    async def files(folder: str = Query(min_length=1, max_length=2000), schedule: str | None = Query(default=None, max_length=64)):
+        return await asyncio.to_thread(schedules.files, folder, schedule)
 
     @app.post(path)
     async def add(body: Spec):

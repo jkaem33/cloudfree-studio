@@ -30,6 +30,7 @@ language again when they are known catalog texts (`reason_text`).
 from __future__ import annotations
 
 import asyncio
+import copy
 import errno
 import hashlib
 import logging
@@ -60,7 +61,7 @@ from .documents import (
     from_scan,
 )
 from . import enterprise, i18n, platform_support
-from .folder_drives import AGAIN_SECONDS, Drives, is_backup, is_foreign, note
+from .folder_drives import AGAIN_SECONDS, Drives, is_backup, is_foreign, is_note, note
 from .helper import HelperError, HelperService
 from .i18n import msg
 from .idle import POLL_SECONDS, IdleGate, Waker, watch
@@ -301,7 +302,6 @@ MAX_FILES_PER_FOLDER = 5000
 # files beyond that are still counted (so the page can say how many are missing), up to here
 COUNT_MAX = 200_000
 MAX_FOLDERS = 20
-DISKS_KEPT = 200  # drives of folders that schedules and the agent use, also of places a shared folder had before
 # A small file can unpack to a thousand sections. Every section costs 2 KB of memory at a search, so a million costs 2 GB;
 # a folder of 5000 long papers stays below its half
 MAX_CHUNKS = 1_000_000
@@ -634,8 +634,8 @@ class Folders:
     """Shared folders (`ordner.json`, 0600). Only below `root` (your home folder) or on another drive of this computer.
 
     The folders on drives stand in a list of their own: 4.0.1 would take them out of the first one. It also writes the file
-    without that list, so a copy of it lies in `drives.json`, for the time after that. `disks`: the drive a chosen folder lies
-    on, by the path of the folder, also for the folders of schedules and of the agent."""
+    without that list, so a copy of it lies in `drives.json`, for the time after that. `disks`: the drive a shared folder lies
+    on, by the path of the folder. A schedule and the agent keep it with their own folders, see `own`."""
 
     def __init__(self, path: Path, root: Path, excluded: list[Path]) -> None:
         self.path = path
@@ -650,8 +650,7 @@ class Folders:
         rows = [row for part in (data.get("ordner"), more.get("drives")) if isinstance(part, list) for row in part]
         disks = more.get("disks")
         self.disks: dict[str, dict[str, Any]] = {
-            key: disk for key, disk in (disks if isinstance(disks, dict) else {}).items() if isinstance(disk, dict)
-            and isinstance(disk.get("path"), str) and isinstance(disk.get("name"), str) and isinstance(disk.get("id"), str | None)}
+            key: disk for key, disk in (disks if isinstance(disks, dict) else {}).items() if is_note(disk)}
         # Enterprise shares no folders; a list on the volume was not made with Studio
         self.items: list[dict[str, Any]] = [] if enterprise.managed() else [i for i in rows if self._shared(i)]
         self.items.sort(key=lambda item: str(item.get("hinzugefuegt") or ""))
@@ -719,26 +718,30 @@ class Folders:
         now = self._now(item["pfad"])
         return now if now and _fold(now) != _fold(item["pfad"]) and os.path.isdir(now) else None
 
-    def remember(self, path: Path) -> None:
-        """The person chose this folder: from now on Studio knows its drive again, also for a schedule or the agent."""
-        if self._note(path):
-            self._save()
-
-    def _note(self, path: Path) -> bool:
+    def disk(self, path: Path) -> dict[str, Any] | None:
+        """What to keep with a folder the person chose now, to know its drive again. None: it lies in the home folder."""
         drive = None if _within(path, self._root()) else self.drives.of(path)
-        key = _fold(path)
-        known = self.disks.get(key)
-        if drive is None or known == note(drive) or known and known["id"] and not drive.id:  # this time it does not say one
-            return False
-        self.disks = {**{k: v for k, v in self.disks.items() if k != key}, key: note(drive)}
-        return True
+        known = self.disks.get(_fold(path))
+        if drive and known and known["id"] and not drive.id:  # this time it does not say one
+            return known
+        return note(drive) if drive else None
+
+    def own(self, raw: Path | str, disk: dict[str, Any] | None) -> Folders:
+        """The same rules for one folder of a schedule or of the agent. Its drive is the one it was chosen on (`disk`),
+        whatever is shared under this path: two sticks can have the same letter and the same folder."""
+        other = copy.copy(self)
+        other.disks = {_fold(raw): disk} if disk else {}
+        return other
+
+    def _note(self, path: Path) -> None:
+        if disk := self.disk(path):
+            self.disks = {**self.disks, _fold(path): disk}
 
     def _save(self) -> None:
         with self._writing:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             shared = {_fold(item["pfad"]) for item in self.items}
-            old = [key for key in self.disks if key not in shared][:-DISKS_KEPT]
-            disks = self.disks = {key: disk for key, disk in self.disks.items() if key not in old}
+            disks = self.disks = {key: disk for key, disk in self.disks.items() if key in shared}
             far = [item for item in self.items if self._on_drive(Path(item["pfad"]))]
             more = {"drives": far, "disks": disks} if far or disks else {}
             if more or self._copy().exists():
@@ -921,10 +924,7 @@ class Folders:
         """A shared folder has a new place. It keeps its id, so collections, schedules and old answers still know it."""
         p = self.check(raw)
         self._apart(p, item)
-        old = _fold(item["pfad"])
         self._note(p)
-        if old in self.disks:  # a schedule can still name the old place: it needs to know its drive, and is now the newest here
-            self.disks = {**{key: disk for key, disk in self.disks.items() if key != old}, old: self.disks[old]}
         item.update(pfad=str(p), name=self.label(p))
         self._save()
 

@@ -5,7 +5,7 @@ import type { Choice } from '../lib/modelChoice'
 import type { Scheduled } from '../lib/schedules'
 import { ask, useUnsaved } from '../lib/unsaved'
 import { FlowNodes } from './FlowNodes'
-import { draftOfSchedule, scheduleBody, ScheduleForm, scheduleGap, ScheduleSource, type ScheduleDraft } from './ScheduleForm'
+import { draftOfSchedule, pickedFolders, scheduleBody, ScheduleForm, scheduleGap, ScheduleSource, type ScheduleDraft } from './ScheduleForm'
 import { StepList } from './StepList'
 import type { StepOptions } from './StepSettings'
 import { Go } from './ToolPane'
@@ -80,7 +80,7 @@ export function EditSchedule({ item, gone, tools, busy, error, save, close }: {
     <div className="schedule-form"><ScheduleForm draft={plan} change={plan => change({ plan })} files={tools.files} /></div>
     <Go label={t(gone ? 'work.schedule.saveNew' : 'work.schedule.editSave')} disabled={busy} why={missing && t(missing)} onClick={() => {
       if (!changed && !lost && !gone) return close()
-      void save(scheduleBody(work, plan)).then(done => { if (done) close() })
+      void save({ ...scheduleBody(work, plan), picked: pickedFolders(plan) }).then(done => { if (done) close() })
     }}>
       <button type="button" className="btn btn--ghost" onClick={() => { if (!changed || ask(box.current, t('work.schedule.editDrop'))) close() }}>{t('common.action.cancel')}</button>
     </Go>
