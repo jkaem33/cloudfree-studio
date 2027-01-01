@@ -88,7 +88,7 @@ from .engine import (
     read_releases,
 )
 from .events import EventBus, sse
-from .export import export_name, full_title, images_name, iter_export, iter_images
+from .export import export_name, full_title, images_name, iter_export, iter_images, numbered, source_label
 from .chat_html import chat_html, file_names as html_file_names, load_image
 from .chat_meter import chat_meter
 from . import local_api as local_api_module
@@ -2615,9 +2615,9 @@ def create_app(
                 answer = chat["messages"][at] if at is not None else {}
                 if answer.get("role") != "assistant" or answer.get("partial"):
                     raise HTTPException(404, msg("app.answer_missing"))
-                content, title = answer.get("content") or "", full_title(chat)
                 question = next((m for m in reversed(chat["messages"][:at]) if m.get("role") == "user"), {})
-                sources = office_export.cited(content, question.get("wissen") or [])
+                content, named = numbered(answer.get("content") or "", question.get("wissen") or [])
+                title, sources = full_title(chat), [source_label(p) for p in named]
                 pictures = []
                 for order in answer.get("auftraege") or [] if fmt != "xlsx" else []:
                     loaded = load_image(ordered_image, str(order.get("image_id") or ""))

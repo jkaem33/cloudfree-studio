@@ -236,6 +236,8 @@ export const chat: Shape<typeof en> = {
     stopped: 'gestoppt',
     copy: 'Antwort kopieren',
     copied: 'Antwort kopiert',
+    /** Above the list of sources below a copied answer */
+    sources: 'Quellen',
   },
   unsaved: {
     label: 'Noch nicht gespeichert',

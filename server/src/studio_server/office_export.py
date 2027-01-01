@@ -25,7 +25,6 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 from PIL import Image
 
 from . import i18n, office_amounts, office_math
-from .export import source_label
 from .i18n import msg
 from .markdown_html import render
 
@@ -693,20 +692,6 @@ def _relationships(*targets: tuple[str, str], pictures: Sequence[tuple[str, str]
 def export(page_html: str, fmt: str) -> bytes:
     page = Blocks(page_html)
     return _package(page, fmt, sheet)
-
-
-_CITED = re.compile(r"\[\s*(W\d{1,3}(?:\s*[,;]\s*W?\d{1,3})*)\s*\]")
-
-
-def cited(content: str, passages: list[dict[str, Any]]) -> list[str]:
-    """The sources an answer names ("[W1, W3]"), one line each: "[W1] Contracts/lease.pdf, p. 3"."""
-    named = {int(n) for marks in _CITED.findall(content) for n in re.findall(r"\d+", marks)}
-    out = []
-    for passage in passages:
-        if passage.get("n") in named:
-            mark, _, place = source_label(passage).partition(" ")
-            out.append(f"[{mark}] {place}")
-    return out
 
 
 def answer(content: str, title: str, fmt: str, sources: Sequence[str] = (), pictures: Sequence[tuple[Picture, str]] = (),

@@ -617,13 +617,17 @@ def test_an_answer_takes_its_sources_and_pictures_along(client):
         r = client.get(f"{base}/{fmt}", params={"lang": "de"})
         texts[fmt] = extract(f"a.{fmt}", r.content)["pages"][0]["text"]
         assert "drei Monatsmieten\n" in texts[fmt].replace(" |", "\n") and "drei%20Monatsmieten%20" in r.headers["content-disposition"]
-        assert "Quellen" in texts[fmt] and "[W1] Verträge/miete.pdf, S. 3" in texts[fmt] and "[W3] Verträge/bgb.pdf" in texts[fmt]
+        assert "Quellen" in texts[fmt] and "[1] Verträge/miete.pdf, S. 3" in texts[fmt] and "[3] Verträge/bgb.pdf" in texts[fmt]
+        assert "Ja [1], sagt das Gesetz [1] [3]." in texts[fmt] and "[W" not in texts[fmt]
         assert "nie genannt" not in texts[fmt]
         assert (b"word/media/image1.jpeg" in r.content) is (fmt == "docx")
     made = slides(client.get(f"{base}/pptx", params={"lang": "de"}).content)["slides"]
     assert made[1]["pictures"] == 1 and made[-1]["title"] == "Quellen" and len(made[-1]["blocks"]) == 2
+    assert made[-1]["blocks"][0]["text"] == "[1] Verträge/miete.pdf, S. 3"
     whole = client.get(f"/api/chats/{chat}/office/pptx/slides").json()["slides"]
     assert sum(s["pictures"] for s in whole) == 1 and "nie fertig" in whole[-1]["notes"]
+    assert "[1] Verträge/miete.pdf" in whole[-1]["notes"] and "Ja [1], sagt" in str(whole)
+    assert studio.chats.get(chat)["messages"][-1]["content"] == "Ja [W1], sagt das Gesetz [W1, W3]."  # only the files say it so
 
 
 def test_office_download_is_named_like_the_other_exports(client):

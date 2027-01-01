@@ -263,8 +263,9 @@ def test_text_cannot_break_the_file():
 def test_a_chat_as_a_presentation():
     question = "Was kostet eine Woche in Rom für zwei Personen im Mai, " + "wenn wir Museen mögen, " * 10
     chat = {"messages": [
-        {"role": "user", "content": question, "documents": [{"name": "a.pdf", "kind": "pdf", "pages_total": 3}]},
-        {"role": "assistant", "content": "Grob 1.900 €.\n\n## Anreise\n- Flug", "wissen": [{"name": "r.pdf", "seite": 2}], "interrupted": True},
+        {"role": "user", "content": question, "documents": [{"name": "a.pdf", "kind": "pdf", "pages_total": 3}],
+         "wissen": [{"n": 1, "name": "r.pdf", "seite": 2}]},
+        {"role": "assistant", "content": "Grob 1.900 € [W1].\n\n## Anreise\n- Flug", "interrupted": True},
         {"role": "user", "content": "Danke"},
         {"role": "assistant", "content": "", "auftraege": [{"prompt": "Kolosseum"}]},
         {"role": "user", "content": "Noch offen"},
@@ -274,8 +275,9 @@ def test_a_chat_as_a_presentation():
     package(data)
     slides = pptx_text.slides(data)["slides"]
     assert slides[0]["title"] == "Rom" and slides[0]["blocks"][0]["text"] == "04.05.2026"
-    assert slides[1]["title"].endswith("…") and slides[1]["blocks"][0]["text"] == "Grob 1.900 €."
+    assert slides[1]["title"].endswith("…") and slides[1]["blocks"][0]["text"] == "Grob 1.900 € [1]."
     assert question.strip() in slides[1]["notes"] and "a.pdf (3 Seiten)" in slides[1]["notes"] and "abgebrochen" in slides[1]["notes"]
+    assert "Fundstellen: [1] r.pdf, S. 2" in slides[1]["notes"]
     assert [s["title"] for s in slides[2:]] == ["Anreise", "Danke", "Noch offen"] and "Kolosseum" in slides[3]["notes"]
 
 
@@ -305,17 +307,17 @@ def test_pictures_of_a_chat_stand_on_its_slides():
 
 def test_footnotes_and_sources_on_slides():
     with i18n.use_lang("de"):
-        data = pptx_export.answer("## Kosten\n\nMiete[^1] und $\\frac{1}{2}$\n\n## Mehr\n\nText\n\n[^1]: Ohne Strom.", "T", ["[W1] a.pdf, S. 3"])[1]
+        data = pptx_export.answer("## Kosten\n\nMiete[^1] und $\\frac{1}{2}$\n\n## Mehr\n\nText\n\n[^1]: Ohne Strom.", "T", ["[1] a.pdf, S. 3"])[1]
     package(data)
     slides = pptx_text.slides(data)["slides"]
     text = "\n".join(pptx_text.slide_text(s) for s in slides)
     assert "1 / 2" in text and "Ohne Strom." in text and "[^" not in text and "\\frac" not in text
-    assert slides[-1]["title"] == "Quellen" and slides[-1]["blocks"][0]["text"] == "[W1] a.pdf, S. 3"
+    assert slides[-1]["title"] == "Quellen" and slides[-1]["blocks"][0]["text"] == "[1] a.pdf, S. 3"
     assert any(b'baseline="30000"' in body for body in package(data).values())
 
 
 @pytest.mark.parametrize("before", ["", "# Kaution\n\n", "## Kaution\n\n- Punkt\n\n"])
-@pytest.mark.parametrize("sources", [[], ["[W1] a.pdf, S. 3"]])
+@pytest.mark.parametrize("sources", [[], ["[1] a.pdf, S. 3"]])
 def test_a_short_answer_with_a_footnote_keeps_its_text_on_a_slide(before, sources):
     with i18n.use_lang("de"):
         data = pptx_export.answer(f"{before}Die Kaution darf höchstens drei Monatsmieten betragen.[^1]\n\n[^1]: § 551 BGB.", "Kaution", sources)[1]

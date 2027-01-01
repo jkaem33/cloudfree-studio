@@ -1459,7 +1459,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
                     answered={next?.role === 'user' ? next.content : null}
                     act={act}
                     cards={isLastMsg && (meta?.unsaved || noteDraft || suggestion) ? <>
-                      {meta?.unsaved && !m.pending && <NotSaved text={m.content} />}
+                      {meta?.unsaved && !m.pending && <NotSaved text={m.content} sources={answerSources.get(m.key)} />}
                       {noteDraft && messages[i - 1]?.key === noteDraft.key && (
                         <NoteCard
                           initial={noteDraft.text}
@@ -1921,6 +1921,7 @@ const AnswerTurn = memo(function AnswerTurn({ m, chatId, gone, modelName, stream
           edit: ready ? () => act.editAnswer(m) : undefined,
           branch: chatId && m.id && !m.pending && canBranch ? () => act.branch(m) : undefined,
           flow: more(m, place, condensed),
+          sources,
         })}
         again={again}
         choice={choice}
@@ -2227,25 +2228,25 @@ function OutOfReach({ saved, text }: { saved: boolean; text: string }) {
 }
 
 /** A full disk did not take this answer; Studio keeps trying (ChatStore.save_unsaved). */
-function NotSaved({ text }: { text: string }) {
+function NotSaved({ text, sources }: { text: string; sources?: KnowledgePassage[] }) {
   const t = useT()
   return (
     <div className="msg-cut" role="status">
       <span className="msg-cut__label">{t('chat.unsaved.label')}</span>
       <span className="msg-cut__why">{t('chat.unsaved.why')}</span>
-      <CopyText text={text} />
+      <CopyText text={text} sources={sources} />
     </div>
   )
 }
 
-function CopyText({ text }: { text: string }) {
+function CopyText({ text, sources }: { text: string; sources?: KnowledgePassage[] }) {
   const t = useT()
   const announce = useAnnounce()
   const [copied, setCopied] = useState(false)
   if (!useCopyAllowed() || !text) return null
   return (
     <button type="button" className="btn btn--secondary btn--xs" onClick={async () => {
-      const copy = copyOf(text)
+      const copy = copyOf(text, sources)
       if (!(await copyText(copy.text, copy.html))) return
       announce(t('chat.answer.copied'))
       setCopied(true)
@@ -2640,7 +2641,7 @@ function AssistantMessage({
                 type="button"
                 className="msg__copy"
                 onClick={async () => {
-                  const { text, html } = copyOf(m.content)
+                  const { text, html } = copyOf(m.content, sources)
                   if (await copyText(text, html)) {
                     announce(t('chat.answer.copied'))
                     setCopied(true)

@@ -874,8 +874,21 @@ def test_markdown_export_lists_sources():
     md = chat_markdown({"title": "Miete", "messages": [
         {"role": "user", "content": "Miete?", "wissen": [{"n": 1, "rel": "Verträge/miete.pdf", "seite": 3, "text": "x"}]},
         {"role": "assistant", "content": "840 Euro [W1]."},
+        {"role": "user", "content": "Was heißt [W1]?"},
+        {"role": "assistant", "content": "Das ist [W1]."},
     ]})
-    assert "_Fundstellen: W1 Verträge/miete.pdf, S. 3_" in md
+    assert "_Fundstellen: [1] Verträge/miete.pdf, S. 3_" in md and "840 Euro [1]." in md
+    assert "Was heißt [W1]?" in md and "Das ist [W1]." in md  # this question had no passages
+
+
+def test_marks_of_passages_become_plain_numbers_outside_code():
+    from studio_server.export import numbered
+
+    passages = [{"n": 1, "rel": "a.pdf"}, {"n": 2, "rel": "nie.pdf"}, {"n": 3, "rel": "c.md"}]
+    text, named = numbered("A ([W1]), B [W1, W3], C [W9], D [W3; 9], (E [W1])\n\n- ```\n  list[W1]\n  ```\n`x[W1]` und [W1]", passages)
+    assert text == "A [1], B [1] [3], C [W9], D [3] [W9], (E [1])\n\n- ```\n  list[W1]\n  ```\n`x[W1]` und [1]"
+    assert [p["rel"] for p in named] == ["a.pdf", "c.md"]
+    assert numbered("A [W1]", []) == ("A [W1]", [])
 
 
 # ---- Embedding backends (2.0): the index knows its model ---------------------------------------

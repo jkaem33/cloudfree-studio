@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
 import { copyText } from '../components/ui'
-import { copyOf } from './copyAnswer'
+import { copyOf, signsOf } from './copyAnswer'
 
 const ANSWER = `## Kosten
 
@@ -55,6 +55,20 @@ Es gilt a^2 + b^2.
   expect(html).toMatch(/<th [^>]*>Posten<\/th>.*<td [^>]*>600 €<\/td>/)
   expect(html).toContain('<ol><li>Erster Punkt<ul><li>Unterpunkt mit <code>code</code></li><li>☑ erledigt</li></ul></li>')
   expect(copyOf('1. [x] eins\n\n2. [ ] zwei').html).toBe('<ol><li><p>☑ eins</p></li><li><p>☐ zwei</p></li></ol>')
+})
+
+it('names the sources as the screen does, with plain numbers, and lists them below', () => {
+  const passages = [{ n: 1, rel: 'Contracts/lease.pdf', seite: 3 }, { n: 2, rel: 'never named.md' }, { n: 3, rel: 'a<b>.md', zeile: 12 }]
+  const answer = 'It is **840 euros** ([W1]), see [W1, W3].\n\n- Not known: [W9]\n\n```\nlist[W1]\n```\n\nAnd `x[W1]` stays.'
+  const { text, html } = copyOf(answer, passages)
+  expect(text).toBe('It is 840 euros [1], see [1] [3].\n\n- Not known: [W9]\n\nlist[W1]\n\nAnd x[W1] stays.\n\nSources\n[1] Contracts/lease.pdf, p. 3\n[3] a<b>.md, from line 12')
+  expect(html).toContain('<p>It is <strong>840 euros</strong> [1], see [1] [3].</p>')
+  expect(html).toMatch(/<p><strong>Sources<\/strong><br>\[1\] Contracts\/lease\.pdf, p\. 3<br>\[3\] a&lt;b&gt;\.md, from line 12<\/p>$/)
+  expect(signsOf(answer, passages)).toContain('**840 euros** [1], see [1] [3].')
+  expect(signsOf(answer, passages)).toMatch(/`x\[W1\]` stays\.\n\n\*\*Sources\*\*\n\n- \[1\] Contracts\/lease\.pdf, p\. 3\n- \[3\] a<b>\.md, from line 12$/)
+  // no passages with the question, or none named: nothing is added
+  expect(copyOf(answer).text).toContain('([W1]), see [W1, W3]')
+  expect(copyOf('840 euros.', passages)).toEqual({ html: '<p>840 euros.</p>', text: '840 euros.' })
 })
 
 it('leaves code with dollars as it is', () => {

@@ -2,9 +2,10 @@
  * An answer for the clipboard: as a page for Word and mails, and as text without the signs of Markdown for everything
  * else. Both come from the same reading of the answer, the one the chat shows.
  */
-import { getLang } from '../i18n'
+import { getLang, t } from '../i18n'
 import { parseChart, withUnit, type ChartSpec } from './chart'
 import { plainChoices } from './choice'
+import { plainSources, sourceLabel, type Source } from './knowledgeLinks'
 import { tooMuchMarkdown } from './markdownBlocks'
 import { normalizeMath } from './math'
 import { parser, type Md } from './richText'
@@ -55,9 +56,20 @@ function chart({ title, unit, labels, series }: ChartSpec): Copy {
   return title ? join([inside('p', cell(title)), rows], '\n') : rows
 }
 
-export function copyOf(answer: string): Copy {
-  const said = plainChoices(answer)
-  if (tooMuchMarkdown(said)) return { html: '', text: answer }
+/** The same answer with its signs of Markdown. */
+export function signsOf(answer: string, passages?: Source[]): string {
+  const { text, named } = plainSources(answer, passages)
+  const list = named.length ? `\n\n**${t('chat.answer.sources')}**\n\n${named.map((p) => `- ${sourceLabel(p)}`).join('\n')}` : ''
+  return plainChoices(text) + list
+}
+
+/** `passages`: those of the question. The ones the answer names stand below it, as in its Word file. */
+export function copyOf(answer: string, passages?: Source[]): Copy {
+  const { text: numbered, named } = plainSources(answer, passages)
+  const list = named.map(sourceLabel)
+  const below = list.length ? [`${t('chat.answer.sources')}\n${list.join('\n')}`] : []
+  const said = plainChoices(numbered)
+  if (tooMuchMarkdown(said)) return { html: '', text: [numbered, ...below].join('\n\n') }
   const source = formulas(said)
 
   const line = (nodes: Md[] = []): Copy => join(nodes.map((node): Copy => {
@@ -112,5 +124,8 @@ export function copyOf(answer: string): Copy {
     }
   }
   const blocks = (parser()(source).children ?? []).map(block)
-  return { html: join(blocks).html, text: blocks.map((one) => one.text).filter(Boolean).join('\n\n').trim() }
+  return {
+    html: join(blocks).html + (list.length ? `<p><strong>${esc(t('chat.answer.sources'))}</strong><br>${list.map(esc).join('<br>')}</p>` : ''),
+    text: [...blocks.map((one) => one.text), ...below].filter(Boolean).join('\n\n').trim(),
+  }
 }

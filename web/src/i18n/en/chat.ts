@@ -250,6 +250,8 @@ export const chat = {
     stopped: 'stopped',
     copy: 'Copy answer',
     copied: 'Answer copied',
+    /** Above the list of sources below a copied answer */
+    sources: 'Sources',
   },
   /** A full disk did not take an answer. */
   unsaved: {

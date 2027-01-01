@@ -188,6 +188,7 @@ def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
         lines.append(msg("export.continues", lang, origin=origin))
         lines.extend(f"> {ln}" if ln else ">" for ln in summary.strip().split("\n"))
         lines.append("")
+    passages: list[dict[str, Any]] = []  # of the last question
     for m in chat.get("messages") or []:
         role = m.get("role")
         if role not in ("user", "assistant"):
@@ -210,10 +211,15 @@ def chat_markdown(chat: dict[str, Any], lang: str | None = None) -> str:
             lines.extend([f"_{chats}_", ""])
         found = [p for p in m.get("wissen") or [] if isinstance(p, dict)]
         if found:
-            # Sources from your folders: so that [W1] in the answer stays readable
+            # Sources from your folders: so that [1] in the answer stays readable
             lines.append(msg("export.sources", lang, sources="; ".join(source_label(p, lang) for p in found)))
             lines.append("")
-        lines.append(choices.plain(m.get("content") or "", role == "assistant").rstrip())
+        content = m.get("content") or ""
+        if role == "user":
+            passages = found
+        else:
+            content = numbered(content, passages)[0]
+        lines.append(choices.plain(content, role == "assistant").rstrip())
         if m.get("interrupted"):
             lines.append("")
             lines.append(msg("export.stopped", lang))
@@ -414,6 +420,41 @@ def _zip_time(mtime: float) -> tuple[int, int, int, int, int, int]:
 
 
 def source_label(p: dict, lang: str | None = None) -> str:
-    """"W1 Contracts/lease.pdf, p. 3" for the Markdown export."""
+    """"[1] Contracts/lease.pdf, p. 3" for lists of sources in files."""
     place = passage_place(p)
-    return f"W{p.get('n')} {p.get('rel') or p.get('name') or msg('export.file', lang)}{', ' + place if place else ''}"
+    return f"[{p.get('n')}] {p.get('rel') or p.get('name') or msg('export.file', lang)}{', ' + place if place else ''}"
+
+
+# A piece of code in its line, or the mark of a passage with the round brackets the chat model often puts around it:
+# "[W1]", "[W1, W3]", "([W1])" (web: lib/knowledgeLinks.ts)
+_CODE_OR_MARK = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(\(\s*)?\[\s*(W\d{1,3}(?:\s*[,;]\s*W?\d{1,3})*)\s*\](\s*\))?")
+_FENCE = re.compile(r"[\s>*+-]{0,40}(?:\d{1,9}[.)]\s{1,4})?(`{3,}|~{3,})(.*)")
+
+
+def numbered(content: str, passages: Iterable[Any]) -> tuple[str, list[dict[str, Any]]]:
+    """An answer for people outside the chat: "[W1, W3]" becomes "[1] [3]", the numbers on the screen; and the passages
+    it names. Code and a number without a passage stay as they are."""
+    there = {p["n"]: p for p in passages if isinstance(p, dict) and isinstance(p.get("n"), int)}
+    named: set[int] = set()
+
+    def plain(m: re.Match[str]) -> str:
+        numbers = [int(n) for n in re.findall(r"\d+", m[3] or "")]
+        if there.keys().isdisjoint(numbers):
+            return m[0]
+        named.update(there.keys() & numbers)
+        marks = " ".join(f"[{n}]" if n in there else f"[W{n}]" for n in numbers)
+        return marks if m[2] and m[4] else f"{m[2] or ''}{marks}{m[4] or ''}"
+
+    if not there or "[" not in content:
+        return content, []
+    lines, fence = content.split("\n"), ""
+    for i, line in enumerate(lines):
+        mark = _FENCE.match(line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark and not (mark[1][0] == "`" and "`" in mark[2]):
+            fence = mark[1]
+        else:
+            lines[i] = _CODE_OR_MARK.sub(plain, line)
+    return "\n".join(lines), [p for n, p in there.items() if n in named]
