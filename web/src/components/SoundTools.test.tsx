@@ -182,7 +182,18 @@ it('puts the same recording in place of what it wrote the last time, and leaves 
   await take(other)
   await take(first)
   expect(draftOf('work.transcript')).toBe('Begin of a.wav\n\nEnd.\n\nBegin of b.wav\n\nEnd.')
+  // stopped or failed in the middle: the complete text from before stays, and the next complete one takes the place of both
+  heard.mockImplementationOnce(async (_, { add }) => { add('[0 s] Begin'); throw Error('The model stopped.') })
+  await take(first)
+  expect(draftOf('work.transcript')).toBe('Begin of a.wav\n\nEnd.\n\nBegin of b.wav\n\nEnd.\n\n[0 s] Begin')
+  await take(first)
+  expect(draftOf('work.transcript')).toBe('Begin of a.wav\n\nEnd.\n\nBegin of b.wav\n\nEnd.')
   setDraft('work.transcript', 'My own words')
   await take(first)
   expect(draftOf('work.transcript')).toBe('My own words\n\nBegin of a.wav\n\nEnd.')
+  // a name over the words stays, also when only this one is written down again
+  setDraft('work.transcript', '')
+  await take(first, other)
+  await take(other)
+  expect(draftOf('work.transcript')).toBe('a.wav\n\nBegin of a.wav\n\nEnd.\n\nb.wav\n\nBegin of b.wav\n\nEnd.')
 })

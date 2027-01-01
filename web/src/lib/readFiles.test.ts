@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { DIKTAT_RATE as rate } from './dictation'
 import { countDiff, diffLines } from './diff'
-import { fileKind, joined, sentencesOf, textOf, withoutPageNumbers, writeDown, type Speakers } from './readFiles'
+import { fileKind, inPlace, joined, sentencesOf, textOf, withoutPageNumbers, writeDown, type Speakers } from './readFiles'
 
 vi.mock('./mediaLength', () => ({ refuseLong: async () => {} }))
 const turn = (start: number, end: number, speaker: number) => ({ start: start * rate, end: end * rate, speaker })
@@ -26,6 +26,34 @@ it('leaves the first word of a person with that person', () => {
   expect(second.start / rate).toBeGreaterThan(2)
   expect(second.start / rate).toBeLessThan(2.15)
   expect([first.start, second.end]).toEqual([0, 5 * rate])
+})
+
+it('leaves something of every turn, however early the next person begins', () => {
+  const quietAt = (from: number, to: number) => new Float32Array(20 * rate).map((_, i) => (i < from * rate || i > to * rate ? 0.2 * Math.sin(i / 10) : 0))
+  // a short "Yes" until 1.33 s, and the other person from 1.38 s: the border is the pause between them
+  const [yes, other] = joined([turn(1, 1.5, 1), turn(1.2, 6, 2)], quietAt(1.33, 1.38))
+  expect([yes.end === other.start, yes.end / rate > 1.32, yes.end / rate < 1.39]).toEqual([true, true, true])
+  for (const turns of [[turn(1, 3, 1), turn(1, 8, 2)], [turn(0, 10, 1), turn(8, 12, 2), turn(9, 20, 3)], [turn(1, 1.2, 1), turn(1.1, 9, 2)]]) {
+    const all = joined(turns.map(each => ({ ...each })), quietAt(9.5, 9.7))
+    expect(all.map(each => each.speaker)).toEqual(turns.map(each => each.speaker))
+    for (const [i, each] of all.entries()) expect(each.end - each.start).toBeGreaterThanOrEqual(Math.min(0.3 * rate, turns[i].end - turns[i].start) - 1)
+  }
+})
+
+it('puts a recording in the place of its words from before only if they stand there as they were', () => {
+  const again = (now: string, fresh: string, ...earlier: string[]) => inPlace([now, fresh].join('\n\n'), fresh, earlier)
+  expect(again('Mine.\n\nYes.\n\nYours.', 'Yes!\n\nNo.', 'Yes.')).toBe('Mine.\n\nYes!\n\nNo.\n\nYours.')
+  expect(again('Yes.', 'Yes.', 'Yes.')).toBe('Yes.')
+  // what a stopped run left goes as well, also if it is the beginning of the complete one
+  expect(again('Hello.\n\nBye.\n\nMine.\n\nHello.', 'Hi.', 'Hello.\n\nBye.', 'Hello.')).toBe('Hi.\n\nMine.')
+  // part of a sentence, twice there, or changed: nobody knows what belongs to whom
+  for (const now of ['My notes: Yes. But only on Monday.', 'Yes.\n\nYes.', 'Yes, he said.']) expect(again(now, 'Yes!', 'Yes.')).toBe(`${now}\n\nYes!`)
+  // two recordings that begin alike
+  expect(again('Hello.\n\nI am Ann.\n\nHello.\n\nI am Bob.', 'Hello.\n\nI am Anna.\n\nBye.', 'Hello.\n\nI am Ann.')).toBe('Hello.\n\nI am Anna.\n\nBye.\n\nHello.\n\nI am Bob.')
+  // a heading right above it stays, and a line somebody went on writing is theirs
+  expect(again('With Ann:\nYes.\n', 'Yes!', 'Yes.')).toBe('With Ann:\nYes!')
+  expect(again('Yes. And no.', 'Yes!', 'Yes.')).toBe('Yes. And no.\n\nYes!')
+  expect(inPlace('The person deleted it.', 'Yes!', ['Yes.'])).toBe('The person deleted it.')
 })
 
 it('asks nobody who speaks when it is one person', async () => {

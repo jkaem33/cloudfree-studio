@@ -8,6 +8,7 @@ import re
 import sys
 import tarfile
 import tempfile
+import time
 import wave
 import zlib
 from pathlib import Path
@@ -15,6 +16,7 @@ from pathlib import Path
 VOICE_BYTES = 300 * 1024**2  # of an unpacked voice
 # Fewer letters for each second of voice mean that Whisper may have left something out. Slow speech has fewer as well
 LETTERS = 12
+PATIENCE = 10  # seconds for a window with all that is read again
 
 
 def voiced_part(x, rate):
@@ -203,6 +205,17 @@ class Voice:
         return self.tts.generate("", config)
 
 
+def breaths(text):
+    """(text, seconds of silence after it) for each paragraph and each line that ends a sentence, such as an entry of a list.
+
+    A voice leaves less than 0.2 s between two sentences, whatever stands between them. In one piece with the next
+    paragraph, a question would also lose its mark and its tone (`phonemes.clause_end`).
+    """
+    text = re.sub(r"(?m)^[ \t]*(?:[-*_=~][ \t]*){3,}$", "", text)  # a line across the page
+    parts = re.split(r"([ \t]*\n[ \t]*\n\s*|(?:(?<=[.!?…])|(?<=[.!?…][\"”“»)]))[ \t]*\n\s*)", text.strip())
+    return [(part, 0 if not gap else .4 if gap.count("\n") > 1 else .2) for part, gap in zip(parts[::2], [*parts[1::2], ""], strict=True)]
+
+
 def synthesize(s, archive, payload, work=None):
     """`work`: folder of this job for the unpacked voice; the server removes it if this process is stopped.
 
@@ -227,13 +240,13 @@ def synthesize(s, archive, payload, work=None):
         voice = Voice(s, model.parent, model)
         if "notes" in payload:
             return perform_score(voice, payload)
-        # Before an empty line a sentence would lose its mark, and with it the tone of a question (`phonemes.clause_end`)
-        text = re.sub(r"([.!?])[ \t]*\n\s*\n\s*", r"\1\n", spoken(payload["text"], voice.language))
-        output = voice.generate(text, speed=payload["speed"])
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wav:
-            wav.setparams((1, 2, output.sample_rate, 0, "NONE", ""))
-            wav.writeframes((np.clip(output.samples, -1, 1) * 32767).astype("<i2").tobytes())
+            wav.setparams((1, 2, voice.sample_rate, 0, "NONE", ""))
+            for text, silence in breaths(spoken(payload["text"], voice.language)):
+                output = voice.generate(text, speed=payload["speed"])
+                wav.writeframes((np.clip(output.samples, -1, 1) * 32767).astype("<i2").tobytes())
+                wav.writeframes(bytes(2*int(silence/payload["speed"]*voice.sample_rate)))
         del voice
         return buf.getvalue()
 
@@ -348,20 +361,40 @@ def hear(recognizer, window, multilingual, rate=16000):
     """What Whisper writes down for one window.
 
     A small model sometimes leaves out whole sentences of fast speech and does not say so. If there are few words for so much
-    voice, both halves are read again, and they count if they have clearly more.
+    voice, both halves are read again, and they count if they have clearly more. If they have not, their halves are tried,
+    and that is all. Nobody waits for this on a computer that needs long for one window.
     """
-    def complete(part, text):
-        if len(part) <= 5*rate or letters(text) >= LETTERS*voiced_seconds(part, rate):
+    import numpy as np
+    started = time.monotonic()
+    whole = decode(recognizer, window, multilingual, rate)
+    took = time.monotonic() - started
+
+    def read(part):
+        """A half, if somebody speaks in it. Whisper invents sentences for the rest, and next to real words nobody would
+        notice them any more."""
+        from studio_server.dictation import has_voice, windows_text
+        pcm = (np.clip(part, -1, 32767/32768)*32768).astype("<i2").tobytes()
+        if not has_voice(pcm):
+            return ""
+        text = decode(recognizer, part, multilingual, rate)
+        return "" if looping(text) else windows_text([{"text": text, "start": 0, "end": len(part)/rate}], pcm)
+
+    def complete(part, text, tries):
+        if len(part) <= 5*rate or letters(text) >= LETTERS*voiced_seconds(part, rate) or \
+                time.monotonic() - started + 2*took > PATIENCE:
             return text
         cut = calm(part, len(part)//3, len(part)*2//3, rate)
-        # Whisper invents sentences for a half that is nearly silent
-        halves = [(half, decode(recognizer, half, multilingual, rate)) for half in (part[:cut], part[cut:])
-                  if voiced_seconds(half, rate) >= 1]
-        halves = [(half, "" if looping(found) else found) for half, found in halves]
-        if sum(letters(found) for _, found in halves) <= 1.15*letters(text):
-            return text
-        return " ".join(filter(None, (complete(half, found) for half, found in halves)))
-    return complete(window, decode(recognizer, window, multilingual, rate))
+        halves = [(half, read(half)) for half in (part[:cut], part[cut:])]
+        if not more(sum(letters(found) for _, found in halves), text):
+            tries -= 1
+        if tries:
+            halves = [(half, complete(half, found, tries)) for half, found in halves]
+        found = " ".join(filter(None, (found for _, found in halves)))
+        return found if more(letters(found), text) else text
+
+    def more(count, text):
+        return count > 1.15*letters(text)
+    return complete(window, whole, 2)
 
 
 def decode(recognizer, window, multilingual, rate=16000):

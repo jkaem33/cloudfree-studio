@@ -190,6 +190,10 @@ def voiced(pcm: bytes) -> bytes:
 _VOICE = b"\1" * 3
 
 
+def has_voice(pcm: bytes) -> bool:
+    return not is_silent(pcm) and _VOICE in voiced(pcm)
+
+
 def _words(text: str) -> str:
     """Small letters without marks: "Für's Zuschauen!" -> "fürs zuschauen"."""
     return " ".join(re.findall(r"\w+", re.sub(r"['’‘`´]", "", text.lower())))
