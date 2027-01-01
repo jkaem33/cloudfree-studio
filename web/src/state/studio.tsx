@@ -162,6 +162,8 @@ interface StudioValue {
   toggleFavorite: (img: StudioImage) => Promise<StudioImage>
   /** Multi-select: trash, favourite on/off or undo a trash for several images in one request. */
   bulkImages: (ids: string[], aktion: BulkAction) => Promise<{ ok: string[]; images: StudioImage[] }>
+  /** These went into a project (null: out of any). The live events say so too, but of many some can get lost. */
+  movedImages: (ids: string[], projekt: string | null) => void
   setStars: (img: StudioImage, sterne: number) => Promise<StudioImage>
   upscaleImage: (img: StudioImage, faktor: 2 | 4) => Promise<Job>
   /** "Change …": instruction on the picture; with a painted mask only there. */
@@ -264,19 +266,18 @@ function loadDraft(): Draft {
     // `preset` is the quality an earlier version stored: there is only one way to render now
     const { preset: _quality, ...d } = JSON.parse(raw)
     const side = (value: unknown, otherwise: number) => (Number.isFinite(value) && Number(value) > 0 ? Number(value) : otherwise)
-    const before = d.sizeBefore ?? {}
     return {
       ...fallback,
       ...d,
       // It can come from a restored backup, and the image page draws it at every start
       prompt: typeof d.prompt === 'string' ? d.prompt : '',
-      width: side(before.width, side(d.width, fallback.width)),
-      height: side(before.height, side(d.height, fallback.height)),
+      width: side(d.width, fallback.width),
+      height: side(d.height, fallback.height),
       negative: '',
       // Earlier builds could store 'undefined' here, and nothing could be generated any more
       seed: typeof d.seed === 'string' && /^\d+$/.test(d.seed) ? d.seed : '',
       variants: d.variants === 4 ? 4 : 1,
-      // an uploaded photo is pruned on the server after a day: never restore it from storage, nor the format it brought
+      // an uploaded photo is pruned on the server after a day: never restore it from storage
       vorlage: null,
       sizeBefore: null,
     }
@@ -364,8 +365,10 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const writeDraft = useCallback((patch: Partial<Draft>) => {
     setDraftState((d) => {
       const next = { ...d, ...patch }
+      const { sizeBefore, ...stored } = next
       try {
-        localStorage.setItem(DRAFT_KEY, JSON.stringify(next))
+        // the photo does not come back from there: what is kept is the format from before it
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...stored, ...sizeBefore }))
       } catch {
         /* storage full or blocked */
       }
@@ -433,7 +436,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     })
   }, [])
 
-  /** Favourite or stars changed (here or on another tab): update the list and the counts. */
+  /** Favourite, stars or project changed (here or on another tab): update the list and the counts. */
   const changeImage = useCallback((img: StudioImage) => {
     if (!img || !img.id) return
     // a picture outside the list: what it was before says whether the counts move. Every change
@@ -456,11 +459,14 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
         if (total != null) total += 1
       }
       const was = old ?? before
+      // in a project only its own pictures count
+      const counted = (i: StudioImage, yes: unknown) => Number(!!yes && (!v.projekt || i.projekt_id === v.projekt))
       const counts = g.counts && was
         ? {
             ...g.counts,
-            favoriten: Math.max(0, g.counts.favoriten + Number(!!img.favorit) - Number(!!was.favorit)),
-            sterne: Math.max(0, (g.counts.sterne ?? 0) + Number(!!img.sterne) - Number(!!was.sterne)),
+            alle: Math.max(0, g.counts.alle + counted(img, true) - counted(was, true)),
+            favoriten: Math.max(0, g.counts.favoriten + counted(img, img.favorit) - counted(was, was.favorit)),
+            sterne: Math.max(0, (g.counts.sterne ?? 0) + counted(img, img.sterne) - counted(was, was.sterne)),
           }
         : g.counts
       return { ...g, images, total, counts }
@@ -1148,6 +1154,14 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     [markMissing, dropImage, addImage, changeImage],
   )
 
+  const movedImages = useCallback(
+    (ids: string[], projekt: string | null) => {
+      const moved = new Set(ids)
+      for (const img of galleryRef.current.images) if (moved.has(img.id)) changeImage({ ...img, projekt_id: projekt })
+    },
+    [changeImage],
+  )
+
   const setStars = useCallback(
     async (img: StudioImage, sterne: number) => {
       const next = await api.patchImage(img.id, { sterne })
@@ -1415,6 +1429,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     restoreImage,
     toggleFavorite,
     bulkImages,
+    movedImages,
     setStars,
     upscaleImage,
     editImage,

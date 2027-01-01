@@ -444,8 +444,8 @@ export function ProjektDialog({
 
 /* ---------- move chats or images into a project ---------- */
 
-/** The server takes at most this many at once. */
-const MOVE_LIMIT = 500
+/** So many at once: the server takes 500, but each picture is a live event, and a page gets at most 256 in one go. */
+const MOVE_LIMIT = 200
 
 export function ProjektPicker({
   open,
@@ -454,6 +454,7 @@ export function ProjektPicker({
   chatIds,
   imageIds,
   onClose,
+  onMoved,
   onDone,
   next,
 }: {
@@ -464,6 +465,8 @@ export function ProjektPicker({
   chatIds?: string[]
   imageIds?: string[]
   onClose: () => void
+  /** Each time some pictures have moved; a large selection goes in several steps. */
+  onMoved?: (imageIds: string[], projektId: string | null) => void
   onDone?: (projektId: string | null) => void
   /** Where the focus goes when the button that opened the dialog is gone after the move. */
   next?: () => HTMLElement | null
@@ -480,6 +483,12 @@ export function ProjektPicker({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  /** Closed while it still moves: what has not gone yet stays. */
+  const left = useRef(false)
+  const leave = () => {
+    left.current = true
+    onClose()
+  }
 
   useEffect(() => {
     const d = ref.current
@@ -499,10 +508,18 @@ export function ProjektPicker({
     const back = keepFocus(() => next?.())
     setBusy(true)
     setError(null)
+    left.current = false
     const target = choice || null
+    const total = Math.max(chatIds?.length ?? 0, imageIds?.length ?? 0)
+    let done = 0
     try {
-      for (let i = 0; i < Math.max(chatIds?.length ?? 0, imageIds?.length ?? 0); i += MOVE_LIMIT)
-        await api.assignProjekt(target, { chat_ids: chatIds?.slice(i, i + MOVE_LIMIT), image_ids: imageIds?.slice(i, i + MOVE_LIMIT) })
+      while (done < total && !left.current) {
+        const upTo = Math.min(total, done + MOVE_LIMIT)
+        const { images } = await api.assignProjekt(target, { chat_ids: chatIds?.slice(done, upTo), image_ids: imageIds?.slice(done, upTo) })
+        done = upTo
+        onMoved?.(images, target)
+      }
+      if (done < total) return
       const p = list?.find((x) => x.id === target)
       toast(
         p
@@ -513,10 +530,15 @@ export function ProjektPicker({
       )
       projekteChanged()
       onDone?.(target)
-      onClose()
+      // left while the last ones were on their way: by now it may be open for other pictures
+      if (!left.current) onClose()
     } catch (err) {
       setError(errorText(err))
     } finally {
+      if (done && done < total) {
+        toast(t('image.projects.picker.some', { count: done, total }))
+        projekteChanged()
+      }
       setBusy(false)
       back()
     }
@@ -531,13 +553,13 @@ export function ProjektPicker({
         aria-labelledby={titleId}
         onCancel={(e) => {
           e.preventDefault()
-          onClose()
+          leave()
         }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') e.stopPropagation()
         }}
         onClick={(e) => {
-          if (e.target === ref.current) onClose()
+          if (e.target === ref.current) leave()
         }}
       >
         <form
@@ -572,7 +594,7 @@ export function ProjektPicker({
           )}
           {error && <ErrorNote>{error}</ErrorNote>}
           <div className="confirm__actions">
-            <button type="button" className="btn btn--secondary" onClick={onClose}>
+            <button type="button" className="btn btn--secondary" onClick={leave}>
               {t('image.projects.picker.cancel')}
             </button>
             <button type="submit" className="btn btn--primary" disabled={busy || !list || list.length === 0 || unchanged}>

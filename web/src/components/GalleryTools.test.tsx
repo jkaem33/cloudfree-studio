@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import type { Projekt, StudioImage } from '../api/types'
 import { VIDEO_NEW_EVENT, type VideoStart } from '../state/videos'
@@ -114,17 +114,40 @@ it('says so when the chosen pictures are more than a ZIP can hold', async () => 
   expect(click).toHaveBeenCalledTimes(1)
 })
 
-it('moves any number of pictures into a project, in pieces the server takes', async () => {
-  HTMLDialogElement.prototype.showModal = function () { this.open = true }
-  HTMLDialogElement.prototype.close = function () { this.open = false }
-  vi.spyOn(api, 'projekte').mockResolvedValue([{ id: 'p', name: 'Garden', chats: 0, bilder: 0 } as unknown as Projekt])
-  const assign = vi.spyOn(api, 'assignProjekt').mockResolvedValue({ projekt_id: 'p', chats: [], images: [] })
-  const many = Array.from({ length: 501 }, (_, i) => `i${i}`), onDone = vi.fn()
-  await act(async () => root.render(<ProjektPicker open title="Move" current={undefined} imageIds={many} onClose={no} onDone={onDone} />))
-  await act(async () => document.querySelector<HTMLInputElement>('input[value=p]')!.click())
-  await act(async () => document.querySelector<HTMLButtonElement>('.pj-pick [type=submit]')!.click())
-  expect(assign.mock.calls.map(([to, what]) => [to, what.image_ids!.length])).toEqual([['p', 500], ['p', 1]])
-  expect(onDone).toHaveBeenCalledTimes(1)
+describe('into a project', () => {
+  const many = Array.from({ length: 501 }, (_, i) => `i${i}`)
+  const move = async (node: ReactNode) => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    HTMLDialogElement.prototype.close = function () { this.open = false }
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    vi.spyOn(api, 'projekte').mockResolvedValue([{ id: 'p', name: 'Garden', chats: 0, bilder: 0 } as unknown as Projekt])
+    await act(async () => root.render(<ToastProvider>{node}</ToastProvider>))
+    await act(async () => document.querySelector<HTMLInputElement>('input[value=p]')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('.pj-pick [type=submit]')!.click())
+  }
+
+  it('moves any number of pictures, in steps whose live events a page can take', async () => {
+    const assign = vi.spyOn(api, 'assignProjekt').mockImplementation(async (_, { image_ids }) => ({ projekt_id: 'p', chats: [], images: image_ids! }))
+    const onDone = vi.fn(), onClose = vi.fn(), moved: string[] = []
+    await move(<ProjektPicker open title="Move" current={undefined} imageIds={many} onClose={onClose} onMoved={(ids) => moved.push(...ids)} onDone={onDone} />)
+    expect(assign.mock.calls.map(([to, what]) => [to, what.image_ids!.length])).toEqual([['p', 200], ['p', 200], ['p', 101]])
+    expect(moved).toEqual(many)
+    expect([onDone, onClose].map((f) => f.mock.calls.length)).toEqual([1, 1])
+    expect(document.body.textContent).toContain('Moved to “Garden”')
+  })
+
+  it('stops after "Cancel" and says how many have moved', async () => {
+    let answer = no
+    const assign = vi.spyOn(api, 'assignProjekt').mockImplementation((_, { image_ids }) => new Promise((ok) => { answer = () => ok({ projekt_id: 'p', chats: [], images: image_ids! }) }))
+    const onDone = vi.fn(), onClose = vi.fn()
+    await move(<ProjektPicker open title="Move" current={undefined} imageIds={many} onClose={onClose} onDone={onDone} />)
+    await act(async () => answer())
+    await act(async () => button('Cancel')!.click())
+    await act(async () => answer())
+    expect(assign).toHaveBeenCalledTimes(2)
+    expect([onDone, onClose].map((f) => f.mock.calls.length)).toEqual([0, 1])
+    expect(document.body.textContent).toContain('400 of 501 images are moved, the others are still where they were.')
+  })
 })
 
 it('the dialog of a menu gives the focus back to the picture', async () => {

@@ -49,6 +49,7 @@ export const projects: Shape<typeof en> = {
     movedTo: 'In „{name}“ verschoben',
     moved: 'Ins Projekt verschoben',
     removed: 'Aus dem Projekt genommen',
+    some: '{count} von {total} Bildern sind verschoben, die anderen sind noch da, wo sie waren.',
     none: 'Kein Projekt',
     noProjects: 'Es gibt noch kein Projekt. Leg eins an, dann landet die Auswahl gleich darin.',
     newProject: 'Neues Projekt …',

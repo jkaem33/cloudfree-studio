@@ -146,7 +146,7 @@ function projectOf(ids: string[], images: StudioImage[]) {
 export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton, drawerOpen, onOpenDrawer, onNewImage, onUsePrompt }: Props) {
   const t = useT()
   const lang = useLang()
-  const { gallery, jobs, view, trash, loadMoreImages } = useStudio()
+  const { gallery, jobs, view, trash, loadMoreImages, movedImages } = useStudio()
   const toast = useToast()
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   /** "Select all" goes on with what is not loaded yet. */
@@ -162,13 +162,13 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
     setSelectingAll(false)
     setSelected((s) => (s.size ? new Set() : s))
   }
-  // another view, another search or leaving Image mode: the selection ends
+  // another view, another search, another project or leaving Image mode: the selection ends
   useEffect(() => {
     anchor.current = null
     setSelectingAll(false)
     setSelected((s) => (s.size ? new Set() : s))
     setMenu(null)
-  }, [filter, view.q, view.sterne, active])
+  }, [filter, view.q, view.sterne, view.projekt, active])
   // images that left the gallery (trash elsewhere, another tab) leave the selection
   useEffect(() => {
     setSelected((s) => {
@@ -387,6 +387,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
         current={projectOf(moving, gallery.images)}
         imageIds={moving}
         onClose={() => setMoving([])}
+        onMoved={movedImages}
         onDone={clearSelection}
         // the bar goes with the selection, a picture may leave the project that is open
         next={() => document.querySelector<HTMLElement>('.feed [data-image-id]') ?? document.querySelector<HTMLElement>('.images .pane-head__title')}
