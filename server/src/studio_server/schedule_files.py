@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from . import choices, documents, i18n, knowledge, office_export, platform_support
@@ -211,6 +212,8 @@ async def file_text(folders: knowledge.Folders, raw: str, name: str, room: int =
         data = await asyncio.to_thread(read_file, path, folder)
     except OSError:
         raise WissenError(404, i18n.msg("schedule.watch.vanished")) from None
+    except HTTPException as exc:  # too large, or only in the cloud
+        raise WissenError(exc.status_code, str(exc.detail)) from None
     doc = await documents.extract_isolated(name, data, max_chars=room)
     text = "\n\n".join(page["text"] for page in doc["pages"] if page.get("text"))
     return text, bool(doc.get("truncated"))
@@ -225,7 +228,12 @@ async def read_anew(inbox: Inbox, folders: knowledge.Folders, read: dict[str, An
     if one:
         if one not in present:
             raise WissenError(404, i18n.msg("schedule.read.file", name=one, folder=shown))
-        text, cut = await file_text(folders, read["folder"], one)
+        try:
+            text, cut = await file_text(folders, read["folder"], one)
+        except (WissenError, documents.DocumentError) as exc:
+            if exc.status == 503 or one in str(exc.detail):
+                raise
+            raise WissenError(exc.status, f"{one}: {exc.detail}") from None
         return text, {"read": [one], "file_cut": cut}
     parts: list[str] = []
     used: list[str] = []

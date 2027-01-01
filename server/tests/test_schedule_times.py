@@ -551,6 +551,21 @@ def test_a_run_reads_one_chosen_file_anew(client, tasks, home):
     assert "list.txt" in view(client, uid)["history"][0]["error"] and len(calls) == 2
 
 
+def test_one_file_that_is_too_large_does_not_end_the_run(client, tasks, home, monkeypatch):
+    calls = answers(tasks, {"text": "x"})
+    monkeypatch.setattr(documents, "MAX_UPLOAD_BYTES", 1000)
+    (home / "In" / "a.txt").write_text("Monday")
+    (home / "In" / "big.pdf").write_bytes(b"%PDF" + b"x" * 1000)
+    uid = add(client, tasks, text="", read={"folder": str(home / "In")})
+    tick(client, tasks)
+    run = view(client, uid)["history"][0]
+    assert (run.get("error"), run["read"], run["unread"]) == (None, ["a.txt"], ["big.pdf"]) and "Monday" in calls[0][1]
+    # a schedule for this one file says which one it is
+    uid = add(client, tasks, text="", read={"folder": str(home / "In"), "file": "big.pdf"})
+    tick(client, tasks)
+    assert view(client, uid)["history"][0]["error"].startswith("big.pdf: ")
+
+
 def test_files_to_read_come_only_from_an_allowed_folder_and_instead_of_a_text(client, home, monkeypatch):
     from studio_server import enterprise
 
