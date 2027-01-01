@@ -38,7 +38,7 @@ class Recognizer:
 
         def accept(rate, samples):
             self.lengths.append(len(samples))
-            stream.result.text = self.texts[len(self.lengths)-1] if self.texts else f"part{len(self.lengths)}"
+            stream.result.text = self.texts(samples) if callable(self.texts) else self.texts[len(self.lengths)-1] if self.texts else f"part{len(self.lengths)}"
         stream.accept_waveform = accept
         return stream
 
@@ -110,12 +110,23 @@ def test_sentences_whisper_left_out_are_found_in_the_halves(monkeypatch):
     assert heard("Ja. Gut so.", "Ja.", "[Spring] " * 30, *[""]*4)[0] == "Ja. Gut so."
     # and a slow computer does not read again
     with monkeypatch.context() as slow:
-        slow.setattr(audio_worker, "PATIENCE", -1)
+        clock = iter(range(0, 99, 4))  # 4 s for each reading: two more do not fit into 10 s
+        slow.setattr(audio_worker.time, "monotonic", lambda: next(clock))
         assert heard(d) == (d, [len(samples)])
     # nothing is asked about a half without a voice
-    samples[6*RATE:] = 0
-    text, lengths = heard("Ja.", "Ja. Gut so.", "", "")
-    assert text == "Ja. Gut so." and lengths[2] + lengths[3] == lengths[1] < 11*RATE
+    samples[int(5.3*RATE):] = 0
+    text, lengths = heard("Ja.", "Ja. Gut so.", *[""]*6)
+    assert text == "Ja. Gut so." and sum(lengths[2:4]) == lengths[1] < 11*RATE
+    # nor about one with somebody's breath, for which Whisper invents a sentence. A short word is read
+    t = np.arange(len(samples)-int(5.3*RATE))/RATE
+    breath = np.random.default_rng(1).normal(0, .02, len(t)) * np.sin(np.pi*t/2.5)**2
+    for end, text in ((0, "Ja. Gut so."), (.3, "Ja. Gut so. Nein.")):
+        samples[int(5.3*RATE):] = breath + .4*np.sin(2*np.pi*220*t)*(np.abs(t-9) < end/2)
+
+        def writes(part, whole=len(samples)):
+            loud = np.count_nonzero(np.abs(part) > .2)/RATE
+            return "Ja." if len(part) == whole or .5 < loud < 2 else "Ja. Gut so." if loud > 2 else "Nein." if loud > .1 else "I invent this."
+        assert audio_worker.hear(Recognizer(writes), samples, True) == text
     samples = words_and_gaps(16, word=.55, gap=.25)[0]
     # and noise is no voice
     noise = np.random.default_rng(1).normal(0, .01, len(samples)).astype(np.float32)

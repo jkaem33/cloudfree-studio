@@ -8,7 +8,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **More MLX chat models can be added** from the model search, for example Nemotron Cascade: some models name Python files of their maker in their settings, although Studio has everything they need. Studio takes these models now and never runs such files.
 
 ### Changed
-- **"Simpler" keeps conditions:** words like "if", "provided that" or "unless" must not become a duty for everyone. The chat model is told so, checks its suggestion for each condition of your text, and above the suggestion Studio says when one is gone.
+- **"Simpler" keeps conditions:** words like "if", "provided that" or "unless" must not become a duty for everyone, and no sentence of their own either ("This is only if …"). The chat model is told so and checks its suggestion for each condition of your text. It now corrects single sentences of it. Until now, in an English text, one mistake was often enough to throw the whole suggestion away. Above the suggestion Studio says when a condition is gone or may belong to the wrong sentence.
 - **Clips in parts keep what is finished.** If you stop a clip of 4 seconds or more, **Try again** goes on after the last finished part. After a restart or a crash it goes on by itself. Until now everything began again. If a part fails, the finished ones still become a shorter clip, and **Make the missing parts** now makes the rest.
 - **Continue this video** puts the words and the format of that video into the field, and chooses a model that takes a picture. **Change and make again** also brings the start number back.
 

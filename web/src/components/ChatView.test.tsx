@@ -1198,17 +1198,28 @@ describe('an answer as a document', () => {
     }
 
     it('and takes the corrected one', async () => {
-      answers(() => json({ text: 'The condition is a duty now: <passage> marks it.\n<passage>Pay Ann if Ben agrees, not before.</passage>', truncated: false }))
+      answers(() => json({ text: 'the condition is a duty now\n<wrong>Pay Ann. Ben must agree.</wrong>\n<right>Pay Ann if Ben agrees.</right>', truncated: false }))
       await chip('Simpler')
       expect(sent(/workspace\/step$/)[1].body).toMatchObject({ text: `<old>${passage}</old>\n<new>${first}</new>\n<conditions>\n- only if Ben agrees\n</conditions>`, profile: 'praezise' })
-      expect(notes()).toEqual(['Check the meaning. A negation is new: “not”'])
-      expect(await taken()).toBe('Pay Ann if Ben agrees, not before.')
+      expect(notes()).toEqual([])
+      expect(await taken()).toBe('Pay Ann if Ben agrees.')
+    })
+
+    it('with the conditions that stand apart, and warns if one stays behind a "not"', async () => {
+      const apart = 'Do not pay Ann. This is only if Ben agrees.'
+      type(area(), 'Do not pay Ann unless Ben agrees.')
+      on('POST', /workspace\/step$/, (call) => json({ text: String(call.body!.instruction).includes('two versions') ? '<none/>' : apart, truncated: false }))
+      await chip('Simpler')
+      expect(sent(/workspace\/step$/)[1].body!.text).toContain(`<new>${apart}</new>\n<apart>\n- ${apart}\n</apart>`)
+      expect(notes()).toEqual(['Check the meaning. This condition may belong to the wrong sentence: “This is only if Ben agrees.”'])
+      expect(await taken()).toBe(apart)
     })
 
     it('and says so when that gave nothing to go by', async () => {
       for (const reply of [
         () => json({ text: first, truncated: false }),
-        () => json({ text: `<passage>${first}</passage>`, truncated: true }),
+        () => json({ text: '<none/>', truncated: true }),
+        () => json({ text: '<wrong>Pay Bob.</wrong><right>Pay Ann.</right>', truncated: false }),
         () => json({ detail: 'The model is busy.' }, 409),
       ]) {
         answers(reply)
@@ -1220,7 +1231,7 @@ describe('an answer as a document', () => {
     })
 
     it('and suggests nothing if only the old words come back', async () => {
-      answers(() => json({ text: `<passage>${passage}</passage>`, truncated: false }))
+      answers(() => json({ text: `<wrong>${first}</wrong><right>${passage}</right>`, truncated: false }))
       await chip('Simpler')
       expect(text()).toContain('found no simpler version that says the same')
       expect(area().value).toBe(passage)

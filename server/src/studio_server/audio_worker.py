@@ -16,7 +16,7 @@ from pathlib import Path
 VOICE_BYTES = 300 * 1024**2  # of an unpacked voice
 # Fewer letters for each second of voice mean that Whisper may have left something out. Slow speech has fewer as well
 LETTERS = 12
-PATIENCE = 10  # seconds for a window, and then it is not read again
+PATIENCE = 10  # seconds for a window with all that is read again
 
 
 def voiced_part(x, rate):
@@ -364,18 +364,27 @@ def hear(recognizer, window, multilingual, rate=16000):
     voice, both halves are read again, and they count if they have clearly more. If they have not, their halves are tried,
     and that is all. Nobody waits for this on a computer that needs long for one window.
     """
-    until = time.monotonic() + PATIENCE
+    import numpy as np
+    started = time.monotonic()
+    whole = decode(recognizer, window, multilingual, rate)
+    took = time.monotonic() - started
 
     def read(part):
+        """A half, if somebody speaks in it. Whisper invents sentences for the rest, and next to real words nobody would
+        notice them any more."""
+        from studio_server.dictation import has_voice, windows_text
+        pcm = (np.clip(part, -1, 32767/32768)*32768).astype("<i2").tobytes()
+        if not has_voice(pcm):
+            return ""
         text = decode(recognizer, part, multilingual, rate)
-        return "" if looping(text) else text
+        return "" if looping(text) else windows_text([{"text": text, "start": 0, "end": len(part)/rate}], pcm)
 
     def complete(part, text, tries):
-        if len(part) <= 5*rate or letters(text) >= LETTERS*voiced_seconds(part, rate) or time.monotonic() > until:
+        if len(part) <= 5*rate or letters(text) >= LETTERS*voiced_seconds(part, rate) or \
+                time.monotonic() - started + 2*took > PATIENCE:
             return text
         cut = calm(part, len(part)//3, len(part)*2//3, rate)
-        # Whisper invents sentences for a half that is nearly silent
-        halves = [(half, read(half)) for half in (part[:cut], part[cut:]) if voiced_seconds(half, rate) >= 1]
+        halves = [(half, read(half)) for half in (part[:cut], part[cut:])]
         if not more(sum(letters(found) for _, found in halves), text):
             tries -= 1
         if tries:
@@ -385,7 +394,7 @@ def hear(recognizer, window, multilingual, rate=16000):
 
     def more(count, text):
         return count > 1.15*letters(text)
-    return complete(window, decode(recognizer, window, multilingual, rate), 2)
+    return complete(window, whole, 2)
 
 
 def decode(recognizer, window, multilingual, rate=16000):

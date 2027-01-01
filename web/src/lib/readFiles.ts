@@ -63,8 +63,11 @@ export type Speakers = false | { model: boolean; count: number }
 function border(samples: Float32Array, last: Turn, next: Turn): number {
   const step = DIKTAT_RATE / 100, wide = 5 * step
   const loud = (at: number) => samples.subarray(Math.max(0, at - wide / 2), at + wide / 2).reduce((sum, x) => sum + x * x, 0)
-  let best = next.start, least = loud(best)
-  for (let at = Math.max(last.start, next.start - DIKTAT_RATE / 4); at <= last.end; at += step) {
+  // something stays of the turn before, however short it is: a "Yes" is a line of its own
+  const first = Math.max(last.start + 0.3 * DIKTAT_RATE, next.start - DIKTAT_RATE / 4)
+  if (first > last.end) return last.end
+  let best = Math.max(first, next.start), least = loud(best)
+  for (let at = first; at <= last.end; at += step) {
     const level = loud(at)
     if (level < least) { best = at; least = level }
   }
@@ -87,6 +90,30 @@ export function joined(turns: Turn[], samples: Float32Array): Turn[] {
     }
   }
   return all
+}
+
+/**
+ * `now` after a recording was written down again: `fresh`, which stands at its end, goes to the place of what the recording wrote
+ * the times before. Only where that stands unchanged, as whole lines and once: everything else is the work of the person.
+ */
+export function inPlace(now: string, fresh: string, earlier: string[]): string {
+  const find = (text: string, words: string) => {
+    const at: number[] = [], all = `\n${text}\n`, searched = `\n${words}\n`
+    for (let i = all.indexOf(searched); i >= 0; i = all.indexOf(searched, i + 1)) at.push(i)
+    return at
+  }
+  const without = (text: string, at: number, words: string) =>
+    [text.slice(0, at).replace(/\n+$/, ''), text.slice(at + words.length).replace(/^\n+/, '')].filter(Boolean).join('\n\n')
+  const end = find(now, fresh).at(-1)
+  if (end === undefined) return now
+  let rest = without(now, end, fresh), placed = false
+  for (const words of [...earlier].sort((a, b) => b.length - a.length)) {
+    const at = find(rest, words)
+    if (at.length !== 1) continue
+    rest = placed ? without(rest, at[0], words) : rest.slice(0, at[0]) + '\0' + rest.slice(at[0] + words.length)
+    placed = true
+  }
+  return placed ? rest.replace('\0', () => fresh) : now
 }
 
 /** Writes a recording down and hands over each part as soon as it is there. */

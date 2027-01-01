@@ -57,7 +57,7 @@ import { api } from '../api/client'
 import { formatNumber, getLang, useT } from '../i18n'
 import { downloadText } from '../lib/chatExport'
 import { canRender, featureReason } from '../lib/platform'
-import { fileKind, textOf, writeDown } from '../lib/readFiles'
+import { fileKind, inPlace, textOf, writeDown } from '../lib/readFiles'
 import { areaOf, FIRST, openTool, TABS, toolFor, WORKSPACE_TOOL_EVENT, type Area, type Tab, type Tool } from '../lib/workspaceTools'
 import { errorText, useStudio } from '../state/studio'
 import './workspace.css'
@@ -251,7 +251,7 @@ export function Workspace() {
   }, [produced])
   const opener = useRef<HTMLElement | null>(null)
   const stop = useRef<HTMLButtonElement>(null)
-  const written = useRef(new Map<string, string>()) // what each recording wrote into a text
+  const written = useRef(new Map<Put, Map<string, string[]>>()) // what each recording wrote into a text
   const busy = !!controller
   const message = progress || [done && (done !== 'done' || !notice) ? t('work.done') : '', notice].filter(Boolean).join(' ')
   const running = { busy, text: message, error, stop: () => controller?.abort() }
@@ -433,23 +433,25 @@ export function Workspace() {
     void perform(async signal => {
       for (const file of good) {
         signal.throwIfAborted()
+        // the same recording again, after an error or with other settings: once it is complete, it takes the place of the last time
+        const recordings = written.current.get(put) ?? new Map<string, string[]>()
+        written.current.set(put, recordings)
+        const recording = [file.name, file.size, file.lastModified].join(), earlier = recordings.get(recording) ?? []
         // whose words these are: in every recording the first person is "Speaker 1"
-        let title = named || good.length > 1 ? file.name : '', begun = ''
-        // the same recording again, after an error or with other settings: its words take the place of those from the last time
-        const recording = [file.name, file.size, file.lastModified].join()
+        let begun = named || good.length > 1 || earlier.some(words => words.startsWith(file.name + '\n\n')) ? file.name : ''
+        let first = true
         const add = (text: string) => {
-          const before = written.current.get(recording), part = [title, text].filter(Boolean).join('\n\n')
-          const all = begun = [begun, part].filter(Boolean).join('\n\n')
-          written.current.set(recording, all)
-          title = ''
-          put(now => {
-            const at = before ? now.lastIndexOf(before) : -1
-            return at < 0 ? [now, part].filter(Boolean).join('\n\n') : now.slice(0, at) + all + now.slice(at + before!.length)
-          })
+          append(first ? begun : '', text)
+          first = false
+          begun = [begun, text].filter(Boolean).join('\n\n')
+          recordings.set(recording, [...earlier, begun])
         }
         try {
-          if (fileKind(file) === 'audio') await writeDown(file, { recognizer: cpu, speakers: speakers && { model: neural, count }, signal, progress: setProgress, add })
-          else {
+          if (fileKind(file) === 'audio') {
+            await writeDown(file, { recognizer: cpu, speakers: speakers && { model: neural, count }, signal, progress: setProgress, add })
+            put(now => inPlace(now, begun, earlier))
+            recordings.set(recording, [begun])
+          } else {
             setProgress(file.name)
             const text = await textOf(file, noVision, signal)
             if (!signal.aborted) append(named ? file.name : '', text)

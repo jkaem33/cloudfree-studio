@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chatTools as de } from '../i18n/de/chatTools'
 import { chatTools as en } from '../i18n/en/chatTools'
-import { lostConditions, newNumbers, passageAt, passageCompared, passageFrom, passageRequest, turned } from './passage'
+import { corrected, looseConditions, lostConditions, newNumbers, passageAt, passageFrom, passageRequest, turned } from './passage'
 
 const text = '# Title\n\nThe first sentence. The second one.\n'
 
@@ -26,11 +26,6 @@ it('takes only the new passage from the answer', () => {
   expect(passageFrom('new words</passage>', 'old')).toBe('new words')
   expect(passageFrom('```markdown\nnew\n```', 'old')).toBe('new')
   expect(passageFrom('```js\nnew()\n```', '```js\nold()\n```')).toBe('```js\nnew()\n```')
-})
-
-it('takes the corrected passage from behind the list of mistakes', () => {
-  expect(passageCompared('- <passage> lost a date.\n\n<passage>new words</passage>\nDone.', 'old')).toBe('new words')
-  for (const answer of ['new words', '<passage>new wor', 'no mistakes </passage>', '<passage> </passage>']) expect(passageCompared(answer, 'old')).toBe('')
 })
 
 describe('numbers that were not there', () => {
@@ -62,8 +57,14 @@ it('sees when a passage lost its only negation, or got one', () => {
   expect(turned('Der Mieter darf nicht untervermieten.', 'Der Mieter darf untervermieten.')).toEqual({ gone: 'nicht' })
   expect(turned('Zahlen Sie keinen Vorschuss.', 'Zahlen Sie einen Vorschuss.')).toEqual({ gone: 'keinen' })
   expect(turned('You can’t cancel.', 'You can cancel.')).toEqual({ gone: 'can’t' })
-  expect(turned('Rauchen verboten.', 'Sie dürfen hier nicht rauchen.')).toEqual({ added: 'nicht' })
+  expect(turned('Sie dürfen hier rauchen.', 'Sie dürfen hier nicht rauchen.')).toEqual({ added: 'nicht' })
   expect(turned('Das geht nicht ohne Antrag.', 'Ohne Antrag geht es nicht.')).toEqual({})
+  // the same in words that hold a "not" inside
+  expect(turned('Rauchen verboten.', 'Sie dürfen hier nicht rauchen.')).toEqual({})
+  expect(turned('Unless you write to us, we renew.', 'If you do not write to us, we renew.')).toEqual({})
+  expect(turned('Sie dürfen erst nach der Prüfung fahren.', 'Vor der Prüfung dürfen Sie nicht fahren.')).toEqual({})
+  expect(turned('Sie dürfen nicht rauchen.', 'Rauchen ist verboten.')).toEqual({})
+  expect(turned('Sie müssen nicht zahlen.', 'Sie müssen nur zahlen.')).toEqual({ gone: 'nicht' })
   // only whole words, and "No. 5" is a number
   expect(turned('Vernichten Sie die Niederschrift No. 5 im Norden.', 'Weg damit.')).toEqual({})
 })
@@ -86,6 +87,9 @@ describe('conditions that may be gone', () => {
     }
     expect(lostConditions('Falls Sie krank sind, melden Sie sich.', 'Sollten Sie krank sein, melden Sie sich.')).toEqual([])
     expect(lostConditions('If you have paid, you may leave.', 'Whoever has paid may leave.')).toEqual([])
+    const credit = 'Vorbehaltlich einer Prüfung erhöhen wir den Kredit.'
+    expect(lostConditions(credit, 'Wir prüfen das. Ist alles gut, erhöhen wir den Kredit.')).toEqual([])
+    expect(lostConditions(credit, 'Ist alles gut? Wir prüfen das, und wir erhöhen den Kredit.')).toHaveLength(1)
   })
 
   it('leaves alone what is no condition', () => {
@@ -98,6 +102,56 @@ describe('conditions that may be gone', () => {
     const start = performance.now()
     for (const long of ['wenn '.repeat(40_000), 'provided '.repeat(20_000), ' '.repeat(200_000), '.'.repeat(200_000)]) lostConditions(long, long.slice(9))
     expect(performance.now() - start).toBeLessThan(5000)
+  })
+})
+
+describe('conditions in a sentence of their own', () => {
+  const found = (after: string, before = '') => looseConditions(before, after).map(({ text, turned }) => [text, turned])
+
+  it('names them with the sentence they came from, and says where that turns the meaning round', () => {
+    expect(found('Wir geben nichts weiter. Das gilt nur, wenn Sie zustimmen. Oder wenn ein Gesetz es verlangt. Fragen Sie uns.'))
+      .toEqual([['Wir geben nichts weiter. Das gilt nur, wenn Sie zustimmen. Oder wenn ein Gesetz es verlangt.', true]])
+    expect(found('You may leave. This is only if you have paid.')).toEqual([['You may leave. This is only if you have paid.', false]])
+    expect(found('We do not pay. Unless you told us.')).toEqual([['We do not pay. Unless you told us.', true]])
+    expect(found('Wir löschen die Daten. Das passiert sofort. Es sei denn, ein Gesetz verbietet es.'))
+      .toEqual([['Wir löschen die Daten. Das passiert sofort. Es sei denn, ein Gesetz verbietet es.', false]])
+  })
+
+  it('leaves alone what is no such sentence', () => {
+    for (const fine of ['Sie zahlen. Wenn Sie krank sind, zahlen wir.', 'Das gilt nur, wenn Sie zustimmen.', 'Wir zahlen nicht.\n\nDas gilt nur, wenn Sie krank sind.',
+      'You must pay. This applies even if you are ill.', 'Sie zahlen. Das gilt auch, wenn Sie krank sind.', 'You pay. If it rains we pay.', 'Er geht. Das Finanzamt kann warten, wenn Sie schreiben.']) {
+      expect(found(fine)).toEqual([])
+    }
+    expect(found('Wir gehen. Das gilt nur, wenn es regnet.', 'Alle gehen. Das gilt nur, wenn es regnet.')).toEqual([])
+  })
+
+  it('stays fast with a long text', () => {
+    const start = performance.now()
+    for (const long of ['Das gilt. '.repeat(20_000), 'Oder wenn er. '.repeat(20_000), '. '.repeat(100_000), ' '.repeat(200_000)]) looseConditions('', long)
+    expect(performance.now() - start).toBeLessThan(5000)
+  })
+})
+
+describe('the corrections of the model', () => {
+  const text = 'Pay Ann. Ben must agree.\n\nShe said “now”. It costs $5 (net).'
+  const fix = (wrong: string, right: string) => `no longer a condition\n<wrong>${wrong}</wrong>\n<right>${right}</right>\n`
+
+  it('go into the places it names, and nothing else changes', () => {
+    expect(corrected(text, fix('Pay Ann. Ben must agree.', 'Pay Ann if Ben agrees.'))).toBe('Pay Ann if Ben agrees.\n\nShe said “now”. It costs $5 (net).')
+    expect(corrected(text, fix('Pay Ann.\nBen must agree', 'Pay Ann if Ben agrees.') + fix('She said "now".', 'She said $& “later”.'))).toBe('Pay Ann if Ben agrees.\n\nShe said $& “later”. It costs $5 (net).')
+    expect(corrected(text, fix('“It costs $5 (net).”', ''))).toBe('Pay Ann. Ben must agree.\n\nShe said “now”.')
+    // one place inside another: the larger one counts
+    expect(corrected(text, fix('Ben must agree.', 'Ben agrees.') + fix('Pay Ann. Ben must agree.', 'Pay Ann if Ben agrees.'))).toMatch(/^Pay Ann if Ben agrees\.\n/)
+  })
+
+  it('can be none', () => {
+    expect(corrected(text, ' <none/> ')).toBe(text)
+  })
+
+  it('count for nothing if they fit nowhere or are none', () => {
+    for (const answer of ['', text, `<passage>${text}</passage>`, 'I found no mistake.', fix('Pay Bob.', 'Pay Ann.'), fix('', 'Pay Ann.'), fix('Pay Ann.', 'Pay Bob.') + fix('Pay Eve.', 'x')]) {
+      expect(corrected(text, answer)).toBeNull()
+    }
   })
 })
 
@@ -131,10 +185,15 @@ describe.each([['en', en.editor], ['de', de.editor]] as const)('what the model i
   })
 
   it('keeps a condition and what depends on it in one sentence, against the wish for one thought per sentence', () => {
-    has(editor.ask.simpler, ['a condition and what depends on it are one thought', 'eine Bedingung und das, was von ihr abhängt, sind ein Gedanke'], ['Never make a duty', 'Mach nie eine Pflicht'])
-    has(editor.compare, ['between <conditions> and </conditions>', 'zwischen <bedingungen> und </bedingungen>'], ['into the same sentence', 'in denselben Satz'])
+    has(editor.ask.simpler, ['a condition or an exception and what depends on it are one thought', 'eine Bedingung oder Ausnahme und das, was von ihr abhängt, sind ein Gedanke'],
+      ['Never write “This is only if …”', 'Schreib nie „Das gilt nur, wenn …“'], ['never make a duty of it', 'mach nie eine Pflicht daraus'], ['only as much as', 'nur so viel, wie'])
+    has(editor.compare, ['between <conditions> and </conditions>', 'Zwischen <bedingungen> und </bedingungen>'], ['between <apart> and </apart>', 'Zwischen <getrennt> und </getrennt>'],
+      ['stand in the same sentence as what depends on it', 'im selben Satz wie das, was von ihr abhängt'])
+    has(editor.loose, ['<apart>\n{list}\n</apart>', '<getrennt>\n{list}\n</getrennt>'])
     has(editor.conditions, ['<conditions>\n{list}\n</conditions>', '<bedingungen>\n{list}\n</bedingungen>'])
-    expect(editor.compare.length).toBeLessThan(4000)
+    // only the wrong places come back: a whole passage took long, and was the old one as soon as one sentence was wrong
+    for (const mark of ['<wrong>', '</wrong>', '<right>', '</right>', '<none/>']) expect(editor.compare).toContain(mark)
+    for (const text of [editor.compare, editor.prompt + editor.ask.simpler]) expect(text.length).toBeLessThan(4000)
   })
 
   it('keeps the greeting and the closing of a letter in the wishes that cut or split sentences', () => {
