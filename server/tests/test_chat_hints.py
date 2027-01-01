@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from conftest import read_sse, wait_for
+from conftest import on_disk, read_sse, wait_for
 
 from studio_server import chat_hints
 from studio_server.chat_hints import check_in, follow_ups_in, recap_in
@@ -335,7 +335,5 @@ def test_nothing_of_a_temporary_chat_on_the_disk(client, studio, fake_llm, setti
     wait_for(lambda: hints(client, chat)["follow_ups"])
     check(client, chat, answer["id"])
     wait_for(lambda: hints(client, chat)["checks"].get(answer["id"], {}).get("state") == "done")
-    for path in settings.data_dir.rglob("*"):
-        if path.is_file():
-            raw = path.read_bytes()
-            assert b"Geheim" not in raw and chat.encode() not in raw
+    for raw in on_disk(settings.data_dir).values():
+        assert b"Geheim" not in raw and chat.encode() not in raw
