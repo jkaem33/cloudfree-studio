@@ -63,7 +63,7 @@ const commands = (over: Partial<PaletteContext> = {}) => paletteCommands({
   onInsertPrompt: nothing, onSettings: nothing, onStoryboard: nothing, onNightShift: nothing, onSidebar: nothing, ...over,
 } as unknown as PaletteContext)
 /** The ids the palette shows for these words, best first. */
-const find = (q: string) => rankCommands(commands(), q, (c) => c.name ?? String(c.label), (c) => c.words ?? '').slice(0, 8).map((c) => c.id)
+const find = (q: string) => rankCommands(commands(), q, (c) => c.name ?? String(c.label), (c) => c.words ?? '', (c) => String(c.label)).slice(0, 8).map((c) => c.id)
 
 let host: HTMLElement
 let root: Root
@@ -107,7 +107,7 @@ const WORDS: Record<Lang, Record<string, string>> = {
     exportieren: 'chat-docx', herunterladen: 'modelle', löschen: 'chats-geloescht', 'gelöschte chats': '!chats-geloescht', archiv: 'archiv', 'neues projekt': '!projekt-neu', projekt: 'projekt-neu',
     notizen: '!notizen', diktat: 'diktieren', diktieren: '!diktieren', übersetzen: '!werkzeug-steps', handbuch: '!handbuch', hilfe: 'handbuch', update: '!einstellung-updates', aktualisieren: '!einstellung-updates',
     version: '!einstellung-updates', offline: '!einstellung-security', datenschutz: '!einstellung-security', temporär: '!temporaer', chatmodell: 'modelle', 'modell wechseln': '!modelle', tastenkürzel: 'kuerzel',
-    wissen: 'einstellung-knowledge', antwortstil: 'einstellung-answers', 'lokale api': '!einstellung-api', verbindungen: '!einstellung-connections', sprache: 'einstellung-language', mitteilungen: '!einstellung-notifications',
+    wissen: 'einstellung-knowledge', antwortstil: 'einstellung-answers', Antwortstil: '!menu-chat-style/manner-standard', 'lokale api': '!einstellung-api', verbindungen: '!einstellung-connections', sprache: 'einstellung-language', mitteilungen: '!einstellung-notifications',
     dunkel: '!darstellung-dark', 'dunkler modus': '!darstellung-dark', nacht: 'darstellung-dark', hell: '!darstellung-light', papierkorb: '!v-trash', favoriten: '!v-fav', vergrößern: '!werkzeug-convert', hochskalieren: '!werkzeug-convert',
     'hintergrund entfernen': '!werkzeug-layers', freistellen: '!werkzeug-layers', musik: 'werkzeug-compose', vorlesen: 'werkzeug-speak', transkribieren: '!werkzeug-transcribe', 'film schneiden': '!werkzeug-film', schnitt: 'werkzeug-film',
     rollen: '!rollen', skills: '!skills', gedächtnis: 'notizen', figuren: '!figuren', zusammenfassen: 'chat-kuerzen', speicherplatz: 'betrieb', akku: 'betrieb', diagnose: 'mehr-check', rundgang: '!mehr-tour', statistik: '!mehr-usage',
@@ -193,7 +193,7 @@ describe.each(LANGS)('the command search (%s)', (lang) => {
       // the version stands in "updates", with a number
       const names = [title, ...(id === 'updates' ? [] : [...section.querySelectorAll('.set-row__label')].map((row) => row.textContent!))]
       for (const name of names) {
-        if (!id || !rankCommands(all, name, (c) => c.name ?? String(c.label), (c) => c.words ?? '').some((c) => c.id === `einstellung-${id}`)) missing.push(`${title}: ${name}`)
+        if (!id || !rankCommands(all, name, (c) => c.name ?? String(c.label), (c) => c.words ?? '', (c) => String(c.label)).some((c) => c.id === `einstellung-${id}`)) missing.push(`${title}: ${name}`)
       }
     }
     // a new section or row needs its line in lib/settingsPlaces.ts

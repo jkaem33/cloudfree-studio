@@ -7,7 +7,7 @@
  */
 
 import { plainChoices } from './choice'
-import { passagePlace } from './knowledgeLinks'
+import { plainSources, sourceLabel, type Source } from './knowledgeLinks'
 import { dateFormat, t } from '../i18n'
 
 export interface ExportMessage {
@@ -21,8 +21,8 @@ export interface ExportMessage {
   images?: { name: string }[]
   /** Earlier chats chosen with @. */
   chat_sources?: { title: string }[]
-  /** Passages from your folders ([W1] … in the answer). */
-  wissen?: { n: number; rel: string; seite?: number | null; zeile?: number | null }[]
+  /** Passages from your folders ([W1] … in the answer, [1] … in the file). */
+  wissen?: Source[]
 }
 
 /** "Lease.pdf (12 pages)" (German "Mietvertrag.pdf (12 Seiten)"), like the server's export. */
@@ -54,9 +54,12 @@ export function chatToMarkdown(title: string, messages: ExportMessage[], meta: E
     for (const l of meta.summary.trim().split('\n')) lines.push(l ? `> ${l}` : '>')
     lines.push('')
   }
+  let passages: Source[] = [] // of the last question
   for (const m of messages) {
     if (m.role !== 'user' && m.role !== 'assistant') continue
-    const text = plainChoices((m.content ?? '').trimEnd(), m.role === 'assistant')
+    if (m.role === 'user') passages = m.wissen ?? []
+    const said = (m.content ?? '').trimEnd()
+    const text = m.role === 'user' ? plainChoices(said, false) : plainChoices(plainSources(said, passages).text)
     if (!text && !m.documents?.length && !m.images?.length) continue
     const when = stamp(m.created_at)
     lines.push(`## ${m.role === 'user' ? t('shell.export.you') : m.stats?.model || t('chat.answer.heading')}${when ? ` · ${when}` : ''}`, '')
@@ -66,7 +69,7 @@ export function chatToMarkdown(title: string, messages: ExportMessage[], meta: E
     if (m.chat_sources?.length) lines.push(`_${t('sources.export.chats', { list: m.chat_sources.map((c) => c.title).join('; ') })}_`, '')
     if (m.wissen?.length)
       lines.push(
-        `_${t('shell.export.sources', { list: m.wissen.map((p) => `W${p.n} ${p.rel}${passagePlace(p) ? `, ${passagePlace(p)}` : ''}`).join('; ') })}_`,
+        `_${t('shell.export.sources', { list: m.wissen.map(sourceLabel).join('; ') })}_`,
         '',
       )
     if (text) lines.push(text, '')

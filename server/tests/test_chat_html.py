@@ -66,7 +66,7 @@ CHAT = {
          "documents": [{"name": "lease.pdf", "kind": "pdf", "pages_total": 3}],
          "images": [{"id": "img1", "name": "photo.jpg"}, {"id": "gone", "name": "lost.jpg"}],
          "wissen": [{"n": 1, "rel": "Docs/a.md", "name": "a.md"}]},
-        {"id": "m2", "role": "assistant", "content": "# Answer\n\n```py\nx = 1 < 2\n```\n\n[docs](https://example.org)",
+        {"id": "m2", "role": "assistant", "content": "# Answer\n\n```py\nx = 1 < 2\n```\n\n[docs](https://example.org)\n\nIt says so [W1].",
          "thinking": "SECRET THOUGHTS", "created_at": "2026-12-01T09:32:00+00:00",
          "stats": {"finish_reason": "length", "tokens": 5, "model": "Qwen3.6 35B-A3B"},
          "auftraege": [{"job_id": "j1", "sheet": "B-0001", "prompt": "a red square", "image_id": "g1", "state": "fertig"},
@@ -116,7 +116,7 @@ def test_document_is_complete_and_self_contained():
     assert "<math" in html and "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert '<h3>Answer</h3>' in html and '<code class="language-py">x = 1 &lt; 2</code>' in html
     assert '<a href="https://example.org" rel="noopener noreferrer">docs</a>' in html
-    assert "Attached: lease.pdf (3 pages)" in html and "Sources: W1 Docs/a.md" in html
+    assert "Attached: lease.pdf (3 pages)" in html and "Sources: [1] Docs/a.md" in html and "It says so [1]." in html
     assert "(Answer cut short)" in html and "(Stopped)" in html
     # never: thinking, partial answers, system messages
     assert "SECRET THOUGHTS" not in html and "still writing" not in html and "hidden" not in html

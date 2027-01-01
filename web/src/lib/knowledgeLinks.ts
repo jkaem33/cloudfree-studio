@@ -77,3 +77,50 @@ export function passagePlace(p: { seite?: number | null; zeile?: number | null }
   if (p.zeile) return t('shell.place.fromLine', { n: String(p.zeile) })
   return ''
 }
+
+/** What a list of sources needs of a passage. */
+export interface Source {
+  n: number
+  rel: string
+  seite?: number | null
+  zeile?: number | null
+}
+
+/** "[1] Contracts/lease.pdf, p. 3" for lists of sources in copies and files. */
+export const sourceLabel = (p: Source): string => [`[${p.n}] ${p.rel}`, passagePlace(p)].filter(Boolean).join(', ')
+
+/** A piece of code in its line, or a marker with its round brackets. */
+const CODE_OR_MARK = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(\(\s*)?\[\s*(W\d{1,3}(?:\s*[,;]\s*W?\d{1,3})*)\s*\](\s*\))?/g
+const FENCE = /^[\s>*+-]{0,40}(?:\d{1,9}[.)]\s{1,4})?(`{3,}|~{3,})(.*)/
+
+/**
+ * An answer for people outside the chat: "[W1, W3]" becomes "[1] [3]", the numbers on the screen; and the passages it
+ * names. Code and a number without a passage stay as they are. The server writes its files the same way (export.py `numbered`).
+ */
+export function plainSources<P extends Source>(answer: string, passages: P[] = []): { text: string; named: P[] } {
+  const there = new Set(passages.map((p) => p.n)), named = new Set<number>()
+  if (!there.size || !answer.includes('[')) return { text: answer, named: [] }
+  let fence = ''
+  const lines = answer.split('\n').map((line) => {
+    const mark = FENCE.exec(line)
+    if (fence) {
+      if (mark?.[1].startsWith(fence) && !mark[2].trim()) fence = ''
+      return line
+    }
+    if (mark && !(mark[1][0] === '`' && mark[2].includes('`'))) {
+      fence = mark[1]
+      return line
+    }
+    return line.replace(CODE_OR_MARK, (all: string, _ticks, open = '', marks = '', close = '') => {
+      const numbers = (marks.match(/\d+/g) ?? []).map(Number) as number[]
+      if (!numbers.some((n) => there.has(n))) return all
+      const plain = numbers.map((n) => {
+        if (!there.has(n)) return `[W${n}]`
+        named.add(n)
+        return `[${n}]`
+      }).join(' ')
+      return open && close ? plain : open + plain + close
+    })
+  })
+  return { text: lines.join('\n'), named: passages.filter((p) => named.has(p.n)) }
+}

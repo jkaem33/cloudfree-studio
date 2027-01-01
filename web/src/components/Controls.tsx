@@ -219,7 +219,7 @@ export function CommandPalette(props: PaletteProps) {
       }
     }
 
-    const shownActions = q ? rankCommands(actions, q, (a) => a.name ?? String(a.label), (a) => a.words ?? '') : actions.filter((a) => a.primary)
+    const shownActions = q ? rankCommands(actions, q, (a) => a.name ?? String(a.label), (a) => a.words ?? '', (a) => String(a.label)) : actions.filter((a) => a.primary)
     out.push(...shownActions.slice(0, 8))
 
     // chats: titles right away, then full-text hits from the server that are not already listed

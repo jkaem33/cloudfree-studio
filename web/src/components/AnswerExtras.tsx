@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Bookmark, Copy, CornerDownRight, Ellipsis, Eye, FilePenLine, FoldVertical, GitFork, History, SquarePen, X } from 'lucide-react'
 import type { AnswerCheck } from '../api/chatView'
-import { plainChoices } from '../lib/choice'
 import { calm, chatAction } from '../lib/chatView'
+import { signsOf } from '../lib/copyAnswer'
+import type { Source } from '../lib/knowledgeLinks'
 import { useOffers } from '../lib/offers'
 import { clearView } from '../lib/underlap'
 import { useBookmark } from '../state/chatShelf'
@@ -19,6 +20,8 @@ export interface AnswerMore {
   edit?: () => void
   /** A new chat with everything up to this answer. */
   branch?: () => void
+  /** Passages from the folders, for a copy. */
+  sources?: Source[]
   /** From working in the chat (useChatFlow): an own chat with this answer, condensing. */
   flow: { topic: MenuEntry; condense: MenuEntry[] }
 }
@@ -40,7 +43,7 @@ export function AnswerButtons({ chat, m, hints, more, last }: { chat: string; m:
   }
   const mayCopy = useCopyAllowed()
   const copySigns = async () => {
-    if (await copyText(plainChoices(m.content))) toast(t('chat.answer.copied'))
+    if (await copyText(signsOf(m.content, more.sources))) toast(t('chat.answer.copied'))
     else toast(t('chat.menu.copyFailed'), 'error')
   }
   const icon = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const

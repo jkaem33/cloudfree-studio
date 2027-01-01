@@ -1253,6 +1253,11 @@ describe('a source from the folders', () => {
     chat = CHAT([Q('q1', 'How much?', { wissen: [passage] }), A('a1', 'It is 900 euros [W1].')])
     await open()
     const pill = [...host.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent === '1')!
+    const write = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } })
+    await click('Copy answer')
+    expect(write).toHaveBeenLastCalledWith('It is 900 euros [1].\n\nSources\n[1] Contracts/lease.txt, from line 1')
+    delete (navigator as { clipboard?: unknown }).clipboard
     pill.focus()
     act(() => pill.click())
     let there = false

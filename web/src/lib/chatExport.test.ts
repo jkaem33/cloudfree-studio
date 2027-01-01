@@ -10,7 +10,7 @@ describe('chatToMarkdown in English', () => {
       { role: 'assistant', content: 'Gone', interrupted: true },
       { role: 'user', content: 'See this', documents: [{ name: 'Lease.pdf', kind: 'pdf', pages_total: 1 }], images: [{ name: 'a.png' }, { name: 'b.png' }] },
     ])
-    expect(md).toContain('# Rent\n\n## You\n\n_Sources: W1 lease.pdf, p. 3; W2 note.md, from line 4_')
+    expect(md).toContain('# Rent\n\n## You\n\n_Sources: [1] lease.pdf, p. 3; [2] note.md, from line 4_')
     expect(md).toContain('## Gemma 3 12B\n\nHalf\n\n_(Answer cut short)_')
     expect(md).toContain('## Answer\n\nGone\n\n_(Stopped)_')
     expect(md).toContain('_Attached: Lease.pdf (1 page)_\n\n_Images: a.png, b.png_\n\nSee this')
@@ -56,12 +56,16 @@ describe('chatToMarkdown in German', () => {
     )
   })
 
-  it('lists the passages from your folders so [W1] stays readable', () => {
+  it('lists the passages from your folders with the plain numbers of the screen', () => {
     const md = chatToMarkdown('Miete', [
       { role: 'user', content: 'Wie hoch ist die Miete?', wissen: [{ n: 1, rel: 'Verträge/miete.pdf', seite: 3 }, { n: 2, rel: 'notiz.md', zeile: 4 }] },
-      { role: 'assistant', content: '840 Euro [W1].' },
+      { role: 'assistant', content: '840 Euro ([W1]), auch [W1, W2] und [W7].\n\n`[W1]`' },
+      { role: 'user', content: 'Was heißt [W1]?' },
+      { role: 'assistant', content: 'Das ist [W1].' },
     ])
-    expect(md).toContain('_Fundstellen: W1 Verträge/miete.pdf, S. 3; W2 notiz.md, ab Zeile 4_')
+    expect(md).toContain('_Fundstellen: [1] Verträge/miete.pdf, S. 3; [2] notiz.md, ab Zeile 4_')
+    expect(md).toContain('840 Euro [1], auch [1] [2] und [W7].\n\n`[W1]`')
+    expect(md).toContain('Was heißt [W1]?\n\n## Antwort\n\nDas ist [W1].') // this question had no passages
   })
   it('puts persona and summary of a continued chat on top', () => {
     const md = chatToMarkdown('Parser · Fortsetzung', [], { persona: 'Code', summary: '- CSV\n\n- Tests', summary_of: { title: 'Parser' } })

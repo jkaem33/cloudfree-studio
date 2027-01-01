@@ -22,7 +22,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from . import choices, charts, i18n
 from .chat_html import IMAGE_BUDGET, ImageLoader, load_image
-from .export import date_text, document_label, source_label
+from .export import date_text, document_label, numbered, source_label
 from .i18n import msg
 from .markdown_html import FENCE, Room, render
 from .office_export import BASE, FONT, REL, XML, Blocks, Picture, Run, clean, em as _em, picture, plain
@@ -1059,6 +1059,7 @@ def chat(chat: dict[str, Any], title: str, now: datetime, chat_image: ImageLoade
     if isinstance(chat.get("summary"), str) and chat["summary"].strip():
         layout.text(chat["summary"], msg("pptx.summary"))
     asked: tuple[str, list[str], list[dict[str, Any]]] | None = None
+    passages: list[dict[str, Any]] = []  # of the last question
     for m in chat.get("messages") or []:
         text = str(m.get("content") or "").strip()
         notes = []
@@ -1076,15 +1077,16 @@ def chat(chat: dict[str, Any], title: str, now: datetime, chat_image: ImageLoade
         if any(names):
             notes.append(msg("pptx.images", names="; ".join(filter(None, names))))
         if m.get("role") == "user":
+            passages = [p for p in m.get("wissen") or [] if isinstance(p, dict)]
             if asked:
                 layout.text("", *asked)
             line = next((line.strip() for line in text.split("\n") if line.strip()), title)
             short = shortened(line, TITLE_CHARS)
             asked = (short, [msg("pptx.question", text=text), *notes] if short != text else notes, pictures)
         elif m.get("role") == "assistant":
-            sources = [source_label(p) for p in m.get("wissen") or [] if isinstance(p, dict)]
-            if sources:
-                notes.append(msg("pptx.sources", sources="; ".join(sources)))
+            text = numbered(text, passages)[0]
+            if passages:
+                notes.append(msg("pptx.sources", sources="; ".join(source_label(p) for p in passages)))
             if m.get("interrupted") or m.get("stopped"):
                 notes.append(msg("pptx.stopped"))
             elif (m.get("stats") or {}).get("finish_reason") == "length":

@@ -25,7 +25,7 @@ from typing import Any, Callable
 
 from . import i18n
 from .chat_sources import export_line
-from .export import answer_model, document_label, source_label, time_text
+from .export import answer_model, document_label, numbered, source_label, time_text
 from .i18n import msg
 from .markdown_html import Room, esc, render
 
@@ -181,12 +181,17 @@ def _page(
             f'<div class="body">{render(summary.strip(), room=room)}</div></section>'
         )
 
+    passages: list[dict[str, Any]] = []  # of the last question
     for m in chat.get("messages") or []:
         if not isinstance(m, dict):
             continue
         role = m.get("role")
         if role not in ("user", "assistant") or m.get("partial"):
             continue
+        if role == "user":
+            passages = m.get("wissen") or []
+        elif passages:
+            m = {**m, "content": numbered(str(m.get("content") or ""), passages)[0]}
         parts.append(_message(m, lang, chat_image, gallery_image, budget, room))
 
     parts.append(f"<footer><p>{esc(msg('chathtml.version_line', lang, version=version or ''))}</p></footer>")
