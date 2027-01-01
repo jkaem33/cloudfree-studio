@@ -164,6 +164,9 @@ i18n.register({
     "agent.run.one": {
         "en": "The agent is already working. Wait until it is done, or stop it.",
         "de": "Der Agent arbeitet schon. Warte, bis er fertig ist, oder stopp ihn."},
+    "agent.run.pick_again": {
+        "en": "The run with this folder was deleted, so Studio does not know which drive the folder was on. Choose it again.",
+        "de": "Der Lauf mit diesem Ordner ist gelöscht. Deshalb weiß Studio nicht, auf welcher Platte der Ordner lag. Wähl ihn noch einmal aus."},
     "agent.run.gone": {"en": "This run is not there any more.", "de": "Diesen Lauf gibt es nicht mehr."},
     "agent.run.changed": {
         "en": "This proposal changed in the meantime. Look at it again.",
@@ -501,19 +504,31 @@ class FolderAgent:
     def _folder(self, job: Job) -> Folder:
         return Folder(Path(job.data["folder"]), self._rules(job))
 
+    async def chosen(self, raw: str, run: str | None) -> tuple[Folder, dict[str, Any] | None]:
+        """The folder of a new run, with its drive. `run`: the folder was taken over from this one and stays on its drive. A path
+        alone is a choice of the person: it means the drive that is there now."""
+        job = self.jobs.get(run) if run else None
+        if job and job.data["folder"] == raw:
+            folder = self._folder(job)
+            await asyncio.to_thread(folder.still_there)
+            return folder, job.data.get("disk")
+        folders = self.studio.wissen.folders
+        root = await asyncio.to_thread(folders.check, raw)
+        disk = await asyncio.to_thread(folders.disk, root)
+        if run and disk:
+            raise HTTPException(409, msg("agent.run.pick_again"))
+        return Folder(root, folders.own(root, disk)), disk
+
     async def start(self, body: "Start") -> Job:
         self._free()
-        folders = self.studio.wissen.folders
-        root = await asyncio.to_thread(folders.check, body.folder)
-        disk = await asyncio.to_thread(folders.disk, root)
-        folder = Folder(root, folders.own(root, disk))
-        if folder._own(root):
-            raise HTTPException(422, Refused("agent.file.studio", path=folders.display(root)).text())
+        folder, disk = await self.chosen(body.folder, body.run)
+        if folder._own(folder.root):
+            raise HTTPException(422, Refused("agent.file.studio", path=folder.folders.display(folder.root)).text())
         self._model_there()
         self._free()  # the checks above gave another window time to start one
         run_id = secrets.token_hex(6)
         job = Job(self.root / "runs" / run_id, {
-            "id": run_id, "created": now_iso(), "ended": None, "goal": body.goal.strip(), "folder": str(root), "disk": disk, "rights": body.rights,
+            "id": run_id, "created": now_iso(), "ended": None, "goal": body.goal.strip(), "folder": folder.chosen, "disk": disk, "rights": body.rights,
             "plan_first": body.plan_first, "rounds_max": body.rounds, "round": 1, "status": "planning" if body.plan_first else "working",
             "plan": "", "tasks": [], "steps": [], "budget": STEPS_MAX, "tokens": 0, "read_tokens": 0, "changes": [], "last_change": 0, "report": None,
             "check": None, "reason": None, "skipped": [], "notes": [], "wishes": [], "seen": [], "files": None, "opened": [], "unreadable": [],
@@ -1425,6 +1440,7 @@ class Start(BaseModel):
     rights: Rights = "ask"
     plan_first: bool = True
     rounds: int = Field(default=3, ge=1, le=ROUNDS_MAX)
+    run: str | None = Field(default=None, max_length=64)  # an earlier one the folder was taken over from, see `chosen`
 
 
 class PlanAnswer(BaseModel):
@@ -1470,20 +1486,20 @@ def register(app: FastAPI, studio: Any) -> FolderAgent:
         return {"runs": agent.listing(), "rounds_max": ROUNDS_MAX, "steps_max": STEPS_MAX, "kept": RUNS_KEPT}
 
     @app.get("/api/agent/folder")
-    async def agent_folder(path: str = Query(min_length=1, max_length=4096)):
+    async def agent_folder(path: str = Query(min_length=1, max_length=4096), run: str | None = Query(default=None, max_length=64)):
         """Before a run: what the agent could do with the files in there."""
-        def look():
-            folders = studio.wissen.folders
-            root = folders.check(path)
-            return Folder(root, folders.own(root, folders.disk(root))).survey()
         try:
-            return await asyncio.to_thread(look)
+            folder, _ = await agent.chosen(path, run)
+            return await asyncio.to_thread(folder.survey)
         except Refused as exc:
             raise HTTPException(409, exc.text()) from None
 
     @app.post(runs, status_code=201)
     async def agent_start(body: Start):
-        return agent.view(await agent.start(body))
+        try:
+            return agent.view(await agent.start(body))
+        except Refused as exc:
+            raise HTTPException(409, exc.text()) from None
 
     @app.get(runs + "/{run_id}")
     async def agent_run(run_id: str):

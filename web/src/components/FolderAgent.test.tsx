@@ -213,9 +213,28 @@ it('says before the start what it can do with the files in the folder', async ()
   run = { ...base, active: false, stream: null, status: 'stopped' }
   answers['GET /api/agent/folder'] = () => Response.json({ change: 1, read: 3, none: 12, names: ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg'], more: false })
   await show()
-  expect(calls.at(-1)!.path).toBe('/api/agent/folder?path=%2Fhome%2Fme%2FWork')
+  expect(calls.at(-1)!.path).toBe('/api/agent/folder?path=%2Fhome%2Fme%2FWork&run=r1')
   expect(host.querySelector('.agent-place [role=status]')!.textContent).toBe(
     'It can read and change 1 text file. It can only read 3 Word, Excel, PowerPoint, LibreOffice and PDF files. It cannot read 12 files, for example a.jpg, b.jpg, c.jpg.')
+})
+
+it('a new task says which run its folder comes from, unless the person chose one: on another stick it has the same path', async () => {
+  run = { ...base, active: false, stream: null, status: 'stopped' }
+  answers['GET /api/agent/folder'] = () => Response.json({ change: 1, read: 0, none: 0, names: [], more: false })
+  answers['GET /api/wissen/durchsuchen'] = () => Response.json({ pfad: '/home/me/Work', name: 'Work', anzeige: '~/Work', eltern: null, ordner: [], mehr: 0, waehlbar: true })
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  await show()
+  await click('Explain the folder')
+  await click('Start')
+  expect(posted('/api/agent/runs')).toMatchObject([{ folder: '/home/me/Work', run: 'r1' }])
+  const looked = calls.filter(c => c.path.startsWith('/api/agent/folder')).length
+  await click('Other folder')
+  await click('Use “Work”')
+  // counted again, although the path is the same
+  expect(calls.filter(c => c.path.startsWith('/api/agent/folder')).map(c => c.path).slice(looked)).toEqual(['/api/agent/folder?path=%2Fhome%2Fme%2FWork'])
+  await click('Start')
+  expect(posted('/api/agent/runs').at(-1)).not.toHaveProperty('run')
 })
 
 it('says in the end how much it opened and what nobody could read', async () => {

@@ -606,6 +606,39 @@ def test_a_folder_on_another_stick_changes_nothing_for_the_others(client, tasks,
     assert error.value.key == "agent.file.drive_gone"
 
 
+def test_a_new_task_stays_on_the_drive_of_the_run_its_folder_comes_from(client, plug, papers, monkeypatch):
+    """The form shows the folder of the last run. Nobody chose the same one on another stick."""
+    monkeypatch.setattr(folder_agent.FolderAgent, "_model_there", lambda self: None)
+    monkeypatch.setattr(folder_agent.FolderAgent, "_go", lambda self, job, work: work.close() or job.save())
+    agent = client.app.state.studio.folder_agent
+
+    def start(**more):
+        return client.post("/api/agent/runs", json={"folder": str(papers), "goal": "Tidy up", **more})
+
+    def look(**more):
+        return client.get("/api/agent/folder", params={"path": str(papers), **more})
+
+    first = start().json()["id"]
+    plug.out("Archive")
+    other = plug.add("Archive", "B-2") / "Contracts"
+    other.mkdir()
+    for refused in (start(run=first), look(run=first)):
+        assert (refused.status_code, refused.json()["detail"]) == (409, "The drive “Archive” with this folder is not connected.")
+    # choosing it counts for the other stick
+    assert look().json()["change"] == 0 and start().status_code == 201
+    # its own stick is back, under another letter
+    now = plug.back("Archive", "Archive1") / "Contracts"
+    assert look(run=first).json()["change"] == 2
+    new = start(run=first).json()
+    assert new["folder"] == str(papers) and agent._folder(agent.job(new["id"])).root == now
+    # without its run nobody knows the stick any more; in the home folder the path is enough
+    client.delete(f"/api/agent/runs/{first}")
+    assert "Choose it again" in start(run=first).json()["detail"]
+    work = client.app.state.studio.wissen.folders.root / "Work"
+    work.mkdir(exist_ok=True)
+    assert start(run=first, folder=str(work)).status_code == 201
+
+
 def test_earlier_states_of_two_sticks_do_not_mix(tmp_path, home, plug, papers):  # noqa: F811
     folders = folders_in(tmp_path, home)
     states = States(tmp_path / "agent")

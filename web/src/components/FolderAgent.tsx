@@ -51,6 +51,10 @@ function inFolder({ change, read, none, names, more }: AgentFiles & { names: str
   ].filter(Boolean).join(' ')
 }
 
+/** `run`: taken over from this run, so it stays on the drive of that one. On another stick it can have the same path. */
+type Chosen = { pfad: string; anzeige: string; run?: string }
+const folderOf = (run: AgentRunHead | AgentRun): Chosen => ({ pfad: run.folder, anzeige: run.folder_shown, run: run.id })
+
 const needsYou = (run: AgentRunHead) => run.active || run.status === 'plan' || run.open > 0
 const when = (at: string) => formatDate(at, { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -75,8 +79,8 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
   const [run, setRun] = useState<AgentRun>()
   const [live, setLive] = useState<AgentLive | null>(null)
   const [again, follow] = useState(0)
-  const [folder, setFolder] = useState<{ pfad: string; anzeige: string }>()
-  const [files, setFiles] = useState<AgentFiles & { of: string; names: string[] }>()
+  const [folder, setFolder] = useState<Chosen>()
+  const [files, setFiles] = useState<AgentFiles & { of: Chosen; names: string[] }>()
   const [goal, setGoal] = useDraft('work.agentGoal')
   const [rights, setRights] = useState<Rights>('ask')
   const [planFirst, setPlanFirst] = useState(true)
@@ -114,7 +118,7 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
       // back after a reload: what is at work or waits for the person comes first
       const first = list.find(needsYou)
       if (first && typeof wanted !== 'string') show(first.id)
-      if (list[0]) setFolder(old => old ?? { pfad: list[0].folder, anzeige: list[0].folder_shown })
+      if (list[0]) setFolder(old => old ?? folderOf(list[0]))
       open()
     }, e => { if (on) setError(e instanceof Error ? e.message : String(e)) })
     const changed = (event: Event) => {
@@ -149,11 +153,11 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
   }, [shown, again, load])
   useEffect(() => () => { following.current?.stop.abort(); following.current = null }, [shown])
 
-  const chosen = shown ? undefined : folder?.pfad
+  const chosen = shown ? undefined : folder
   useEffect(() => {
     if (!chosen) return
     const stop = new AbortController()
-    agentApi.look(chosen, stop.signal).then(found => setFiles({ ...found, of: chosen }), () => { /* the start says what is wrong with the folder */ })
+    agentApi.look(chosen.pfad, chosen.run, stop.signal).then(found => setFiles({ ...found, of: chosen }), () => { /* the start says what is wrong with the folder */ })
     return () => stop.abort()
   }, [chosen])
 
@@ -161,9 +165,10 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
     setBusy(true)
     setError('')
     try {
-      const run = await agentApi.start({ folder: folder!.pfad, goal, rights, plan_first: planFirst, rounds })
+      const run = await agentApi.start({ folder: folder!.pfad, run: folder!.run, goal, rights, plan_first: planFirst, rounds })
       setRun(run)
       setLive(null)
+      setFolder(folderOf(run))
       show(run.id)
       setGoal('')
       reach()
@@ -226,7 +231,7 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
             pick(true)
           }}>{!folder && <Folder size={16} strokeWidth={1.75} aria-hidden />}{t(folder ? 'agent.folder.change' : 'agent.folder.pick')}</button>
         </div>
-        <p role="status">{folder && files?.of === folder.pfad && inFolder(files)}</p>
+        <p role="status">{folder && files?.of === folder && inFolder(files)}</p>
       </div>
       <label>{t('agent.folder.goal')}
         <textarea rows={3} maxLength={6000} value={goal} placeholder={t('agent.folder.goalPlaceholder')} onChange={e => setGoal(e.target.value)} /></label>
@@ -262,7 +267,7 @@ export function FolderAgent({ enterprise, blocked, canInstall }: {
       setRun(next)
       follow(n => n + 1)
     }} onNew={() => {
-      setFolder({ pfad: current.folder, anzeige: current.folder_shown })
+      setFolder(folderOf(current))
       show(undefined)
       setRun(undefined)
       reach()

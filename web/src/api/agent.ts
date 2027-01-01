@@ -91,9 +91,9 @@ const post = (data: unknown): RequestInit => ({ method: 'POST', body: JSON.strin
 
 export const agentApi = {
   list: () => json<{ runs: AgentRunHead[]; rounds_max: number; steps_max: number; kept: number }>('/api/agent'),
-  /** What the agent could do with the files in a folder. `names`: the first ones it cannot read. */
-  look: (path: string, signal?: AbortSignal) => json<AgentFiles & { names: string[] }>(`/api/agent/folder?path=${encodeURIComponent(path)}`, { signal }),
-  start: (body: { folder: string; goal: string; rights: Rights; plan_first: boolean; rounds: number }) => json<AgentRun>(runs, post(body)),
+  /** What the agent could do with the files in a folder. `names`: the first ones it cannot read. `run`: the folder is the one of this run, on its drive. */
+  look: (path: string, run?: string, signal?: AbortSignal) => json<AgentFiles & { names: string[] }>(`/api/agent/folder?path=${encodeURIComponent(path)}${run ? `&run=${encodeURIComponent(run)}` : ''}`, { signal }),
+  start: (body: { folder: string; run?: string; goal: string; rights: Rights; plan_first: boolean; rounds: number }) => json<AgentRun>(runs, post(body)),
   run: (id: string, signal?: AbortSignal) => json<AgentRun>(of(id), { signal }),
   remove: (id: string) => request(of(id), { method: 'DELETE' }),
   plan: (id: string, action: 'start' | 'discard', text: string) => json<AgentRun>(of(id) + '/plan', post({ action, text })),
