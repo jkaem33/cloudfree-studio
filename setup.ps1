@@ -558,11 +558,11 @@ function Invoke-Update {
     Write-Host ''
     if ($script:Postponed) {
         Write-Host "$target is ready. " -ForegroundColor Green -NoNewline
-        Write-Host 'Restart Cloudfree Studio: it puts the last files in place when it starts (.\start.ps1, or quit and open the app).'
+        Write-Host 'Restart Cloudfree Studio: it puts the last files in place when it starts (powershell -ExecutionPolicy Bypass -File .\start.ps1, or quit and open the app).'
         return
     }
     Write-Host "Updated to $target. " -ForegroundColor Green -NoNewline
-    Write-Host 'Restart Cloudfree Studio to use it (.\start.ps1, or quit and open the app).'
+    Write-Host 'Restart Cloudfree Studio to use it (powershell -ExecutionPolicy Bypass -File .\start.ps1, or quit and open the app).'
 }
 
 if ($Update) {
@@ -813,7 +813,7 @@ if (-not $Verify) {
     Write-Host ''
     Write-Host 'Start:'
     if ($StudioHome.TrimEnd('\', '/') -ne (Get-DefaultHome)) { Write-Host "  `$env:STUDIO_HOME = '$StudioHome'" }
-    Write-Host "  .\start.ps1                    -> http://localhost:$portText in your browser"
+    Write-Host "  powershell -ExecutionPolicy Bypass -File .\start.ps1  -> http://localhost:$portText in your browser"
     Write-Host '  or the Cloudfree Studio desktop app (installer from the GitHub release, see docs\INSTALL.md)'
     if ($ModelSpec -eq 'none') {
         Write-Host ''

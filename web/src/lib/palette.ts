@@ -62,15 +62,19 @@ export function rankCommands<T>(items: readonly T[], query: string, name: (item:
   const terms = split(query)
   if (!terms.length) return [...items]
   const all = items.map((item, i) => ({ item, i, name: foldSearch(name(item)), words: split(words(item)) }))
+  // several words that stand like this in the name, or first in the others (the name of its menu), belong together: "answer style"
+  const phrase = terms.length > 1 ? ` ${terms.join(' ')} ` : null
+  const together = (x: (typeof all)[number]) => (phrase && (` ${split(x.name).join(' ')} `.includes(phrase) || ` ${x.words.join(' ')} `.startsWith(phrase)) ? 3 : 0)
   const by = (score: (x: (typeof all)[number], term: string) => number) =>
     all
       .map((x) => ({ x, scores: terms.map((term) => score(x, term)) }))
       .filter(({ scores }) => scores.every((s) => s > 0))
-      .map(({ x, scores }) => ({ ...x, s: scores.reduce((sum, s) => sum + s, 0) }))
+      .map(({ x, scores }) => ({ ...x, s: scores.reduce((sum, s) => sum + s, together(x)) }))
       .sort((a, b) => b.s - a.s || a.i - b.i)
       .map((x) => x.item)
   const fits = by((x, term) =>
-    2 * matchScore(x.name, term) || Math.max(0, ...x.words.map((w) => (w === term ? 4 : w.startsWith(term) ? 3 : w.includes(term) ? 1 : 0))))
+    // a whole word comes before what only begins like it: "delete chat" does not mean "Deleted chats"
+    2 * matchScore(x.name, term) + (split(x.name).includes(term) ? 1 : 0) || Math.max(0, ...x.words.map((w) => (w === term ? 4 : w.startsWith(term) ? 3 : w.includes(term) ? 1 : 0))))
   if (fits.length) return fits
   return by((x, term) => (`${x.name} ${x.words.join(' ')}`.split(/\s+/).some((w) => sameStem(w, term)) ? 1 : 0))
 }

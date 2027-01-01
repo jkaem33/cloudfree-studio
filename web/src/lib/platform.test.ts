@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Features, FeatureState } from '../api/types'
 import type { Model } from '../api/models'
 import { setLang } from '../i18n'
@@ -20,6 +20,7 @@ import {
   isMacUI,
   osName,
   platformOff,
+  startCommand,
   upscaleProblem,
 } from './platform'
 
@@ -315,4 +316,13 @@ describe('engine builds and image models on the Models page', () => {
     expect(canUseForImages(model({ backend: 'drawthings' }))).toBe(false)
     expect(actionsFor(model({ backend: 'drawthings' }))).toEqual(['verify', 'remove'])
   })
+})
+
+it('names a start command that Windows does not refuse', () => {
+  const on = (platform: string) => vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+  on('MacIntel')
+  expect(startCommand()).toBe('./start.sh')
+  on('Win32')
+  expect(startCommand()).toBe('powershell -ExecutionPolicy Bypass -File .\\start.ps1')
+  vi.restoreAllMocks()
 })

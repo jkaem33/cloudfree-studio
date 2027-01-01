@@ -88,6 +88,8 @@ export type ChatAction =
   | { do: 'find' | 'outline' | 'bookmarks' | 'choose-beside' }
   /** The deleted and the archived chats, in the sidebar. */
   | { do: 'deleted' | 'archive' }
+  /** The questions about the open chat that the sidebar asks: into a project, delete. */
+  | { do: 'project' | 'delete' }
   /** What the chat model works with: its personas, the notes, the skills. */
   | { do: 'settings'; tab: 'personas' | 'notizen' | 'skills' }
   /** Show this chat beside the open one. */

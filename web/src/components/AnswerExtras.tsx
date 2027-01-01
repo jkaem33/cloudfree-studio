@@ -3,6 +3,7 @@ import { Bookmark, Copy, CornerDownRight, Ellipsis, Eye, FilePenLine, FoldVertic
 import type { AnswerCheck } from '../api/chatView'
 import { plainChoices } from '../lib/choice'
 import { calm, chatAction } from '../lib/chatView'
+import { useOffers } from '../lib/offers'
 import { clearView } from '../lib/underlap'
 import { useBookmark } from '../state/chatShelf'
 import type { HintsApi } from '../state/chatHints'
@@ -23,7 +24,7 @@ export interface AnswerMore {
 }
 
 /** At the end of the foot of an answer: the bookmark once it is set, and the menu with everything that is needed less often. */
-export function AnswerButtons({ chat, m, hints, more }: { chat: string; m: UiMessage; hints: HintsApi; more: AnswerMore }) {
+export function AnswerButtons({ chat, m, hints, more, last }: { chat: string; m: UiMessage; hints: HintsApi; more: AnswerMore; last?: boolean }) {
   const t = useT()
   const toast = useToast()
   const [on, toggle] = useBookmark(chat, m)
@@ -61,6 +62,7 @@ export function AnswerButtons({ chat, m, hints, more }: { chat: string; m: UiMes
     ] },
     ...(more.flow.condense.length ? [{ key: 'shorten', label: t('flow.condense.group'), hint: t('flow.condense.groupHint'), icon: <FoldVertical {...icon} />, onSelect: NOTHING, items: more.flow.condense }] : []),
   ]
+  useOffers(last ? 'answer' : null, items)
   return (
     <>
       {on && (

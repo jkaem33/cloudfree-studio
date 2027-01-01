@@ -133,12 +133,11 @@ export function CommandPalette(props: PaletteProps) {
       ref.current?.close()
       onClose()
       const back = prev.current
-      if (!back) return
-      // the opener may be gone after a mode switch (hidden sidebar): then the visible input field
+      // no opener (⌘K right after a start), or gone after a mode switch (hidden sidebar): then the visible input field
       const fallback = () =>
         document.querySelector<HTMLElement>('main:not([hidden]) .composer textarea')
       const give = () => {
-        const ok = back.isConnected && !back.closest('[hidden], [inert]')
+        const ok = back?.isConnected && back !== document.body && !back.closest('[hidden], [inert]')
         ;(ok ? back : fallback())?.focus({ preventScroll: true })
       }
       if (restore) give()
@@ -220,7 +219,7 @@ export function CommandPalette(props: PaletteProps) {
       }
     }
 
-    const shownActions = q ? rankCommands(actions, q, (a) => String(a.label), (a) => a.words ?? '') : actions.filter((a) => a.primary)
+    const shownActions = q ? rankCommands(actions, q, (a) => a.name ?? String(a.label), (a) => a.words ?? '') : actions.filter((a) => a.primary)
     out.push(...shownActions.slice(0, 8))
 
     // chats: titles right away, then full-text hits from the server that are not already listed

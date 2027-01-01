@@ -104,7 +104,7 @@ import { useNameWithKeys } from './ShortcutKeys'
 import { ChoiceContext, type ChoiceTarget } from './ChoiceBlock'
 import { useChatFlow } from './useChatFlow'
 import { useChatSurface, type ChatSurface } from './useChatSurface'
-import { useChatAction, useFolded } from '../lib/chatView'
+import { chatAction, useChatAction, useFolded } from '../lib/chatView'
 import { useOffers } from '../lib/offers'
 import { promptLang } from '../lib/promptTools'
 import { useSteady } from '../lib/steady'
@@ -1091,6 +1091,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     } : {
       key: 'pin',
       label: pinned ? t('chat.menu.unpin') : t('chat.menu.pin'),
+      name: t(pinned ? 'find.unpinChat' : 'find.pinChat'),
       icon: pinned ? (
         <PinOff width={15} height={15} strokeWidth={1.75} aria-hidden />
       ) : (
@@ -1277,9 +1278,18 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       { key: 'skills', separated: !skills.length, label: t(skills.length ? 'chatTools.skills.edit' : 'chatTools.skills.manage'), hint: skills.length ? undefined : t('chatTools.skills.manageHint'), icon: <SkillIcon {...icon} />, onSelect: () => openSettings('skills') },
     ] },
   ]
+  const press = (button: string) => pane.current?.querySelector<HTMLElement>(button)?.click()
   useOffers('chat', [
-    ...allHeaderItems, ...plusItems, ...styleItems,
-    { key: 'dictate', label: t('chat.composer.dictate'), onSelect: () => pane.current?.querySelector<HTMLElement>('.chip.dictate')?.click() },
+    ...allHeaderItems,
+    { key: 'rename', label: t('common.action.rename'), name: t('find.renameChat'), disabled: !activeId || !!active?.deleted, onSelect: () => press('.pane-head__rename') },
+    ...(temporaryHere ? [] : [{ key: 'project', label: t('shell.sidebar.toProject'), name: t('find.chatToProject'), disabled: !activeId || !!active?.deleted, onSelect: () => chatAction({ do: 'project' }) }]),
+    { key: 'delete', label: t('shell.sidebar.delete'), name: t('find.deleteChat'), disabled: !activeId || !!active?.deleted, onSelect: () => chatAction({ do: 'delete' }) },
+    { key: 'again', label: t('flow.model.regenerate'), disabled: !answered || !canResend, onSelect: NOTHING,
+      items: flow.again.length ? flow.again : [{ key: 'same', label: t('flow.model.again'), onSelect: () => regenerate() }] },
+    ...plusItems,
+    { key: 'thinking', label: t('chat.composer.thinking'), onSelect: NOTHING, items: thinkingItems },
+    { key: 'style', label: t('chat.style.name'), onSelect: NOTHING, items: styleItems },
+    { key: 'dictate', label: t('chat.composer.dictate'), onSelect: () => press('.chip.dictate') },
   ])
   useChatAction((action) => { if (action.do === 'settings') openSettings(action.tab) })
   const slash = useSlashMenu({

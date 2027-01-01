@@ -267,7 +267,9 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
     requestAnimationFrame(() => {
       const row = id ? document.querySelector(`.chat-item [href="/chat/${CSS.escape(encodeURIComponent(id))}"]`)?.closest('.chat-item') : null
       const el = row?.querySelector<HTMLElement>(part === 'link' ? '.chat-item__main' : '.chat-item__more')
-      ;(el ?? document.querySelector<HTMLElement>('.new-chat'))?.focus()
+      // asked from the command search while the sidebar is closed: then the open chat itself
+      const places = [el ?? document.querySelector<HTMLElement>('.new-chat'), ...document.querySelectorAll<HTMLElement>('main.chat .pane-head__rename, #composer-input')]
+      places.find((place) => { place?.focus(); return !!place && document.activeElement === place })
     })
   }
   const showArchive = () => {
@@ -282,6 +284,8 @@ function ChatNav({ chats, mode, onNewChat, onSelectChat, settingsOpen }: Props) 
   useChatAction((action) => {
     if (action.do === 'deleted') setTrashOpen(true)
     else if (action.do === 'archive') showArchive()
+    else if (action.do === 'project') setMoving(chats.activeId)
+    else if (action.do === 'delete') setDeleting(chats.activeId)
   })
   /** Who gets the focus once the question is gone: behind an open dialog the list takes none. */
   const afterDeleting = useRef<string | null | undefined>(undefined)

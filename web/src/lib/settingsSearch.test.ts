@@ -47,3 +47,35 @@ it('finds a section by other words for it, and shows it whole', () => {
   expect(shown(body)).toEqual(['Automatisch', 'Prüfen'])
   expect(filterSettings(body, 'backup')).toBe(false)
 })
+
+const names = (body: HTMLElement) => [...body.querySelectorAll<HTMLElement>('.set-sec:not([hidden]) h2')].map((h) => h.textContent)
+
+it('puts the best hit first, and the page back in its order', () => {
+  const body = document.createElement('div')
+  const section = (name: string, row: string) => `<section class="set-sec"><h2>${name}</h2><div class="set-row"><span class="set-row__label">${row}</span></div></section>`
+  body.innerHTML = `
+    <div class="set-group"><p class="set-group__title">Deine Daten</p>${section('Sicherung', 'Alles außer dem Papierkorb')}${section('Chats', 'Archiv')}${section('Papierkorb', 'Leeren')}</div>
+    <div class="set-group"><p class="set-group__title">Hilfe und Updates</p>${section('Hilfe und Übersicht', 'Rundgang')}${section('Über & Updates', 'Version')}</div>`
+  const order = ['Sicherung', 'Chats', 'Papierkorb', 'Hilfe und Übersicht', 'Über & Updates']
+  const search = (query: string, alike = {}) => { filterSettings(body, query, alike, order); return names(body) }
+  expect(search('papierkorb')).toEqual(['Papierkorb', 'Sicherung'])
+  // the name of a group does not bring everything that stands under it
+  expect(search('update')).toEqual(['Über & Updates'])
+  expect(search('hilfe')).toEqual(['Hilfe und Übersicht'])
+  // the other group comes first when the better hit is there
+  expect(search('übersicht', { Sicherung: 'Übersicht' })).toEqual(['Hilfe und Übersicht', 'Sicherung'])
+  // nothing of its own: then the group by its name
+  expect(search('daten')).toEqual(['Sicherung', 'Chats', 'Papierkorb'])
+  expect(search('')).toEqual(order)
+  expect([...body.querySelectorAll('.set-group__title')].map((g) => g.textContent)).toEqual(['Deine Daten', 'Hilfe und Updates'])
+})
+
+it('keeps the focus in what it moves', () => {
+  const body = document.body.appendChild(page())
+  body.querySelectorAll('h2')[1].tabIndex = -1
+  body.querySelectorAll('h2')[1].focus()
+  filterSettings(body, 'sicherung', { Darstellung: 'Sicherung' }, ['Darstellung', 'Sicherung'])
+  expect(names(body)).toEqual(['Sicherung', 'Darstellung'])
+  expect(document.activeElement!.textContent).toBe('Sicherung')
+  body.remove()
+})

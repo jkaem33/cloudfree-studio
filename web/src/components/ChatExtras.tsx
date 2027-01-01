@@ -14,6 +14,8 @@ import { ErrorNote, Spinner, cx, usePresence } from './ui'
 export interface MenuEntry {
   key: string
   label: ReactNode
+  /** What it is called without the menu around it, in the command search ("Archive chat"). */
+  name?: string
   icon?: ReactNode
   onSelect: () => void
   /** Radio items (answer style, persona): checked shows a tick. */

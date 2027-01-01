@@ -1,6 +1,7 @@
 import { SecurityModes } from './SecurityModes'
 import { SettingsNav } from './SettingsNav'
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useSettingsPlace } from './useSettingsPlace'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Check, ChevronDown, Menu, Search } from 'lucide-react'
 import type { Settings, SettingsPatch } from '../api/types'
 import { glassOff, onTheme, safeColors, setGlassOff, setSafeColors, setTheme, themePreference, type Theme } from '../lib/theme'
@@ -25,8 +26,6 @@ import { VoiceRow } from './VoiceRow'
 import { ChatNotifyRow, ChatViewRows, MannerRow } from './ChatViewSettings'
 import { filterSettings } from '../lib/settingsSearch'
 import { PLACES, type Place } from '../lib/settingsPlaces'
-import { inAddress } from '../lib/workspaceAddress'
-import { showSettingsPlace } from '../state/more'
 import { openModelsPage } from '../state/models'
 import '../styles/settings.css'
 import { ConfirmDialog, ErrorNote, IconButton, SETTINGS_EVENT, SETTINGS_FIND_EVENT, Segmented, Spinner, cx, afterwards, useAnnounce, useToast } from './ui'
@@ -55,7 +54,7 @@ export function SettingsPage({
   const settingsBody = useRef<HTMLDivElement>(null)
   const [noMatch, setNoMatch] = useState(false)
   useEffect(() => {
-    setNoMatch(!filterSettings(settingsBody.current, filter, otherWords(tr)))
+    setNoMatch(!filterSettings(settingsBody.current, filter, otherWords(tr), PLACES.map((p) => tr(p.title))))
     // the texts searched change with the language, the settings and the state of this computer
   }, [filter, settings, status, tr])
   const [loadFailed, setLoadFailed] = useState(false)
@@ -83,23 +82,7 @@ export function SettingsPage({
     }
   }, [])
 
-  // the section in view stands in the address: a reload, Back or a bookmark comes to it again
-  useEffect(() => {
-    if (!active) return
-    const open = () => {
-      const place = PLACES.find((p) => location.hash === `#${p.id}`)
-      if (place) showSettingsPlace(translate(place.title))
-    }
-    open()
-    window.addEventListener('popstate', open)
-    return () => window.removeEventListener('popstate', open)
-  }, [active])
-  const inView = useCallback((title: string) => {
-    if (inAddress()) return
-    // the first one is where the page starts anyway
-    const at = PLACES.findIndex((p) => translate(p.title) === title)
-    history.replaceState(history.state, '', location.pathname + location.search + (at > 0 ? `#${PLACES[at].id}` : ''))
-  }, [])
+  const place = useSettingsPlace(settingsBody, active, filter)
 
   // fresh values whenever the page opens (another tab may have changed them)
   useEffect(() => {
@@ -109,7 +92,8 @@ export function SettingsPage({
 
   // the page took the main area: move focus to its heading, like a new page
   useEffect(() => {
-    if (active) requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))
+    // a section that was asked for has the focus already
+    if (active) requestAnimationFrame(() => { if (!settingsBody.current?.contains(document.activeElement)) headingRef.current?.focus({ preventScroll: true }) })
   }, [active])
 
   useEffect(() => () => window.clearTimeout(savedTimer.current), [])
@@ -183,7 +167,7 @@ export function SettingsPage({
         </h1>
       </header>
       <div className="settings__scroll settings__scroll--nav">
-        <SettingsNav body={settingsBody} active={active} searching={!!filter.trim()} onView={inView} />
+        <SettingsNav body={settingsBody} active={active} searching={!!filter.trim()} current={place.current} onGo={place.go} />
         <div className="settings__body" ref={settingsBody}>
           <div className="library-tools settings__find">
             <Search width={16} height={16} strokeWidth={1.75} aria-hidden />

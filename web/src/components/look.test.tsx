@@ -3,7 +3,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Status } from '../api/types'
-import { setLang } from '../i18n'
+import { setLang, t } from '../i18n'
+import { PLACES } from '../lib/settingsPlaces'
 import { applyTheme, setTheme } from '../lib/theme'
 import app from '../styles/app.css?raw'
 import controls from '../styles/controls.css?raw'
@@ -12,6 +13,7 @@ import { ShortcutsDialog } from './Controls'
 import { SecurityStatus } from './SecurityStatus'
 import { StatusRows } from './StatusRows'
 import { SettingsPage } from './Settings'
+import { openSettingsAt } from '../state/more'
 
 /* The look of the window: theme from the first moment on, the settings page's search and modes, shared controls. */
 
@@ -44,6 +46,7 @@ afterEach(() => {
   document.head.innerHTML = ''
   document.documentElement.removeAttribute('data-theme')
   document.documentElement.removeAttribute('style')
+  history.replaceState(null, '', '/')
   vi.unstubAllGlobals()
 })
 
@@ -169,7 +172,8 @@ it('the settings list their groups, and a click opens the place that is meant', 
   const nav = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('.set-nav button')].find((b) => b.textContent === text)!
   expect(names('.set-nav__group')).toEqual(['General', 'Models and images', 'Your data', 'Help and updates', 'For advanced users'])
   // the group in view shows its sections
-  expect(names('.set-nav__entry')).toContain('About & updates')
+  expect(names('.set-nav__entry')).toContain('Appearance')
+  await act(async () => nav('Help and updates').click())
   await act(async () => nav('About & updates').click())
   expect(document.activeElement!.textContent).toBe('About & updates')
   await act(async () => nav('General').click())
@@ -179,6 +183,55 @@ it('the settings list their groups, and a click opens the place that is meant', 
   expect(fold.open).toBe(false)
   await act(async () => nav('For advanced users').click())
   expect(fold.open).toBe(true)
+})
+
+it('the section that was asked for stands in the address, and only the person moves it on', async () => {
+  const sized: (() => void)[] = []
+  vi.stubGlobal('ResizeObserver', class { constructor(run: () => void) { sized.push(run) } observe() {} disconnect() {} })
+  const grown = () => sized.forEach((run) => run())
+  const settings = { leerlauf_minuten: null, auswahl: { standardformat: [], papierkorb_tage: [], leerlauf_minuten: [], nacht_ab: [], abkuehlen_minuten: [] }, standard: { nacht_ab: 22, abkuehlen_minuten: 1 }, waerme: {} }
+  studio.value = { connection: 'online', status: { llm: {} }, settings: null, reloadSettings: async () => {}, patchSettings: async () => {} }
+  Element.prototype.scrollIntoView ??= () => {}
+  history.replaceState(null, '', '/einstellungen')
+  const draw = () => act(async () => root.render(<SettingsPage active showMenuButton={false} onOpenDrawer={() => {}} />))
+  await draw()
+  const scroller = host.querySelector<HTMLElement>('.settings__scroll')!
+  const scroll = (top: number) => act(async () => {
+    Object.defineProperty(scroller, 'scrollTop', { value: top, configurable: true })
+    scroller.dispatchEvent(new Event('scroll'))
+  })
+  const focused = () => document.activeElement!.textContent
+  for (const place of PLACES.filter((p) => [...host.querySelectorAll('.set-sec__title')].some((h) => h.textContent!.trim() === t(p.title)))) {
+    await act(async () => openSettingsAt(t(place.title)))
+    await scroll(900)
+    expect(location.hash).toBe(`#${place.id}`)
+    expect(focused()).toBe(t(place.title))
+  }
+  // a part that comes later is shown as soon as it is there
+  await act(async () => openSettingsAt(t('look.settings.answers')))
+  expect(location.hash).toBe('#answers')
+  studio.value = { ...studio.value, settings }
+  await draw()
+  act(() => grown())
+  expect(focused()).toBe('How the chat answers')
+  // once the person does something, the page stays where it is
+  act(() => host.querySelector<HTMLElement>('input[type=search]')!.focus())
+  await act(async () => window.dispatchEvent(new Event('pointerdown')))
+  act(() => grown())
+  expect(focused()).toBe('')
+  expect(location.hash).toBe('#answers')
+  await act(async () => scroller.dispatchEvent(new Event('wheel')))
+  await scroll(900)
+  expect(location.hash).toBe('#engine')
+  await scroll(0)
+  expect(location.hash).toBe('')
+  // a link and a reload come to the same place
+  act(() => root.unmount())
+  history.replaceState(null, '', '/einstellungen#backup')
+  root = createRoot(host)
+  await draw()
+  expect(focused()).toBe('Backup')
+  expect(location.hash).toBe('#backup')
 })
 
 it('the search in the settings shows single rows and opens the folded group', async () => {

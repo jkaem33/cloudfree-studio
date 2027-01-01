@@ -35,6 +35,8 @@ export interface Cmd {
   /** Thumbnail instead of the icon (images). */
   thumb?: string
   label: ReactNode
+  /** Its own name, when the label has that of its menu in front ("Answer style: Short"). */
+  name?: string
   /** Other words that find it, never shown. A command has them in the dictionary: `find.words.<id>`. */
   words?: string
   sub?: ReactNode
@@ -208,7 +210,7 @@ export function paletteCommands(c: PaletteContext): Cmd[] {
     },
   ]
   return [
-    ...own.map((cmd): Cmd => ({ ...cmd, group: 'aktionen', words: `${cmd.words ?? ''} ${tDynamic(`find.words.${cmd.id}`, undefined, '')}` })),
+    ...own.map((cmd): Cmd => ({ ...cmd, group: 'aktionen', words: `${tDynamic(`find.words.${cmd.id}`, undefined, '')} ${cmd.words ?? ''}`.trim() })),
     ...placesHere(status).map(placeCommand),
   ]
 }

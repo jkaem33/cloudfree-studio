@@ -43,7 +43,7 @@ export const common: Shape<typeof en> = {
     saved: 'Gespeichert',
   },
   error: {
-    offline: 'Studio läuft gerade nicht. Beende die App und öffne sie neu. Hast du Studio im Terminal gestartet, gib dort {command} ein.',
+    offline: 'Studio läuft gerade nicht. Beende die App und öffne sie neu. Hast du Studio im Terminal gestartet, gib dort Folgendes ein: {command}',
     localOnly: 'Cloudfree Studio ist nur auf diesem Rechner unter localhost erreichbar.',
     notFound: 'Nicht gefunden.',
     internal: 'Cloudfree Studio hatte einen internen Fehler. Versuch es noch einmal; Details stehen unter Betrieb › Letzte Fehler.',

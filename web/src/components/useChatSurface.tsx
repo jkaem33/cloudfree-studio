@@ -243,7 +243,7 @@ export function useChatSurface({ chats, visible, phone, pane, scroller, input, h
   const answer = useCallback<ChatSurface['answer']>((m, last, more) => {
     if (!activeId || !m.id || m.pending || !m.content || gone) return null
     return {
-      buttons: <AnswerButtons chat={activeId} m={m} hints={hints} more={more} />,
+      buttons: <AnswerButtons chat={activeId} m={m} hints={hints} more={more} last={last} />,
       below: (
         <>
           <CheckNote id={m.id} check={hints.checks[m.id]} hints={hints} />
@@ -272,6 +272,7 @@ export function useChatSurface({ chats, visible, phone, pane, scroller, input, h
     archive: activeId && !temporary ? [{
       key: 'archive',
       label: t(archived ? 'chatView.menu.unarchive' : 'chatView.menu.archive'),
+      name: t(archived ? 'find.unarchiveChat' : 'find.archiveChat'),
       icon: archived ? <ArchiveRestore {...icon} /> : <Archive {...icon} />,
       disabled: !!active?.deleted,
       onSelect: () => void archive(activeId, !archived),

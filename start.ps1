@@ -26,7 +26,7 @@ $ErrorActionPreference = 'Stop'
 $global:LASTEXITCODE = 0
 
 if ($Help) {
-    Write-Host 'Start Cloudfree Studio: .\start.ps1  (then open http://localhost:8790; Ctrl+C stops it)'
+    Write-Host 'Start Cloudfree Studio: powershell -ExecutionPolicy Bypass -File .\start.ps1  (then open http://localhost:8790; Ctrl+C stops it)'
     Write-Host 'First run .\setup.ps1 once. Options are environment variables, see docs\INSTALL.md.'
     exit 0
 }

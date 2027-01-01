@@ -8,14 +8,14 @@ How to use every part of Studio. Installation is in [INSTALL.md](INSTALL.md). Wh
 
 ## First steps
 
-1. **Start.** Open the app, or run `./start.sh` (Windows: `start.ps1`) and open `http://localhost:8790`. There is no login: only this computer can reach Studio.
+1. **Start.** Open the app, or run `./start.sh` (Windows: `powershell -ExecutionPolicy Bypass -File .\start.ps1`) and open `http://localhost:8790`. There is no login: only this computer can reach Studio.
 2. **Get a model.** Without a chat model, a welcome screen opens. It has up to three sets chosen for your computer, with what they are good for and how much they download: *Recommended*, *Without extras* and *Start small*. It also says about when you can write your first message. **See exactly what is loaded** lists every model. If a model has a license with conditions, the download stays blocked until you accept it. The chat comes first: when the set has a much smaller model that can chat, this one is loaded before the others and answers until the large one is there. **Start chatting** takes you to the chat while the rest loads in the background. The Models page and the model display above the chat show the progress. "Later" closes the screen.
 3. **Chat.** Write in the field at the bottom and press Enter. The first answer takes longer, because the model has to load. On power, and if enough memory is free, Studio starts loading while you type; on a Mac it then also reads the chat so far.
    The start page of a new chat shows what else Studio can do: a picture, a video, a question about a document, talking, learning, a task in a folder, and more under **More options**. Below that you pick up your last chats.
 4. **Make an image.** Switch to **Image** at the top of the sidebar, say in any language what you want to see and choose **Create image**. **Improve description** makes a more precise description out of your idea first, if you like.
 5. **Make a video.** Switch to **Video**. Describe a short scene for a clip, or choose **Film from pictures**: that needs no model.
 
-⌘K, or the magnifier at the top of the sidebar, opens the command search. It finds chats, images and earlier descriptions, and every function by its name or an everyday word: "backup", "translate", "dark", "night shift". Sections of the settings open right there. If nothing fits, it offers to look in the settings. `?` shows all keyboard shortcuts, and **Change shortcuts** there gives them other keys.
+⌘K, or the magnifier at the top of the sidebar, opens the command search. It finds chats, images and earlier descriptions, and every function by its name or an everyday word: "backup", "translate", "dark", "night shift". While a chat is open, that includes everything in its menus: "rename", "pin", "think", "creative". Sections of the settings open right there. If nothing fits, it offers to look in the settings. `?` shows all keyboard shortcuts, and **Change shortcuts** there gives them other keys.
 
 **Tour.** As long as Studio is empty, it offers once to show you around; the offer goes away when you start to write. The tour points at the real buttons in six steps: ask, attach, draw, note, workspace, settings. Do what the card says or choose **Next**; Esc ends it, and everything stays usable meanwhile. Start it again under Settings › **Help and overview**, in the list of shortcuts or with ⌘K.
 

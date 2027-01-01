@@ -417,7 +417,7 @@ To remove only a model, use **Move to Trash** on the Models page. On Windows, it
 | Message | Fix |
 |---|---|
 | `uv missing` / `Node.js/npm missing` | Mac: `brew install uv node`; Windows: the `winget` commands in step 2, then a new PowerShell window; Linux: uv and Node.js from their websites, see step 2 |
-| Windows: "running scripts is disabled on this system" | start with `powershell -ExecutionPolicy Bypass -File .\setup.ps1` (or `.\start.ps1`) |
+| Windows: "running scripts is disabled on this system" | start with `powershell -ExecutionPolicy Bypass -File .\setup.ps1` (or `powershell -ExecutionPolicy Bypass -File .\start.ps1`) |
 | Windows: SmartScreen blocks the desktop app installer | "More info" › "Run anyway" (the installer is not code-signed); compare it with `SHA256SUMS.txt` first |
 | checksum mismatch | run setup again; the broken part is discarded and downloaded again. If it persists, do not work around it: report it as an issue |
 | download stops | run it again (or Resume on the Models page); it continues where it stopped |

@@ -44,7 +44,7 @@ export const look = {
       security: 'privacy offline internet network password encryption enterprise lock mode',
       backup: 'backup restore move moving another computer save export data',
       import: 'chatgpt claude gemini move moving take over export',
-      trash: 'delete remove empty space storage images videos',
+      trash: 'delete remove empty disk space storage images videos',
       help: 'help guide manual instructions',
       updates: 'update upgrade version new release license',
       memory: 'ram unload free slow battery power gpu',

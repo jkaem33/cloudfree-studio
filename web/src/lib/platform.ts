@@ -31,9 +31,10 @@ export function osName(features: Pick<Features, 'platform'> | null | undefined):
   return os === 'macos' || os === 'windows' || os === 'linux' ? t(`platform.os.${os}`) : t('platform.os.unknown')
 }
 
-/** The command that starts an installation from source, for this browser's system: the one text that is needed while no server answers. */
+/** The command that starts an installation from source, for this browser's system: the one text that is needed while no server
+ *  answers. On Windows the long form, because a plain `.\start.ps1` is refused where scripts are not allowed (docs/INSTALL.md). */
 export function startCommand(): string {
-  return typeof navigator !== 'undefined' && /Win/.test(navigator.platform || navigator.userAgent) ? '.\\start.ps1' : './start.sh'
+  return typeof navigator !== 'undefined' && /Win/.test(navigator.platform || navigator.userAgent) ? 'powershell -ExecutionPolicy Bypass -File .\\start.ps1' : './start.sh'
 }
 
 /** The trash of the computer, in the words of its system. German puts "in den" or "im" in front. */
