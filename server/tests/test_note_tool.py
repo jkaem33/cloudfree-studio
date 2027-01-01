@@ -267,8 +267,13 @@ def test_a_replaced_note_comes_back_and_that_can_be_undone_too(client, settings)
     back = client.post(f"/api/notizen/{note['id']}/restore").json()
     assert notes(client) == ["Ich wohne in Berlin", "Ich wohne in Hamburg"] and [n["id"] for n in client.get("/api/notizen").json()["notizen"]] == ids
     assert back["before"] == [{"text": "Ich wohne in Kiel", "projekt_id": None}]
-    client.post(f"/api/notizen/{back['id']}/restore")
-    assert "Ich wohne in Kiel" in notes(client)
+    again = client.post(f"/api/notizen/{back['id']}/restore").json()
+    assert notes(client) == ["Ich wohne in Kiel"] and [n["text"] for n in again["before"]] == ["Ich wohne in Berlin", "Ich wohne in Hamburg"]
+    # one of them that the person changed meanwhile is no longer what came back
+    client.post(f"/api/notizen/{note['id']}/restore")
+    assert client.patch(f"/api/notizen/{ids[1]}", json={"text": "Ich war in Hamburg"}).status_code == 200
+    client.post(f"/api/notizen/{note['id']}/restore")
+    assert notes(client) == ["Ich wohne in Kiel", "Ich war in Hamburg"]
     # step by step through several
     client.delete(f"/api/notizen/{ids[1]}")
     last = add(client, "Ich wohne in Ulm", replaces=[ids[0]]).json()

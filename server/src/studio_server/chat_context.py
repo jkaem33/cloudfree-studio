@@ -791,7 +791,8 @@ class NoteStore(_JsonList):
         return [{"at": now, "notes": [{k: v for k, v in i.items() if k != "before"} for i in old]}, *earlier][:BEFORE_MAX]
 
     def restore(self, item_id: str) -> dict[str, Any] | None:
-        """Back to what the last step replaced. The text of now becomes the earlier one, so this too can be undone."""
+        """Back to what the last step replaced. The text of now becomes the earlier one, so this too can be undone: what came
+        back beside the first note goes again then (`with`), unless the person changed it meanwhile."""
         with self._lock:
             items = self._load()
             item = next((i for i in items if i["id"] == item_id), None)
@@ -800,7 +801,11 @@ class NoteStore(_JsonList):
             if not self._last_before(item):
                 raise ContextError(msg("context.note_no_before"), 404)
             step, *earlier = item["before"]
-            taken = {i["id"] for i in items if i is not item}
+            came = step.get("with")
+            beside = [(n.get("id"), n.get("text")) for n in (came if isinstance(came, list) else []) if isinstance(n, dict)]
+            gone = [i for i in items if i is not item and (i["id"], i.get("text")) in beside]
+            rest = [i for i in items if i is not item and i not in gone]
+            taken = {i["id"] for i in rest}
             back = []
             for note in step["notes"]:
                 if not isinstance(note, dict) or not str(note.get("text") or "").strip():
@@ -808,13 +813,15 @@ class NoteStore(_JsonList):
                 own = item_id if not back else note.get("id")
                 back.append({**note, "id": own if isinstance(own, str) and own not in taken else secrets.token_hex(6)})
                 taken.add(back[-1]["id"])
-            back[0]["before"] = [{"at": now_iso(), "notes": [{k: v for k, v in item.items() if k != "before"}]}, *earlier]
-            rest = [i for i in items if i is not item]
+            back[0]["before"] = self._steps([{**item, "before": earlier}, *gone], now_iso())
+            if back[1:]:
+                back[0]["before"][0]["with"] = [{"id": n["id"], "text": n["text"]} for n in back[1:]]
+            at = sum(i not in gone for i in items[:items.index(item)])
+            items = [*rest[:at], *back, *rest[at:]]
             for note in back:
                 self._check_room(rest, _project_of(note))
                 rest.append(note)
-            at = items.index(item)
-            self._save([*items[:at], *back, *items[at + 1:]])
+            self._save(items)
             return self._normalize(back[0])
 
     def update(self, item_id: str, text: str, **project: str | None) -> dict[str, Any] | None:
