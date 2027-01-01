@@ -344,12 +344,12 @@ i18n.register({
               "block, with your own question and two to five short options instead of the dots, in the language of the user:\n"
               "```choice\n{\"question\": \"…\", \"options\": [\"…\", \"…\"]}\n```\n"
               "Cloudfree Studio makes buttons of it, without a tool. The user picks one or writes something else. Without being asked, "
-              "use it only when the answer really changes what you do, never just to offer more help.",
+              "use it only when the answer really changes what you do.",
         "de": "Wenn der Nutzer mit Knöpfen auswählen will oder du ohne eine Entscheidung des Nutzers nicht weiterkommst, beende deine "
               "Nachricht mit diesem Block, mit deiner Frage und zwei bis fünf kurzen Möglichkeiten statt der Punkte, in der Sprache des "
               "Nutzers:\n```choice\n{\"question\": \"…\", \"options\": [\"…\", \"…\"]}\n```\n"
               "Cloudfree Studio macht daraus Knöpfe, ohne Werkzeug. Der Nutzer wählt eine oder schreibt etwas anderes. Ungefragt nur, "
-              "wenn die Antwort wirklich ändert, was du tust, nie nur, um weitere Hilfe anzubieten.",
+              "wenn die Antwort wirklich ändert, was du tust.",
     },
     "context.earlier_chat": {"en": "an earlier chat", "de": "einem früheren Chat"},
     "context.continues": {

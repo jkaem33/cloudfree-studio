@@ -665,15 +665,15 @@ class Assistant:
             out.append(item)
         return out
 
-    def _dodges_photo(self, run: Run, gen: dict[str, Any], answer: str) -> bool:
-        """Does the model only offer a picture, although the last question is about a photo it sees? About every sixth
-        answer about a photo was one, whatever the description of the tool said."""
+    def _only_suggests(self, run: Run, gen: dict[str, Any], answer: str) -> str:
+        """`chat_tool.picture_or_words` for an answer that is nothing but a suggested picture, in a chat with a photo the
+        model sees. About every sixth answer about a photo was one, whatever the description of the tool said."""
         if (run.kind != "chat" or run.wrong_tools or not gen.get("images") or answer.strip() or run.stop_async.is_set()
                 or {c.get("name") for c in chat_tool.parse_calls(run.tool_raw)} != {chat_tool.TOOL_NAME}):
-            return False
+            return "picture"
         messages = (self.chats.get(run.chat_id or "") or {}).get("messages") or []
         question = next((m for m in reversed(messages) if m.get("role") == "user"), {})
-        return chat_tool.asks_about_photo(str(question.get("content") or ""))
+        return chat_tool.picture_or_words(str(question.get("content") or ""))
 
     def _with_tools(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Image jobs and fetched skills as tool calls followed by a `tool` result (chat template).
@@ -2093,6 +2093,7 @@ class Assistant:
 
             # one round, or one more for each time the model fetches a skill
             tool_names = [t["function"]["name"] for t in gen.get("tools") or []]
+            suggested = ""  # pictures of a round that is followed by one with words
             while True:
                 tool_filter = own_filter or (chat_tool.ToolCallFilter(tool_names) if tool_names else None)
                 said, pondered = len(answer), len(thought)
@@ -2150,10 +2151,13 @@ class Assistant:
                             break
                         run.wrong_tools = True
                         fetched = chat_tool.no_such_tool(called, [t["function"]["name"] for t in gen.get("tools") or []])
-                if not fetched and offered(chat_tool.TOOL_NAME) and self._dodges_photo(run, gen, "".join(answer)):
-                    # a picture offered instead of an answer: once more, without the tool for it
+                if not fetched and offered(chat_tool.TOOL_NAME) and (wanted := self._only_suggests(run, gen, "".join(answer))) != "picture":
+                    # once more, without the tool for it
                     run.wrong_tools = True
                     gen["tools"] = [t for t in gen["tools"] if t["function"]["name"] != chat_tool.TOOL_NAME] or None
+                    if wanted == "both":
+                        suggested = run.tool_raw
+                        messages = [*messages, *chat_tool.words_too(suggested)]
                     run.tool_raw = ""
                     run.stop.clear()
                     if gen.get("cache") is not None:
@@ -2177,6 +2181,8 @@ class Assistant:
                     gen["tools"] = [t for t in gen["tools"] or [] if t["function"]["name"] != skills.TOOL_NAME] or None
                 if len(run.calls) >= connections.CALLS_MAX:
                     gen["tools"] = [t for t in gen["tools"] or [] if not connections.is_call(t["function"]["name"])] or None
+            if suggested:
+                run.tool_raw = f"{suggested}\n{run.tool_raw}"
             result = finish("".join(answer), "".join(thought), stats)
             # "continue": the interface gets the merged measurements of the whole answer
             run.emit("done", {"stats": result.pop("_stats", stats), **result})
