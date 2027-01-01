@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } f
 import { Dices, ImageOff, ImageUp, Pencil, RotateCcw, Search, Star, Trash2, UserRound, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { Figur, StudioImage, TrashItem } from '../api/types'
-import { errorText, useStudio, type DraftVorlage } from '../state/studio'
+import { errorText, useStudio, type Draft, type DraftVorlage } from '../state/studio'
 import { VORLAGE, approx, chatDate, nearestSize, shownPart, strengthText, integer, randomSeed, shortPrompt } from '../lib/format'
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { FileField } from './FileField'
@@ -327,14 +327,19 @@ function TrashTile({ item, busy, onRestore, onRemove }: { item: TrashItem; busy:
 export const PHOTO_ACCEPT = 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif'
 
 /** A picture that starts from a photo gets its shape, else head and feet of a person would fall away. */
-function sizeFor(photo: { width: number; height: number }) {
+function sizeFor(photo: { width: number; height: number }, { width, height, sizeBefore }: Draft) {
   const { w, h } = nearestSize(photo.width, photo.height)
-  return { width: w, height: h }
+  return { width: w, height: h, sizeBefore: sizeBefore ?? { width, height } }
 }
+
+/** The shape goes with the photo. */
+const sizeWithout = ({ sizeBefore }: Draft) => sizeBefore && { ...sizeBefore, sizeBefore: null }
 
 /** Upload a photo (cleaned on the server: no EXIF, no GPS) and put it into the draft. */
 export function usePhotoUpload() {
   const { setDraft, draft } = useStudio()
+  const now = useRef(draft) // the format and the role can change while the photo is on its way
+  now.current = draft
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const abort = useRef<AbortController | null>(null)
@@ -347,8 +352,9 @@ export function usePhotoUpload() {
       setError(null)
       try {
         const v = await api.uploadVorlage(file, file.name, 'foto', ctrl.signal)
+        const draft = now.current
         setDraft({
-          ...(draft.vorlage?.rolle !== 'referenz' && sizeFor(v)),
+          ...(draft.vorlage?.rolle !== 'referenz' && sizeFor(v, draft)),
           vorlage: {
             id: v.id,
             name: v.name,
@@ -368,7 +374,7 @@ export function usePhotoUpload() {
         }
       }
     },
-    [setDraft, draft.vorlage],
+    [setDraft],
   )
   const cancel = () => {
     abort.current?.abort()
@@ -444,13 +450,13 @@ export function VorlageCard({
             label={t('image.extras.photo.useAs')}
             size="sm"
             value={vorlage.rolle}
-            onChange={(v) => setDraft({ vorlage: { ...vorlage, rolle: v }, ...(v === 'ausgang' && sizeFor(vorlage)) })}
+            onChange={(v) => setDraft({ vorlage: { ...vorlage, rolle: v }, ...(v === 'ausgang' ? sizeFor(vorlage, draft) : sizeWithout(draft)) })}
             options={[
               { value: 'ausgang', label: t('image.extras.photo.start') },
               { value: 'referenz', label: t('image.extras.photo.reference') },
             ]}
           />
-          <IconButton label={t('image.extras.photo.remove')} size="sm" onClick={() => setDraft({ vorlage: null })} className="vorlage__remove">
+          <IconButton label={t('image.extras.photo.remove')} size="sm" onClick={() => setDraft({ vorlage: null, ...sizeWithout(draft) })} className="vorlage__remove">
             <X width={14} height={14} aria-hidden />
           </IconButton>
         </div>
@@ -495,7 +501,7 @@ export function VorlageCard({
             {t(cut ? `image.extras.photo.${cut}` : 'image.extras.photo.whole')}
             {cut && (fitting.w !== draft.width || fitting.h !== draft.height) && <>
               {' '}
-              <button type="button" className="link-btn" onClick={() => setDraft(sizeFor(vorlage))}>
+              <button type="button" className="link-btn" onClick={() => setDraft(sizeFor(vorlage, draft))}>
                 {t('image.extras.photo.fitSize', { size: fitting.label })}
               </button>
             </>}

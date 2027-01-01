@@ -330,7 +330,7 @@ function Shell() {
         toast(t('shell.app.promptCleared'), 'neutral', {
           label: t('common.action.undo'),
           onClick: () =>
-            studio.setDraft({ prompt: before.prompt, seed: before.seed, vorlage: before.vorlage, width: before.width, height: before.height }),
+            studio.setDraft({ prompt: before.prompt, seed: before.seed, vorlage: before.vorlage, width: before.width, height: before.height, sizeBefore: before.sizeBefore }),
         })
     }
     studio.requestPromptFocus()

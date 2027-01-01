@@ -192,7 +192,7 @@ export const shell = {
       selectToggle: 'Select or deselect',
       selectMore: 'While selecting: select or deselect another one',
       selectRange: 'Select all up to here',
-      selectAll: 'Select all that are loaded',
+      selectAll: 'Select all',
       imageMenu: 'Menu for the image',
       selectionTrash: 'Move the selection to the Trash (with undo)',
       undoTrash: 'Undo moving to the Trash',

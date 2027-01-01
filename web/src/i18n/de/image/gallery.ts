@@ -32,7 +32,7 @@ export const gallery: Shape<typeof en> = {
   selectedImages: { one: '{count} Bild ausgewählt', other: '{count} Bilder ausgewählt' },
   bar: 'Auswahl',
   selectedCount: { one: '{count} ausgewählt', other: '{count} ausgewählt' },
-  selectAllTitle: 'Alle geladenen Bilder auswählen ({keys})',
+  selectAllTitle: 'Alle Bilder auswählen ({keys})',
   selectAll: 'Alle auswählen',
   favorite: 'Favorit',
   noFavorite: 'Kein Favorit',

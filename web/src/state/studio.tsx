@@ -33,6 +33,8 @@ export interface Draft {
   variants: 1 | 4
   /** Own photo for this prompt: starting picture with a strength, or a reference. */
   vorlage: DraftVorlage | null
+  /** The format from before the photo gave the picture its shape: it comes back when the photo is gone, unless another one was picked. */
+  sizeBefore: { width: number; height: number } | null
 }
 
 export interface DraftVorlage {
@@ -173,7 +175,7 @@ interface StudioValue {
   setView: (patch: Partial<GalleryView>) => void
   trash: TrashState
   reloadTrash: () => Promise<void>
-  loadMoreImages: () => Promise<void>
+  loadMoreImages: (count?: number) => Promise<void>
   reloadImages: () => Promise<void>
   ensureImage: (id: string) => void
   /** Image ids that no longer exist (deleted or 404). */
@@ -254,6 +256,7 @@ function loadDraft(): Draft {
     seed: '',
     variants: 1,
     vorlage: null,
+    sizeBefore: null,
   }
   try {
     const raw = localStorage.getItem(DRAFT_KEY)
@@ -261,19 +264,21 @@ function loadDraft(): Draft {
     // `preset` is the quality an earlier version stored: there is only one way to render now
     const { preset: _quality, ...d } = JSON.parse(raw)
     const side = (value: unknown, otherwise: number) => (Number.isFinite(value) && Number(value) > 0 ? Number(value) : otherwise)
+    const before = d.sizeBefore ?? {}
     return {
       ...fallback,
       ...d,
       // It can come from a restored backup, and the image page draws it at every start
       prompt: typeof d.prompt === 'string' ? d.prompt : '',
-      width: side(d.width, fallback.width),
-      height: side(d.height, fallback.height),
+      width: side(before.width, side(d.width, fallback.width)),
+      height: side(before.height, side(d.height, fallback.height)),
       negative: '',
       // Earlier builds could store 'undefined' here, and nothing could be generated any more
       seed: typeof d.seed === 'string' && /^\d+$/.test(d.seed) ? d.seed : '',
       variants: d.variants === 4 ? 4 : 1,
-      // an uploaded photo is pruned on the server after a day: never restore it from storage
+      // an uploaded photo is pruned on the server after a day: never restore it from storage, nor the format it brought
       vorlage: null,
+      sizeBefore: null,
     }
   } catch {
     return fallback
@@ -371,7 +376,8 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   /** Public setter. The own text from before the helper stays on offer until the field is emptied or the picture is ordered. */
   const setDraft = useCallback(
     (patch: Partial<Draft>) => {
-      writeDraft(patch)
+      // a format that somebody picks stays, with or without the photo
+      writeDraft(patch.width ? { sizeBefore: null, ...patch } : patch)
       if (patch.prompt !== undefined && !patch.prompt.trim()) setHelper((h) => (h.previous ? { ...h, previous: null } : h))
     },
     [writeDraft],
@@ -577,14 +583,14 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     }
   }, [])
 
-  const loadMoreImages = useCallback(async () => {
+  const loadMoreImages = useCallback(async (count = PAGE) => {
     const cursor = galleryRef.current.nextCursor
     if (!cursor || galleryRef.current.loading) return
     const seq = gallerySeq.current
     galleryRef.current = { ...galleryRef.current, loading: true }
     setGallery((g) => ({ ...g, loading: true, error: null }))
     try {
-      const page = await api.images(cursor, PAGE, viewQuery(viewRef.current))
+      const page = await api.images(cursor, count, viewQuery(viewRef.current))
       if (seq !== gallerySeq.current) return
       setGallery((g) => {
         const seen = new Set(g.images.map((i) => i.id))
@@ -880,8 +886,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   // --- actions ---
   const createJob = useCallback(
     async (j: NewJob) => {
+      const requestedAt = Date.now()
       const job = await api.createJob(j)
-      upsertJob(job)
+      upsertJob(job, requestedAt)
       return job
     },
     [upsertJob],
@@ -947,7 +954,8 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       const jobs = count === 1 ? [await api.createJob(payload)] : (await api.createVariants(payload, count)).jobs
       next = { ...jobMapRef.current }
       for (const t of temps) delete next[t]
-      for (const job of jobs) if (job && job.id) next[job.id] = { job, at: Date.now() }
+      // what an event already said about a new job is newer: it can have failed before this answer was here
+      for (const job of jobs) if (job && job.id) next[job.id] ??= { job, at: Date.now() }
       commitJobs(next)
       setHelper((h) => (h.previous ? { ...h, previous: null } : h))
       return jobs[0]
@@ -1151,8 +1159,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
 
   const upscaleImage = useCallback(
     async (img: StudioImage, faktor: 2 | 4) => {
+      const requestedAt = Date.now()
       const job = await api.upscaleImage(img.id, faktor)
-      upsertJob(job)
+      upsertJob(job, requestedAt)
       return job
     },
     [upsertJob],
@@ -1163,8 +1172,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
       let maskId: string | null = null
       if (mask === 'outpaint') maskId = mask
       else if (mask) maskId = (await api.uploadVorlage(mask, 'maske.png', 'maske')).id
+      const requestedAt = Date.now()
       const job = await api.editImage(img.id, anweisung, maskId)
-      upsertJob(job)
+      upsertJob(job, requestedAt)
       return job
     },
     [upsertJob],
@@ -1172,8 +1182,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
 
   const variantsFromImage = useCallback(
     async (img: StudioImage) => {
+      const requestedAt = Date.now()
       const { jobs, photo_kept } = await api.similarImages(img.id)
-      for (const j of jobs) upsertJob(j)
+      for (const j of jobs) upsertJob(j, requestedAt)
       return { jobs, photoKept: photo_kept }
     },
     [upsertJob],

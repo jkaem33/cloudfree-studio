@@ -54,7 +54,7 @@ import { gridRows } from '../lib/gridRows'
 import { useOffers } from '../lib/offers'
 import { groupBy } from '../lib/groupBy'
 import { onRevealTile, revealTile } from '../lib/revealTile'
-import { ErrorNote, IconButton, Kbd, PHONE_QUERY, Spinner, cx, modKey, openEngineSettings, useMediaQuery, useNow, useToastClearance } from './ui'
+import { ErrorNote, IconButton, Kbd, PHONE_QUERY, Spinner, cx, modKey, openEngineSettings, useMediaQuery, useNow, useToast, useToastClearance } from './ui'
 import { t, tDynamic, useLang, useT } from '../i18n'
 import { featureReason, fixableOnModelsPage } from '../lib/platform'
 import { chatModelName } from '../lib/models'
@@ -134,6 +134,9 @@ interface Selection {
   order: React.MutableRefObject<string[]>
 }
 
+/** The server gives at most this many pictures at once. */
+const MOST = 200
+
 /** The project all of these are in (null: none, undefined: mixed). */
 function projectOf(ids: string[], images: StudioImage[]) {
   const found = new Set(ids.map((id) => images.find((i) => i.id === id)?.projekt_id ?? null))
@@ -143,8 +146,11 @@ function projectOf(ids: string[], images: StudioImage[]) {
 export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton, drawerOpen, onOpenDrawer, onNewImage, onUsePrompt }: Props) {
   const t = useT()
   const lang = useLang()
-  const { gallery, jobs, view, trash } = useStudio()
+  const { gallery, jobs, view, trash, loadMoreImages } = useStudio()
+  const toast = useToast()
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  /** "Select all" goes on with what is not loaded yet. */
+  const [selectingAll, setSelectingAll] = useState(false)
   const anchor = useRef<string | null>(null)
   const order = useRef<string[]>([])
   const [menu, setMenu] = useState<MenuTarget | null>(null)
@@ -153,11 +159,13 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
   const [selectNote, setSelectNote] = useState('')
   const clearSelection = () => {
     anchor.current = null
+    setSelectingAll(false)
     setSelected((s) => (s.size ? new Set() : s))
   }
   // another view, another search or leaving Image mode: the selection ends
   useEffect(() => {
     anchor.current = null
+    setSelectingAll(false)
     setSelected((s) => (s.size ? new Set() : s))
     setMenu(null)
   }, [filter, view.q, view.sterne, active])
@@ -174,10 +182,26 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
     setSelectNote(selected.size ? t('image.mode.pane.selected', { count: selected.size }) : '')
   }, [selected.size, t, lang])
 
-  // Esc ends the selection, ⌫ moves it to the trash (with undo), ⌘A selects every loaded image
+  const selectAll = () => {
+    setSelected(new Set(order.current))
+    if (!gallery.nextCursor) return
+    setSelectingAll(true)
+    void loadMoreImages(MOST)
+  }
+  useEffect(() => {
+    if (!selectingAll || gallery.loading) return
+    setSelected(new Set(order.current))
+    if (gallery.nextCursor && !gallery.error) return void loadMoreImages(MOST)
+    setSelectingAll(false)
+    if (gallery.error) toast(t('image.mode.feed.moreFailed', { error: gallery.error }), 'error')
+  }, [selectingAll, gallery.loading, gallery.nextCursor, gallery.error, loadMoreImages, toast, t])
+
+  // Esc ends the selection, ⌫ moves it to the trash (with undo), ⌘A selects every image of this view
   const bulk = useBulkActions()
   const bulkRef = useRef(bulk)
   bulkRef.current = bulk
+  const selectAllRef = useRef(selectAll)
+  selectAllRef.current = selectAll
   const trashing = useRef(false)
   /** The gallery order when a menu opened or the selection changed (focus after a trash). */
   const trashSnap = useRef<string[]>([])
@@ -192,7 +216,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
       if (pressed(e, 'image.selectAll')) {
         if (!order.current.length) return
         e.preventDefault()
-        setSelected(new Set(order.current))
+        selectAllRef.current()
         return
       }
       if (!selected.size) return
@@ -231,6 +255,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
         return
       }
       if (!e.shiftKey || !anchor.current) anchor.current = img.id
+      setSelectingAll(false)
       setSelected(next)
     },
     onTileMenu: (img, x, y, from) => {
@@ -318,8 +343,8 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
       {filter !== 'papierkorb' && selected.size > 0 && (
         <SelectionBar
           ids={[...selected]}
-          allCount={order.current.length}
-          onSelectAll={() => setSelected(new Set(order.current))}
+          allCount={gallery.nextCursor ? (gallery.total ?? Infinity) : order.current.length}
+          onSelectAll={selectAll}
           onClear={() => {
             clearSelection()
             // the bar goes away: keep keyboard focus in the gallery
@@ -765,10 +790,10 @@ function Feed({
         <div ref={sentinel} className="feed__more">
           {gallery.loaded && gallery.loading && <Spinner size={18} label={t('image.mode.feed.loadingMore')} />}
           {gallery.loaded && gallery.error && (
-            <ErrorNote onRetry={loadMoreImages}>{t('image.mode.feed.moreFailed', { error: gallery.error })}</ErrorNote>
+            <ErrorNote onRetry={() => loadMoreImages()}>{t('image.mode.feed.moreFailed', { error: gallery.error })}</ErrorNote>
           )}
           {gallery.nextCursor && !gallery.loading && !gallery.error && (
-            <button type="button" className="btn btn--secondary btn--sm" onClick={loadMoreImages}>
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => loadMoreImages()}>
               {t('image.mode.feed.loadMore')}
             </button>
           )}

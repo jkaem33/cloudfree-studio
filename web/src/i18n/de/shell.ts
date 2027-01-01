@@ -184,7 +184,7 @@ export const shell: Shape<typeof en> = {
       selectToggle: 'Auswählen oder abwählen',
       selectMore: 'Während einer Auswahl: weiteres an- oder abwählen',
       selectRange: 'Alle bis hierher auswählen',
-      selectAll: 'Alle auswählen, die geladen sind',
+      selectAll: 'Alle auswählen',
       imageMenu: 'Menü zum Bild',
       selectionTrash: 'Auswahl in den Papierkorb (mit Rückgängig)',
       undoTrash: 'Papierkorb rückgängig machen',

@@ -141,6 +141,43 @@ describe('ordering an image', () => {
     expect(card().querySelector('.vorlage__part')).toBeNull()
   })
 
+  it('gives back the format from before the photo when the photo is gone, unless another one was picked', async () => {
+    const plain = fetch
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => url.startsWith('/api/vorlagen?')
+      ? Response.json({ id: 'v-1', name: 'me.jpg', url: '/api/vorlagen/v-1/bild', width: 900, height: 1600 }) : plain(url, init))
+    localStorage.setItem('studio.draft.v2', JSON.stringify({ prompt: 'a bridge', seed: '', width: 1216, height: 896 }))
+    await show(mode)
+    const select = () => host.querySelector<HTMLSelectElement>('.composer select')!
+    const photo = async () => {
+      const drop = new Event('drop', { bubbles: true, cancelable: true })
+      Object.assign(drop, { dataTransfer: { types: ['Files'], files: [new File(['x'], 'me.jpg', { type: 'image/jpeg' })] } })
+      await act(async () => { host.querySelector('.composer')!.dispatchEvent(drop) })
+      await settle()
+      expect(select().value).toBe('768x1344')
+    }
+    const role = (text: string) => act(async () => [...host.querySelectorAll<HTMLElement>('.vorlage label, .vorlage [role=radio]')].find((e) => e.textContent!.trim() === text)!.click())
+    const remove = () => act(async () => button('Remove photo').click())
+    await photo()
+    await photo() // another one in its place
+    await remove()
+    expect(select().value).toBe('1216x896')
+    await photo()
+    await role('As inspiration')
+    expect(select().value).toBe('1216x896')
+    await role('Change it')
+    expect(select().value).toBe('768x1344')
+    // the photo does not survive a reload, and neither does its shape
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await show(mode)
+    expect(host.querySelector('.vorlage')).toBeNull()
+    expect(select().value).toBe('1216x896')
+    await photo()
+    await act(async () => { select().value = '1024x1024'; select().dispatchEvent(new Event('change', { bubbles: true })) })
+    await remove()
+    expect(select().value).toBe('1024x1024')
+  })
+
   it.each(['en', 'de'] as const)('offers no quality choice and sends the one preset, whatever was stored (%s)', async (lang) => {
     setLang(lang, { persist: false })
     localStorage.setItem('studio.draft.v2', JSON.stringify({ prompt: 'a bridge', preset: 'final', seed: '' }))
@@ -249,6 +286,57 @@ describe('an old gallery image', () => {
     expect(host.querySelector('.is-pair')).toBeNull()
     expect(host.querySelector('.feed')!.textContent).not.toMatch(QUALITY)
     expect(urls.filter((u) => u.startsWith('/api/images')).join(' ')).not.toMatch(/stapeln|preset/)
+  })
+})
+
+describe('with live events', () => {
+  let tell: (name: string, data: unknown) => void
+  const live = async () => {
+    const heard: Record<string, (e: { data: string }) => void> = {}
+    tell = (name, data) => heard[name]({ data: JSON.stringify(data) })
+    vi.stubGlobal('EventSource', class { addEventListener(name: string, listen: (e: { data: string }) => void) { heard[name] = listen } removeEventListener() {} close() {} })
+    await act(async () => root.render(<StudioProvider enabled>
+      <ImageMode active filter="alle" stream={null} onOpenImage={no} showMenuButton={false} onOpenDrawer={no} onNewImage={no} onUsePrompt={no} />
+    </StudioProvider>))
+    await settle()
+  }
+
+  it.each([1, 4])('shows an order that fails before its answer arrives as failed (%i)', async (variants) => {
+    answers['/api/images'] = { images: [image()], next_cursor: null, total: 1, counts: { alle: 1, favoriten: 0, papierkorb: 0 } }
+    answers['/api/jobs'] = []
+    localStorage.setItem('studio.draft.v2', JSON.stringify({ prompt: 'a lighthouse', seed: '', variants }))
+    const order = (n: number, over = {}) => ({ id: 'job-' + n, sheet: 'B-000' + n, state: 'wartet', prompt: 'a lighthouse', width: 1216, height: 896, seed: n, preset: 'entwurf', created_at: new Date().toISOString(), ...over })
+    const all = Array.from({ length: variants }, (_, i) => order(i + 1))
+    const plain = fetch
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return plain(url, init)
+      act(() => all.forEach((job) => tell('job', { ...job, state: 'fehler', error: 'The engine ended at once.', finished_at: new Date().toISOString() })))
+      return Response.json(variants === 1 ? all[0] : { jobs: all })
+    })
+    await live()
+    await act(async () => host.querySelector<HTMLButtonElement>('.composer__go')!.click())
+    await settle()
+    expect(host.querySelector('.feed__failed')!.textContent).toContain('The engine ended at once.')
+    expect(host.querySelector('.feed__now')).toBeNull()
+  })
+
+  it('selects all images of the view, also those that are not loaded yet', async () => {
+    const ids = Array.from({ length: 49 }, (_, i) => 'i' + (99 - i))
+    const plain = fetch
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!url.startsWith('/api/images?')) return plain(url, init)
+      const q = new URL(url, 'http://x').searchParams, rest = ids.filter((id) => !q.get('cursor') || id < q.get('cursor')!)
+      const page = rest.slice(0, Number(q.get('limit')))
+      return Response.json({ images: page.map((id) => image({ id, job_id: id })), next_cursor: page.length < rest.length ? page.at(-1) : null, total: 49, counts: { alle: 49, favoriten: 0, papierkorb: 0 } })
+    })
+    await live()
+    const count = () => host.querySelector('.select-bar__count')?.textContent
+    await act(async () => { host.querySelector('.feed [data-image-id]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true })) })
+    expect(count()).toBe('1 selected')
+    await act(async () => button('Select all').click())
+    await settle()
+    expect(count()).toBe('49 selected')
+    expect(button('Select all')).toBeUndefined()
   })
 })
 

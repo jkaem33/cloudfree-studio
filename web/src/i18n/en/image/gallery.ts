@@ -30,7 +30,7 @@ export const gallery = {
   selectedImages: { one: '{count} image selected', other: '{count} images selected' },
   bar: 'Selection',
   selectedCount: { one: '{count} selected', other: '{count} selected' },
-  selectAllTitle: 'Select all loaded images ({keys})',
+  selectAllTitle: 'Select all images ({keys})',
   selectAll: 'Select all',
   favorite: 'Favorite',
   noFavorite: 'Not a favorite',

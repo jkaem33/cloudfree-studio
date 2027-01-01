@@ -444,6 +444,9 @@ export function ProjektDialog({
 
 /* ---------- move chats or images into a project ---------- */
 
+/** The server takes at most this many at once. */
+const MOVE_LIMIT = 500
+
 export function ProjektPicker({
   open,
   title,
@@ -498,10 +501,8 @@ export function ProjektPicker({
     setError(null)
     const target = choice || null
     try {
-      await api.assignProjekt(target, {
-        chat_ids: chatIds,
-        image_ids: imageIds,
-      })
+      for (let i = 0; i < Math.max(chatIds?.length ?? 0, imageIds?.length ?? 0); i += MOVE_LIMIT)
+        await api.assignProjekt(target, { chat_ids: chatIds?.slice(i, i + MOVE_LIMIT), image_ids: imageIds?.slice(i, i + MOVE_LIMIT) })
       const p = list?.find((x) => x.id === target)
       toast(
         p

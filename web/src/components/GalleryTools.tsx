@@ -365,7 +365,7 @@ export function SelectionBar({
   onTrashed,
 }: {
   ids: string[]
-  /** How many images are loaded (for "Select all"). */
+  /** How many images this view has (for "Select all"). */
   allCount: number
   onSelectAll: () => void
   onClear: () => void
