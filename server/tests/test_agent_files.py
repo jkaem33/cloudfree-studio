@@ -110,14 +110,15 @@ def test_links_stay_closed(folder, tmp_path):
 
 @pytest.mark.parametrize("name", [".env", ".env.local", "prod.env", "id_rsa", "id_ed25519.pub", "server.pem", "site.key", "key.p12",
                                   "vault.kdbx", "credentials.json", "aws-credentials", "secrets.yaml", "app.secrets.json", "passwords.txt",
-                                  "Passwörter.xlsx".replace("xlsx", "csv"), "my_password.txt", "service-account-1.json", "netrc"])
+                                  "Passwörter.csv", "my_password.txt", "service-account-1.json", "netrc", "Passwörter.xlsx", "passwords.docx",
+                                  "Meine Passwörter.pdf", "passwort.odt", "secrets.rtf", "Passwort.doc"])
 def test_names_of_secrets(name):
     assert secret_name(name)
     assert secret_name(unicodedata.normalize("NFD", name))  # as some programs on a Mac write it
 
 
 @pytest.mark.parametrize("name", ["environment.md", "password.tsx", "secrets.py", "keyboard.ts", "monkey.txt", "passwordless.md", "a.keys.ts",
-                                  "public.html", "credentials-form.tsx"])
+                                  "public.html", "credentials-form.tsx", "Passwortregeln.docx"])
 def test_names_that_only_sound_like_it(name):
     assert not secret_name(name)
 

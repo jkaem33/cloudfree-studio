@@ -44,16 +44,16 @@ SURVEY_NAMES = 50
 LINE_MAX = 200
 READ_LINE_MAX = 2000
 
+_DOCUMENTS = {".pdf", *OFFICE_EXTENSIONS}
 # Names of files with keys and passwords. They are listed as skipped, and never read, changed or moved.
 _SECRET = re.compile(
     r"\.env.*|.*\.(env|pem|key|p12|pfx|p8|jks|keystore|kdbx?|ppk|gpg|asc|ovpn|mobileprovision|keychain(-db)?|agekey)"
     r"|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|service[-_]?account.*\.json|wallet\.dat|htpasswd|netrc|authorized_keys|known_hosts"
     # not a page or program about passwords (password.tsx)
     r"|(.*[-_. ])?(credentials?|secrets?|passwords?|passwd|passw(o|oe|ö)rter|passwort|kennw(o|oe|ö)rter)"
-    r"(\.(txt|md|json|ya?ml|ini|cfg|conf|toml|csv|xml|properties|rtf))?",
+    r"(\.(txt|md|json|ya?ml|ini|cfg|conf|toml|csv|xml|properties|" + "|".join(sorted(end[1:] for end in _DOCUMENTS)) + "))?",
     re.IGNORECASE)
 _SECRET_TEXT = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----")
-_DOCUMENTS = {".pdf", *OFFICE_EXTENSIONS}
 # Read by nothing here: saves opening them while searching
 _BINARY = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".tif", ".tiff", ".bmp", ".ico", ".icns", ".doc", ".xls", ".ppt",
            ".odt", ".ods", ".odp", ".pages", ".numbers", ".epub", ".msg", ".zip", ".gz", ".tgz", ".7z", ".rar", ".dmg", ".iso", ".mp3",
@@ -145,6 +145,10 @@ def secret_name(name: str) -> bool:
     return bool(_SECRET.fullmatch(unicodedata.normalize("NFC", name)))  # a Mac can keep an umlaut in two parts
 
 
+def secret_text(text: str) -> bool:
+    return bool(_SECRET_TEXT.search(text))
+
+
 def is_document(name: str) -> bool:
     """A Word, Excel, PowerPoint or PDF file, as far as `documents.py` has a reader for it: read, never written."""
     return Path(name).suffix.lower() in _DOCUMENTS
@@ -221,7 +225,7 @@ def decode(data: bytes, path: str) -> TextFile:
         raise Refused("agent.file.binary", path=path)  # written back it would not be the same file
     if re.search(r"[\x00-\x08\x0e-\x1a\x1c-\x1f]", raw):
         raise Refused("agent.file.binary", path=path)
-    if _SECRET_TEXT.search(raw):
+    if secret_text(raw):
         raise Refused("agent.file.secret", path=path)
     return TextFile(_ENDS.sub("\n", raw), digest(data), encoding, raw)
 

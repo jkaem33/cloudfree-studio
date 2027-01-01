@@ -533,6 +533,24 @@ def test_word_excel_and_pdf_are_read_and_searched(client, papers, fake_llm):
     assert set(closed.split("\n")) == {"key.pem", "Haus.jpg", "Scan.pdf", "Alt.docx"}
 
 
+def test_keys_and_passwords_stay_closed_in_documents_too(client, work, fake_llm):
+    key = "-----BEGIN RSA PRIVATE KEY-----"
+    (work / "server.rtf").write_text(r"{\rtf1\ansi " + key + r"\par GEHEIM\par}")
+    # the mark of the key stands where a long line is broken
+    (work / "Zugang.docx").write_bytes(docx(par("w" * 980 + " " + key + " GEHEIM")))
+    (work / "Passwörter.xlsx").write_bytes(BOOK)
+    (work / "Brief.docx").write_bytes(docx(par("GEHEIM ist hier nur ein Wort")))
+    run = ended(client, start(client, work, fake_llm, [
+        '{"do":"read","path":"server.rtf"}', '{"do":"read","path":"Zugang.docx"}', '{"do":"read","path":"Passwörter.xlsx"}',
+        '{"do":"search","text":"geheim|büro"}', '{"do":"read","path":"server.rtf"}', finish(), OK]))
+    steps = run["steps"]
+    assert [step["ok"] for step in steps[:5]] == [False, False, False, True, False]
+    assert all("looks like a file with keys or passwords" in steps[n]["result"] for n in (0, 1, 2, 4))
+    assert "Brief.docx" in steps[3]["result"] and "server.rtf" not in steps[3]["result"] and "Zugang.docx" not in steps[3]["result"]
+    assert "PRIVATE KEY" not in str(fake_llm.messages) and "Büro" not in str(fake_llm.messages)
+    assert {row["path"] for row in run["skipped"] if row["why"] == "secret"} == {"key.pem", "server.rtf", "Zugang.docx", "Passwörter.xlsx"}
+
+
 @pytest.mark.parametrize("rights", ["ask", "allow"])
 def test_the_count_at_the_end_is_about_the_files_of_the_start(client, papers, fake_llm, rights):
     (papers / "Zugang.txt").write_text("-----BEGIN PRIVATE KEY-----\nabc\n")  # shows only when it is opened

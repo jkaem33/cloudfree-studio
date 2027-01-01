@@ -41,7 +41,7 @@ from pydantic import BaseModel, Field
 from sse_starlette import EventSourceResponse
 
 from . import i18n, local_api
-from .agent_files import NEW_FILE, READ_LINE_MAX, Folder, Refused, digest, is_document, secret_name, writable
+from .agent_files import NEW_FILE, READ_LINE_MAX, Folder, Refused, digest, is_document, secret_name, secret_text, writable
 from .agent_protocol import (
     CHANGE,
     CHECK_PROMPT,
@@ -261,7 +261,9 @@ class Reader:
                 raise Refused("agent.file.not_yet", path=rel)
             data = folder.contents(rel, MAX_UPLOAD_BYTES)
             try:
-                found: str | Refused = self._text(rel, data)
+                doc = self._pages(rel, data)
+                # before the lines are broken: that could split the mark of a key
+                found: str | Refused = Refused("agent.file.secret", path=rel) if any(secret_text(page["text"]) for page in doc["pages"]) else self._text(doc)
             except DocumentError as exc:
                 found = Refused(_UNREAD.get(exc.key or "", "agent.file.scan" if exc.scan or (exc.key or "").startswith("docs.scan")
                                             else "agent.file.broken"), path=rel)
@@ -272,7 +274,7 @@ class Reader:
             raise known[1]
         return known[1]
 
-    def _text(self, rel: str, data: bytes) -> str:
+    def _pages(self, rel: str, data: bytes) -> dict[str, Any]:
         self.loop.call_soon_threadsafe(lambda: self.job.live("reading", target=rel))
         reading = asyncio.run_coroutine_threadsafe(extract_isolated(rel.rsplit("/", 1)[-1], data, max_chars=DOCUMENT_CHARS), self.loop)
         while not reading.done():
@@ -281,7 +283,10 @@ class Reader:
             if self.job.stopping or self.job.closing:
                 reading.cancel()
                 raise Stopped
-        doc = reading.result()
+        return reading.result()
+
+    @staticmethod
+    def _text(doc: dict[str, Any]) -> str:
         rows = []
         for page in doc["pages"]:
             if doc["kind"] in PAGED:
