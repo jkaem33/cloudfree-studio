@@ -7,7 +7,7 @@ import json
 import pytest
 from conftest import read_sse, wait_for
 
-from studio_server import condense
+from studio_server import assistant, condense
 from studio_server.condense import MAX_TOKENS
 
 WORDS = "Die Wärmepumpe steht im Keller und läuft leise. "
@@ -170,6 +170,21 @@ def test_a_nearly_full_chat_is_condensed_before_the_question(client, fake_llm, s
     assert asked[0] == MAX_TOKENS
     sent = str(fake_llm.messages[-1])
     assert "- kurz" in sent and "Frage 0?" not in sent and "Frage 3?" in sent and "Passt noch was?" in sent
+
+
+def test_parts_that_fit_only_after_condensing_go_when_that_brought_nothing(client, fake_llm, small, monkeypatch):
+    monkeypatch.setattr(assistant, "max_tokens_for", lambda level: 512)
+    chat = talk(client, fake_llm, 5)
+    messages = small.chats.get(chat)["messages"]
+    small.chats.update_message(chat, messages[-1]["id"], {"stats": {"context_tokens": 4800}})
+    parts = [{"id": "00112233aabbccdd", "name": "Handbuch.pdf", "kind": "pdf", "pages_total": 90, "read": [44], "pages": [{"n": 44, "text": WORDS * 40}]}]
+    start = small.assistant.start_chat
+    monkeypatch.setattr(small.assistant, "start_chat", lambda *args, **more: start(*args, **{**more, "document_parts": parts}))
+    fake_llm.script = [" "]  # no short version
+    events = ask(client, chat, "Passt noch was?")
+    assert [d["state"] for e, d in events if e == "condense"][-1] == "done"
+    assert [bool(d["document_parts"]) for e, d in events if e == "documents"] == [True, False]
+    assert "Handbuch.pdf" not in str(fake_llm.messages[-1]) and chat_of(client, chat)["messages"][-1]["document_parts"] == []
 
 
 def test_condensing_by_itself_can_be_switched_off(client, fake_llm, small):

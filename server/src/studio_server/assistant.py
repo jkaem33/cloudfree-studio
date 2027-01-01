@@ -1024,6 +1024,18 @@ class Assistant:
         return run
 
     @staticmethod
+    def left_out(stored: dict[str, Any], question: dict[str, Any]) -> dict[str, Any]:
+        """The fields of the stored question that `_check_room` changed in `question`: what is stored goes to the model."""
+        changed = {k for k in ("wissen", "document_parts") if question.get(k) != stored.get(k)}
+        return {k: question.get(k) for k in ("wissen", "wissen_hinweis", "document_parts") if k.partition("_hinweis")[0] in changed}
+
+    def show_left_out(self, run: Run, question: dict[str, Any], fields: dict[str, Any]) -> None:
+        if "wissen" in fields:
+            self._show_passages(run, question)
+        if "document_parts" in fields:
+            self._show_parts(run, question)
+
+    @staticmethod
     def _show_parts(run: Run, question: dict[str, Any]) -> None:
         """Which parts of long documents go along (long_documents.py), without their text."""
         long = [d for d in question.get("documents") or [] if d.get("by_question")]
@@ -1055,12 +1067,12 @@ class Assistant:
             profile = last_user.get("profile")
         question = {**last_user, "wissen_hinweis": None}  # no new search: the old note is not part of a new one
         self._check_room(chat, msgs[:at], question, level)
+        left_out = self.left_out(last_user, question)
         self.chats.truncate_after_last_user(chat_id)
-        self.chats.update_message(chat_id, last_user["id"], {
-            "asked_at": now_iso(),
-            **({k: question[k] for k in ("wissen", "wissen_hinweis")} if question.get("wissen") != last_user.get("wissen") else {}),
-        })
-        return self._start_chat_run(chat_id, level, profile, replaces=True, guest=guest)
+        self.chats.update_message(chat_id, last_user["id"], {"asked_at": now_iso(), **left_out})
+        run = self._start_chat_run(chat_id, level, profile, replaces=True, guest=guest)
+        self.show_left_out(run, question, left_out)
+        return run
 
     def start_edit(
         self,

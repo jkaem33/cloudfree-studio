@@ -557,6 +557,25 @@ def test_passages_never_block_a_question(client, fake_llm, monkeypatch):
     assert question["wissen"] == [] and "kein Platz" in question["wissen_hinweis"]
 
 
+PARTS = [{"id": "00112233aabbccdd", "name": "Handbuch.pdf", "kind": "pdf", "pages_total": 90, "read": [44],
+          "pages": [{"n": 44, "text": "Aus dem Handbuch. " * 100}]}]
+
+
+def test_parts_of_a_document_without_room_do_not_go_out_again(client, fake_llm, monkeypatch):
+    from studio_server import assistant
+
+    chat = talk(client, fake_llm, ("Was steht da?", "Eine Zeile."))
+    question = messages(client, chat)[0]["id"]
+    client.app.state.studio.chats.update_message(chat, question, {"document_parts": PARTS})
+    monkeypatch.setattr(assistant, "CONTEXT_LIMIT", assistant.max_tokens_for("off") + 5000)
+    events = post(client, f"/api/chats/{chat}/regenerate", {"thinking_level": "off"})
+    assert "Aus dem Handbuch" in fake_llm.prompts[-1] and not [e for e, _ in events if e == "documents"]
+    events = post(client, f"/api/chats/{chat}/regenerate", {"thinking_level": "full"})
+    assert events[-1][0] == "done" and "Aus dem Handbuch" not in fake_llm.prompts[-1]
+    assert messages(client, chat)[0]["document_parts"] == []
+    assert next(d for e, d in events if e == "documents") == {"documents": [], "document_parts": []}
+
+
 def test_every_way_to_ask_checks_the_room(client, fake_llm, monkeypatch):
     from studio_server import assistant
 

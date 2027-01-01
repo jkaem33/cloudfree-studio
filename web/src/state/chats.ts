@@ -793,6 +793,8 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
         return false
       }
       const aKey = continued ? continued.key : nextKey()
+      /** Key or id of the question on the page that this answer belongs to. */
+      const target = mode.kind === 'edit' ? mode.messageId : mode.kind === 'regenerate' ? before.findLast((m) => m.role === 'user')?.key : userMsg.key
       const assistant: UiMessage = { key: aKey, role: 'assistant', content: '', thinking: '', pending: true }
       if (mode.kind === 'regenerate') {
         // the answers after the last own message make way for the new one
@@ -866,7 +868,6 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           case 'wissen': {
             // passages from your folders, found for this question (or why there are none)
             const data = (ev.data ?? {}) as { wissen?: KnowledgePassage[]; hinweis?: string | null }
-            const target = mode.kind === 'edit' ? mode.messageId : userMsg.key
             patchConv(chatId, (c) => ({
               ...c,
               messages: c.messages.map((m) =>
@@ -881,7 +882,6 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           case 'documents': {
             // which parts of long documents go along with this question
             const data = (ev.data ?? {}) as { documents?: Partial<ChatDocument>[]; document_parts?: DocumentPart[] }
-            const target = mode.kind === 'edit' ? mode.messageId : userMsg.key
             patchConv(chatId, (c) => {
               const known = new Map(c.messages.flatMap((m) => m.documents ?? []).map((d) => [d.id, d]))
               return {
@@ -897,7 +897,6 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           }
           case 'research': {
             const found = parseResearch(ev.data)
-            const target = mode.kind === 'edit' ? mode.messageId : userMsg.key
             patchConv(chatId, (c) => ({ ...c, messages: withResearch(c.messages, found, (m) => m.key === target || (!!m.id && m.id === target)) }))
             // the card says what is going on; a wait or a load it was in is over
             phaseNow = 'sending'

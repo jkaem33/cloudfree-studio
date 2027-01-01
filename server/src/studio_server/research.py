@@ -313,10 +313,10 @@ class Research:
             whole = {**chat["messages"][at], **fields}
             assistant._check_room(chat, chat["messages"][:at], whole, level)
             there = {p["n"]: p["n"] for p in whole["wissen"]}
-            fields.update(wissen=whole["wissen"], wissen_hinweis=whole["wissen_hinweis"])
+            fields.update(assistant.left_out(chat["messages"][at], whole), wissen=whole["wissen"], wissen_hinweis=whole["wissen_hinweis"])
             fields["research"]["notes"] = renumber(fields["research"]["notes"], there)
             chats.update_message(chat_id, message_id, fields)
-            run.emit("wissen", {"wissen": fields["wissen"], "hinweis": fields["wissen_hinweis"]})
+            assistant.show_left_out(run, whole, fields)
             run.emit("research", fields["research"])
             awake.close()
             # from here on it is an answer like any other

@@ -342,7 +342,12 @@ class Condenser:
                     log.info("Condensing by itself brought nothing: %s", exc)
             # without a usable summary the question goes on alone if it fits
             chat = chats.get(chat_id) or chat
-            assistant._check_room(chat, chat["messages"][:-1], dict(chat["messages"][-1]), level)
+            stored = chat["messages"][-1]
+            question = dict(stored)
+            assistant._check_room(chat, chat["messages"][:-1], question, level)
+            if left_out := assistant.left_out(stored, question):
+                chats.update_message(chat_id, stored["id"], left_out)
+                assistant.show_left_out(run, question, left_out)
             run.emit("condense", {"state": "done", "condensed": view(chat)})
             run.phase = "waiting"
             assistant._start_chat_run(chat_id, level, profile, run=run)
