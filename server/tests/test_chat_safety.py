@@ -345,6 +345,7 @@ def test_an_answer_the_full_disk_did_not_take_stays_until_it_is_saved(client, fa
     assert view["unsaved"] is True and view["messages"][-1]["content"] == "Lange Antwort"
     assert next(c for c in client.get("/api/chats").json() if c["id"] == chat)["message_count"] == 4
     assert [m["content"] for m in stored(client, chat)] == ["Eins", "A1", "Zwei"]
+    assert ["nicht gespeichert" in said for said in client.get("/api/status", headers={"X-Cloudfree-Lang": "de"}).json()["closing"]] == [True]
 
     # a new question is refused with the reason, and nothing of the chat is lost for it
     r = client.post(f"/api/chats/{chat}/messages", json={"content": "Drei"})
@@ -355,6 +356,7 @@ def test_an_answer_the_full_disk_did_not_take_stays_until_it_is_saved(client, fa
     disk(None)
     assert client.app.state.studio.chats.save_unsaved() == [chat]
     assert client.get(f"/api/chats/{chat}").json()["unsaved"] is False
+    assert client.get("/api/status").json()["closing"] == []
     assert [m["content"] for m in stored(client, chat)] == ["Eins", "A1", "Zwei", "Lange Antwort"]
 
 

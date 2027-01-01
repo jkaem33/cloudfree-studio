@@ -137,7 +137,7 @@ def test_everything_else_that_would_stop(client, monkeypatch, tmp_path):
 
 def test_the_texts_are_there_in_both_languages():
     keys = [k for k in i18n.keys() if k.startswith("closing.")]
-    assert len(keys) == 17
+    assert len(keys) == 18
     for key in keys:
         en, de = i18n.msg(key, "en"), i18n.msg(key, "de")
         assert en != de and set(re.findall(r"{\w+}", en)) == set(re.findall(r"{\w+}", de)), key

@@ -31,6 +31,8 @@ register({
                       "de": "{n} Werkzeuge im Arbeitsbereich arbeiten noch. Sie brechen hier ab, und du müsstest sie neu starten."},
     "closing.answer": {"en": "An answer is still being written. It stops here.",
                        "de": "Eine Antwort wird gerade geschrieben. Sie bricht hier ab."},
+    "closing.unsaved": {"en": "An answer could not be saved yet because the disk is full. It is lost unless you free up some space first.",
+                        "de": "Eine Antwort ist noch nicht gespeichert, weil kein Speicherplatz mehr frei ist. Sie geht verloren, wenn du nicht erst Platz frei machst."},
     "closing.agent": {"en": "The agent for a folder is still working. It stops here.",
                       "de": "Der Agent für einen Ordner arbeitet noch. Er hört hier auf."},
     "closing.download": {"en": "“{name}” is still being downloaded. The download pauses, and you can continue it later under “Models”.",
@@ -66,6 +68,8 @@ def sentences(studio: Any) -> list[str]:
     # A model that only loads has begun nothing: Studio may do that while the person types
     if studio.assistant.chat_runs or studio.assistant.preparing or studio.llm.state == "generating" and not agent:
         found.append(msg("closing.answer"))
+    if studio.chats.unsaved:
+        found.append(msg("closing.unsaved"))
     active = [job for job in studio.models.jobs.values() if job.state in ("queued", "running")]
     downloads = [job.entry.name for job in active if job.kind == "download"]
     if downloads:

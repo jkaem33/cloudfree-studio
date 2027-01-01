@@ -843,7 +843,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
 
   const canResend = !stream && !offline && !remoteHere && !active?.remote && !active?.deleted && !summaryHere?.running && !flow.condensing
 
-  /** Regenerate, edit or continue: same error handling as sending. */
+  /** Answer again, edit or continue: same error handling as sending. */
   const run = async (text: string, mode: SendMode, pin = true) => {
     if (!canResend) return false
     setSendError(here, null)
@@ -868,7 +868,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     else if (m.id) setConfirmResend({ id: m.id, content: m.content })
   }
 
-  // "Regenerate": the last answer makes way for a new one
+  // "Answer again": the last answer makes way for a new one
   const regenerate = (model?: string) => void run('', { kind: 'regenerate', ...(model ? { model } : {}) })
   regenerateRef.current = regenerate
   // "Continue": the answer was cut at the length limit
@@ -2424,7 +2424,7 @@ function AssistantMessage({
   onUsePrompt: (prompt: string) => void
   /** Show the answer as a Word or Excel file. */
   onOpenFile?: () => void
-  /** Only for the last answer: "Regenerate" (in the foot, and in the "Interrupted" strip). */
+  /** Only for the last answer: "Answer again" (in the foot, and in the "Interrupted" strip). */
   onRegenerate?: () => void
   /** Only for the last answer when it did not get to its end: "Continue". */
   onContinue?: () => void

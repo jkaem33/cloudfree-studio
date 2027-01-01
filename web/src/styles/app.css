@@ -1485,6 +1485,13 @@ textarea {
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
+.start-command {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+.start-command span {
+  white-space: nowrap;
+}
 /* the engine problem: two lines at most, the full text is one click away in the popover */
 .sys--button {
   display: block;

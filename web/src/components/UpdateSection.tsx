@@ -7,6 +7,7 @@ import { startCommand } from '../lib/platform'
 import { formatDate, formatRelativeTime, useT, type MessageKey } from '../i18n'
 import { ConfirmDialog, ErrorNote, Spinner, useAnnounce } from './ui'
 import { Section } from './Settings'
+import { StartHint } from './StartHint'
 
 const REASON: Record<UpdateReason, MessageKey> = {
   not_git: 'shell.settings.about.reason.not_git',
@@ -373,7 +374,7 @@ export function UpdateSection({
 
         {restarted && (
           <p className="upd__ok" role="status">
-            {restarted === 'auto' ? tr('shell.settings.about.restartingAuto') : tr('shell.settings.about.restartingManual', { command: startCommand() })}
+            {restarted === 'auto' ? tr('shell.settings.about.restartingAuto') : <StartHint text="shell.settings.about.restartingManual" />}
           </p>
         )}
       </div>
@@ -405,7 +406,7 @@ export function UpdateSection({
         }}
         onConfirm={() => void restart()}
       >
-        <p>{install?.restart === 'auto' ? tr('shell.settings.about.restartAuto') : tr('shell.settings.about.restartManual', { command: startCommand() })}</p>
+        <p>{install?.restart === 'auto' ? tr('shell.settings.about.restartAuto') : <StartHint text="shell.settings.about.restartManual" />}</p>
         {run?.state === 'failed' && <p>{tr('shell.settings.about.restartFinish')}</p>}
       </ConfirmDialog>
     </Section>
