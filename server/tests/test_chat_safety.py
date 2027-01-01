@@ -360,6 +360,32 @@ def test_an_answer_the_full_disk_did_not_take_stays_until_it_is_saved(client, fa
     assert [m["content"] for m in stored(client, chat)] == ["Eins", "A1", "Zwei", "Lange Antwort"]
 
 
+@pytest.mark.parametrize("space", ["before", "after", "never"])
+def test_an_answer_the_full_disk_did_not_take_goes_into_the_trash_with_its_chat(client, fake_llm, disk, space):
+    store = client.app.state.studio.chats
+    chat = talk(client, fake_llm, ("Eins", "A1"))
+    disk(1)
+    fake_llm.script = ["Lange ", "Antwort"]
+    send(client, chat, "Zwei")
+    assert client.delete(f"/api/chats/{chat}").status_code == 204
+    whole, url = ["Eins", "A1", "Zwei", "Lange Antwort"], f"/api/chats/papierkorb/{chat}"
+    row, = client.get("/api/chats/papierkorb").json()["chats"]
+    assert row["message_count"] == 4 and row["deleted_at"]
+    assert [m["content"] for m in client.get(url).json()["messages"]] == whole
+    if space == "never":
+        assert client.post(f"{url}/wiederherstellen").status_code == 507  # it stays in the trash
+        assert client.delete(url).status_code == 204
+        assert not store.unsaved_trash and not [*store.trash.glob("*.json")]
+        return
+    disk(None)
+    if space == "before":  # Undo comes later than the next round of saving
+        store.save_unsaved()
+        assert not store.unsaved_trash
+        assert [m["content"] for m in json.loads((store.trash / f"{chat}.json").read_text("utf-8"))["messages"]] == whole
+    assert [m["content"] for m in client.post(f"{url}/wiederherstellen").json()["messages"]] == whole
+    assert [m["content"] for m in stored(client, chat)] == whole and not store.unsaved_trash
+
+
 def test_a_stopped_or_edited_answer_on_a_full_disk_is_whole_as_well(client, fake_llm, disk):
     chat = talk(client, fake_llm, ("Eins", "A1"), ("Zwei", "A2"))
     disk(1)

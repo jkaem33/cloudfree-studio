@@ -281,8 +281,26 @@ def keep_copy(path: Path, broken_dir: Path, raw: bytes | None = None) -> Path:
                     and not written_since(path, there):
                 return there
     aside = aside_name(path, broken_dir)
-    shutil.copy2(path, aside)
+    copy_whole(path, aside)
     return aside
+
+
+def copy_whole(path: Path, target: Path) -> None:
+    """A copy with the time of `path`. It gets its name only when it is complete: a full disk leaves none that looks whole."""
+    fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as copy, path.open("rb") as source:
+            shutil.copyfileobj(source, copy)
+            copy.flush()
+            os.fsync(copy.fileno())
+        shutil.copystat(path, tmp)
+        replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def written_since(path: Path, copy: Path) -> bool:

@@ -49,7 +49,7 @@ from typing import Any, Callable
 from . import i18n, platform_support
 from .chat_images import message_image_ids
 from .storage import (
-    RESCUED, SEEN, aside_since, filled, fitting, notices, now_iso, parse_json, readable_part, remember, unique_target, write_json,
+    RESCUED, SEEN, aside_since, copy_whole, filled, fitting, notices, now_iso, parse_json, readable_part, remember, unique_target, write_json,
     written_since,
 )
 
@@ -356,6 +356,8 @@ class ChatStore:
         self.temp: dict[str, dict[str, Any]] = {}
         # chats with an answer a full disk did not take: id -> chat, as it is until it can be saved (`save_unsaved`)
         self.unsaved: dict[str, dict[str, Any]] = {}
+        # the same for chats that were deleted meanwhile: name in the trash without ".json" -> chat
+        self.unsaved_trash: dict[str, dict[str, Any]] = {}
         # is an answer being written in this chat? (set by the assistant)
         self.answering: Callable[[str], bool] = lambda _chat_id: False
         # brings waiting image cards up to date when a chat is read (big_ideas_api.py)
@@ -408,11 +410,11 @@ class ChatStore:
             try:
                 target_dir.mkdir(parents=True, exist_ok=True)
                 existing = next((copy for copy in sorted(target_dir.glob(f"{path.stem}.*.{digest}.json"), reverse=True)
-                                 if not written_since(path, copy)), None)
+                                 if not written_since(path, copy) and copy.read_bytes() == raw), None)
                 if existing is None:
                     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
                     existing = target_dir / f"{path.stem}.{stamp}.{digest}.json"
-                    shutil.copy2(path, existing)
+                    copy_whole(path, existing)
                     log.error("Chat file %s is damaged, copy in %s", path.name, target_dir)
                 copy_rel = f"{self._data_label()}/{self.defekt.name}/chats/{existing.name}"
                 chat = self._what_is_left(raw, chat_id)
@@ -490,6 +492,12 @@ class ChatStore:
                 continue
             if chat_id not in self.unsaved:
                 saved.append(chat_id)
+        for key, chat in list(self.unsaved_trash.items()):
+            try:
+                write_json(self.trash / f"{key}.json", _for_older_studio(chat))
+            except OSError:
+                continue
+            self.unsaved_trash.pop(key, None)
         return saved
 
     def create(
@@ -958,16 +966,19 @@ class ChatStore:
         if path is None or not path.exists():
             return False
         self.save_unsaved()
-        self.unsaved.pop(chat_id, None)
         self.trash.mkdir(parents=True, exist_ok=True)
         target = unique_target(self.trash, path.name)
         shutil.move(str(path), str(target))
-        chat = self._trash_read(target)
+        unsaved = self.unsaved.pop(chat_id, None)
+        chat = unsaved or self._trash_read(target)
         if chat is not None:
+            chat = {**chat, "deleted_at": now_iso()}
             try:
-                write_json(target, _for_older_studio({**chat, "deleted_at": now_iso()}))
+                write_json(target, _for_older_studio(chat))
             except OSError:  # full disk: it is in the trash, only without the date
                 log.exception("Chat %s: could not note when it was deleted", path.name)
+                if unsaved is not None:
+                    self.unsaved_trash[target.stem] = chat
         return True
 
     def drop_unsent(self, chat_id: str) -> dict[str, Any] | None:
@@ -984,6 +995,8 @@ class ChatStore:
 
     # ---- Trash ------------------------------------------------------------
     def _trash_read(self, path: Path) -> dict[str, Any] | None:
+        if path.stem in self.unsaved_trash:
+            return copy.deepcopy(self.unsaved_trash[path.stem])
         try:
             chat = readable_chat(path.read_bytes())
         except OSError:
@@ -1027,6 +1040,7 @@ class ChatStore:
             chat["id"] = secrets.token_hex(16)
         self._write(chat)
         path.unlink(missing_ok=True)
+        self.unsaved_trash.pop(key, None)
         return chat
 
     def trash_purge(self, key: str | None = None) -> tuple[int, set[str]]:
@@ -1042,6 +1056,7 @@ class ChatStore:
                 files |= file_ids_in(path.read_bytes())
             except OSError:  # it goes all the same; its files wait for the hourly clean-up
                 log.exception("Chat %s: could not read which files it shows", path.name)
+            self.unsaved_trash.pop(path.stem, None)
             path.unlink(missing_ok=True)
             count += 1
         for chat_id in {path.stem.partition("-")[0] for path in paths}:

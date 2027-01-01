@@ -1,9 +1,12 @@
 """Data with values of another kind, mostly from a restored backup: one bad file or entry costs only itself, and the
 start never stops. What cannot be read stays where it is."""
+import errno
+import hashlib
 import json
 import logging
 import os
 import re
+import shutil
 import time
 
 import pytest
@@ -295,6 +298,35 @@ def test_half_a_chat_goes_on_without_its_end(studio, settings):
     assert again.post("/api/self-check/understood").status_code == 204
     assert heard(again) == [] and again.get("/api/status").json()["betrieb"]["broken_chats"] == []
     assert heard(studio({})) == [] and copy.exists()
+
+
+@pytest.mark.parametrize("left_by", ["a full disk", "Studio 4.0.1"])
+def test_a_damaged_chat_is_shortened_only_when_its_copy_is_whole(studio, settings, monkeypatch, left_by):
+    settings.chats_dir.mkdir(parents=True)
+    said = [{"id": str(n), "role": "assistant" if n % 2 else "user", "content": f"Text {n}"} for n in range(6)]
+    path = written(settings.chats_dir / f"{5:032x}.json", {**chat(5), "messages": said})
+    raw = path.read_bytes().replace(b'"Text 2"', b"\0")
+    path.write_bytes(raw)
+    copies = settings.broken_dir / "chats"
+
+    if left_by == "a full disk":
+        def full(source, target, *_):
+            target.write(source.read(20))
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(shutil, "copyfileobj", full)
+            assert studio({}).get("/api/chats").json() == []
+        assert path.read_bytes() == raw and not [*copies.iterdir()]
+    else:
+        copies.mkdir(parents=True)
+        short = copies / f"{path.stem}.20261221-231500.{hashlib.sha256(raw).hexdigest()[:12]}.json"
+        short.write_bytes(raw[:20])
+        assert short.stat().st_mtime >= path.stat().st_mtime
+
+    row, = studio({}).get("/api/chats").json()
+    assert row["message_count"] == 2
+    assert raw in [copy.read_bytes() for copy in copies.iterdir()]
 
 
 def test_a_notice_about_a_chat_ends_after_two_weeks(studio, settings):
