@@ -157,7 +157,12 @@ def is_silent(pcm: bytes) -> bool:
 
 
 def voiced(pcm: bytes) -> bytes:
-    """One byte for every 10 ms of the recording: 1 where a voice sounds, 0 for noise and silence.
+    """One byte for every 10 ms of the recording: 1 where a voice sounds, 0 for noise and silence."""
+    return _tones(pcm)[0]
+
+
+def _tones(pcm: bytes) -> tuple[bytes, Any]:
+    """What `voiced` says, and for each of these moments the length of one cycle in samples.
 
     A voice repeats itself with every cycle of the vocal cords (60 to 400 Hz) and stands out from the
     quiet moments of the recording. Hiss, breath and rumble do not repeat, a hum is always the same, and
@@ -168,22 +173,24 @@ def voiced(pcm: bytes) -> bytes:
     # The differences raise the high tones as much as a voice loses there
     samples = np.diff(np.frombuffer(pcm, dtype="<i2", count=len(pcm) // 2).astype(np.float32))
     if len(samples) < size:
-        return b""
+        return b"", samples
     frames = np.lib.stride_tricks.sliding_window_view(samples, size)[::step]
     window = np.hanning(size)
     lags = slice(SAMPLE_RATE // 400, SAMPLE_RATE // 60)
     decay = np.correlate(window, window, "full")[size - 1:]
     tones = np.fft.rfftfreq(2 * size, 1 / SAMPLE_RATE)
     tones = (tones >= 200) & (tones <= 2500)
-    power, repeats = [], []
+    power, repeats, cycles = [], [], []
     for part in np.array_split(frames, len(frames) // 1000 + 1):  # two minutes at once would take 300 MB
         same = np.fft.irfft(np.abs(np.fft.rfft(part * window, 2 * size)) ** 2 * tones)
         halves = np.square(part).reshape(len(part), 2, size // 2).sum(axis=2)
         power.append(same[:, 0])
-        repeats.append(((same[:, lags] / decay[lags]).max(axis=1) * decay[0] > 0.5 * same[:, 0])
+        again = same[:, lags] / decay[lags]
+        repeats.append((again.max(axis=1) * decay[0] > 0.5 * same[:, 0])
                        & (halves.min(axis=1) > 0.1 * halves.sum(axis=1)))
+        cycles.append(again.argmax(axis=1) + lags.start)
     level = np.concatenate(power)
-    return (np.concatenate(repeats) & (level > 3 * np.percentile(level, 10))).astype(np.uint8).tobytes()
+    return (np.concatenate(repeats) & (level > 3 * np.percentile(level, 10))).astype(np.uint8).tobytes(), np.concatenate(cycles)
 
 
 # A short "Danke" holds this much in one piece
@@ -191,7 +198,18 @@ _VOICE = b"\1" * 3
 
 
 def has_voice(pcm: bytes) -> bool:
-    return not is_silent(pcm) and _VOICE in voiced(pcm)
+    """Does somebody speak here? An instrument holds its notes, a voice glides: measured over 40 ms, the pitch of a melody
+    stays the same in more than 70 % of the moments, that of 15 real talks in at most 48 %."""
+    import numpy as np
+
+    if is_silent(pcm):
+        return False
+    sounds, cycles = _tones(pcm)
+    if _VOICE not in sounds:
+        return False
+    here = np.frombuffer(sounds, np.uint8).astype(bool)
+    held = (cycles[4:] == cycles[:-4])[here[4:] & here[:-4]]
+    return len(held) < 12 or held.mean() < .6
 
 
 def _words(text: str) -> str:

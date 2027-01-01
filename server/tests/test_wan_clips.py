@@ -177,6 +177,27 @@ def test_the_joint_of_two_parts_does_not_jump():
     assert abs(joined[-1].mean()-other[-1].mean()) < 1.5  # and later it looks as the model made it
 
 
+def test_what_the_model_drew_differently_comes_bit_by_bit_and_moves_along():
+    """Measured on a Mac at the joints of a 6 second clip: a jump of 7.2 and 6.1 levels, between other frames 1.7."""
+    start, size = scene((320, 192), 1), (320, 192)
+    stamp = scene(size, 5)
+    new = np.where(np.kron(np.random.default_rng(2).random((12, 20)) < .3, np.ones((16, 16)))[..., None] > 0, stamp, start).astype(np.uint8)
+    clip = [np.roll(new, 2*i, axis=1) for i in range(33)]  # the same scene with other details, and it moves to the right
+    steps = [off(a, b) for a, b in zip(clip, clip[1:], strict=False)]
+    assert off(start, clip[0]) > 1.5*max(steps)
+    shown = wan_clips.led_over(clip, start)
+    assert off(shown[0], start) == 0 and len(shown) == len(clip)
+    assert max(off(a, b) for a, b in zip(shown, shown[1:], strict=False)) < 1.35*max(steps)
+    assert all(a is b for a, b in zip(shown[wan_clips.LEAD:], clip[wan_clips.LEAD:], strict=True))
+    # halfway a detail of the start picture stands where it has moved to, and not where it was
+    inner = slice(16, -16), slice(40, -16)
+    moved, still = (np.abs(shown[6].astype(int)-other)[inner].mean() for other in (np.roll(start, 12, axis=1), start))
+    assert moved < .5*still
+    # another scene right after the first frame: nothing of the start picture is left in it
+    other = scene(size, 9)
+    assert off(wan_clips.led_over([new]+[other]*3, start)[2], other) < 6
+
+
 class Engine:
     """Draw Things with Wan 2.2: the clip shows the start picture moving, and gets dull."""
 

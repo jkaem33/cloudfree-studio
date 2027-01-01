@@ -370,22 +370,24 @@ def hear(recognizer, window, multilingual, rate=16000):
     took = time.monotonic() - started
 
     def read(part):
-        """A half, if somebody speaks in it. Whisper invents sentences for the rest, and next to real words nobody would
-        notice them any more."""
+        """A half, or None if nobody speaks in it. Whisper invents sentences for noise and music, and next to real words
+        nobody would notice them any more."""
         from studio_server.dictation import has_voice, windows_text
         pcm = (np.clip(part, -1, 32767/32768)*32768).astype("<i2").tobytes()
         if not has_voice(pcm):
-            return ""
+            return None
         text = decode(recognizer, part, multilingual, rate)
         return "" if looping(text) else windows_text([{"text": text, "start": 0, "end": len(part)/rate}], pcm)
 
     def complete(part, text, tries):
+        if text is None:
+            return ""
         if len(part) <= 5*rate or letters(text) >= LETTERS*voiced_seconds(part, rate) or \
                 time.monotonic() - started + 2*took > PATIENCE:
             return text
         cut = calm(part, len(part)//3, len(part)*2//3, rate)
         halves = [(half, read(half)) for half in (part[:cut], part[cut:])]
-        if not more(sum(letters(found) for _, found in halves), text):
+        if not more(sum(letters(found or "") for _, found in halves), text):
             tries -= 1
         if tries:
             halves = [(half, complete(half, found, tries)) for half, found in halves]

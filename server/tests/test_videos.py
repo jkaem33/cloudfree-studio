@@ -145,6 +145,8 @@ def test_the_parts_of_a_clip_say_how_long_the_next_one_takes(area):
     assert studio.expected({**waiting, "size": "640x384"}) == round(498 * 640 * 384 / (832 * 512))
     # the share of each part in the progress follows from it
     assert [round(w, 3) for w in studio._weights({**waiting, "parts": 3})] == [1, round(212 / 498, 3), round(212 / 498, 3)]
+    # the parts that are finished say the most
+    assert [round(w, 3) for w in studio._weights({**waiting, "parts": 4, "times": [400., 180., 220.]})] == [1, .5, .5, .5]
     # one that got only its first part, and an old one of which only the sum is known, mislead nobody
     studio.rows["long"].update(times=[500], note="Only 1 of 5 parts")
     assert studio.expected(waiting) == 500 and studio.expected({**waiting, "parts": 3}) == 500 + 2 * 325
@@ -223,7 +225,7 @@ def test_stop_and_again(area, monkeypatch):
         return await render(body, cancel, report)
     monkeypatch.setattr(studio, "render_media", slow)
     ordered = order(area, length=2, seed=5)
-    assert wait_for(lambda: listed(area)["videos"][0]["percent"] == 25, 5)
+    assert wait_for(lambda: listed(area)["videos"][0]["percent"] == 12, 5)  # one of four steps, and after them the pictures are made
     assert area.delete(f"{videos.ENDPOINT}/{ordered['id']}").status_code == 409
     area.post(f"{videos.ENDPOINT}/{ordered['id']}/stop")
     one(area, ordered["id"], "stopped")

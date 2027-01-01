@@ -285,6 +285,7 @@ def command(backend, item, body, folder, entry=None, model_root=None, styles=(),
         if body.image:
             start = image_tools.read_photo(base64.b64decode(body.image, validate=True), 2048, still=True)
             start = ImageOps.fit(wan_clips.straight(start), (width, height))
+            start.save(folder / "picture.png")
             wan_clips.start_picture(start, crossed).save(folder / "start.png")
             # Full denoising generates from noise and ignores the Wan canvas.
             argv.extend(["--image", str(folder / "start.png"), "--strength", str(body.strength)])
@@ -887,7 +888,7 @@ def register(app, studio):
                 right = False
                 if order:
                     output, right = await asyncio.to_thread(wan_clips.mend, output, Path(work) / "mended.mp4", order,
-                                                            Path(work) / "start.png" if body.image else None)
+                                                            Path(work) / "picture.png" if body.image else None)
                 if not video:
                     checked = Path(work) / "checked.png"
                     await asyncio.to_thread(engine._finalize_png, output, checked, *dims)

@@ -15,7 +15,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 ### Fixed
 - **Clips on slower Macs** were stopped after 30 minutes for each part, so longer or larger ones could never be finished. The limit is now 6 hours for each part.
 - **Going on from a 4K video** or a very detailed picture failed each time, without a reason.
-- **The time left of a clip** is right more often: the first part takes longer on a Mac than the others, waiting does not count, and on Windows and Linux your own clips count instead of a guess. While a clip waits between two parts, the page says why.
+- **The time left of a clip** is right more often: the first part takes longer on a Mac than the others, waiting does not count, and on Windows and Linux your own clips count instead of a guess. While a clip waits between two parts, the page says why. Near the end the time no longer counts up.
+- **Longer clips on a Mac** jumped where two parts meet, because the model draws the picture it begins with anew. The new details now come bit by bit, and a clip from your picture begins with exactly that picture.
 - **Closing the app on Windows or Linux** while a video is being made now asks first, as on a Mac.
 - **A full disk** no longer ends the list of videos or keeps Studio from quitting. The computer stays awake while a film from pictures is made.
 - **Dictating and writing down recordings on Windows and Linux**, and with Whisper Tiny on a Mac, left out the end of short or fast sentences without a word about it. Whisper Tiny also skipped whole sentences when somebody spoke fast; Studio notices that now and reads the place again.
