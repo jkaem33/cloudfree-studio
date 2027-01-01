@@ -107,10 +107,10 @@ def test_document_errors_in_both_languages(english):
         extract("setup.exe", b"MZ")
     assert err.value.status == 415 and err.value.key == "docs.unsupported"
     assert err.value.detail == (
-        "Cloudfree Studio can attach PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), text, tables (CSV) and code. "
-        "Other formats do not work."
+        "Cloudfree Studio can attach PDF, Word (.docx, .doc), Excel (.xlsx), PowerPoint (.pptx), LibreOffice (.odt, .ods, .odp), "
+        "RTF, text, tables (CSV) and code. Another file often works as a PDF: open it in its program and save it as a PDF."
     )
-    with i18n.use_lang("de"), pytest.raises(DocumentError, match="Andere Formate gehen nicht"):
+    with i18n.use_lang("de"), pytest.raises(DocumentError, match="Eine andere Datei geht oft als PDF"):
         extract("setup.exe", b"MZ")
     with pytest.raises(DocumentError, match="The file is empty"):
         extract("a.txt", b"")
@@ -244,7 +244,7 @@ def test_assistant_errors_in_the_request_language(client):
     r = client.post(f"/api/chats/{chat['id']}/summarize", headers={"X-Cloudfree-Lang": "de"})
     assert r.json()["detail"] == "Hier gibt es noch nichts zusammenzufassen."
     r = client.post("/api/dokumente", params={"name": "a.exe"}, content=b"MZ", headers={"X-Cloudfree-Lang": "en"})
-    assert r.status_code == 415 and "Other formats do not work" in r.json()["detail"]
+    assert r.status_code == 415 and "Another file often works as a PDF" in r.json()["detail"]
     # the chat list shows the untouched default title in the request language
     titles = {c["id"]: c["title"] for c in client.get("/api/chats", headers={"X-Cloudfree-Lang": "en"}).json()}
     assert titles[chat["id"]] == "New chat"
