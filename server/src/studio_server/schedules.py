@@ -56,6 +56,8 @@ i18n.register({
                       "en": "The time of this workflow is over. “Run now” still runs it."},
     "schedule.no_files": {"de": "Im Enterprise-Modus liest und schreibt ein Ablauf keine Ordner.",
                           "en": "In Enterprise mode, a workflow reads and writes no folders."},
+    "schedule.reads": {"de": "Dieser Ablauf liest bei jedem Lauf neu, was im Ordner {folder} liegt. Das kann erst ein neueres Studio.",
+                       "en": "This workflow reads what is in the folder {folder} anew at every run. Only a newer Studio can do that."},
     "schedule.no_model": {"de": "Das Modell für diesen Ablauf ist nicht mehr installiert. Wähl mit „Ändern“ ein anderes.",
                           "en": "The model for this workflow is no longer installed. Choose another one with “Change”."},
     "schedule.no_step": {"de": "Die Vorlage in Schritt {n} nennt Schritt {step}, aber davor gibt es keinen solchen Schritt.",
@@ -77,6 +79,8 @@ IDLE_SECONDS = 15  # between two looks at what is due
 # What a row holds only while it runs, is due by hand or will be tried again
 RUN_KEYS = ("manual", "by_hand", "started", "file", "tries", "hand_tries")
 FOLDERS = ("watch", "read", "save")
+# What starts a run. For Studio 4.0.1, which knows no `read`, it stands aside in the file (`to_disk`)
+STARTS = ("enabled", "manual")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _LAST_MOMENT = 253_402_300_799  # the year 9999: no clock and no page knows a later one
 _RUN = {**dict.fromkeys(("text", "form", "model", "error", "file", "saved", "save_error"), str),
@@ -327,18 +331,34 @@ def shown(row):
 
 def at_rest(row):
     """Off, and nothing left of a run: this row starts only after the person switched it on."""
-    return {**{key: value for key, value in row.items() if key not in RUN_KEYS}, "enabled": False}
+    return {**{key: value for key, value in row.items() if key not in (*RUN_KEYS, "held")}, "enabled": False}
+
+
+def to_disk(row, folder):
+    """Studio 4.0.1 would call a row without a text damaged and advise to remove it. Instead it finds one that is paused, with
+    a text that says what the schedule does."""
+    return {**{key: value for key, value in row.items() if key not in STARTS}, "enabled": False,
+            "text": i18n.msg("schedule.reads", folder=folder), "held": {key: row[key] for key in STARTS if key in row}}
+
+
+def from_disk(row):
+    if not isinstance(row, dict) or not row.get("read"):
+        return row
+    held = row.get("held")
+    return {**{key: value for key, value in row.items() if key != "held"}, "text": "",
+            **{key: held[key] for key in STARTS if isinstance(held, dict) and key in held}}
 
 
 def checked(row):
     """The row as it is, or a switched-off stand-in that keeps the damaged entry for the person."""
+    row = from_disk(row)
     if sound(row):
         return row
     kept, uid = row, None
     name = row.get("name") if isinstance(row, dict) else None
     if isinstance(row, dict) and "damaged" in row and row.get("enabled") is False:
         # Already a stand-in. An older Studio makes one of an entry it does not know (a time of day, a folder)
-        kept = row["damaged"]
+        kept = from_disk(row["damaged"])
         if sound(kept):
             return at_rest(kept)
         uid = row["id"] if isinstance(row.get("id"), str) and _ID.fullmatch(row["id"]) else None
@@ -383,7 +403,8 @@ class Schedules:
         return [checked(row) for row in data or []]
 
     def save(self, data):
-        write_json(self.path, data, mode=0o600)
+        write_json(self.path, [to_disk(row, self.rules(row, "read").display(Path(row["read"]["folder"]))) if row.get("read") else row
+                               for row in data], mode=0o600)
 
     def view(self):
         now = time.time()

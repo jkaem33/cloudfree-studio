@@ -1,5 +1,6 @@
 """Schedules at a time of day, once, by hand, for new files, and results saved as files."""
 import asyncio
+import json
 import os
 import sys
 import time
@@ -549,6 +550,30 @@ def test_a_run_reads_one_chosen_file_anew(client, tasks, home):
     change(tasks, uid, next=time.time() - 1)
     tick(client, tasks)
     assert "list.txt" in view(client, uid)["history"][0]["error"] and len(calls) == 2
+
+
+def test_a_schedule_that_reads_files_is_a_paused_one_for_the_version_before(client, tasks, home):
+    answers(tasks, {"text": "x"})
+    (home / "In" / "a.txt").write_text("Monday")
+    uid = add(client, tasks, text="", read={"folder": str(home / "In")})
+    client.post(f"{PATH}/{uid}/run")
+    stored = json.loads(tasks.path.read_text())[0]
+    # 4.0.1 takes a row only with a text, and runs what is on or was started by hand
+    assert stored["enabled"] is False and "manual" not in stored and "~/In" in stored["text"]
+    row = view(client, uid)
+    assert row["enabled"] is True and row["manual"] and row["text"] == "" and "held" not in row
+    tick(client, tasks)
+    assert view(client, uid)["history"][0]["read"] == ["a.txt"]
+    client.post(f"{PATH}/{uid}/pause")
+    assert view(client, uid)["enabled"] is False
+    client.post(f"{PATH}/{uid}/resume")
+    # an even older one wraps it, and a backup that comes back switches it off
+    stored = json.loads(tasks.path.read_text())[0]
+    assert stored["held"] == {"enabled": True}
+    for other in ({"id": "s", "name": "n", "enabled": False, "damaged": stored}, schedules.at_rest(stored)):
+        tasks.path.write_text(json.dumps([other]))
+        row = view(client, uid)
+        assert row["enabled"] is False and row["text"] == "" and row["read"]["folder"] == str(home / "In") and "damaged" not in row
 
 
 def test_one_file_that_is_too_large_does_not_end_the_run(client, tasks, home, monkeypatch):
