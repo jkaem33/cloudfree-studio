@@ -3,6 +3,7 @@ start never stops. What cannot be read stays where it is."""
 import json
 import logging
 import os
+import re
 import time
 
 import pytest
@@ -195,7 +196,7 @@ def test_what_stands_before_the_damage_can_be_read(tmp_path):
     assert storage.readable_part(path.read_bytes()) == [{"n": 1}]
     write_json(path, whole)
     raw = path.read_bytes()
-    assert storage.readable_part(raw.replace(b"{\n      \"n\": 2", b"\0\0\0\0")) == {"a": 1, "list": whole["list"][:1]}
+    assert storage.readable_part(re.sub(rb'\{\s+"n": 2', lambda _: bytes(4), raw)) == {"a": 1, "list": whole["list"][:1]}
     assert storage.readable_part(raw + raw) == whole
     for nothing in (b"", b"{", b"\0" * 40, DEEP.encode(), b'{"a": 1, "b'):
         assert storage.readable_part(nothing) in (None, {})
