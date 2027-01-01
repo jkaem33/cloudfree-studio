@@ -81,7 +81,7 @@ export interface Job {
   projekt_id?: string | null
   projekt_stil?: string | null
   nachtschicht_id?: string | null
-  /** "Again": the failed or cancelled job this one replaces. */
+  /** "Try again": the failed or cancelled job this one replaces. */
   retry_of?: string | null
   vorlage?: { id: string; rolle: 'ausgang' | 'referenz'; staerke?: number | null } | null
   figuren?: string[] | null

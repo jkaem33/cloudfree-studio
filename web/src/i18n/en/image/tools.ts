@@ -8,6 +8,7 @@ export const tools = {
     withMetaHint: 'for you',
     withoutMeta: 'Only the picture',
     withoutMetaHint: 'for sharing',
+    tooMany: 'A ZIP file holds at most {max} pictures, {count} are chosen. Choose fewer, or save all of them under Operations › Export.',
   },
   upscale: {
     queued: '{sheet} is getting {factor}× as large',

@@ -17,15 +17,24 @@ import { upscaleProblem } from '../lib/platform'
 
 /* ---------- download (with or without metadata) and upscale ---------- */
 
+/** More do not fit in the address of the ZIP (export.py). */
+const ZIP_IMAGES = 2000
+
 /** One picture as it is, several as a ZIP. */
-export function downloadImages(ids: string[], details: boolean) {
-  downloadLink(ids.length > 1 ? imagesZipUrl(ids, details, getLang()) : downloadUrl({ id: ids[0] }, details))
+export function useDownloadImages() {
+  const t = useT()
+  const toast = useToast()
+  return (ids: string[], details: boolean) => {
+    if (ids.length > ZIP_IMAGES) toast(t('image.tools.download.tooMany', { max: ZIP_IMAGES, count: ids.length }), 'error')
+    else downloadLink(ids.length > 1 ? imagesZipUrl(ids, details, getLang()) : downloadUrl({ id: ids[0] }, details))
+  }
 }
 
 /** Upward from the bar of the chosen pictures (`className`), down in the viewer. */
 export function DownloadMenu({ ids, className }: { ids: string[]; className?: string }) {
   const t = useT()
-  const go = (details: boolean) => downloadImages(ids, details)
+  const download = useDownloadImages()
+  const go = (details: boolean) => download(ids, details)
   return (
     <MenuButton
       label={t('image.tools.download.label')}

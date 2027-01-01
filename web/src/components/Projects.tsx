@@ -9,7 +9,7 @@ import { useUnsaved } from '../lib/unsaved'
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { sourcesApi } from '../api/sources'
 import { ProjectFolders, useProjectNotes } from './ProjectFolders'
-import { ErrorNote, IconButton, Spinner, cx, useToast, useToastHost } from './ui'
+import { ErrorNote, IconButton, Spinner, cx, keepFocus, useToast, useToastHost } from './ui'
 import { t, useT } from '../i18n'
 
 /* ---------- list of projects (server), one for the whole page, reloaded on server events ---------- */
@@ -452,6 +452,7 @@ export function ProjektPicker({
   imageIds,
   onClose,
   onDone,
+  next,
 }: {
   open: boolean
   title: string
@@ -461,6 +462,8 @@ export function ProjektPicker({
   imageIds?: string[]
   onClose: () => void
   onDone?: (projektId: string | null) => void
+  /** Where the focus goes when the button that opened the dialog is gone after the move. */
+  next?: () => HTMLElement | null
 }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
@@ -490,6 +493,7 @@ export function ProjektPicker({
   const unchanged = choice === null || (current !== undefined && choice === (current ?? ''))
   const save = async () => {
     if (unchanged) return
+    const back = keepFocus(() => next?.())
     setBusy(true)
     setError(null)
     const target = choice || null
@@ -513,6 +517,7 @@ export function ProjektPicker({
       setError(errorText(err))
     } finally {
       setBusy(false)
+      back()
     }
   }
 

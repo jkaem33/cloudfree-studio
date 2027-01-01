@@ -27,7 +27,7 @@ import {
 } from '../lib/format'
 import { groupBy } from '../lib/groupBy'
 import { promptLang } from '../lib/promptTools'
-import { ConfirmDialog, IconButton, Spinner, copyText, cx, isMac, undoHint, useNow, useToast } from './ui'
+import { ConfirmDialog, IconButton, Spinner, copyText, cx, isMac, keepFocus, undoHint, useNow, useToast } from './ui'
 import { t, useT } from '../i18n'
 
 /** Active jobs split into running (incl. model handoff) and waiting, in queue order. */
@@ -78,14 +78,18 @@ function useUndoCancel() {
     })
 }
 
+/** Where the focus goes when the button of a picture in the queue has gone with it. */
+const queueFocus = () => document.querySelector<HTMLElement>('.queue-head__title') ?? document.querySelector<HTMLElement>('.images .pane-head__title')
+
 /** From here on a running job asks before it is cancelled. */
 const LONG_RUN_SECONDS = 120
 
 /**
- * Cancel for waiting and running jobs. A waiting job and a short run go at once; a run of
- * minutes asks first, because it may already hold minutes of work.
+ * Cancel for waiting and running jobs, the same in the queue and in the chat. A waiting job and a short
+ * run go at once; a run of minutes asks first (`question`), because it may already hold minutes of work.
+ * `next`: where the focus goes when the button is gone.
  */
-export function CancelJob({ job, className }: { job: Job; className?: string }) {
+export function useCancelJob(job: Pick<Job, 'id' | 'sheet'> & Partial<Pick<Job, 'state' | 'expected_seconds'>>, next: () => HTMLElement | null | undefined) {
   const t = useT()
   const { cancelJob } = useStudio()
   const toast = useToast()
@@ -93,11 +97,12 @@ export function CancelJob({ job, className }: { job: Job; className?: string }) 
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const running = job.state !== 'wartet'
+  const running = !!job.state && job.state !== 'wartet'
   // another model or a slow computer: minutes of work are not lost to one stray click
   const needsConfirm = running && (job.expected_seconds ?? 0) >= LONG_RUN_SECONDS
 
   const run = async () => {
+    const back = keepFocus(next)
     setBusy(true)
     setError(null)
     try {
@@ -118,39 +123,40 @@ export function CancelJob({ job, className }: { job: Job; className?: string }) 
       else toast(text, 'error')
     } finally {
       setBusy(false)
+      back()
     }
   }
 
-  const label = t('image.jobs.cancel.label', { sheet: job.sheet })
+  const question = needsConfirm && (
+    <ConfirmDialog
+      open={confirm}
+      title={t('image.jobs.cancel.title', { sheet: job.sheet })}
+      confirmLabel={t('image.jobs.cancel.confirm')}
+      cancelLabel={t('image.jobs.cancel.keep')}
+      danger
+      busy={busy}
+      error={error}
+      onCancel={() => {
+        setConfirm(false)
+        setError(null)
+      }}
+      onConfirm={run}
+    >
+      {t('image.jobs.cancel.text')}
+    </ConfirmDialog>
+  )
+  return { cancel: () => (needsConfirm ? setConfirm(true) : void run()), cancelling: busy, question }
+}
+
+export function CancelJob({ job, className }: { job: Job; className?: string }) {
+  const t = useT()
+  const { cancel, cancelling, question } = useCancelJob(job, queueFocus)
   return (
     <>
-      <IconButton
-        label={label}
-        size="sm"
-        className={className}
-        disabled={busy}
-        onClick={() => (needsConfirm ? setConfirm(true) : run())}
-      >
-        {busy && !confirm ? <Spinner size={14} /> : <X width={15} height={15} aria-hidden />}
+      <IconButton label={t('image.jobs.cancel.label', { sheet: job.sheet })} size="sm" className={className} disabled={cancelling} onClick={cancel}>
+        {cancelling && !question ? <Spinner size={14} /> : <X width={15} height={15} aria-hidden />}
       </IconButton>
-      {needsConfirm && (
-        <ConfirmDialog
-          open={confirm}
-          title={t('image.jobs.cancel.title', { sheet: job.sheet })}
-          confirmLabel={t('image.jobs.cancel.confirm')}
-          cancelLabel={t('image.jobs.cancel.keep')}
-          danger
-          busy={busy}
-          error={error}
-          onCancel={() => {
-            setConfirm(false)
-            setError(null)
-          }}
-          onConfirm={run}
-        >
-          {t('image.jobs.cancel.text')}
-        </ConfirmDialog>
-      )}
+      {question}
     </>
   )
 }
@@ -299,12 +305,12 @@ export function QueuePauseButton({ compact }: { compact?: boolean }) {
 }
 
 /** "Cancel all" for the waiting pictures; the running one goes on. */
-function CancelWaiting({ ids, running }: { ids: string[]; running: boolean }) {
+function CancelWaiting({ jobs, running }: { jobs: Job[]; running: boolean }) {
   const t = useT()
   const { cancelJobs } = useStudio()
   const undo = useUndoCancel()
   /** What the question was about: a picture ordered or started meanwhile changes nothing. */
-  const [asked, setAsked] = useState<string[] | null>(null)
+  const [asked, setAsked] = useState<Job[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const close = () => {
@@ -312,9 +318,10 @@ function CancelWaiting({ ids, running }: { ids: string[]; running: boolean }) {
     setError(null)
   }
   const count = asked?.length ?? 0
+  const atNight = asked?.filter((j) => j.nachtschicht_id).length ?? 0
   return (
     <>
-      <button type="button" className="btn btn--ghost btn--xs queue-head__pause" onClick={() => setAsked(ids)}>
+      <button type="button" className="btn btn--ghost btn--xs queue-head__pause" onClick={() => setAsked(jobs)}>
         <X width={14} height={14} aria-hidden />
         {t('image.jobs.cancelAll.button')}
       </button>
@@ -328,20 +335,23 @@ function CancelWaiting({ ids, running }: { ids: string[]; running: boolean }) {
         error={error}
         onCancel={close}
         onConfirm={async () => {
+          const back = keepFocus(queueFocus)
           setBusy(true)
           setError(null)
           try {
-            const gone = await cancelJobs(asked ?? [])
+            const gone = await cancelJobs((asked ?? []).map((j) => j.id))
             close()
             if (gone.length) undo(t('image.jobs.cancelAll.done', { count: gone.length, hint: undoHint() }), gone)
           } catch (err) {
             setError(t('image.jobs.cancel.failed', { error: errorText(err) }))
           } finally {
             setBusy(false)
+            back()
           }
         }}
       >
         {t(running ? 'image.jobs.cancelAll.textRunning' : 'image.jobs.cancelAll.text')}
+        {atNight > 0 && ` ${t('image.jobs.cancelAll.nightShift', { count: atNight })}`}
       </ConfirmDialog>
     </>
   )
@@ -536,7 +546,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
   const movable = shown.filter((w) => !w.tracked.job.spaeter && !w.tracked.optimistic)
   const movableIds = movable.map((w) => w.tracked.job.id)
   const canDrag = movable.length > 1
-  const cancellable = waiting.filter((w) => !w.tracked.optimistic).map((w) => w.tracked.job.id)
+  const cancellable = waiting.filter((w) => !w.tracked.optimistic).map((w) => w.tracked.job)
 
   // after a keyboard move the row is re-inserted: keep focus on its grip
   useEffect(() => {
@@ -664,7 +674,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
   return (
     <div className={cx('queue', (paused || held) && 'is-paused')}>
       <div className="queue-head">
-        <h3 className="queue-head__title">{t('image.jobs.queue.title')}</h3>
+        <h3 className="queue-head__title" tabIndex={-1}>{t('image.jobs.queue.title')}</h3>
         <span className="queue-head__eta">
           {paused
             ? running.length ? t('image.jobs.queue.paused') : t('image.jobs.side.paused')
@@ -673,7 +683,7 @@ export function QueueBlock({ waiting, open, onToggle }: { waiting: QueueEntry[];
               ? t('image.jobs.queue.allDoneAt', { time: clockAt(allIn, now) })
               : null}
         </span>
-        {cancellable.length > 1 && <CancelWaiting ids={cancellable} running={running.length > 0} />}
+        {cancellable.length > 1 && <CancelWaiting jobs={cancellable} running={running.length > 0} />}
         <QueuePauseButton />
       </div>
       <ol className={cx('feed__queue', dragging && 'is-dragging')} aria-label={t('image.jobs.queue.title')} ref={listRef}>
@@ -786,7 +796,7 @@ function QueueMore({ count, total, open, onToggle }: { count: number; total: num
 }
 
 /**
- * Failed pictures: which ones, why, and "Again". Pictures that failed for the same reason share one
+ * Failed pictures: which ones, why, and "Try again". Pictures that failed for the same reason share one
  * card, which is as high as its text and never sits between the pictures of the grid.
  */
 export function FailedCard({ jobs, onDismiss }: { jobs: Job[]; onDismiss: (ids: string[]) => void }) {
@@ -794,6 +804,9 @@ export function FailedCard({ jobs, onDismiss }: { jobs: Job[]; onDismiss: (ids: 
   const { retryJob } = useStudio()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
+  const card = useRef<HTMLDivElement>(null)
+  /** What is left of the card, or the queue its pictures are in again. */
+  const next = () => card.current?.querySelector<HTMLElement>('.failed__foot button') ?? queueFocus()
   const [first] = jobs
   const message = first.error || t('image.jobs.failed.noImage')
   // the server no longer renders an image a second time as a "final" (old jobs only)
@@ -803,6 +816,7 @@ export function FailedCard({ jobs, onDismiss }: { jobs: Job[]; onDismiss: (ids: 
   const title = jobs.length > 1 ? t('image.jobs.failed.many', { count: jobs.length }) : t('image.jobs.failed.label', { sheet: first.sheet })
 
   const retry = async (list: Job[]) => {
+    const back = keepFocus(next)
     setBusy(true)
     const done: Job[] = []
     try {
@@ -817,11 +831,12 @@ export function FailedCard({ jobs, onDismiss }: { jobs: Job[]; onDismiss: (ids: 
       setBusy(false)
       if (done.length === 1) toast(t('image.jobs.failed.requeued', { sheet: done[0].sheet }))
       else if (done.length) toast(t('image.jobs.failed.requeuedMany', { count: done.length }))
+      back()
     }
   }
 
   return (
-    <div className="failed" role="group" aria-label={title}>
+    <div className="failed" role="group" aria-label={title} ref={card}>
       <div className="failed__top">
         <span className="tile__failed-icon" aria-hidden>
           <CircleAlert width={15} height={15} />
@@ -830,7 +845,11 @@ export function FailedCard({ jobs, onDismiss }: { jobs: Job[]; onDismiss: (ids: 
         <IconButton
           label={jobs.length > 1 ? t('image.jobs.failed.hideMany') : t('image.jobs.failed.hide', { sheet: first.sheet })}
           size="sm"
-          onClick={() => onDismiss(jobs.map((j) => j.id))}
+          onClick={() => {
+            const back = keepFocus(next)
+            onDismiss(jobs.map((j) => j.id))
+            back()
+          }}
           className="tile__dismiss"
         >
           <X width={15} height={15} aria-hidden />

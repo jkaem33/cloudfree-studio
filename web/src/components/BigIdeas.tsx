@@ -33,8 +33,9 @@ import { useUnsaved } from '../lib/unsaved'
 import { SIZES, approx, chatDate, expectedSeconds, integer, jobProgress, modelOf, namesPhoto, progressLine, remainingLine } from '../lib/format'
 import { MenuButton, type MenuEntry } from './ChatExtras'
 import { PhotoModel, useFiguren } from './ImageExtras'
+import { useCancelJob } from './Jobs'
 import { StartExamples, StartMissing, StartSteps } from './Starts'
-import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, useCopyAllowed, useNow, useToast } from './ui'
+import { ConfirmDialog, ErrorNote, IconButton, Segmented, Spinner, cx, keepFocus, useCopyAllowed, useNow, useToast } from './ui'
 import { t as tr, tDynamic, useT } from '../i18n'
 
 /* ---------- shared: open an image in the viewer from anywhere (App navigates) ---------- */
@@ -50,7 +51,7 @@ function storyboardsChanged(detail?: unknown) {
   window.dispatchEvent(new CustomEvent(STORYBOARD_EVENT, { detail }))
 }
 
-/** Live job (SSE) for a job id, or the one "Again" made of it; without any, what the chat or storyboard stored counts. */
+/** Live job (SSE) for a job id, or the one "Try again" made of it; without any, what the chat or storyboard stored counts. */
 function useLiveJob(jobId: string | null | undefined): {
   job: Job | null
   at: number
@@ -147,8 +148,14 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
   const sheet = job?.sheet ?? a.sheet
   const error = job?.error ?? a.error
   const proposal = state === 'vorschlag'
+  const card = useRef<HTMLElement>(null)
+  const { cancel, cancelling, question } = useCancelJob(
+    { id: job?.id ?? a.job_id ?? '', sheet: sheet ?? t('image.storyboard.chat.image'), state: job?.state, expected_seconds: job?.expected_seconds },
+    () => card.current,
+  )
 
   const act = async (key: string, fn: () => Promise<unknown>, done?: string) => {
+    const back = keepFocus(() => card.current)
     setBusy(key)
     try {
       await fn()
@@ -157,6 +164,7 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
       toast(errorText(err), 'error')
     } finally {
       setBusy(null)
+      back()
     }
   }
   const decide = (aktion: 'bestellen' | 'verwerfen' | 'erneut') =>
@@ -254,7 +262,7 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
 
   const active = !!state && ACTIVE.has(state)
   return (
-    <figure className={cx('auftrag', active && 'is-active', (proposal || state === 'verworfen') && 'is-proposal')}>
+    <figure ref={card} tabIndex={-1} className={cx('auftrag', active && 'is-active', (proposal || state === 'verworfen') && 'is-proposal')}>
       <div className="auftrag__frame" style={{ aspectRatio: `${w} / ${h}` } as CSSProperties}>
         {body}
       </div>
@@ -317,12 +325,7 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
             </>
           )}
           {active && a.job_id && (
-            <button
-              type="button"
-              className="btn btn--ghost btn--xs"
-              disabled={busy === 'cancel'}
-              onClick={() => act('cancel', () => studio.cancelJob(job?.id ?? (a.job_id as string)))}
-            >
+            <button type="button" className="btn btn--ghost btn--xs" disabled={cancelling} onClick={cancel}>
               {t('image.storyboard.chat.cancel')}
             </button>
           )}
@@ -334,6 +337,7 @@ function AuftragCard({ a: given, chatId, messageId, index }: { a: ChatAuftrag; c
           )}
         </span>
       </figcaption>
+      {question}
     </figure>
   )
 }
@@ -995,14 +999,19 @@ function StoryboardView({ sb, onChange, reload, onPrint }: {
   }, [sb])
   const phase = usePlanning(sb, reload)
   const now = useNow(planning, 1000)
-  // the shot list saves 700 ms after typing; "rendern" first saves what is still pending
+  // the shot list saves 700 ms after typing: what still waits is saved first, for the pictures as for the print
   const flushRef = useRef<(() => Promise<boolean>) | null>(null)
+  const saved = async () => {
+    if (await (flushRef.current?.() ?? true)) return true
+    toast(t('image.storyboard.render.saveFirst'), 'error')
+    return false
+  }
+  const title = useRef<HTMLParagraphElement>(null)
   const make: MakePictures = async (shots, fresh = false) => {
+    const scene = document.activeElement?.closest<HTMLElement>('.sb-tile, .sb-shot')
+    const back = keepFocus(() => (scene?.isConnected ? scene : title.current))
     try {
-      if (!(await (flushRef.current?.() ?? true))) {
-        toast(t('image.storyboard.render.saveFirst'), 'error')
-        return false
-      }
+      if (!(await saved())) return false
       const res = await api.renderStoryboard(sb.id, shots ? { shot_ids: shots.map((s) => s.id), neuer_seed: fresh } : {})
       onChange(res.storyboard)
       storyboardsChanged()
@@ -1011,6 +1020,8 @@ function StoryboardView({ sb, onChange, reload, onPrint }: {
     } catch (err) {
       toast(errorText(err), 'error')
       return false
+    } finally {
+      back()
     }
   }
   const startedAt = useRef(Date.now())
@@ -1109,7 +1120,8 @@ function StoryboardView({ sb, onChange, reload, onPrint }: {
         make={make}
         inSheet={tab === 'bogen'}
         onRendered={() => setTab('bogen')}
-        onPrint={onPrint}
+        onPrint={() => void saved().then((ok) => ok && onPrint())}
+        titleRef={title}
       />
       <div className="sb-tabs">
         <Segmented
@@ -1167,13 +1179,14 @@ function Outdated({ shot, make }: { shot: StoryboardShot; make: MakePictures }) 
   )
 }
 
-function RenderBar({ sb, make, inSheet, onRendered, onPrint }: {
+function RenderBar({ sb, make, inSheet, onRendered, onPrint, titleRef }: {
   sb: Storyboard
   make: MakePictures
   /** The pictures are in view, with their round arrow. */
   inSheet: boolean
   onRendered: () => void
   onPrint: () => void
+  titleRef: React.Ref<HTMLParagraphElement>
 }) {
   const t = useT()
   const mayPrint = useCopyAllowed()
@@ -1201,7 +1214,7 @@ function RenderBar({ sb, make, inSheet, onRendered, onPrint }: {
   return (
     <div className="sb-render">
       <div className="sb-render__text">
-        <p className="sb-render__title">
+        <p className="sb-render__title" ref={titleRef} tabIndex={-1}>
           {running > 0
             ? t('image.storyboard.render.progress', { done, all, running })
             : done === all
@@ -1419,7 +1432,7 @@ function ShotEditor({
         {drafts.map((d, i) => {
           const shot = d.id ? byId.get(d.id) : undefined
           return (
-            <li key={d.key} className="sb-shot">
+            <li key={d.key} className="sb-shot" tabIndex={-1}>
               <div className="sb-shot__thumb" style={{ aspectRatio: `${sb.width} / ${sb.height}` }}>
                 {shot?.image ? (
                   <button
@@ -1609,7 +1622,7 @@ function SheetTile({ sb, shot, make }: { sb: Storyboard; shot: StoryboardShot; m
   const descId = useId()
   return (
     // named by title and description only: the button inside the caption is not part of the name
-    <figure className="sb-tile" aria-labelledby={titleId} aria-describedby={shot.beschreibung ? descId : undefined}>
+    <figure className="sb-tile" tabIndex={-1} aria-labelledby={titleId} aria-describedby={shot.beschreibung ? descId : undefined}>
       <div className="sb-tile__frame" style={{ aspectRatio: `${sb.width} / ${sb.height}` }}>
         {body}
         {!unrendered && (

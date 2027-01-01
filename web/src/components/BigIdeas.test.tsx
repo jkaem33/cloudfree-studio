@@ -76,7 +76,7 @@ it('a failed card shows the picture that was made again, here or in the gallery'
   const again = { job_id: 'two', sheet: 'B-0002', prompt: 'a fox', format: 'quer', state: 'wartet' } as ChatAuftrag
   const decide = vi.spyOn(api, 'decideChatAuftrag').mockResolvedValue({ auftrag: again })
   await show(card({ state: 'fehler', error: 'no memory' }))
-  await press('Again')
+  await press('Try again')
   expect(decide).toHaveBeenCalledWith('c', { message_id: 'm', index: 0, aktion: 'erneut' })
   expect(host.textContent).toContain('B-0002')
   expect(host.textContent).not.toContain('no memory')
@@ -86,6 +86,29 @@ it('a failed card shows the picture that was made again, here or in the gallery'
   await show(card({ state: 'fehler', error: 'no memory' }))
   expect(host.textContent).toContain('B-0003')
   expect(host.textContent).not.toContain('no memory')
+})
+
+it('"Cancel" on a card can be undone, and the focus stays on the card when its buttons change', async () => {
+  const waits = [job({ id: 'one', state: 'wartet' })]
+  const cancelled = [job({ id: 'one', state: 'abgebrochen' })]
+  const restoreJobs = vi.fn(async () => {})
+  const cancelJob = vi.fn(async () => { set({ jobs: cancelled, restoreJobs }); await show(card({})); return cancelled[0].job })
+  set({ jobs: waits, cancelJob, restoreJobs })
+  await show(card({}))
+  button('Cancel')!.focus()
+  await press('Cancel')
+  expect(cancelJob).toHaveBeenCalledWith('one')
+  await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('.auftrag')))
+  await press('Undo')
+  expect(restoreJobs).toHaveBeenCalledWith(['one'])
+  // a run of minutes asks first, as in the queue
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  set({ jobs: [job({ id: 'one', state: 'druckt', expected_seconds: 300 })], cancelJob, restoreJobs })
+  await show(card({}))
+  await press('Cancel')
+  expect(cancelJob).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('dialog[open]')!.textContent).toContain('Cancel B-0001?')
 })
 
 /* ---------- storyboards ---------- */
@@ -140,4 +163,27 @@ it('prints the story: its title, then each scene with its picture and its words'
   const book = document.querySelector('.sb-book')!
   expect(book.querySelector('h1')!.textContent).toBe('The fox')
   expect([...book.querySelectorAll('.sb-book__page')].map((p) => [p.querySelector('img')?.getAttribute('src') ?? null, p.textContent])).toEqual([['/media/i1.png', 'Scene 1Words 1'], [null, 'Scene 2Words 2']])
+})
+
+it('prints what was just typed, and nothing while a scene has no description', async () => {
+  HTMLImageElement.prototype.decode = async () => {}
+  const print = vi.fn()
+  vi.stubGlobal('print', print)
+  vi.spyOn(api, 'patchStoryboard').mockImplementation(async (_id, body) => board(body.shots!.map((s, i) => ({ ...shots[i], ...s }) as StoryboardShot)))
+  const shots = [shot('1', { job_id: 'one', state: 'fertig', image_id: 'i1', image: image('i1') })]
+  await page(shots)
+  await press('Scenes')
+  const type = (name: string, text: string) => act(async () => {
+    const field = [...host.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('.sb-shot input, .sb-shot textarea')].find((f) => f.className.includes(name))!
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await type('sb-shot__desc', 'Words of now')
+  await press('Print or save as PDF')
+  expect(print).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('.sb-book')!.textContent).toContain('Words of now')
+  await type('sb-shot__prompt', '')
+  await press('Print or save as PDF')
+  expect(print).toHaveBeenCalledTimes(1)
+  expect(document.body.textContent).toContain('Fill it in first.')
 })

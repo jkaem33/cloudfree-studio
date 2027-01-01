@@ -106,7 +106,7 @@ Everything you said and every answer is in the chat as usual, the sound is not s
 
 ### Images from the chat
 
-Ask for a picture, for example "Paint me the workshop at night". The model orders the image, and a card shows the job and then the picture. At most 4 images per answer are ordered. If there is no image model yet, the card says so and leads to the models; the image waits as a suggestion until you have one. If an image fails, **Again** on the card makes it once more in the same place. If the queue is paused, **Resume** on the card lets it go on. If a photo, a document or something from your folders is in the chat, the card is only a suggestion until you click **Order image**. Settings › **How the chat answers** › **Images in the chat** turns this off.
+Ask for a picture, for example "Paint me the workshop at night". The model orders the image, and a card shows the job and then the picture. At most 4 images per answer are ordered. If there is no image model yet, the card says so and leads to the models; the image waits as a suggestion until you have one. If an image fails, **Try again** on the card makes it once more in the same place. If the queue is paused, **Resume** on the card lets it go on. If a photo, a document or something from your folders is in the chat, the card is only a suggestion until you click **Order image**. Settings › **How the chat answers** › **Images in the chat** turns this off.
 
 ## Knowledge from your folders
 
@@ -177,7 +177,7 @@ Changing works well for lettering and single objects, poorly for light and time 
 
 Search finds your descriptions, image numbers such as B-0012, characters and the descriptions Studio wrote. With the helper model, Studio describes images while idle (Settings › Knowledge › **Describe images**). On a PC the helper is the chat model Qwen3.5 4B (GGUF); it is not yet tested on real PC hardware.
 
-⌘-click selects several images, ⇧-click a range. The bar that appears then moves them to a project or to the Trash, marks them as favorites, saves them together as a ZIP (**Download**), or opens a new film with them (**Make a film from them**).
+⌘-click selects several images, ⇧-click a range. The bar that appears then moves them to a project or to the Trash, marks them as favorites, saves up to 2,000 of them together as a ZIP (**Download**), or opens a new film with them (**Make a film from them**).
 
 Give a picture one to five **stars** in the viewer. They stand on the picture in the gallery, and the star beside the search shows only pictures with, for example, four stars or more.
 
@@ -185,7 +185,7 @@ A deleted image goes to Studio's **Trash** with **Undo**. There you restore it, 
 
 ### Queue
 
-Jobs run one after another. Drag them to change the order, or **Pause** the queue: the running job finishes. The × takes a waiting image out, **Cancel all** every waiting one after a question, and **Undo** puts them back in their places. The times follow what the last pictures really took. The moon symbol means **Create later**: on power, when nothing else waits, with a pause to cool down. Images that failed for the same reason share one card with their descriptions; **All again** makes all of them once more. While an image renders, the chat model is not loaded; your message waits and starts afterwards.
+Jobs run one after another. Drag them to change the order, or **Pause** the queue: the running job finishes. The × takes a waiting image out, **Cancel all** every waiting one after a question, and **Undo** puts them back in their places; a night shift then goes on, too. The times follow what the last pictures of the chosen image model really took. The moon symbol means **Create later**: on power, when nothing else waits, with a pause to cool down. Images that failed for the same reason share one card with their descriptions; **Try all again** makes all of them once more. While an image renders, the chat model is not loaded; your message waits and starts afterwards.
 
 ## Storyboards
 

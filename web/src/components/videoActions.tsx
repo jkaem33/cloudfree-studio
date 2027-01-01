@@ -7,7 +7,7 @@ import { openTool } from '../lib/workspaceTools'
 import { errorText } from '../state/studio'
 import { dropVideo, hasVideo, isWorking, loadVideos, newVideo, putVideo } from '../state/videos'
 import type { MenuEntry } from './ChatExtras'
-import { undoHint, useToast } from './ui'
+import { keepFocus, undoHint, useToast } from './ui'
 
 const ICON = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
 
@@ -28,24 +28,18 @@ export async function videoFile(video: Video, signal?: AbortSignal) {
   return new File([blob], `${video.title || 'Video'}.${video.type === 'video/webm' ? 'webm' : 'mp4'}`, { type: video.type ?? 'video/mp4' })
 }
 
-/**
- * A button that goes away takes the focus with it. Called before that; the answer brings the focus back to the card of
- * this video, or to the one in its place when it is gone. Nothing happens if there was none (WebKit gives a clicked
- * button no focus) or if it is somewhere else by then.
- */
+/** `keepFocus` for a button on the card of this video: back to the card, or to the one in its place when it is gone. */
 export function cardFocus(id: string) {
   const cards = () => [...document.querySelectorAll<HTMLElement>('[data-card]')]
   const order = cards().map((card) => card.dataset.card)
   const at = order.indexOf(id)
-  const nowhere = () => !document.activeElement || document.activeElement === document.body
-  if (at < 0 || nowhere()) return () => {}
-  return () => requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (!nowhere() && !document.activeElement!.closest('[inert]')) return
+  if (at < 0) return () => {}
+  return keepFocus(() => {
     const left = new Map(cards().map((card) => [card.dataset.card, card]))
     const card = left.get([...order.slice(at), ...order.slice(0, at).reverse()].find((one) => left.has(one)))
     const to = ['.video-card__pick', '[aria-haspopup="menu"]', 'button'].map((what) => card?.querySelector<HTMLElement>(what)).find((el) => el)
-    ;(to ?? document.getElementById('video-main'))?.focus({ preventScroll: true })
-  }))
+    return to ?? document.getElementById('video-main')
+  }, false)
 }
 
 /** Everything that can be done with a video, the same in the list, in the player and in the trash. */

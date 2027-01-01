@@ -12,7 +12,7 @@ import { basePrompt } from '../lib/format'
 import { useNameWithKeys } from './ShortcutKeys'
 import { IconButton, Kbd, Spinner, cx, modKey, undoHint, useToast } from './ui'
 import { useT } from '../i18n'
-import { DownloadMenu, downloadImages } from './ViewerTools'
+import { DownloadMenu, useDownloadImages } from './ViewerTools'
 import { newVideo } from '../state/videos'
 
 const ICON = { width: 15, height: 15, strokeWidth: 1.75, 'aria-hidden': true } as const
@@ -126,6 +126,7 @@ export function TileMenu({
   const { deleteImage, restoreImage, toggleFavorite, variantsFromImage, gallery } = studio
   const toast = useToast()
   const bulk = useBulkActions()
+  const downloadImages = useDownloadImages()
   const pop = useRef<HTMLDivElement>(null)
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
   const { img } = target
@@ -340,8 +341,8 @@ export function TileMenu({
           className={cx('menu__item', it.danger && 'menu__item--danger', it.separated && 'menu__item--sep')}
           disabled={it.disabled}
           onClick={() => {
-            // the action decides where focus goes (viewer, composer); otherwise back to the tile
-            onClose(!['open', 'change', 'video', 'film', 'prompt', 'move', 'trash'].includes(it.key))
+            // the action decides where focus goes (viewer, composer); otherwise back to the tile, also for the dialog that opens from it
+            onClose(!['open', 'change', 'video', 'film', 'prompt', 'trash'].includes(it.key))
             void Promise.resolve(it.run()).catch((err) => toast(errorText(err), 'error'))
           }}
         >

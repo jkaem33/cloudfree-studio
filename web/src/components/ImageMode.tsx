@@ -291,7 +291,7 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
             <Menu width={20} height={20} strokeWidth={1.75} aria-hidden />
           </IconButton>
         )}
-        <h1 className="pane-head__title">
+        <h1 className="pane-head__title" tabIndex={-1}>
           {searching ? t(`image.mode.search.${filter}`) : t(`image.mode.filter.${filter}`)}
           {count != null && (count > 0 || narrowed) && (
             <span className="pane-head__count">
@@ -363,6 +363,8 @@ export function ImageMode({ active, filter, stream, onOpenImage, showMenuButton,
         imageIds={moving}
         onClose={() => setMoving([])}
         onDone={clearSelection}
+        // the bar goes with the selection, a picture may leave the project that is open
+        next={() => document.querySelector<HTMLElement>('.feed [data-image-id]') ?? document.querySelector<HTMLElement>('.images .pane-head__title')}
       />
       <p className="sr-only" role="status">
         {selectNote}

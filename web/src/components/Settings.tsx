@@ -140,7 +140,7 @@ export function SettingsPage({
     }
     setTrashAsk({ days, older: null })
     try {
-      const [{ items: images }, { videos }] = await Promise.all([api.trash(), videosApi.trash()])
+      const [images, { videos }] = await Promise.all([api.trash(), videosApi.trash()])
       const cutoff = Date.now() - days * 86400e3
       const old = (since: string | null | undefined) => {
         const at = parseDate(since)

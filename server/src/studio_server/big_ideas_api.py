@@ -231,7 +231,7 @@ class Gross:
 
         `on_job` writes only to the chat that ordered the image; a branch made meanwhile holds
         a copy of the card. The page, the exports and the model all read chats this way. A failed or cancelled
-        card follows the picture that "Again" or "Undo" made of it, wherever that was pressed.
+        card follows the picture that "Try again" or "Undo" made of it, wherever that was pressed.
         """
         for message in chat.get("messages") or []:
             for order in message.get("auftraege") or [] if isinstance(message, dict) else []:

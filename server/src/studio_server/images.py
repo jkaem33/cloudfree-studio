@@ -25,8 +25,6 @@ from .storage import file_time, fitting, mend, name_damaged, now_iso, read_json,
 
 log = logging.getLogger("studio.images")
 
-log = logging.getLogger(__name__)
-
 SHEET_IN_NAME_RE = re.compile(r"B-(\d{1,9})(?![0-9])")
 THUMB_SIZE = 512
 LARGE_PIXELS = 16_000_000  # previews of larger pictures are made one after another: each takes its pixels in memory

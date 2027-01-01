@@ -10,6 +10,7 @@ export const tools: Shape<typeof en> = {
     withMetaHint: 'für dich',
     withoutMeta: 'Nur das Bild',
     withoutMetaHint: 'zum Teilen',
+    tooMany: 'In eine ZIP-Datei passen höchstens {max} Bilder, gewählt sind {count}. Wähl weniger, oder sichere alle unter Betrieb › Export.',
   },
   upscale: {
     queued: '{sheet} wird {factor}× so groß',

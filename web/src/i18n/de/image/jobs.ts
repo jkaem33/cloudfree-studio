@@ -18,6 +18,10 @@ export const jobs: Shape<typeof en> = {
     title: { one: '{count} wartendes Bild abbrechen?', other: '{count} wartende Bilder abbrechen?' },
     text: 'Sie werden aus der Warteschlange genommen.',
     textRunning: 'Sie werden aus der Warteschlange genommen. Das Bild, das gerade entsteht, wird fertig.',
+    nightShift: {
+      one: '{count} davon gehört zur Nachtschicht, die dann ohne dieses Bild zu Ende geht.',
+      other: '{count} davon gehören zur Nachtschicht, die dann ohne diese Bilder zu Ende geht.',
+    },
     keep: 'Behalten',
     done: { one: '{count} Bild abgebrochen{hint}', other: '{count} Bilder abgebrochen{hint}' },
   },

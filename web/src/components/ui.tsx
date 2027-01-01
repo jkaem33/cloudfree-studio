@@ -50,6 +50,25 @@ export function openSettings() {
 /** Another area comes on the screen first. */
 export const afterwards = (run: () => void) => requestAnimationFrame(() => requestAnimationFrame(run))
 
+/**
+ * A button that goes away takes the focus with it. Called before that; the answer brings the focus back to it, or to what
+ * `next` finds when it is gone (`itself` false: always there). Nothing happens if there was none (WebKit gives a clicked
+ * button no focus) or if it is somewhere else by then.
+ */
+export function keepFocus(next: () => HTMLElement | null | undefined, itself = true): () => void {
+  const from = document.activeElement
+  const nowhere = () => !document.activeElement || document.activeElement === document.body
+  if (nowhere()) return () => {}
+  const look = () => {
+    for (const find of [() => (itself ? (from as HTMLElement) : null), next]) if (nowhere() || document.activeElement!.closest('[inert]')) find()?.focus({ preventScroll: true })
+  }
+  return () => afterwards(() => {
+    look()
+    // a dialog may still be closing, and takes its button along
+    if (document.activeElement === from) afterwards(look)
+  })
+}
+
 /** Opens the settings with this in their search field. */
 export const SETTINGS_FIND_EVENT = 'studio:settings-find'
 export function findSetting(query: string) {

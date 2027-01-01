@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { StudioImage } from '../api/types'
@@ -12,6 +12,7 @@ const studio = vi.hoisted(() => ({ status: {} as object }))
 const bulkImages = vi.hoisted(() => vi.fn(async (ids: string[]) => ({ ok: ids, images: [] })))
 vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => ({ jobs: [], gallery: { images }, status: studio.status, projekte: [], bulkImages }) }))
 import { SelectionBar, TileMenu, takeChange } from './GalleryTools'
+import { ToastProvider } from './ui'
 
 let host: HTMLDivElement, root: Root
 const no = () => {}
@@ -94,4 +95,28 @@ it('downloads one picture as it is and several as a ZIP, and sends them to a pro
   expect(button('Download')).toBeUndefined()
   await act(async () => root.render(bar(['two'])))
   expect(button('Download')).toBeDefined()
+})
+
+it('says so when the chosen pictures are more than a ZIP can hold', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(no)
+  const many = Array.from({ length: 2001 }, (_, i) => `i${i}`)
+  const shown = async (node: ReactNode) => {
+    await act(async () => root.render(<ToastProvider>{node}</ToastProvider>))
+    await act(async () => button('Download')!.click())
+  }
+  await shown(menu(images[0], { selection: many }))
+  expect(document.body.textContent).toContain('A ZIP file holds at most 2,000 pictures, 2,001 are chosen.')
+  expect(click).not.toHaveBeenCalled()
+  await shown(menu(images[0], { selection: many.slice(1) }))
+  expect(click).toHaveBeenCalledTimes(1)
+})
+
+it('the dialog of a menu gives the focus back to the picture', async () => {
+  const onClose = vi.fn()
+  await act(async () => root.render(menu(images[0], { onClose })))
+  await act(async () => button('Add to project')!.click())
+  expect(onClose).toHaveBeenLastCalledWith(true)
+  await act(async () => button('New picture with this description')!.click())
+  expect(onClose).toHaveBeenLastCalledWith(false)
 })

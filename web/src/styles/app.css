@@ -880,8 +880,8 @@ textarea {
   font-size: var(--fs-sm);
   color: var(--ink-3);
 }
-/* Settings and Models move the focus here for screen readers. The heading does nothing, so it shows no ring. */
-.pane-head__title:is(:focus, :focus-visible) {
+/* The focus moves here for screen readers. The heading does nothing, so it shows no ring. */
+:is(.pane-head__title, .queue-head__title, .sb-render__title):is(:focus, :focus-visible) {
   outline: none;
 }
 .set-sec {

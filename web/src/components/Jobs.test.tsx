@@ -22,12 +22,12 @@ const calls = {
 }
 const button = (text: string) => [...document.querySelectorAll('button')].filter((b) => !b.closest('dialog:not([open])') && (b.getAttribute('aria-label') ?? b.textContent ?? '').includes(text)).at(-1)!
 const press = (text: string) => act(async () => button(text).click())
-const show = (status: unknown) => {
-  studio.value = { status: status as Status, jobs: waiting, reorderJobs: async () => {}, moveJobNext: async () => {}, ...calls }
+const show = (status: unknown, jobs = waiting) => {
+  studio.value = { status: status as Status, jobs, reorderJobs: async () => {}, moveJobNext: async () => {}, ...calls }
   act(() => root.render(
     <ToastProvider>
       <SideJobs onShow={() => {}} />
-      <QueueBlock waiting={waiting.map((tracked, i) => ({ tracked, position: i + 1 }))} open onToggle={() => {}} />
+      <QueueBlock waiting={jobs.map((tracked, i) => ({ tracked, position: i + 1 }))} open onToggle={() => {}} />
     </ToastProvider>,
   ))
 }
@@ -66,10 +66,26 @@ it('a waiting picture that was cancelled comes back with one click, and all of t
   expect(calls.cancelJobs).not.toHaveBeenCalled()
   const dialog = document.querySelector('dialog[open]')!
   expect(dialog.textContent).toContain('Cancel 2 waiting images?')
+  expect(dialog.textContent).not.toContain('night shift')
   await act(async () => [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Cancel all')!.click())
   expect(calls.cancelJobs).toHaveBeenCalledWith(['one', 'two'])
   await press('Undo')
   expect(calls.restoreJobs).toHaveBeenLastCalledWith(['one', 'two'])
+})
+
+it('"Cancel all" says that a night shift ends with it, and the focus stays in the queue', async () => {
+  const status = { betrieb: { paused: null, pause_kind: null } }
+  const ofTheNight = (tracked: TrackedJob) => ({ ...tracked, job: { ...tracked.job, nachtschicht_id: 'n' } })
+  show(status, [waiting[0], ofTheNight(waiting[1])])
+  await press('Cancel all')
+  const dialog = document.querySelector('dialog[open]')!
+  expect(dialog.textContent).toContain('1 of them belongs to the night shift, which then ends without it.')
+  // the pictures go with their buttons
+  calls.cancelJobs.mockImplementationOnce(async (ids) => { show(status, []); return ids })
+  const all = [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Cancel all')!
+  all.focus()
+  await act(async () => all.click())
+  await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('.queue-head__title')))
 })
 
 it('pictures that failed for the same reason are one card that names them, with one button for all', async () => {
@@ -79,6 +95,6 @@ it('pictures that failed for the same reason are one card that names them, with 
   await act(async () => root.render(<ToastProvider><FailedCard jobs={failed} onDismiss={gone} /></ToastProvider>))
   for (const text of ['3 images failed', 'a tower in the fog', 'a boat', 'Not enough memory']) expect(host.textContent).toContain(text)
   expect(host.textContent!.split('Not enough memory')).toHaveLength(2)
-  await press('All again')
+  await press('Try all again')
   expect(calls.retryJob).toHaveBeenCalledTimes(3)
 })

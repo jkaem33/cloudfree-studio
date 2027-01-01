@@ -16,6 +16,10 @@ export const jobs = {
     title: { one: 'Cancel {count} waiting image?', other: 'Cancel {count} waiting images?' },
     text: 'They are taken out of the queue.',
     textRunning: 'They are taken out of the queue. The image being made right now is finished.',
+    nightShift: {
+      one: '{count} of them belongs to the night shift, which then ends without it.',
+      other: '{count} of them belong to the night shift, which then ends without them.',
+    },
     keep: 'Keep them',
     done: { one: '{count} image cancelled{hint}', other: '{count} images cancelled{hint}' },
   },
