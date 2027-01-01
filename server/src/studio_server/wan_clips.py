@@ -244,10 +244,13 @@ def led_over(frames, start):
         flow = _followed(looks[0].mean(axis=2), looks[at].mean(axis=2), flow)
         # all colours count: a red ball can be as light as the lawn. Where all is alike, in the dark or on sand, a few
         # levels tell the most. And beyond the edge of the picture nothing is known
-        unlike, light = _box(np.abs(_taken(looks[0], flow)-looks[at]).mean(axis=2), 2), looks[at].mean(axis=2)
+        unlike, light = _taken(looks[0], flow)-looks[at], looks[at].mean(axis=2)
+        unlike = _box(np.abs(unlike-np.median(unlike, axis=(0, 1))).mean(axis=2), 2)  # the light of all of it may change
         varied = np.sqrt(np.maximum(_box(light**2, 4)-_box(light, 4)**2, 0))
         seen = [(place+way > -1) & (place+way < side) for place, way, side in zip(np.indices(half), flow, half)]
-        trust = np.minimum(trust, _box(np.exp(-(unlike/np.minimum(2+.3*varied, 12))**2)*seen[0]*seen[1], 2))
+        like = np.exp(-(unlike/np.minimum(2+.3*varied, 12))**2)
+        # a rock that loses its cracks from one frame to the next is seen: that takes three
+        trust = np.minimum(trust, _box(np.maximum(like, trust-1/3)*seen[0]*seen[1], 2))
         whole = np.stack([_resized(way, size)*2 for way in flow])
         share = _resized(trust, size)*(1+np.cos(np.pi*at/LEAD))/2
         shown = frames[at]+_taken(missing, whole, soft=False)*share[..., None]
