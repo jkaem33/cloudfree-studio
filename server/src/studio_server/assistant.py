@@ -2010,7 +2010,7 @@ class Assistant:
             refresher = asyncio.create_task(refresh_waiting())
 
         def end_stopped() -> None:
-            stopped = _join_stats(stats, {"finish_reason": "stopped", "tokens": 0})
+            stopped = {"tokens": 0, **stats, "finish_reason": "stopped"}
             result = finish("".join(answer), "".join(thought), stopped)
             run.emit("done", {"stats": result.pop("_stats", stopped), **result})
 

@@ -380,6 +380,7 @@ def test_stop_while_a_hung_model_starts_again_keeps_what_was_written(client, fak
     view = hangs.stop(client, chat, lambda: client.post(f"/api/chats/{chat}/regenerate") if again else send(client, chat, "Angebot"))
     *before, question, answer = view["messages"]
     assert (answer["content"], answer["stopped"], answer["stats"]["tokens"]) == ("Einen Moment.", True, 1)
+    assert view["context"]["tokens"] == answer["stats"]["context_tokens"] == 11  # as measured in the round before
     assert [s["name"] for s in answer["skills"]] == ["Angebot"]
     assert (len(before), question.get("answer_versions")) == ((0, ["Hallo Welt!"]) if again else (2, None))
     assert client.get(f"/api/chats/{chat}").json()["messages"] == view["messages"]
