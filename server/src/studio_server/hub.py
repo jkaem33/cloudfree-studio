@@ -666,7 +666,10 @@ def whisper_packs(repo, info, license_id):
     packs = []
     decoders = [n for n in names if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}-decoder(\.int8)?\.onnx", n)]
     for name in decoders[:50]:  # as in audio_packages: each one can cost a request more
-        token = name.rsplit("-decoder.", 1)[0] + "-tokens.txt"
+        stem = name.rsplit("-decoder.", 1)[0]
+        token = stem + "-tokens.txt"
+        if ".int8." not in name and any(f"{stem}-{part}.weights" in names for part in ("encoder", "decoder")):
+            continue  # the large models keep their weights in files beside these, and would not start without them
         try:
             parts = []
             for fn in (name, name.replace("-decoder.", "-encoder."), token):
@@ -727,9 +730,11 @@ LAYERS = 1000  # the largest models have about 100
 
 def too_many_layers(config):
     """MLX builds every layer the file names before it looks at the weights, and that in the server."""
-    parts = [config, config.get("text_config"), config.get("vision_config")]
-    return any(isinstance(part, dict) and isinstance(part.get(key), (int, float)) and part[key] > LAYERS
-               for part in parts for key in ("num_hidden_layers", "num_layers", "n_layers", "n_layer", "depth"))
+    parts = [part for part in (config, config.get("text_config"), config.get("vision_config")) if isinstance(part, dict)]
+    return (any(isinstance(part.get(key), (int, float)) and part[key] > LAYERS
+                for part in parts for key in ("num_hidden_layers", "num_layers", "n_layers", "n_layer", "depth"))
+            or any(isinstance(part.get(key), (str, list)) and len(part[key]) > LAYERS  # one sign or word for each layer
+                   for part in parts for key in ("hybrid_override_pattern", "layers_block_type", "layer_types", "block_types")))
 
 
 def mlx_bundle(repo, info, license_id, fmt):
@@ -782,7 +787,9 @@ def mlx_bundle(repo, info, license_id, fmt):
                     config = json.loads(raw)
                 except (ValueError, RecursionError):
                     return None
-                if not isinstance(config, dict) or too_many_layers(config) or any(k in config for k in ("auto_map", "model_file")):
+                if not isinstance(config, dict) or too_many_layers(config):
+                    return None
+                if compatibility.foreign_code(config) if name == "config.json" else any(k in config for k in ("auto_map", "model_file")):
                     return None
                 if name == "config.json":
                     architecture = "Whisper" if whisper else config.get("model_type")

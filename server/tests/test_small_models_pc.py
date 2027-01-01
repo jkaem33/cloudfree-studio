@@ -113,7 +113,7 @@ class OfflineRecognizer:
         return self
 
     def create_stream(self):
-        return NS(result=NS(text=""), accept_waveform=lambda rate, samples: setattr(self, "last", (rate, len(samples))))
+        return NS(result=NS(text="", lang="de"), set_option=lambda name, value: None, accept_waveform=lambda rate, samples: setattr(self, "last", (rate, len(samples))))
 
     def decode_stream(self, stream):
         if os.environ.get("FAKE_WHISPER") == "crash":

@@ -57,7 +57,7 @@ import { api } from '../api/client'
 import { formatNumber, getLang, useT } from '../i18n'
 import { downloadText } from '../lib/chatExport'
 import { canRender, featureReason } from '../lib/platform'
-import { fileKind, textOf, writeDown } from '../lib/readFiles'
+import { fileKind, inPlace, textOf, writeDown } from '../lib/readFiles'
 import { areaOf, FIRST, openTool, TABS, toolFor, WORKSPACE_TOOL_EVENT, type Area, type Tab, type Tool } from '../lib/workspaceTools'
 import { errorText, useStudio } from '../state/studio'
 import './workspace.css'
@@ -153,7 +153,7 @@ export function Workspace() {
     : (speech.find(m => m.id === pickedVoice) ?? native ?? (systemVoice ? undefined : speech[0]))?.id
   const voice = piper || systemVoice
   const voices: Voices = { models: speech, chosen: piper, system: systemVoice, pick: pickVoice, speed, setSpeed }
-  const recognition: Recognition = { models: recognizers, chosen: cpu, own: !!status?.diktat?.available, pick: setASR, ready: canTranscribe, speakers, setSpeakers, detects: neural, count, setCount }
+  const recognition: Recognition = { models: recognizers, chosen: cpu, own: status?.diktat?.available ? status.diktat.model : '', pick: setASR, ready: canTranscribe, speakers, setSpeakers, detects: neural, count, setCount }
 
   /** Opens an area, or one tool in it. */
   function show(next: Tab, wanted?: Tool) {
@@ -251,6 +251,7 @@ export function Workspace() {
   }, [produced])
   const opener = useRef<HTMLElement | null>(null)
   const stop = useRef<HTMLButtonElement>(null)
+  const written = useRef(new Map<Put, Map<string, string[]>>()) // what each recording wrote into a text
   const busy = !!controller
   const message = progress || [done && (done !== 'done' || !notice) ? t('work.done') : '', notice].filter(Boolean).join(' ')
   const running = { busy, text: message, error, stop: () => controller?.abort() }
@@ -432,9 +433,25 @@ export function Workspace() {
     void perform(async signal => {
       for (const file of good) {
         signal.throwIfAborted()
+        // the same recording again, after an error or with other settings: once it is complete, it takes the place of the last time
+        const recordings = written.current.get(put) ?? new Map<string, string[]>()
+        written.current.set(put, recordings)
+        const recording = [file.name, file.size, file.lastModified].join(), earlier = recordings.get(recording) ?? []
+        // whose words these are: in every recording the first person is "Speaker 1"
+        let begun = named || good.length > 1 || earlier.some(words => words.startsWith(file.name + '\n\n')) ? file.name : ''
+        let first = true
+        const add = (text: string) => {
+          append(first ? begun : '', text)
+          first = false
+          begun = [begun, text].filter(Boolean).join('\n\n')
+          recordings.set(recording, [...earlier, begun])
+        }
         try {
-          if (fileKind(file) === 'audio') await writeDown(file, { recognizer: cpu, speakers: speakers && { model: neural, count }, signal, progress: setProgress, add: append })
-          else {
+          if (fileKind(file) === 'audio') {
+            await writeDown(file, { recognizer: cpu, speakers: speakers && { model: neural, count }, signal, progress: setProgress, add })
+            put(now => inPlace(now, begun, earlier))
+            recordings.set(recording, [begun])
+          } else {
             setProgress(file.name)
             const text = await textOf(file, noVision, signal)
             if (!signal.aborted) append(named ? file.name : '', text)
@@ -454,7 +471,8 @@ export function Workspace() {
     return textOf(file, noVision, undefined, 8_000_000)
   }
 
-  const listen = open && !busy && !noAudio
+  // also while a tool works or the window is closed: a dictation that is still running ends by itself and is written down
+  const listen = !noAudio
   const why = needsChat || !source.trim() && t('work.steps.needText') || source.length > 100_000 && t('work.steps.longText') ||
     !instructions.length && t('work.steps.needStep') || instructions.length > MAX_STEPS && t('work.steps.tooMany') || instructions.some(s => s.length > 4000) && t('work.steps.tooLong')
   const flows = tab === 'workflowTab', flow = chosen.workflowTab, planning = flow === 'schedule'
@@ -595,7 +613,7 @@ export function Workspace() {
           <div {...area('soundTab')}>
             {tools('soundTab')}
             <div {...pane('speak')}><ToolHead tool="speak" />
-              <ReadAloud voices={voices} take={(files, put) => take(files, put)} busy={busy} blocked={noAudio} listen={listen} open={open} perform={perform} progress={setProgress} /></div>
+              <ReadAloud voices={voices} take={(files, put) => take(files, put)} busy={busy} blocked={noAudio} listen={listen} perform={perform} progress={setProgress} /></div>
             <div {...pane('transcribe')}><ToolHead tool="transcribe" />
               <Transcribe recognition={recognition} take={(files, put) => take(files, put)} busy={busy} blocked={noAudio} listen={listen && canTranscribe}
                 use={text => { setSource(text); visit('workflowTab', 'steps') }} /></div>

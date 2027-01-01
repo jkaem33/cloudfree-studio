@@ -33,7 +33,8 @@ struct AppConfig: Sendable {
     private static func randomBytes() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
     private static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 
-    /// A start only to see that the app works: it leaves nothing in the browser store or the settings of the account.
+    /// A start only to see that the app works: it leaves nothing in the browser store, the block lists or the settings of
+    /// the account.
     /// It opens nothing, so Offline has it too. `CloudfreeTrial` in the Info.plist says that this app knows it.
     static let trial = ProcessInfo.processInfo.environment["CLOUDFREE_TRIAL"] == "1"
 
@@ -42,9 +43,11 @@ struct AppConfig: Sendable {
         restricted ? nil : ProcessInfo.processInfo.environment[name].flatMap { $0.isEmpty ? nil : $0 }
     }
     private static let privateSession = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+    /// `URLSession.shared` keeps a folder for cookies in the Library, which nothing here needs.
+    private static let plainSession = URLSession(configuration: .ephemeral)
 
     static func send(_ input: URLRequest) async throws -> (Data, URLResponse) {
-        guard restricted else { return try await URLSession.shared.data(for: input) }
+        guard restricted else { return try await plainSession.data(for: input) }
         guard let url = input.url, url.host == "127.0.0.1", url.scheme == "http" else { throw URLError(.badURL) }
         guard let endpoint = URL(string: "/api/enterprise/proof", relativeTo: url) else { throw URLError(.badURL) }
         let key = secret
@@ -153,7 +156,7 @@ struct StudioStatus: Sendable {
     let model: String?
     let jobRunning: Bool
     let jobsWaiting: Int
-    /// A tool of the workspace is working (film, voice, song, picture tool). It is not in the image queue.
+    /// A video or a tool of the workspace is working (film, voice, song, picture tool). It is not in the image queue.
     let mediaRunning: Bool
     /// A model or engine is being downloaded or checked.
     let downloading: Bool

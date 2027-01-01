@@ -169,7 +169,7 @@ export function Guided({models,selected,busy,perform,progress:report=()=>{}}:Pro
     signal.throwIfAborted()
     const samples=new Int16Array(mono.length)
     for(let i=0;i<mono.length;i++)samples[i]=Math.round(32767*Math.max(-1,Math.min(1,mono[i])))
-    if(samples.byteLength+(input?.size??0)>LIMIT)throw Error(long)
+    if(samples.byteLength+(input?.size??0)>LIMIT)throw Error(t('creative.guided.voiceAndFilm'))
     return samples.buffer
   }
 

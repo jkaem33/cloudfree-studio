@@ -102,7 +102,7 @@ class TemplateProcess(SubprocessHelper):
 
 def renderer(folder, mode):
     """The same calls as in llm.MlxBackend.render_prompt, and its tokenizer: (render, tokenizer)."""
-    from .llm import _template_message, vision_messages
+    from .llm import NO_FOREIGN_CODE, _template_message, vision_messages
 
     if mode == "vision":
         from mlx_vlm import apply_chat_template
@@ -116,7 +116,7 @@ def renderer(folder, mode):
         return render, getattr(processor, "tokenizer", processor)
     from mlx_lm.utils import load_tokenizer
 
-    tokenizer = load_tokenizer(folder)
+    tokenizer = load_tokenizer(folder, NO_FOREIGN_CODE)
 
     def render(messages, thinking, tools):
         return tokenizer.apply_chat_template([_template_message(m) for m in messages], add_generation_prompt=True,

@@ -70,7 +70,12 @@ export function speak(text: string, voice: SpeechSynthesisVoice, signal: AbortSi
     speech.lang = voice.lang
     speech.rate = rate
     const cancel = () => { cleanup(); window.speechSynthesis.cancel(); resolve() }
-    const timer = window.setTimeout(cancel, 120000)
+    // a voice that hangs reports nothing: only then, and not in the middle of a long text
+    const timer = window.setTimeout(() => {
+      cleanup()
+      window.speechSynthesis.cancel()
+      reject(Error(t('work.error.speech')))
+    }, Math.max(120_000, text.length * 200 / rate))
     const cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel) }
     speech.onend = () => { cleanup(); resolve() }
     speech.onerror = () => { cleanup(); reject(Error(t('work.error.speech'))) }
@@ -110,8 +115,8 @@ export async function converse(signal: AbortSignal, voice: SpeechSynthesisVoice 
     turns.push('Assistant: ' + reply)
     update('speak', reply)
     const aloud = speechText(reply)
-    if (typeof voice === 'string') await playSpeech(aloud.slice(0, 4000), voice, speed, signal)
-    else await speak(aloud, voice, signal)
+    if (typeof voice === 'string') await playSpeech(aloud, voice, speed, signal)
+    else await speak(aloud, voice, signal, speed)
   }
   return 'full'
 }

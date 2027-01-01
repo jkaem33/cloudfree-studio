@@ -1394,7 +1394,7 @@ class Studio:
             "queue": self.jobs.queue_status(),
             "workbench": self.workbench.state,
             "workbench_clip": self.workbench.holder is not None and self.workbench.holder.clip,
-            "media_job": self.media_job,
+            "media_job": self.media_job or self.videos.job(),
             "estimates": self.estimates(),
             "images_total": self.images.count(),
             # images that the trash deadline deletes next, or None

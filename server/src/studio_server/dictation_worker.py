@@ -49,7 +49,10 @@ class OnnxWhisper:
     def __init__(self, files: tuple[Path, Path, Path]) -> None:
         import sherpa_onnx
 
+        from studio_server.audio_worker import multilingual
+
         encoder, decoder, tokens = map(str, files)
+        self.multilingual = multilingual(encoder)
         self.recognizer = sherpa_onnx.OfflineRecognizer.from_whisper(
             encoder=encoder, decoder=decoder, tokens=tokens, language="", task="transcribe",
             num_threads=threads(), provider="cpu")
@@ -64,7 +67,7 @@ class OnnxWhisper:
     def transcribe(self, req: dict[str, Any]) -> dict[str, Any]:
         import numpy as np
 
-        from studio_server.audio_worker import pauses
+        from studio_server.audio_worker import hear, pauses
 
         raw = base64.b64decode(req.get("pcm") or "", validate=True)
         samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
@@ -75,10 +78,8 @@ class OnnxWhisper:
             window = samples[start:end]
             if not len(window) or np.max(np.abs(window)) < SILENCE_PEAK / 32768:
                 continue  # Whisper invents text for silence
-            stream = self.recognizer.create_stream()
-            stream.accept_waveform(SAMPLE_RATE, window)
-            self.recognizer.decode_stream(stream)
-            parts.append({"text": stream.result.text.strip(), "start": start / SAMPLE_RATE, "end": end / SAMPLE_RATE})
+            text = hear(self.recognizer, window, self.multilingual, SAMPLE_RATE)
+            parts.append({"text": text, "start": start / SAMPLE_RATE, "end": end / SAMPLE_RATE})
         return {"text": " ".join(part["text"] for part in parts).strip(), "parts": parts,
                 "seconds": round(time.monotonic() - started, 2)}
 

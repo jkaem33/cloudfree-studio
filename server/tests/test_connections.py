@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import fake_mcp_server
-from conftest import mode_is, process_gone, read_sse, wait_for
+from conftest import mode_is, on_disk, process_gone, read_sse, wait_for
 from studio_server import connections, enterprise, mcp_client, peer, skills
 from studio_server.chats import has_foreign_text, has_skill_text
 from studio_server.mcp_client import loopback, result_text
@@ -719,7 +719,7 @@ def test_a_temporary_chat_leaves_no_trace(ready, fake_llm, settings):
     sending = Sending(client, chat)
     sending.click()
     assert sending.end()["calls"][0]["state"] == "done"
-    assert not any(b"sehrgeheim" in p.read_bytes() for p in settings.data_dir.rglob("*") if p.is_file())
+    assert not any(b"sehrgeheim" in raw for raw in on_disk(settings.data_dir).values())
 
 
 # ---- HTTP on this computer ------------------------------------------------------------------------------

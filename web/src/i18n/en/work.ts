@@ -112,6 +112,7 @@ export const work = {
     getVoice: 'Get a voice',
     systemOnly: 'This voice of your computer only reads aloud. With a voice from the Models page you also get an audio file.',
     ready: 'Your recording',
+    outdated: 'Made from another text, voice or speed.',
     record: 'Recording',
     writing: 'Writing down · {percent} %',
     noRecognizer: 'Writing down needs speech recognition.',

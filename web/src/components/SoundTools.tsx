@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Model } from '../api/models'
 import { formatNumber, useT } from '../i18n'
-import { separateMusic, speechBlob } from '../lib/audioTools'
+import { SPEECH_CHARS, separateMusic, speechBlob } from '../lib/audioTools'
 import { speak } from '../lib/conversation'
 import { useDraft } from '../lib/drafts'
 import { TEXT_FILES } from '../lib/readFiles'
@@ -12,8 +12,6 @@ import { Go, More } from './ToolPane'
 import { WorkText, type Put } from './WorkText'
 
 type Perform = (task: (signal: AbortSignal) => Promise<void>) => Promise<void>
-/** The server reads this much aloud at once. */
-export const SPEECH_CHARS = 4000
 export const SYSTEM_VOICE = 'system'
 
 /** A voice for reading aloud and for talking: the ones of the Models page can also write a file. */
@@ -41,24 +39,23 @@ function VoiceChoice({ voices, disabled }: { voices: Voices; disabled: boolean }
   </div>
 }
 
-export function ReadAloud({ voices, take, busy, blocked, listen, open, perform, progress }: {
+export function ReadAloud({ voices, take, busy, blocked, listen, perform, progress }: {
   voices: Voices
   take: (files: File[], put: Put) => void
   busy: boolean
   /** Why there is no sound here, null: there is. */
   blocked: string | null
   listen: boolean
-  /** The window is open: a player stays silent behind a closed one. */
-  open: boolean
   perform: Perform
   progress: (text: string) => void
 }) {
   const t = useT()
   const [text, put] = useDraft('work.speech')
-  const [clip, setClip] = useState<{ blob: Blob; url: string }>()
+  const [clip, setClip] = useState<{ blob: Blob; url: string; from: string }>()
   const url = clip?.url
   useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
   const { chosen, system, speed } = voices
+  const from = JSON.stringify([text, chosen, speed])
   const none = !chosen && !system
   const why = blocked || !text.trim() && t('work.sound.needText') ||
     chosen && text.length > SPEECH_CHARS && t('work.sound.tooLong', { count: formatNumber(text.length), max: formatNumber(SPEECH_CHARS) })
@@ -74,11 +71,13 @@ export function ReadAloud({ voices, take, busy, blocked, listen, open, perform, 
       }
       progress(t('work.sound.making'))
       const blob = await speechBlob(text, chosen, speed, signal)
-      if (!signal.aborted) setClip({ blob, url: URL.createObjectURL(blob) })
+      if (!signal.aborted) setClip({ blob, url: URL.createObjectURL(blob), from })
     })} />}
     {!chosen && system && <p className="tool-note">{t('work.sound.systemOnly')} <ModelsButton purpose="voice" label={t('work.sound.getVoice')} /></p>}
-    {clip && open && <section className="tool-result" aria-label={t('work.sound.ready')}>
+    {/* it stays while the window is closed: a new player would begin to play by itself */}
+    {clip && <section className="tool-result" aria-label={t('work.sound.ready')}>
       <h4>{t('work.sound.ready')}</h4>
+      {clip.from !== from && <p className="tool-note">{t('work.sound.outdated')}</p>}
       <audio controls autoPlay src={clip.url} aria-label={t('work.sound.ready')} />
       <div className="library-tools">
         <a className="btn btn--secondary btn--sm" href={clip.url} download="Studio.wav">{t('models.workspace.audioDownload')}</a>
@@ -91,9 +90,10 @@ export function ReadAloud({ voices, take, busy, blocked, listen, open, perform, 
 /** Speech recognition: which one, and whether the speakers are told apart. */
 export interface Recognition {
   models: Model[]
-  /** '' is the Whisper that belongs to Studio on a Mac. */
+  /** '' is the Whisper that Studio uses for dictation. */
   chosen: string
-  own: boolean
+  /** Its name, '' without one. */
+  own: string
   pick: (id: string) => void
   ready: boolean
   speakers: boolean
@@ -126,7 +126,7 @@ export function Transcribe({ recognition: r, take, busy, blocked, listen, use }:
             {Array.from({ length: 12 }, (_, i) => <option key={i}>{i + 1}</option>)}
           </select></label> : <p>{t('models.workspace.voicesHint')}</p>)}
           {!!r.models.length && <label>{t('models.workspace.audioModel')} <select value={r.chosen} disabled={busy} onChange={event => r.pick(event.target.value)}>
-            {r.own && <option value="">Whisper MLX</option>}
+            {r.own && <option value="">{r.own}</option>}
             {r.models.map(model => <option key={model.id} value={model.id}>{model.name} {model.variant}</option>)}
           </select></label>}
         </More>

@@ -3,11 +3,13 @@
     python3 scripts/ci/appimage_sources.py APPDIR OUT.tar      # on the runner that built the AppImage
 
 linuxdeploy copies the libraries of the build system into the AppImage. dpkg names the package of each one, Launchpad
-has the source of exactly that version, and the .dsc file in it has the SHA-256 of the other files. linuxdeploy also
-copies libraries of the bundled Python packages; they are known by their name in the server's folder, and
-scripts/source_bundle.py has their source. Any other library that no package owns stops the build. Standard library only.
+has the source of exactly that version, and the .dsc file in it has the SHA-256 of the other files. These come from the
+archive of Ubuntu; only if it has another version by now, from Launchpad, which is slow and sometimes does not answer.
+linuxdeploy also copies libraries of the bundled Python packages; they are known by their name in the server's folder,
+and scripts/source_bundle.py has their source. Any other library that no package owns stops the build. Standard library only.
 """
 import hashlib
+import http.client
 import json
 import re
 import subprocess
@@ -21,6 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 API = "https://api.launchpad.net/1.0/ubuntu/+archive/primary"
+POOL = "http://archive.ubuntu.com/ubuntu/pool"  # has no https: only for files whose SHA-256 is known
+AGENT = {"User-Agent": "appimage-sources/1.0"}  # the archive refuses programs that only say "Python-urllib"
 APPRUN = "AppRun.wrapped"  # the small starter of AppImageKit (MIT)
 OWN = ("usr/lib/Cloudfree Studio/", "usr/bin/cloudfree-studio")  # the server and the app: in the other source archive
 
@@ -50,15 +54,22 @@ def owners(names, own, search):
     return {package for name in names for package in found.get(name, ())}
 
 
-def get(url):
+def get(*urls, digest=None):
+    """The file, which every one of `urls` has. One that breaks off or does not match its SHA-256 is loaded again."""
+    failed = []
     for attempt in range(4):
-        try:
-            with urllib.request.urlopen(url, timeout=60) as answer:
-                return answer.read()
-        except OSError as error:
-            if attempt == 3:
-                raise RuntimeError(f"{url}: {error}") from error
-            time.sleep(5 * 3 ** attempt)
+        if attempt:
+            time.sleep(5 * 3 ** (attempt - 1))
+        for url in urls:
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=60) as answer:
+                    data = answer.read()
+                if digest and hashlib.sha256(data).hexdigest() != digest:
+                    raise OSError("does not match its SHA-256")
+                return data
+            except (OSError, http.client.HTTPException) as error:
+                failed.append(f"{url}: {error}")
+    raise RuntimeError("\n".join(failed[-len(urls):]))
 
 
 def fetch(source, version, folder):
@@ -67,15 +78,21 @@ def fetch(source, version, folder):
     if not entries:
         raise RuntimeError(f"Launchpad has no source for {source} {version}")
     urls = json.loads(get(entries[0]["self_link"] + "?ws.op=sourceFileUrls"))
+    files = {urllib.parse.unquote(url.rsplit("/", 1)[1]): url for url in urls}
     target = folder / f"{source}_{version.replace(':', '%3a')}"
     target.mkdir()
-    for url in urls:
-        (target / urllib.parse.unquote(url.rsplit("/", 1)[1])).write_bytes(get(url))
-    dsc, = target.glob("*.dsc")
-    block = re.search(r"^Checksums-Sha256:\n((?: .+\n?)+)", dsc.read_text(encoding="utf-8"), re.M).group(1)
-    for digest, _, name in (line.split() for line in block.splitlines()):
-        if hashlib.sha256((target / name).read_bytes()).hexdigest() != digest:
-            raise RuntimeError(f"{source} {version}: {name} does not match its SHA-256")
+    dsc, = (name for name in files if name.endswith(".dsc"))
+    data = get(files.pop(dsc))
+    (target / dsc).write_bytes(data)
+    block = re.search(r"^Checksums-Sha256:\n((?: .+\n?)+)", data.decode("utf-8"), re.M).group(1)
+    digests = {name: digest for digest, _, name in (line.split() for line in block.splitlines())}
+    if missing := sorted(digests.keys() - files.keys()):
+        raise RuntimeError(f"{source} {version}: Launchpad does not offer {', '.join(missing)}")
+    pool = f"{POOL}/{entries[0].get('component_name', 'main')}/{source[:4] if source.startswith('lib') else source[0]}/{source}"
+    for name, url in files.items():
+        digest = digests.get(name)
+        spare = [f"{pool}/{urllib.parse.quote(name)}"] if digest else []
+        (target / name).write_bytes(get(*spare, url, digest=digest))
     print(f"ok  {source} {version}", flush=True)
 
 

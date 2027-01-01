@@ -81,6 +81,8 @@ nothing in Offline and Enterprise, because they write what the window shows to a
 - `CLOUDFREE_LANG=en|de` sets the language the app starts with (Studio's setting still wins once it answers).
 - `CLOUDFREE_TRIAL=1` keeps nothing: the page gets a store in memory, and the app remembers neither the language nor the
   place of its window. A changed `HOME` is not enough, because WebKit and the app defaults always take the ones of the
-  account. `scripts/app_smoke.py` uses it. It does nothing in Enterprise, which keeps no store anyway.
+  account. The list of blocked addresses in Offline goes into the temporary folder of the app. `scripts/app_smoke.py`
+  uses the switch and checks that nothing for this app has changed in the Library. It does nothing in Enterprise, which
+  keeps no store anyway.
 
 Quit the copy with `kill <pid>` (SIGTERM): it then behaves like ⌘Q.

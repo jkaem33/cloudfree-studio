@@ -150,6 +150,7 @@
 .image-more .chip-seed__input {
   flex: 1;
   width: auto;
+  min-width: 0;
 }
 .image-more__note {
   margin: 0;

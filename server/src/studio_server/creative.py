@@ -17,7 +17,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
 from . import engine, enterprise, films, i18n, image_tools, model_download, platform_support, sdcpp_session, wan_clips
-from .image_sdcpp import FRAME, WAN_NEGATIVE, SdCppEngine, Shot
+from .image_sdcpp import FRAME, VIDEO_TIMEOUT_SECONDS, WAN_NEGATIVE, SdCppEngine, Shot
 from .storage import load_or_set_aside, write_json
 from .security import PATH_BODY_LIMITS
 from .workbench import Holder
@@ -285,6 +285,7 @@ def command(backend, item, body, folder, entry=None, model_root=None, styles=(),
         if body.image:
             start = image_tools.read_photo(base64.b64decode(body.image, validate=True), 2048, still=True)
             start = ImageOps.fit(wan_clips.straight(start), (width, height))
+            start.save(folder / "picture.png")
             wan_clips.start_picture(start, crossed).save(folder / "start.png")
             # Full denoising generates from noise and ignores the Wan canvas.
             argv.extend(["--image", str(folder / "start.png"), "--strength", str(body.strength)])
@@ -869,7 +870,13 @@ def register(app, studio):
                         if item.kind == "lora":  # the image model below the style; `command` checked the others
                             await asyncio.to_thread(backend.verify_models, argv, engine.RunOptions())
                         progress = backend.new_progress(engine.DEFAULT_PRESET, *dims, steps)
-                        elapsed, _ = await backend._run(argv, Path(work), output, progress, step, cancel)
+                        usual = backend.timeout_seconds
+                        try:
+                            if item.kind == "video":  # half an hour is a limit for pictures: a part of a clip can take longer
+                                backend.timeout_seconds = VIDEO_TIMEOUT_SECONDS
+                            elapsed, _ = await backend._run(argv, Path(work), output, progress, step, cancel)
+                        finally:
+                            backend.timeout_seconds = usual
                 finally:
                     ops.engine_finished()
                 if output.is_symlink() or not 16 < output.stat().st_size <= 128 * 1024**2:
@@ -881,7 +888,7 @@ def register(app, studio):
                 right = False
                 if order:
                     output, right = await asyncio.to_thread(wan_clips.mend, output, Path(work) / "mended.mp4", order,
-                                                            Path(work) / "start.png" if body.image else None)
+                                                            Path(work) / "picture.png" if body.image else None)
                 if not video:
                     checked = Path(work) / "checked.png"
                     await asyncio.to_thread(engine._finalize_png, output, checked, *dims)

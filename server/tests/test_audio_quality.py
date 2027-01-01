@@ -22,23 +22,28 @@ RATE = 16000
 VOICE = "piper-thorsten"
 
 
+def voice(seconds):
+    """A tone that glides up and down, as a voice does and an instrument does not."""
+    t = np.arange(round(seconds*RATE))/RATE
+    return .4*np.sin(2*np.pi*(220*t + 4*np.sin(2*np.pi*1.3*t)))
+
+
 def words_and_gaps(seconds, word=.4, gap=.1):
     """Tone words with short pauses: (samples, True where a word sounds)."""
-    t = np.arange(seconds*RATE)/RATE
-    sounding = (t % (word+gap)) < word
-    return (.4*np.sin(2*np.pi*220*t)*sounding).astype(np.float32), sounding
+    sounding = (np.arange(seconds*RATE)/RATE % (word+gap)) < word
+    return (voice(seconds)*sounding).astype(np.float32), sounding
 
 
 class Recognizer:
-    def __init__(self, texts=None):
-        self.lengths, self.texts = [], texts
+    def __init__(self, texts=None, lang="en"):
+        self.lengths, self.texts, self.lang, self.options = [], texts, lang, {}
 
     def create_stream(self):
-        stream = SimpleNamespace(result=SimpleNamespace(text=""))
+        stream = SimpleNamespace(result=SimpleNamespace(text="", lang=self.lang), set_option=self.options.__setitem__)
 
         def accept(rate, samples):
             self.lengths.append(len(samples))
-            stream.result.text = self.texts[len(self.lengths)-1] if self.texts else f"part{len(self.lengths)}"
+            stream.result.text = self.texts(samples) if callable(self.texts) else self.texts[len(self.lengths)-1] if self.texts else f"part{len(self.lengths)}"
         stream.accept_waveform = accept
         return stream
 
@@ -51,6 +56,12 @@ def fake_sherpa(recognizer):
 
 
 # ---- Transcription ----------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def few_words_are_fine(monkeypatch):
+    """The invented recognizers here write one word for a whole window."""
+    monkeypatch.setattr(audio_worker, "LETTERS", 0)
+
+
 def test_transcription_cuts_only_in_pauses():
     samples, sounding = words_and_gaps(100, word=.55, gap=.25)
     recognizer = Recognizer()
@@ -64,6 +75,132 @@ def test_transcription_cuts_only_in_pauses():
     borders = [end for _, end in audio_worker.pauses(words_and_gaps(60)[0])][:-1]
     assert len(borders) == 2 and not tight[borders].any()
     assert audio_worker.pauses(samples[:27*RATE]) == [(0, 27*RATE)]
+
+
+def test_whisper_may_write_as_many_words_as_were_said_and_does_not_hide_that_it_failed():
+    samples, files = words_and_gaps(5)[0], ["tiny-decoder.onnx", "tiny-encoder.int8.onnx", "tokens.txt"]
+    recognizer = Recognizer()
+    assert audio_worker.transcribe(fake_sherpa(recognizer), files, samples)["text"] == "part1"
+    # sherpa-onnx 2 allows 6 tokens a second by itself; both have to be words, a number raises there
+    assert recognizer.options == {"max_tokens_per_second": "50", "max_context_tokens": "-1"}
+    # nobody spoke: the language is there, the text is not
+    assert audio_worker.transcribe(fake_sherpa(Recognizer([""])), files, samples)["text"] == ""
+    with pytest.raises(RuntimeError):
+        audio_worker.transcribe(fake_sherpa(Recognizer([""], lang="")), files, samples)
+    english = ["tiny.en-decoder.onnx", "tiny.en-encoder.onnx", "tokens.txt"]  # names no language
+    assert audio_worker.transcribe(fake_sherpa(Recognizer([""], lang="")), english, samples)["text"] == ""
+
+
+def test_sentences_whisper_left_out_are_found_in_the_halves(monkeypatch):
+    monkeypatch.setattr(audio_worker, "LETTERS", 12)
+    samples, sounding = words_and_gaps(16, word=.55, gap=.25)
+    a, b, c, d = ("Im Sommer wollen wir alle zusammen an die Ostsee fahren.", "Der Arzt hat heute nur bis zwölf Uhr Sprechstunde.",
+                  "Kannst du bitte noch Milch und zwei Brote mitbringen?", "Wir haben gestern lange nach dem Hund gesucht.")
+
+    def heard(*texts):
+        recognizer = Recognizer(list(texts))
+        return audio_worker.hear(recognizer, samples, True), recognizer.lengths
+    # everything is there: nothing is read twice
+    assert heard(f"{a} {b} {c} {d}") == (f"{a} {b} {c} {d}", [len(samples)])
+    # only the last sentence came; the first half is still short of some words and is halved again
+    text, lengths = heard(d, "Im Sommer.", f"{b} {c} {d}", a[:25], a[26:])
+    assert text == f"{a} {b} {c} {d}"
+    assert lengths[1] + lengths[2] == len(samples) and lengths[3] + lengths[4] == lengths[1]
+    assert not sounding[lengths[1]] and not sounding[lengths[3]]
+    # the halves say nothing more, but one of their halves does
+    text, all_lengths = heard(d, "", d, a, b, "", "Hund.")
+    assert text == f"{a} {b} {d}" and all_lengths[:5] == lengths and sum(all_lengths[5:]) == lengths[2]
+    # slow speech has few words: nothing says more, so the whole stays, and so it does if a half only repeats itself
+    assert heard("Ja. Gut so.", "Ja.", "Gut, so.", "", "Ja.", "Gut.", "so.") == ("Ja. Gut so.", all_lengths)
+    assert heard("Ja. Gut so.", "Ja.", "[Spring] " * 30, *[""]*4)[0] == "Ja. Gut so."
+    # nor does a name for a sound count as a word
+    assert heard("Ja. Gut so.", "Ja. Gut so.", "(upbeat music) [Musik] *traurige Musik* ♪♪", *[""]*4)[0] == "Ja. Gut so."
+    # what a small model writes again and again stands there once; people may repeat themselves
+    for said, kept in (("Nein. " + "9. "*13, "Nein. 9."), ("Ja, "*7 + "ja!", "Ja, "*7 + "ja!"), ("[Musik] "*9, "[Musik]"),
+                       ("Hol den Hund. "*4, "Hol den Hund. "*4), ("Gut. " + "Hol den Hund. "*5 + "Ja.", "Gut. Hol den Hund. Ja.")):
+        assert audio_worker.once(said) == kept.strip()
+    # and a slow computer does not read again
+    with monkeypatch.context() as slow:
+        clock = iter(range(0, 99, 4))  # 4 s for each reading: two more do not fit into 10 s
+        slow.setattr(audio_worker.time, "monotonic", lambda: next(clock))
+        assert heard(d) == (d, [len(samples)])
+    # nothing is asked about a half without a voice
+    samples[int(5.3*RATE):] = 0
+    text, lengths = heard("Ja.", "Ja. Gut so.", *[""]*6)
+    assert text == "Ja. Gut so." and sum(lengths[2:4]) == lengths[1] < 11*RATE
+    # nor about one with somebody's breath or a melody, for which Whisper invents a sentence. A short word is read
+    t = np.arange(len(samples)-int(5.3*RATE))/RATE
+    breath = np.random.default_rng(1).normal(0, .02, len(t)) * np.sin(np.pi*t/2.5)**2
+    melody = .3*np.sin(2*np.pi*220*2**((t//.3*5 % 12)//1/12)*t)*np.exp(-(t % .3)*6)
+    for sound, text in ((breath, "Ja. Gut so."), (melody, "Ja. Gut so."), (breath + voice(len(t)/RATE)*(np.abs(t-9) < .15), "Ja. Gut so. Nein.")):
+        samples[int(5.3*RATE):] = sound
+
+        def writes(part, whole=len(samples)):
+            loud = np.count_nonzero(np.abs(part) > .2)/RATE
+            return "Ja." if len(part) == whole or .5 < loud < 2 else "Ja. Gut so." if loud > 2 else "Nein." if loud > .1 else "I invent this."
+        assert audio_worker.hear(Recognizer(writes), samples, True) == text
+    samples = words_and_gaps(16, word=.55, gap=.25)[0]
+    # and noise is no voice
+    noise = np.random.default_rng(1).normal(0, .01, len(samples)).astype(np.float32)
+    assert audio_worker.voiced_seconds(samples + noise) == pytest.approx(11, abs=.5) == audio_worker.voiced_seconds(samples)
+    assert audio_worker.letters("Ab 3!") == 3 and audio_worker.letters("\u4f60\u597d\u3002") == 6
+
+
+def test_a_talk_after_a_jingle_counts_as_a_voice():
+    from studio_server.dictation import has_voice
+    def pcm(sound):
+        return (sound*32767).astype("<i2").tobytes()
+
+    def tones(pitch):
+        phase = 2*np.pi*np.cumsum(pitch)/RATE
+        return .2*sum(np.sin(n*phase)/n for n in range(1, 6))
+    t = np.arange(8*RATE)/RATE
+    jingle = tones(220*2**((t//.3*5 % 12)//1/12))*np.exp(-(t % .3)*3)
+    talk = tones(140+35*np.sin(2*np.pi*1.3*t)+15*np.sin(2*np.pi*3.1*t))*(np.sin(2*np.pi*2*t) > -.6)
+    assert not has_voice(pcm(jingle))
+    for sound in (talk, np.append(jingle, talk[:3*RATE]), np.append(talk[:3*RATE], jingle)):
+        assert has_voice(pcm(sound))
+
+
+
+@pytest.mark.parametrize("name, note, languages", [("small_en", b"0", True), ("small.en", b"1", False), ("small", b"", False), ("tiny.en", b"", True)])
+def test_a_whisper_model_says_itself_whether_it_knows_english_only(tmp_path, name, note, languages):
+    encoder = tmp_path/f"{name}-encoder.int8.onnx"
+    encoder.write_bytes(bytes(999) + (b"r\x14\n\x0fis_multilingual\x12\x01" + note + b"r\x0c\n\x07n_audio" if note else b""))
+    assert audio_worker.multilingual(encoder) is not languages
+
+
+def test_people_are_numbered_in_the_order_they_speak():
+    turns = [SimpleNamespace(start=0, end=1, speaker=2), SimpleNamespace(start=1, end=2, speaker=0), SimpleNamespace(start=2, end=3, speaker=2)]
+    whatever = SimpleNamespace(validate=lambda: True, process=lambda _: SimpleNamespace(sort_by_start_time=lambda: turns))
+    sherpa = SimpleNamespace(**{name: lambda *_, **__: whatever for name in (
+        "OfflineSpeakerSegmentationPyannoteModelConfig", "OfflineSpeakerDiarizationConfig", "OfflineSpeakerSegmentationModelConfig",
+        "SpeakerEmbeddingExtractorConfig", "FastClusteringConfig", "OfflineSpeakerDiarization")})
+    found = audio_worker.detect(sherpa, ["a", "b"], np.zeros(3*RATE, np.float32), 0)["turns"]
+    assert [t["speaker"] for t in found] == [1, 2, 1]
+
+
+def test_a_voice_stops_after_a_paragraph_and_after_each_entry_of_a_list(monkeypatch, tmp_path):
+    read = []
+    voice = SimpleNamespace(language="de", sample_rate=RATE, generate=lambda text, speed: read.append(text) or SimpleNamespace(samples=np.ones(RATE)))
+    monkeypatch.setattr(audio_worker, "Voice", lambda *_: voice)
+    (tmp_path/"voice.onnx").touch()
+
+    def said(text, speed=1):
+        """What the voice reads in one go, and the seconds of silence between that."""
+        read.clear()
+        with wave.open(io.BytesIO(audio_worker.synthesize(None, None, {"text": text, "speed": speed, "unpacked": str(tmp_path)}))) as wav:
+            sound = np.frombuffer(wav.readframes(wav.getnframes()), "<i2")
+        edges = np.flatnonzero(np.diff(np.concatenate([[0], sound != 0, [0]])))
+        return list(read), [round(float(gap), 2) for gap in (edges[2::2]-edges[1:-1:2])/RATE]
+
+    # Each paragraph on its own: before an empty line a question would lose its mark, and with it the tone
+    text = "Kommst du mit?\n\nIch freue mich! Sehr.  \n \n\nEin Titel\n\n---\n\nBis\ndann."
+    paragraphs = ["Kommst du mit?", "Ich freue mich! Sehr.", "Ein Titel", "Bis\ndann."], [.4, .4, .4]
+    assert said(text) == said(text.replace("\n", "\r\n")) == said(f"\n{text}\n\n") == paragraphs
+    # the text is written out as a person would read it, and a list is read entry by entry
+    assert said("Einkauf:\n- 6 Decken\n- am 14. Juni", speed=2) == (["Einkauf:\n6 Decken.", "am vierzehnten Juni."], [.1])
+    assert said("Er rief „Komm!“\nUnd ging.\n\n") == (["Er rief „Komm!“", "Und ging."], [.2])
 
 
 def test_silence_and_invented_closing_lines_are_left_out(client, monkeypatch):

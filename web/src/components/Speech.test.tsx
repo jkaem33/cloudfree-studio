@@ -123,7 +123,7 @@ it('reads the same cleaned text by itself and with the button', () => {
     render(true)
     render(false)
     act(() => container.querySelector('button')!.click())
-    const aloud = 'It is 840 euros.\nPay now?\n\nYes\nNo'
+    const aloud = 'It is 840 euros.\nPay now?\n\nYes\n\nNo'
     expect(synth.speak.mock.calls.map(([speech]) => speech.text)).toEqual([aloud, aloud])
   } finally {
     act(() => root.unmount())

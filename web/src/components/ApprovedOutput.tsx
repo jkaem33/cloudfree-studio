@@ -1,11 +1,11 @@
 import {useEffect,useState} from 'react'
 import {request} from '../api/client'
 import type {Model} from '../api/models'
-import {speechBlob} from '../lib/audioTools'
+import {SPEECH_CHARS,speechBlob} from '../lib/audioTools'
 import {pace,receiveRender} from '../lib/renderStream'
 import {VIDEO_SIZE,VIDEO_SIZES,videoSizeLabel} from '../lib/videoSizes'
 import {errorText} from '../state/studio'
-import {useT} from '../i18n'
+import {formatNumber,useT} from '../i18n'
 
 type Target={name:string;label?:string;license:string;sha256:string;kind:string}
 type Props={
@@ -34,7 +34,8 @@ export function ApprovedOutput({video,text,busy,voices,perform,progress,deliver}
   if(failed)return <p className="result-error">{t('work.error.videos',{detail:failed})}</p>
   if(!choice)return null
   const key=JSON.stringify([choice.name,choice.license,choice.sha256])
-  const ready=text.trim() && text.length<=(video?3000:4000) && consent===key
+  const max=video?3000:SPEECH_CHARS
+  const ready=text.trim() && text.length<=max && consent===key
   return <fieldset className="layer-tools" disabled={busy}>
     <label>{t('models.workspace.directOutput')}
       <select value={choice.name} onChange={e=>{pick(e.target.value);agree('')}}>
@@ -62,5 +63,6 @@ export function ApprovedOutput({video,text,busy,voices,perform,progress,deliver}
       if(!clip.size||!clip.type.startsWith(video?'video/':'audio/'))throw Error(t('models.workspace.renderFailed'))
       deliver(clip)
     })}>{t('models.workspace.confirmRender')} · {video?'MP4':'WAV'}</button>
+    {text.length>max && <p className="tool-note">{t('work.sound.tooLong',{count:formatNumber(text.length),max:formatNumber(max)})}</p>}
   </fieldset>
 }

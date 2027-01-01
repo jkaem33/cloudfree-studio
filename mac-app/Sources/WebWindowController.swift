@@ -218,7 +218,10 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         let allowed = ["^" + own, "^blob:", "^data:", "^about:"]
             .map { #"{"trigger":{"url-filter":"\#($0)"},"action":{"type":"ignore-previous-rules"}}"# }
         let rules = "[" + ([#"{"trigger":{"url-filter":".*"},"action":{"type":"block"}}"#] + allowed).joined(separator: ",") + "]"
-        guard let list = try await WKContentRuleListStore.default().compileContentRuleList(
+        // WebKit keeps the finished list as a file. A start test puts it into the folder that goes with the app.
+        let folder = URL(filePath: ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory(), directoryHint: .isDirectory)
+        let lists: WKContentRuleListStore? = AppConfig.trial ? WKContentRuleListStore(url: folder) : WKContentRuleListStore.default()
+        guard let list = try await lists?.compileContentRuleList(
             forIdentifier: "studio-\(config.port)", encodedContentRuleList: rules) else { throw CocoaError(.featureUnsupported) }
         web.configuration.userContentController.add(list)
         fenced = web

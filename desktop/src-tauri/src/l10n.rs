@@ -146,7 +146,13 @@ pub fn status_summary(llm_state: &str, model: Option<&str>, image_running: bool)
 }
 
 /// Plain words if quitting would interrupt something; otherwise None.
-pub fn busy_description(llm_state: &str, model: Option<&str>, image_running: bool, jobs_waiting: u64) -> Option<String> {
+pub fn busy_description(
+    llm_state: &str,
+    model: Option<&str>,
+    image_running: bool,
+    jobs_waiting: u64,
+    media_running: bool,
+) -> Option<String> {
     if image_running && jobs_waiting == 1 {
         return Some(t(
             "An image is rendering and 1 more is waiting.",
@@ -182,6 +188,12 @@ pub fn busy_description(llm_state: &str, model: Option<&str>, image_running: boo
             Some(m) => tf(format!("{m} is loading."), format!("{m} wird gerade geladen.")),
             None => t("The chat model is loading.", "Das Chatmodell wird gerade geladen."),
         });
+    }
+    if media_running {
+        return Some(t(
+            "A video or a tool of the workspace is still working.",
+            "Ein Video oder ein Werkzeug im Arbeitsbereich arbeitet noch.",
+        ));
     }
     None
 }

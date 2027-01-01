@@ -9,7 +9,7 @@ const said = vi.hoisted(() => vi.fn())
 vi.mock('./ui', async original => ({ ...await original<object>(), useToast: () => said }))
 vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => ({ status: {}, connection: 'online' }) }))
 vi.mock('../lib/platform', async original => ({ ...await original<object>(), dictationMode: () => 'ready' }))
-vi.mock('../lib/dictation', async original => ({ ...await original<object>(), recordingToWav: async () => ({ wav: new Blob(['wav']) }) }))
+vi.mock('../lib/dictation', async original => ({ ...await original<object>(), recordingToWavs: async () => [new Blob(['wav'])] }))
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 /** A recorder without a microphone; `tracks` are what the browser would show as "in use". */
@@ -95,6 +95,35 @@ it('does not start a recording when the page was left while the browser asked fo
   expect([started.mock.calls.length, track.stop.mock.calls.length]).toEqual([0, 1])
   act(() => root.unmount())
   host.remove()
+})
+
+it('does not start a recording when a tool began to work with the field while the browser asked for the microphone', async () => {
+  const { track, started, getUserMedia } = microphone()
+  let allow = () => {}
+  getUserMedia.mockImplementation(() => new Promise(ok => { allow = () => ok({ getTracks: () => [track] }) }))
+  const { host, press, end } = await chip()
+  await press('Dictate')
+  host.querySelector('textarea')!.disabled = true
+  await act(async () => allow())
+  expect([started.mock.calls.length, track.stop.mock.calls.length]).toEqual([0, 1])
+  end()
+})
+
+it('waits with its words while the prompt helper writes into the field', async () => {
+  microphone()
+  vi.spyOn(api, 'dictate').mockResolvedValue({ text: 'a red kite', leer: false } as never)
+  const { state, host, press, end } = await chip()
+  const field = host.querySelector('textarea')!
+  await press('Dictate')
+  field.readOnly = true
+  await press('Stop dictation and insert')
+  await wait(150)
+  expect(state.text).toBe('')
+  state.text = 'Waves rolling on a beach with'
+  field.readOnly = false
+  await wait(150)
+  expect(state.text).toBe('Waves rolling on a beach with a red kite')
+  end()
 })
 
 /** A chip with its field; `press` clicks the button with this name. */

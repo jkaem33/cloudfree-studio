@@ -7,7 +7,8 @@ the processor (`picture_film.make`).
 
 Long clips are made in parts of about two seconds, each from the last frame of the one before: a video model
 needs the memory for all frames of a run at once, and two seconds are what the smallest computer it runs on
-can hold.
+can hold. A finished part is kept (.0.part, .1.part, …) until the clip is done, so a clip that was stopped, or
+that Studio was quit over, goes on after its last finished part.
 
 Every video is a few files with one name in `media/videos`: the note (.json), the film, a small picture of it,
 and what it was made from. Deleted ones wait in the folder `trash` below it until the person empties that.
@@ -51,7 +52,7 @@ _NUMBERS = ("width", "height", "duration", "parts", "frames", "length", "seed", 
 _NOTE = {
     **dict.fromkeys(("kind", "state", "title", "prompt", "created_at", "started_at", "finished_at", "deleted_at", "model", "model_name",
                      "size", "suffix", "error", "note"), str),
-    **dict.fromkeys(_NUMBERS, (int, float)), "images": [str],
+    **dict.fromkeys(_NUMBERS, (int, float)), "images": [str], "times": [(int, float)],
 }
 _ID = re.compile(r"[0-9a-f]{16}")
 _PICTURE = re.compile(r"upload:([0-9a-f]{16})|own:([0-9a-f]{16}):(\d{1,3})")
@@ -59,8 +60,10 @@ _FILMS = {".mp4": "video/mp4", ".webm": "video/webm"}
 # Wanted seconds -> (parts, frames of a part). A model that takes a first picture goes on from its own last frame.
 LENGTHS = {1: (1, 33), 2: (1, 49), 4: (2, 49), 6: (3, 49), 10: (5, 49)}
 TEXT_LENGTHS = {1: (1, 17), 2: (1, 33), 3: (1, 49)}  # 16 frames a second
+START_SIDE = 1600  # twice what a clip needs; a frame of a 4K film is too large for a request to the engine
 STALE = timedelta(days=2)  # an older order does not start by itself any more
 RETRY = (3, 10, 20, 40, 60)
+FINISH = 4  # so many steps does it take to make the pictures of a part after its last step (measured: 45 s of 210)
 REFUSALS = 6  # so often too little memory (about two minutes): the order ends, the next one gets its turn
 
 VIDEO_PROMPT_SYSTEM = (
@@ -93,6 +96,9 @@ i18n.register({
                       "de": "Das Video ließ sich nicht machen. Versuch es noch einmal oder sieh unter Einstellungen bei „Studio prüfen“ nach."},
     "videos.interrupted": {"en": "Studio ended while this video was being made.", "de": "Studio wurde beendet, während dieses Video entstand."},
     "videos.shorter": {"en": "Only {done} of {total} parts are finished: {reason}", "de": "Nur {done} von {total} Teilen sind fertig: {reason}"},
+    "videos.taken": {"en": "This video is already being made in another order.", "de": "Dieses Video entsteht schon in einem anderen Auftrag."},
+    "videos.goes_on": {"en": "{done} of {total} parts are finished. “Try again” goes on from there.",
+                       "de": "{done} von {total} Teilen sind fertig. „Noch einmal versuchen“ macht dort weiter."},
     "videos.disk": {"en": "The video could not be saved. Check the free space.", "de": "Das Video ließ sich nicht speichern. Prüf den freien Speicherplatz."},
     "videos.in_use": {"en": "The video could not be moved. If it is still open somewhere, close it and try again.",
                       "de": "Das Video ließ sich nicht verschieben. Falls es noch irgendwo offen ist, schließ es und versuch es noch einmal."},
@@ -142,6 +148,9 @@ class Stopped(Exception):
     pass
 
 
+Pace = tuple[float | None, float | None]
+
+
 def _stored(note: Path) -> dict[str, Any] | None:
     """The note of a video, or None if it is damaged. A restored backup can bring any other kind of value."""
     row = fitting(read_json(note), _NOTE)
@@ -153,6 +162,8 @@ def _stored(note: Path) -> dict[str, Any] | None:
             del row[key]
     if "images" in row:  # its own pictures have a number, any other name is one of the gallery
         row["images"] = [i for i in row["images"] or () if not i.startswith("own:") or re.fullmatch(r"own:\.\d{1,3}\.picture", i)]
+    if row["kind"] == "clip":
+        row.update(parts=row.get("parts") or 1, frames=row.get("frames") or 49)
     return filled(row, {"title": "", "prompt": "", "created_at": ""})
 
 
@@ -167,16 +178,18 @@ def first_words(text: str) -> str:
 class Report(creative.Progress):
     """Passes the progress of a part on to the order it belongs to."""
 
-    def __init__(self, videos: Videos, row: dict[str, Any], part: int = 0, parts: int = 1) -> None:
+    def __init__(self, videos: Videos, row: dict[str, Any], part: int, weights: list[float]) -> None:
         super().__init__(videos.studio, row["title"])
-        self.videos, self.row, self.part, self.parts = videos, row, part, parts
+        self.videos, self.row, self.part, self.weights = videos, row, part, weights
 
     def __call__(self, done=None, total=None, **more):
         super().__call__(done, total, **more)
         if "estimate" in more:
-            self.row["expected"] = more["estimate"] * self.parts
+            self.row["expected"] = more["estimate"] * len(self.weights)
         if done is not None and total:
-            self.videos.progress(self.row, (self.part + min(1, done / total)) / self.parts)
+            self.row.pop("hold", None)  # not before: a new try can end in the same reason at once
+            share = sum(self.weights[:self.part]) + self.weights[self.part] * min(1, done / (total + FINISH))
+            self.videos.progress(self.row, share / sum(self.weights))
 
 
 class Videos:
@@ -244,7 +257,7 @@ class Videos:
 
     def save(self, row: dict[str, Any], tell: bool = True) -> None:
         self.folder(row).mkdir(parents=True, exist_ok=True)
-        stored = {k: v for k, v in row.items() if k not in ("id", "percent", "hold", "part", "refused")}
+        stored = {k: v for k, v in row.items() if k not in ("id", "percent", "percent_at", "hold", "part", "refused")}
         write_json(self.path(row, ".json"), stored)
         if tell:
             self.tell(row)
@@ -253,8 +266,10 @@ class Videos:
         self.studio.bus.publish("video", self.view(row))
 
     def progress(self, row: dict[str, Any], share: float) -> None:
-        percent = max(0, min(99, int(share * 100)))
-        if percent == row.get("percent") and time.monotonic() - self.told.get(row["id"], 0) < 5:
+        percent = max(row.get("percent") or 0, min(99, int(share * 100)))  # a slower part never takes back what was shown
+        if percent != row.get("percent"):
+            row["percent_at"] = now_iso()
+        elif time.monotonic() - self.told.get(row["id"], 0) < 5:
             return
         row["percent"], self.told[row["id"]] = percent, time.monotonic()
         self.tell(row)
@@ -264,6 +279,8 @@ class Videos:
         base = f"{ENDPOINT}/{row['id']}"
         poster = path is not None and self.path(row, ".jpg").is_file()
         entry = self.studio.models.cat.get(row.get("model") or "")
+        parts = len(self._parts(row)) if row["state"] not in WORKING else 0
+        goes_on = msg("videos.goes_on", done=parts, total=row["parts"]) if parts and row["state"] != DONE else None
         return {
             "id": row["id"], "state": row["state"], "kind": row["kind"], "title": row.get("title") or "", "prompt": row.get("prompt") or "",
             "created_at": row.get("created_at"), "started_at": row.get("started_at"), "finished_at": row.get("finished_at"),
@@ -271,8 +288,9 @@ class Videos:
             "width": row.get("width") or 0, "height": row.get("height") or 0, "duration": row.get("duration") or 0,
             "parts": row.get("parts") or 1, "seed": row.get("seed"), "seconds": row.get("seconds"),
             "strength": None if entry and entry.backend == "sdcpp" else row.get("strength"),  # it had no effect there
-            "percent": row.get("percent"), "expected": self.expected(row), "hold": row.get("hold"),
-            "error": row.get("error"), "note": row.get("note"), "favorite": bool(row.get("favorite")), "deleted_at": row.get("deleted_at"),
+            "percent": row.get("percent"), "percent_at": row.get("percent_at") if row.get("percent") is not None else None, "expected": self.expected(row), "hold": row.get("hold"),
+            "error": " ".join(filter(None, (row.get("error"), goes_on))) or None, "note": row.get("note"),
+            "unfinished": bool(parts) and row["state"] == DONE, "favorite": bool(row.get("favorite")), "deleted_at": row.get("deleted_at"),
             "url": base + "/file" if path else None, "poster": base + "/poster" if poster else None,
             "type": _FILMS.get(row.get("suffix") or "") if path else None, "start": bool(row.get("start")),
             "pictures": len(row.get("images") or ()), "length": row.get("length"), "bytes": path.stat().st_size if path else None,
@@ -299,19 +317,35 @@ class Videos:
         return path
 
     def expected(self, row: dict[str, Any]) -> int | None:
-        """How long it takes: what the engine says, or what the videos made here before took."""
+        """How long it takes: what the videos made here before took, or else what the engine says."""
         if row["state"] not in WORKING:
             return None
-        if row.get("expected"):
-            return int(row["expected"])
-        done = [r for r in self.rows.values() if r["state"] == DONE and r["kind"] == row["kind"] and r.get("seconds") and amount(r)]
         if row["kind"] == "clip":
-            # a clip from a picture begins half finished (`strength`): it says nothing about one from a text alone
-            done = [r for r in done if r.get("model") == row.get("model") and bool(r.get("start")) == bool(row.get("start"))]
-        if not done or not amount(row):
-            return None
-        done.sort(key=lambda r: str(r.get("finished_at")))
-        return round(statistics.median(r["seconds"] / amount(r) for r in done[-5:]) * amount(row))
+            measured = clip_seconds(self.pace(row.get("model"), row.get("strength")), row["parts"], row.get("frames", 49), bool(row.get("start")),
+                                    row.get("strength"))
+            measured = measured and measured * area(row)
+        else:
+            done = sorted((r for r in self.rows.values() if r["state"] == DONE and r["kind"] == row["kind"] and r.get("seconds") and r.get("duration")),
+                          key=lambda r: str(r.get("finished_at")))
+            measured = statistics.median(r["seconds"] / r["duration"] for r in done[-5:]) * (row.get("duration") or 0) if done else None
+        return round(measured or row.get("expected") or 0) or None
+
+    def pace(self, model: str | None, strength: float | None) -> Pace:
+        """What a part of a clip took here lately, in seconds for each pixel and frame: one from the words alone, and one that
+        begins with a picture. With Draw Things such a part begins half finished (`strength`) and says nothing about the other kind."""
+        words: list[float] = []
+        picture: list[float] = []
+        for row in sorted((r for r in self.rows.values() if r["state"] == DONE and r["kind"] == "clip" and r.get("model") == model),
+                          key=lambda r: str(r.get("finished_at"))):
+            times = row.get("times")
+            if not times:  # from 4.0.1 and earlier: only the sum is known
+                if not row.get("seconds") or row.get("note") or row.get("parts", 1) > 1 and strength is not None and not row.get("start"):
+                    continue
+                times = [row["seconds"] / max(1, row.get("parts", 1))]
+            for part, seconds in enumerate(times):
+                (picture if part or row.get("start") or strength is None else words).append(seconds / (area(row) * row.get("frames", 49)))
+        both = statistics.median(picture[-5:]) if picture else None
+        return (statistics.median(words[-5:]) if words else both if strength is None else None), both
 
     def get(self, video_id: str) -> dict[str, Any]:
         row = self.rows.get(video_id)
@@ -321,6 +355,11 @@ class Videos:
 
     def working(self) -> bool:
         return any(r["state"] == RUNNING for r in self.rows.values())
+
+    def job(self) -> dict[str, Any] | None:
+        """What would be cut off now, also between two parts of a clip. One that waits there has kept them."""
+        row = next((r for r in self.rows.values() if r["state"] == RUNNING and not r.get("hold")), None)
+        return row and {"name": row.get("title") or "", "done": row.get("percent") or 0, "total": 100}
 
     # ---- orders -----------------------------------------------------------------------------------
     async def models(self) -> list[dict[str, Any]]:
@@ -336,11 +375,24 @@ class Videos:
             if not entry:
                 continue  # a row written by hand asks for its license with every clip: that is the workspace
             text_only = bool(getattr(item, "text_only", False)) or item.name == "wan-2.1-t2v-1.3b"
-            found.append({"id": item.name, "name": entry.name, "text_only": text_only,
-                          # Draw Things takes the first picture as a template for all frames, not as the first of them
-                          "template": not text_only and entry.backend == "drawthings",
-                          "lengths": list(TEXT_LENGTHS if text_only else LENGTHS), "item": item})
+            # Draw Things takes the first picture as a template for all frames, not as the first of them
+            template = not text_only and entry.backend == "drawthings"
+            found.append({"id": item.name, "name": entry.name, "text_only": text_only, "template": template,
+                          "lengths": list(TEXT_LENGTHS if text_only else LENGTHS), "item": item, "variant": entry.variant})
+        for model in found:  # two builds of one model
+            if model["variant"] and sum(m["name"] == model["name"] for m in found) > 1:
+                model["label"] = f"{model['name']} · {model['variant']}"
+        for model in found:
+            model["name"] = model.pop("label", model["name"])
+            del model["variant"]
         return sorted(found, key=lambda m: m["text_only"])
+
+    def paces(self, model: dict[str, Any]) -> dict[str, dict[int, float]]:
+        """How long each length takes with this model, in seconds for each pixel of the format. Without a clip to go by: left out."""
+        strength = .65 if model["template"] else None
+        pace, lengths = self.pace(model["id"], strength), TEXT_LENGTHS if model["text_only"] else LENGTHS
+        return {kind: {length: seconds for length, (parts, frames) in lengths.items()
+                       if (seconds := clip_seconds(pace, parts, frames, kind == "picture", strength))} for kind in ("words", "picture")}
 
     def upload(self, token: str) -> Path:
         path = self.root / f"{token}.upload"
@@ -390,6 +442,7 @@ class Videos:
                 image = wan_clips.last_frame(source)
             else:
                 image = picture_film.last_frame(source, engine=earlier["kind"] == "clip")
+            image.thumbnail((START_SIDE, START_SIDE))
             image.save(self.path(row, ".start.png"))
         if begins:
             await asyncio.to_thread(self._readable, begin)
@@ -461,18 +514,21 @@ class Videos:
         for path in self.root.glob(row["id"] + ".*"):
             path.unlink(missing_ok=True)
 
-    async def again(self, video_id: str) -> dict[str, Any]:
-        """The same once more, a clip with another chance (seed). An order that failed or was stopped gives up its place."""
+    async def again(self, video_id: str, finish: bool = False) -> dict[str, Any]:
+        """The same once more, a clip with another chance (seed). An order that failed or was stopped gives up its place and its
+        finished parts. So does a clip that ended early, if the person wants the missing ones (`finish`); its film stays."""
         old = self.get(video_id)
         if old["kind"] == "file" or old["state"] in WORKING or old.get("deleted_at"):
             raise HTTPException(409, msg("videos.running"))
         if old["kind"] == "clip" and not any(m["id"] == old.get("model") for m in await self.models()):
             raise HTTPException(409, msg("videos.no_model"))
         kept = ("prompt", "model", "model_name", "size", "length", "parts", "frames", "strength", "start", "each", "motion", "fade", "images", "music")
+        goes_on = old["state"] != DONE or finish
+        if goes_on:
+            kept += ("times", "pixels_right")
         row = self._new(old["kind"], old["title"], **{k: old[k] for k in kept if k in old})
         if old["kind"] == "clip":
-            failed = old["state"] != DONE
-            row["seed"] = old["seed"] if failed and old.get("seed") is not None else secrets.randbelow(2**32 - 100)
+            row["seed"] = old["seed"] if goes_on and old.get("seed") is not None else secrets.randbelow(2**32 - 100)
         else:
             row["duration"] = old.get("duration")
 
@@ -481,11 +537,25 @@ class Videos:
                 suffix = path.name.removeprefix(old["id"])
                 if suffix == ".start.png" or suffix.endswith((".picture", ".music")):
                     shutil.copyfile(path, self.path(row, suffix))
-        await asyncio.to_thread(self._readable, copy)
+        try:
+            await asyncio.to_thread(self._readable, copy)
+        except HTTPException:
+            self._sweep(row)
+            raise
+        # the same order from another window may have come first: its parts are gone, and they are made there
+        if self.rows.get(video_id) is not old or finish and not self._parts(old):
+            self._sweep(row)
+            raise HTTPException(409, msg("videos.taken"))
         view = self._add(row)
+        if goes_on:  # moved, not copied: that needs no space. Without a part the clip begins there
+            with contextlib.suppress(OSError):
+                for number, part in enumerate(self._parts(old)):
+                    replace(part, self.path(row, f".{number}.part"))
         if old["state"] in (FAILED, STOPPED):
             self._sweep(old)
             self._forget(old)
+        elif finish:
+            self.tell(old)  # every window: nothing is missing here any more
         return view
 
     def _forget(self, row: dict[str, Any]) -> None:
@@ -653,7 +723,15 @@ class Videos:
             cancel = self.cancel[row["id"]] = asyncio.Event()
             started = time.monotonic()
             row.update(state=RUNNING, percent=None, error=None, hold=None, started_at=now_iso(), tried=int(row.get("tried") or 0) + 1)
-            self.save(row)
+            try:
+                self.save(row)
+            except OSError:  # a full disk: it waits until there is space again
+                log.exception("The note of a video could not be written")
+                self.cancel.pop(row["id"], None)
+                row.update(state=WAITING, started_at=None, tried=row["tried"] - 1, hold=msg("videos.disk"))
+                self.tell(row)
+                await self._pause(kind, RETRY[-1])
+                continue
             try:
                 await self._attempt(row, make, cancel, started)
                 tries = 0
@@ -661,7 +739,7 @@ class Videos:
                 # Not a failure: the order waits, with the reason
                 row.update(state=STOPPED if cancel.is_set() else WAITING, started_at=None, percent=None, tried=max(0, row["tried"] - 1),
                            hold=None if cancel.is_set() else self._reason(exc))
-                self.save(row)
+                self._note(row)
                 await self._pause(kind, RETRY[0] if exc.soon or cancel.is_set() else RETRY[min(tries, len(RETRY) - 1)])
                 tries += 1
             finally:
@@ -688,15 +766,20 @@ class Videos:
                 row["suffix"] = ".mp4"
                 await asyncio.to_thread(shutil.move, made, self.path(row, ".mp4"))
             await asyncio.to_thread(self.picture, row)
-            row.update(state=DONE, percent=None, hold=None, note=note, finished_at=now_iso(), seconds=round(time.monotonic() - started, 1))
+            # of a clip only the work counts, not the hours it may have waited between two parts
+            row.update(state=DONE, percent=None, hold=None, note=note, finished_at=now_iso(),
+                       seconds=round(sum(row.get("times") or (time.monotonic() - started,)), 1))
             row.pop("expected", None)
+            if not note:  # one that ended early keeps them: the person may still want the rest
+                self._drop_parts(row)
         except (Stopped, EngineCancelled, picture_film.Cancelled):
-            row.update(state=STOPPED, percent=None, hold=None)
+            row.update(state=STOPPED, percent=None, hold=None, error=None)
         except creative.Later:
             raise
         except asyncio.CancelledError:  # Studio ends: the order stays and goes on after the start
             row.update(state=WAITING, started_at=None, percent=None, tried=max(0, row["tried"] - 1))
-            self.save(row, tell=False)
+            with contextlib.suppress(OSError):  # the note on the disk still says that it is being made: that goes on too
+                self.save(row, tell=False)
             raise
         except HTTPException as exc:
             row.update(state=STOPPED if exc.status_code == 499 else FAILED, percent=None, hold=None,
@@ -705,6 +788,10 @@ class Videos:
             log.exception("A video could not be made (%s)", row["kind"])
             row.update(state=FAILED, percent=None, hold=None,
                        error=msg("videos.disk") if isinstance(exc, OSError) else msg("videos.failed"))
+        self._note(row)
+
+    def _note(self, row: dict[str, Any]) -> None:
+        """`save`, where a full disk must not end the queue."""
         try:
             self.save(row)
         except OSError:
@@ -715,6 +802,18 @@ class Videos:
         self.settings.work_dir.mkdir(parents=True, exist_ok=True)
         return self.settings.work_dir
 
+    def _parts(self, row: dict[str, Any]) -> list[Path]:
+        """The finished parts of a clip, without a gap. What was not written down with its time does not count."""
+        found: list[Path] = []
+        while row["kind"] == "clip" and len(found) < min(len(row.get("times") or ()), row["parts"]) and self.path(row, f".{len(found)}.part").is_file():
+            found.append(self.path(row, f".{len(found)}.part"))
+        return found
+
+    def _drop_parts(self, row: dict[str, Any]) -> None:
+        for path in self.folder(row).glob(row["id"] + ".*.part"):
+            with contextlib.suppress(OSError):
+                path.unlink()
+
     async def make_clip(self, row: dict[str, Any], cancel: asyncio.Event, work: Path) -> tuple[Path, str | None]:
         model = next((m["item"] for m in await self.models() if m["id"] == row["model"]), None)
         if model is None:
@@ -722,51 +821,98 @@ class Videos:
         start = self.path(row, ".start.png") if row.get("start") else None
         if start and not start.is_file():
             raise HTTPException(404, msg("videos.picture_gone"))
-        clips: list[Path] = []
-        note, right = None, True
-        for part in range(row["parts"]):
+        clips, note = self._parts(row), None
+        while clips and not (after := await asyncio.to_thread(self._last_frame, clips[-1], work / "start.png")):
+            clips.pop()  # a part nobody can read
+        row["times"] = (row.get("times") or [])[:len(clips)]
+        if clips:
+            start = after
+            self._shift(row, -sum(row["times"]))  # the time left is reckoned from the work, not from the last start
+        elif start:
+            start = await asyncio.to_thread(self._readable, lambda source=start: self._small(source, work / "start.png"))
+        for part in range(len(clips), row["parts"]):
             body = creative.Render(
                 name=model.name, sha256=model.sha256, license=model.license, consent=True, prompt=row["prompt"],
                 seed=(row["seed"] + part) % 2**32, video_size=row["size"], frames=row["frames"], strength=row.get("strength") or .65,
                 image=base64.b64encode(start.read_bytes()).decode() if start else None)
+            clip = work / f"{part}.mp4"
             try:
-                answer = await self._turn(row, body, cancel, part)
-            except HTTPException as exc:
+                answer, began = await self._turn(row, body, cancel, part, self._weights(row))
+                await asyncio.to_thread(clip.write_bytes, answer.body)
+                if part + 1 < row["parts"]:
+                    start = await asyncio.to_thread(self._last_frame, clip, work / "start.png")
+                    if start is None:
+                        raise HTTPException(422, msg("videos.failed"))
+                kept = self.path(row, f".{part}.part")
+                await asyncio.to_thread(shutil.copyfile, clip, kept)
+            except (HTTPException, OSError) as exc:
                 if cancel.is_set():
                     raise Stopped from exc
                 if not clips:
                     raise
                 # What is there already took long enough to make: keep it
-                note = msg("videos.shorter", done=len(clips), total=row["parts"], reason=str(exc.detail))
+                note = msg("videos.shorter", done=len(clips), total=row["parts"],
+                           reason=msg("videos.disk") if isinstance(exc, OSError) else str(exc.detail))
                 break
-            clip = work / f"{part}.mp4"
-            await asyncio.to_thread(clip.write_bytes, answer.body)
-            clips.append(clip)
-            right = right and wan_clips.RIGHT in answer.headers
-            if cancel.is_set():
+            clips.append(kept)
+            row["times"].append(round(time.monotonic() - began, 1))
+            row["pixels_right"] = wan_clips.RIGHT in answer.headers and (part == 0 or bool(row.get("pixels_right")))
+            row["tried"] = 1  # it gets on: what brought Studio down before was not this
+            self.save(row, tell=False)
+            if cancel.is_set() and len(clips) < row["parts"]:
                 raise Stopped
-            if part + 1 < row["parts"]:
-                start = work / f"{part}.png"
-                await asyncio.to_thread(lambda source, target: picture_film.last_frame(source, engine=True).save(target), clip, start)
-        if right:
-            row["pixels_right"] = True
-        if len(clips) == 1:
-            return clips[0], note
         film_path = work / "film.mp4"
-        await asyncio.to_thread(picture_film.join, clips, film_path)
+        if len(clips) == 1:
+            await asyncio.to_thread(shutil.copyfile, clips[0], film_path)
+        else:
+            await asyncio.to_thread(picture_film.join, clips, film_path)
         return film_path, note
 
-    async def _turn(self, row: dict[str, Any], body: creative.Render, cancel: asyncio.Event, part: int) -> Any:
-        """One part. Between two parts others may go first; then this one waits here instead of starting over."""
+    @staticmethod
+    def _small(source: Path, target: Path) -> Path:
+        """An order from 4.0.1 or earlier may still have a larger start picture."""
+        image_tools.read_photo(source, START_SIDE).save(target)
+        return target
+
+    @staticmethod
+    def _last_frame(clip: Path, target: Path) -> Path | None:
+        try:
+            picture_film.last_frame(clip, engine=True).save(target)
+            return target
+        except ValueError as exc:
+            log.warning("A part of a clip cannot be read: %s", type(exc).__name__)
+            return None
+
+    @staticmethod
+    def _shift(row: dict[str, Any], seconds: float) -> None:
+        """Moves the start of the work, and when the last percent was reached: the page reckons the time left from them."""
+        for key in ("started_at", "percent_at"):
+            with contextlib.suppress(ValueError, TypeError):
+                moment = datetime.fromisoformat(str(row.get(key))) + timedelta(seconds=seconds)
+                row[key] = moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    def _weights(self, row: dict[str, Any]) -> list[float]:
+        """How much of the work each part is. After one from the words alone, the others are shorter with Draw Things."""
+        strength = row.get("strength")
+        if strength is None or row.get("start"):
+            return [1.0] * row["parts"]
+        first, *later = row.get("times") or (0,)
+        if first and later:  # what this clip took so far says the most
+            return [1.0] + [sum(later) / len(later) / first] * (row["parts"] - 1)
+        words, picture = self.pace(row.get("model"), strength)
+        return [1.0] + [picture / words if words and picture else strength] * (row["parts"] - 1)
+
+    async def _turn(self, row: dict[str, Any], body: creative.Render, cancel: asyncio.Event, part: int, weights: list[float]) -> tuple[Any, float]:
+        """One part, and when its work began. Between two parts others may go first; then this one waits here instead of starting over."""
         while True:
-            report = Report(self, row, part, row["parts"])
+            report = Report(self, row, part, weights)
             report(0, 0)
-            if row.pop("hold", None):
-                self.tell(row)
+            began = time.monotonic()
             try:
                 answer = await self.studio.render_media(body, cancel, report)
                 row.pop("refused", None)
-                return answer
+                row.pop("hold", None)
+                return answer, began
             except creative.Later as exc:
                 if exc.memory:
                     row["refused"] = row.get("refused", 0) + 1
@@ -783,7 +929,7 @@ class Videos:
                 await asyncio.wait_for(cancel.wait(), pause)
                 raise Stopped
             except asyncio.TimeoutError:
-                pass
+                self._shift(row, time.monotonic() - began)
 
     async def make_film(self, row: dict[str, Any], cancel: asyncio.Event, work: Path) -> tuple[Path, str | None]:
         pictures = [self.path(row, image.removeprefix("own:")) if image.startswith("own:") else self.gallery(image) for image in row["images"]]
@@ -799,7 +945,8 @@ class Videos:
             picture_film.make, pictures, output, size=picture_film.SIZES[row["size"]], seconds=row["each"], motion=bool(row.get("motion")),
             fade=bool(row.get("fade")), music=self.path(row, ".music") if row.get("music") else None, cancelled=cancel.is_set, progress=progress))
         try:
-            await asyncio.shield(task)
+            with self.studio.keep_awake.hold("bild"):  # up to an hour on a slow computer
+                await asyncio.shield(task)
         except asyncio.CancelledError:  # Studio ends: the thread has to let go of the folder first
             cancel.set()
             await asyncio.gather(task, return_exceptions=True)
@@ -811,14 +958,19 @@ class Videos:
         return output, None
 
 
-def amount(row: dict[str, Any]) -> float:
-    """How much there is to do: the frames of a clip times their size, the length of a film."""
-    if row["kind"] == "film":
-        return float(row.get("duration") or 0)
-    if row["kind"] != "clip":
-        return 0
+def area(row: dict[str, Any]) -> int:
     width, height = (int(n) for n in str(row["size"]).split("x"))
-    return row.get("parts", 1) * row.get("frames", 49) * width * height
+    return width * height
+
+
+def clip_seconds(pace: Pace, parts: int, frames: int, start: bool, strength: float | None) -> float | None:
+    """Seconds for each pixel of a clip in this many parts. No promise instead of a wrong one."""
+    words, picture = pace
+    first = picture if start else words
+    if first is None:
+        return None
+    later = picture if picture is not None else first * (strength or 1)
+    return frames * (first + (parts - 1) * later)
 
 
 def register(app: Any, studio: Any) -> Videos:
@@ -830,16 +982,18 @@ def register(app: Any, studio: Any) -> Videos:
 
     @app.get(ENDPOINT)
     async def list_videos(trash: bool = False):
-        rows = [videos.view(r) for r in videos.rows.values() if bool(r.get("deleted_at")) == trash]
-        rows.sort(key=lambda r: str(r["deleted_at"] if trash else r["created_at"]), reverse=True)
+        def rows() -> list[dict[str, Any]]:
+            found = [videos.view(r) for r in videos.rows.values() if bool(r.get("deleted_at")) == trash]
+            return sorted(found, key=lambda r: str(r["deleted_at"] if trash else r["created_at"]), reverse=True)
         if trash:
-            return {"videos": rows}
+            return {"videos": rows()}
         blocked = None if enterprise.tool_allowed("video") else msg(enterprise.denied())
         try:
-            models = [{k: v for k, v in m.items() if k != "item"} for m in await videos.models()]
+            models = [{**{k: v for k, v in m.items() if k != "item"}, "pace": videos.paces(m)} for m in await videos.models()]
         except HTTPException as exc:
             models, blocked = [], str(exc.detail)
-        return {"videos": rows, "models": models, "blocked": blocked, "trash": sum(1 for r in videos.rows.values() if r.get("deleted_at"))}
+        # the rows last: a video that gets done while the models are looked up would come back as unfinished
+        return {"videos": rows(), "models": models, "blocked": blocked, "trash": sum(1 for r in videos.rows.values() if r.get("deleted_at"))}
 
     @app.post(ENDPOINT, status_code=201)
     async def new_clip(body: ClipIn):
@@ -937,9 +1091,9 @@ def register(app: Any, studio: Any) -> Videos:
         return FileResponse(path, media_type="image/png" if path.read_bytes()[:4] == b"\x89PNG" else "image/jpeg", headers={"Cache-Control": "private, no-cache"})
 
     @app.post(ENDPOINT + "/{video_id}/again", status_code=201)
-    async def again(video_id: str):
+    async def again(video_id: str, finish: bool = False):
         allowed()
-        return await videos.again(video_id)
+        return await videos.again(video_id, finish)
 
     @app.post(ENDPOINT + "/{video_id}/stop")
     async def stop(video_id: str):

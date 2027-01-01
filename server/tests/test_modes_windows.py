@@ -1479,9 +1479,12 @@ def test_relay_turns_another_account_away(relay, windows, answer):
     windows.own = answer
     with socket.create_server(("127.0.0.1", 0)) as server:
         relay.target[0] = server.getsockname()[1]
-        with socket.create_connection(("127.0.0.1", relay.port), timeout=10) as client:
+        with socket.socket() as client:
+            client.settimeout(10)
+            client.bind(("127.0.0.1", 0))  # known before: macOS can report the reset already while connecting
             mine = client.getsockname()
             with pytest.raises(OSError):
+                client.connect(("127.0.0.1", relay.port))
                 client.sendall(b"GET / HTTP/1.1\r\n\r\n")
                 while client.recv(100):
                     pass

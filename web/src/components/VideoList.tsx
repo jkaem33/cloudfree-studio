@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { CircleAlert, Clapperboard, Ellipsis, Play, RotateCcw, Square, Star, Trash2 } from 'lucide-react'
+import { CircleAlert, Clapperboard, Ellipsis, ListPlus, Play, RotateCcw, Square, Star, Trash2 } from 'lucide-react'
 import { videosApi, type Video } from '../api/videos'
 import { useT } from '../i18n'
 import { approx, chatDate, clock, parseDate } from '../lib/format'
@@ -18,11 +18,17 @@ const day = (s: string) => {
 export function useVideoProgress(video: Video): { line: string; percent: number | null; left: number | null } {
   const t = useT()
   const now = useNow(video.state === 'running')
-  if (video.state === 'waiting') return { line: video.hold ?? t('video.state.waiting'), percent: null, left: null }
-  const since = video.started_at ? Math.max(0, (now - (parseDate(video.started_at)?.getTime() ?? now)) / 1000) : 0
+  const began = (video.started_at && parseDate(video.started_at)?.getTime()) || now
+  const since = Math.max(0, (now - began) / 1000)
   const p = video.percent
-  // what this order did so far says more than an estimate, as soon as there is enough of it
-  const left = p != null && p >= 12 && since > 4 ? (since * (100 - p)) / p : video.expected && video.expected > since ? video.expected - since : null
+  // how long it took to the last percent: the same for everybody who looks, also after the page was loaded again
+  const reached = Math.max(0, (((video.percent_at && parseDate(video.percent_at)?.getTime()) || now) - began) / 1000)
+  if (video.state === 'waiting') return { line: video.hold ?? t('video.state.waiting'), percent: null, left: null }
+  // between two parts it waits as well, and that says nothing about the time it takes
+  if (video.hold) return { line: video.hold, percent: video.percent, left: null }
+  // what this order did so far says more than an estimate, as soon as there is enough of it. Until the next percent it counts down
+  const rest = p != null && p >= 12 && reached > 4 ? (reached * (100 - p)) / p + reached - since : (video.expected ?? 0) - since
+  const left = rest > 0 ? rest : null
   const line = p == null ? t('video.state.starting') : t('video.state.running', { percent: p })
   return { line, percent: p, left }
 }
@@ -42,7 +48,7 @@ function Working({ video, does }: { video: Video; does: VideoActions }) {
   return (
     <div className="video-tile video-tile--work">
       <span className="video-work">
-        {video.state === 'running' ? <Spinner size={20} /> : <Clapperboard width={22} height={22} strokeWidth={1.5} aria-hidden />}
+        {video.state === 'running' && !video.hold ? <Spinner size={20} /> : <Clapperboard width={22} height={22} strokeWidth={1.5} aria-hidden />}
         <span className="video-work__line">{line}</span>
         {left != null && <span className="video-work__left">{t('video.state.left', { time: approx(left) })}</span>}
       </span>
@@ -120,6 +126,14 @@ const Card = memo(function Card({ video, does, more, onOpen }: { video: Video; d
         )}
       </div>
       {video.note && <p className="video-card__note">{video.note}</p>}
+      {done && video.unfinished && more.models && (
+        <div className="video-card__ways">
+          <button type="button" className="btn btn--secondary btn--xs" onClick={() => void does.again(video, true)}>
+            <ListPlus width={12} height={12} aria-hidden />
+            {t('video.act.finish')}
+          </button>
+        </div>
+      )}
     </li>
   )
 })

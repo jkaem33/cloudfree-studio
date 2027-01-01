@@ -204,7 +204,7 @@ Switch to **Video** at the top of the sidebar (⌘3). Everything you make here i
 
 - A clip needs a video model. Without one, the page offers the one that suits your computer and its size. **Wan 2.2** takes a first picture, **Wan 2.1** only text.
 - On a Mac the first picture is the template for the whole clip: it moves only a little, and colors can change slightly. A clip from text alone moves more. On other computers the clip begins with the picture itself.
-- Clips of more than about two seconds are made in parts, each from the last picture of the one before. That takes longer, and movement can change at the joints. On a Mac there is little movement after the first part: several short scenes look livelier. Join them in the [timeline](#timeline) and let them overlap for a soft transition.
+- Clips of more than about two seconds are made in parts, each from the last picture of the one before. That takes longer, and movement can change at the joints. Studio keeps every finished part: if you stop such a clip, **Try again** goes on from there, and after a restart it goes on by itself. If a part fails, the finished ones become a shorter clip, and **Make the missing parts** makes the rest. On a Mac there is little movement after the first part: several short scenes look livelier. Join them in the [timeline](#timeline) and let them overlap for a soft transition.
 - Clips take long: count in minutes on a fast computer and in hours without a graphics card. They wait for each other and for pictures. Keep the computer on power.
 - **More settings** has the model, the **Freedom** from the first picture (on a Mac) and the start number (seed). The same number with the same description gives the same clip.
 
@@ -214,8 +214,8 @@ Switch to **Video** at the top of the sidebar (⌘3). Everything you make here i
 
 | Action | What it does |
 | --- | --- |
-| Continue this video | a new clip that begins with its last picture |
-| Change and make again | brings description, pictures and settings back into the field |
+| Continue this video | a new clip that begins with its last picture, with its description in the field to change |
+| Change and make again | brings description, pictures and settings back into the field, also the start number |
 | Another version | the same once more with another start number |
 | Cut or add sound | opens it in the [timeline](#timeline) |
 | Save as a file | an MP4 on your computer |
@@ -471,8 +471,8 @@ Add clips and sound, or send results here with **Add to timeline**. Limits: 12 c
 
 Install the models you need under **Models › Extras**.
 
-- **Read a text aloud:** Piper voices read up to 4,000 characters and save a WAV file. There are voices for German, English, French, Italian, Spanish, Dutch and Portuguese. A system voice can only read aloud.
-- **Recording to text:** up to 100 MB and 30 minutes. **Work with this text** takes the result to the workflows. With the model for speaker changes, turns are marked Voice 1, Voice 2 and so on. Check them: short replies and people talking at the same time cause errors.
+- **Read a text aloud:** Piper voices read up to 4,000 characters and save a WAV file. There are voices for German, English, French, Italian, Spanish, Dutch and Portuguese. A system voice can only read aloud. The German voices read dates, times, amounts and common short forms in full ("am 14. Juni um 18:30 Uhr", "z. B."), and every voice pauses after each point of a list.
+- **Recording to text:** up to 100 MB and 30 minutes. **Work with this text** takes the result to the workflows. With the model for speaker changes, turns are marked Voice 1, Voice 2 and so on. Check them: short replies, similar voices and people talking at the same time cause errors. If you write the same recording down again, its new text takes the place of the old one as soon as it is complete, unless you have changed the old one. With several recordings, each one begins with its file name, because the voices are counted anew.
 - **Dictation:** if a recording could not be turned into text, it is kept: **Try again** or **Discard**.
 - **Talk with the model:** speak, wait for the answer, speak again, without a chat. To keep the conversation, [talk in the chat](#talk-with-the-chat-model). It ends after 15 seconds of silence, ten answers, or if nothing was understood three times. It also ends when the window is hidden, and says so.
 - **Separate voice and music:** a song of 1 second to 5 minutes, up to 100 MB. Expect small artifacts.

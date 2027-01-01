@@ -179,6 +179,7 @@ export const video: Shape<typeof en> = {
     stop: 'Anhalten',
     again: 'Noch eine Fassung',
     retry: 'Noch einmal versuchen',
+    finish: 'Fehlende Teile machen',
     change: 'Ändern und neu machen',
     extend: 'Dieses Video fortsetzen',
     cut: 'Schneiden oder Ton dazu',

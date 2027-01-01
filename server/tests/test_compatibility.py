@@ -67,6 +67,9 @@ def test_auto_search_multiple_engines_and_diagnostics(client, monkeypatch):
 
 def test_stereo_split_no_missing_samples_or_reordered_channels():
     def process(sample_rate, samples):
+        # The way back from the spectrum breaks the first and the last samples of a window
+        samples = samples.copy()
+        samples[:, :1024] = samples[:, -1024:] = 9
         return SimpleNamespace(sample_rate=sample_rate, stems=[SimpleNamespace(data=samples),
                                                                SimpleNamespace(data=-samples)])
     runtime = SimpleNamespace(OfflineSourceSeparationSpleeterModelConfig=lambda **kw: kw,

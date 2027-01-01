@@ -8,6 +8,7 @@ import { setShortcut } from '../lib/shortcuts'
 import { anyUnsaved } from '../lib/unsaved'
 import { VIDEO_EVENT, loadVideos, showShelf } from '../state/videos'
 import { filmSeconds, guessClip, sizeFor } from '../lib/videoDraft'
+import { useVideoProgress } from './VideoList'
 import { VideoMode, type VideoModeProps } from './VideoMode'
 import { VideoNav } from './VideoNav'
 import { ToastProvider } from './ui'
@@ -48,8 +49,8 @@ const until = (test: () => boolean) => act(async () => { await vi.waitFor(() => 
 
 const video = (over: Partial<Video> = {}): Video => ({
   id: 'a'.repeat(16), state: 'done', kind: 'clip', title: 'Waves', prompt: 'Waves at the beach', created_at: '2026-12-30T01:00:00Z', started_at: null, finished_at: '2026-12-30T01:05:00Z',
-  model: 'wan', model_name: 'Wan', size: '832x512', width: 832, height: 512, duration: 2, length: 2, parts: 1, seed: 7, strength: 0.65, seconds: 100, percent: null, expected: null, hold: null,
-  error: null, note: null, favorite: false, deleted_at: null, url: '/api/videos/a/file', poster: '/api/videos/a/poster', type: 'video/mp4', start: false, pictures: 0, bytes: 1000, start_url: null, film: null, ...over,
+  model: 'wan', model_name: 'Wan', size: '832x512', width: 832, height: 512, duration: 2, length: 2, parts: 1, seed: 7, strength: 0.65, seconds: 100, percent: null, percent_at: null, expected: null, hold: null,
+  error: null, note: null, unfinished: false, favorite: false, deleted_at: null, url: '/api/videos/a/file', poster: '/api/videos/a/poster', type: 'video/mp4', start: false, pictures: 0, bytes: 1000, start_url: null, film: null, ...over,
 })
 const WAN = { id: 'wan', name: 'Wan', text_only: false, template: false, lengths: [1, 2, 4] }
 let list: VideoList, calls: { path: string; method: string; body: unknown }[], answers: Record<string, unknown>
@@ -233,6 +234,18 @@ it('says why a video did not work and tries again', async () => {
   expect(shows('Not enough memory.')).toBe(false)
 })
 
+it('offers the missing parts of a clip that ended early', async () => {
+  list.videos = [video({ note: 'Only 2 of 5 parts are finished: engine error', unfinished: true })]
+  await page()
+  answers[`POST /api/videos/${'a'.repeat(16)}/again?finish=true`] = video({ id: 'e'.repeat(16), title: 'Whole', state: 'waiting', url: null })
+  const button = get('button', 'Make the missing parts')
+  await act(async () => { button.click(); button.click() })
+  expect(calls.filter((c) => c.path.includes('/again'))).toHaveLength(1)
+  await until(() => shows('Waits for its turn'))
+  expect(all('button', 'Play “Waves”, 0:02')).toHaveLength(1)
+  expect(all('button', 'Make the missing parts')).toHaveLength(0)
+})
+
 it('plays a video, renames it and leads on from it', async () => {
   list.videos = [video(), video({ id: 'f'.repeat(16), title: 'Second', created_at: '2026-12-30T00:00:00Z' })]
   const onOpen = vi.fn()
@@ -278,6 +291,103 @@ it('guesses times and shapes', () => {
   expect(filmSeconds(3, 4, false)).toBe(12)
   expect(filmSeconds(3, 1.5, true)).toBe(3)
   expect(filmSeconds(1, 1.5, true)).toBe(1.5)
-  expect(guessClip([video()], 'wan', '832x512', 4)).toBeCloseTo(200)
-  expect(guessClip([video()], 'other', '832x512', 4)).toBeNull()
+  const model = { ...WAN, pace: { words: { 4: 200 / (832 * 512) }, picture: {} } }
+  expect(guessClip(model, '832x512', 4, false)).toBeCloseTo(200)
+  expect(guessClip(model, '640x384', 4, false)).toBeCloseTo(115.4, 1)
+  expect(guessClip(model, '832x512', 4, true)).toBeNull()  // begins with a picture: another pace
+  expect(guessClip(model, '832x512', 2, false)).toBeNull()
+  expect(guessClip(WAN, '832x512', 4, false)).toBeNull()
+})
+
+it('says why a clip waits between two parts, and promises no time', async () => {
+  const early = new Date(Date.now() - 3600_000).toISOString()
+  const half = video({ state: 'running', percent: 40, parts: 5, url: null, poster: null, started_at: early })
+  list.videos = [half]
+  await page()
+  render(<ToastProvider><VideoNav openId={null} aside={false} onNew={vi.fn()} onOpen={vi.fn()} /></ToastProvider>)
+  expect(shows('about 1 h 30 min left')).toBe(true)
+  expect(shows('40 % · 1 h 30 min')).toBe(true)
+  act(() => { window.dispatchEvent(new CustomEvent(VIDEO_EVENT, { detail: { ...half, hold: 'Image generation is paused.' } })) })
+  expect(shows('Image generation is paused.')).toBe(true)
+  expect(clean(document.body.textContent)).not.toMatch(/ h \d+ min/)
+  expect(get('progressbar').getAttribute('aria-valuenow')).toBe('40')
+})
+
+it('counts the time left down until the next percent', () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  try {
+    const half = video({ state: 'running', percent: 80, url: null, poster: null, started_at: new Date(Date.now() - 240_000).toISOString(), percent_at: new Date().toISOString() })
+    const Left = ({ of }: { of: Video }) => String(Math.round(useVideoProgress(of).left ?? -1))
+    const page = render(<Left of={half} />), left = () => document.body.textContent
+    expect(left()).toBe('60')
+    act(() => { vi.advanceTimersByTime(40_000) })
+    expect(left()).toBe('20')
+    page.rerender(<Left key="new" of={half} />) // also for a page that was loaded again in between
+    expect(left()).toBe('20')
+    act(() => { vi.advanceTimersByTime(30_000) })
+    expect(left()).toBe('-1') // it takes longer: no promise instead of a wrong one
+    page.rerender(<Left of={{ ...half, percent: 90, percent_at: new Date().toISOString() }} />)
+    expect(left()).toBe('34')
+  } finally { vi.useRealTimers() }
+})
+
+it('asks again when a video changed while the list was on its way', async () => {
+  const running = video({ state: 'running', percent: 99, url: null, poster: null, started_at: new Date().toISOString() })
+  list.videos = [running]
+  await page()
+  const old = list
+  list = { ...list, videos: [video()] }
+  let give = () => {}
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { give = () => resolve(new Response(JSON.stringify(old))) }))
+  const both = loadVideos()
+  act(() => { window.dispatchEvent(new CustomEvent(VIDEO_EVENT, { detail: video() })) })
+  await act(async () => { give(); await both })
+  expect(all('button', 'Play “Waves”, 0:02')).toHaveLength(1)
+  expect(all('progressbar')).toHaveLength(0)
+})
+
+it('brings the start number back with “Change”, once and where it can be seen', async () => {
+  const { again } = await page()
+  await write(field('Describe the clip'), 'My own words')
+  again({ start: { seq: 1, start: { like: video({ seed: 4711 }) } } })
+  await until(() => shows('Description replaced'))
+  expect(field('Start number').value).toBe('4711')
+  answers['POST /api/videos'] = video({ id: 'b'.repeat(16), state: 'waiting', url: null })
+  await click(get('button', /Create video/))
+  expect(sent('/api/videos')).toMatchObject([{ prompt: 'Waves at the beach', seed: 4711 }])
+  await click(get('button', /Create video/))
+  expect(sent('/api/videos')[1]).not.toHaveProperty('seed')
+  // a number typed by hand stays
+  await click(get('button', 'More settings'))
+  await write(field('Start number'), '5')
+  await click(get('button', /Create video/))
+  expect(field('Start number').value).toBe('5')
+  again({ start: { seq: 2, start: { like: video({ seed: 4711, prompt: 'Other waves' }) } } })
+  await until(() => field('Start number').value === '4711')
+  await click(all('button', 'Undo').at(-1)!)
+  expect(field('Start number').value).toBe('5')
+  // also after the settings were closed by hand
+  await click(get('button', 'Fewer settings'))
+  again({ start: { seq: 3, start: { like: video({ seed: 4712 }) } } })
+  await until(() => field('Start number').value === '4712')
+  await write(field('Start number'), '47')
+  expect(field('Start number').value).toBe('47')
+  await click(get('button', 'Fewer settings'))
+  expect(document.getElementById('video-seed')).toBeNull()
+})
+
+it('goes on from a video with its words, its format and a model that takes a picture', async () => {
+  const small = video({ id: '2'.repeat(16), title: 'Boat', prompt: 'A boat leaves the harbor', size: '640x384', width: 640, height: 384 })
+  list = { videos: [video(), small], models: [WAN, { ...WAN, id: 'words', name: 'Words', text_only: true }], blocked: null, trash: 0 }
+  localStorage.setItem('studio.videoDraft.v1', JSON.stringify({ prompt: 'Waves at the beach', model: 'words' }))
+  const { again } = await page()
+  again({ start: { seq: 1, start: { video: small } } })
+  await until(() => field('Describe the clip').value === 'A boat leaves the harbor')
+  await click(get('button', /Create video/))
+  expect(sent('/api/videos')).toEqual([{ prompt: 'A boat leaves the harbor', model: 'wan', size: '640x384', length: 2, from_video: small.id }])
+  // what was typed and never sent stays
+  await write(field('Describe the clip'), 'The boat comes back')
+  again({ start: { seq: 2, start: { video: video() } } })
+  await until(() => shows('The clip goes on where “Waves” ends.'))
+  expect(field('Describe the clip').value).toBe('The boat comes back')
 })

@@ -1,5 +1,6 @@
 """Release scripts, checked without a build: signing commands and the macOS version a package needs."""
 
+import hashlib
 import http.server
 import json
 import plistlib
@@ -80,8 +81,21 @@ def test_the_start_test_never_uses_the_browser_store_of_the_account(tmp_path, mo
         smoke["main"]()
     assert started == []
     info.write_bytes(plistlib.dumps(ours))
+    kept, library = smoke["kept"], tmp_path / "Library"
+    monkeypatch.setitem(smoke["main"].__globals__, "kept", lambda name: kept(name, library))
+    own = library / "WebKit" / ours["CFBundleIdentifier"] / "ContentRuleLists/studio-8886"
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"of the person")
     smoke["main"]()
     assert started == ["standard", "offline"]
+    # A file of the person that the app writes again, and a new one
+    for path in (own, library / "HTTPStorages" / ours["CFBundleIdentifier"] / "httpstorages.sqlite"):
+        def leave(_app, _mode, _home, path=path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"of the test")
+        monkeypatch.setitem(smoke["main"].__globals__, "start", leave)
+        with pytest.raises(SystemExit, match=path.name):
+            smoke["main"]()
 
 
 @pytest.mark.skipif(platform_support.IS_WINDOWS, reason="a script as the app")
@@ -340,6 +354,67 @@ def test_the_system_libraries_of_the_appimage_have_a_package(tmp_path):
     assert module["owners"](names, own, search) == {"libgtk-3-0:amd64"}
     with pytest.raises(RuntimeError, match=r"libnew\.so"):
         module["owners"]({"libnew.so"}, own, search)
+
+
+def test_a_damaged_source_file_is_loaded_again(tmp_path, monkeypatch):
+    """A damaged download from Launchpad once stopped the build of a release, and later an hour in which it did not answer."""
+    module = runpy.run_path(str(ROOT / "scripts/ci/appimage_sources.py"))
+    inside = module["fetch"].__globals__
+    waited = []
+    monkeypatch.setitem(inside, "time", type("T", (), {"sleep": staticmethod(waited.append)}))
+    good, digest = b"the source", hashlib.sha256(b"the source").hexdigest()
+    dsc = f"Format: 3.0 (quilt)\nChecksums-Sha256:\n {digest} {len(good)} x_1.orig.tar.xz\nFiles:\n 0 1 x_1.orig.tar.xz\n"
+    served, broken, archive = [], [], {}
+
+    class Launchpad(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            base = f"http://127.0.0.1:{self.server.server_port}"
+            name = self.path.rsplit("/", 1)[1]
+            served.append(self.path)
+            length = None
+            if self.path.startswith("/pool/"):
+                self.send_response(200 if self.path in archive else 404)
+                self.end_headers()
+                self.wfile.write(archive.get(self.path, b""))
+                return
+            if "getPublishedSources" in name:
+                body = json.dumps({"entries": [{"self_link": f"{base}/entry", "component_name": "universe"}]}).encode()
+            elif "sourceFileUrls" in name:
+                body = json.dumps([f"{base}/x_1.dsc", f"{base}/x_1.orig.tar.xz"]).encode()
+            elif name.endswith(".dsc"):
+                body = dsc.encode()
+            else:
+                body = good
+                if broken:
+                    body, length = broken.pop()
+            self.send_response(200)
+            self.send_header("Content-Length", str(length or len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Launchpad) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setitem(inside, "API", f"http://127.0.0.1:{server.server_port}/api")
+        monkeypatch.setitem(inside, "POOL", f"http://127.0.0.1:{server.server_port}/pool")
+        broken += [(b"the sXurce", None), (b"the so", 10)]  # one breaks off, one arrives with a wrong byte
+        module["fetch"]("x", "1", tmp_path)
+        assert (tmp_path / "x_1/x_1.orig.tar.xz").read_bytes() == good and (tmp_path / "x_1/x_1.dsc").read_text() == dsc
+        assert served.count("/x_1.orig.tar.xz") == 3 and len(waited) == 2
+        # the archive of Ubuntu is asked first, and its file counts only with the right SHA-256
+        for number, (held, asked) in enumerate(((good, 3), (b"another", 4))):
+            archive["/pool/universe/x/x/x_1.orig.tar.xz"] = held
+            (tmp_path / f"{number}").mkdir()
+            module["fetch"]("x", "1", tmp_path / f"{number}")
+            assert (tmp_path / f"{number}/x_1/x_1.orig.tar.xz").read_bytes() == good and served.count("/x_1.orig.tar.xz") == asked
+        broken += [(b"wrong", None)] * 4
+        (tmp_path / "again").mkdir()
+        with pytest.raises(RuntimeError, match=r"x_1\.orig\.tar\.xz: does not match its SHA-256"):
+            module["fetch"]("x", "1", tmp_path / "again")
+        assert not (tmp_path / "again/x_1/x_1.orig.tar.xz").exists()
+        server.shutdown()
 
 
 def test_the_license_of_the_package_names_its_files():

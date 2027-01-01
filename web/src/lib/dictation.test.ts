@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { DIKTAT_RATE, encodeWav, insertDictation, micErrorText, recordClock } from './dictation'
+import { describe, expect, it, vi } from 'vitest'
+import { DIKTAT_RATE, encodeWav, insertDictation, longEnough, micErrorText, recordClock, recordingToWavs } from './dictation'
 import { setLang } from '../i18n'
 
 async function bytesOf(blob: Blob): Promise<DataView> {
@@ -64,4 +64,26 @@ describe('small helpers', () => {
       setLang('en', { persist: false })
     }
   })
+})
+
+it('sends a part that got too long in a hidden tab in pieces, and loses nothing', async () => {
+  let seconds = 100
+  const speech = (_: unknown, i: number) => (i % DIKTAT_RATE < DIKTAT_RATE * 0.8 ? 0.2 : 0)
+  vi.stubGlobal('AudioContext', class { decodeAudioData = async () => ({ duration: seconds }); close = async () => {} })
+  vi.stubGlobal('OfflineAudioContext', class {
+    length: number
+    constructor(_: number, length: number) { this.length = length }
+    createBufferSource = () => ({ connect() {}, start() {} })
+    startRendering = async () => ({ getChannelData: () => new Float32Array(this.length).map(speech) })
+  })
+  const lengths = async () => (await recordingToWavs(new Blob(['x']), 600)).map((wav) => (wav.size - 44) / 2 / DIKTAT_RATE)
+  expect(await lengths()).toEqual([100])
+  seconds = 170
+  const parts = await lengths()
+  expect(parts).toHaveLength(2)
+  expect(Math.max(...parts)).toBeLessThanOrEqual(120)
+  expect(parts[0] + parts[1]).toBeGreaterThan(169)
+  expect([...longEnough(new Float32Array([.5, .25]))].filter(Boolean)).toEqual([.5, .25])
+  expect(longEnough(new Float32Array(2))).toHaveLength(0.3 * DIKTAT_RATE)
+  vi.unstubAllGlobals()
 })

@@ -15,7 +15,7 @@ function validMotion(m:Motion,duration:number){
 type Edit = Pick<Clip,'start'|'end'|'at'|'gain'|'fade'|'pan'|'motion'|'cutIn'|'cutOut'> & {source:number}
 type Asset = {name:string; type:string; size:number}
 type Header = {format:'StudioCut1'; sources:Asset[]; edits:Edit[]; cues:Cue[]; filter:string; edge?:number; burn?:boolean}
-export const MAX_CLIPS=12, MAX_CUES=100, MAX_SECONDS=600, MAX_FILE=250_000_000
+export const MAX_CLIPS=12, MAX_CUES=200, MAX_SECONDS=600, MAX_FILE=250_000_000
 // The same file can have another length in another browser: a compressed end is padded differently
 const SLACK=.25
 

@@ -440,7 +440,7 @@ def test_a_community_model_with_such_a_tokenizer_is_not_loaded(tmp_path, monkeyp
     monkeypatch.setattr(platform_support, "mlx_supported", lambda: True)
     loaded = []
     module = ModuleType("mlx_lm")
-    module.load = lambda path: loaded.append(path) or (object(), Words())
+    module.load = lambda path, tokenizer_config: loaded.append(path) or (object(), Words())
     monkeypatch.setitem(sys.modules, "mlx_lm", module)
     monkeypatch.setattr(llm.TemplateProcess, "start", lambda self: None)
     for name in ("hf-x", "Qwen"):

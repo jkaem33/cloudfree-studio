@@ -43,7 +43,7 @@ export function Prompt({ busy, label }: { busy: boolean; label: string }) {
     } catch (e) { setWrong(errorText(e)) }
   }
   return <>
-    <WorkText label={label} placeholder={t('work.input.promptExample')} rows={3} value={text} put={change => { setWrong(''); put(change) }} take={files => void take(files)} dropOnly disabled={busy} listen={!busy} />
+    <WorkText label={label} placeholder={t('work.input.promptExample')} rows={3} value={text} put={change => { setWrong(''); put(change) }} take={files => void take(files)} dropOnly disabled={busy} listen />
     {wrong && <p role="alert">{wrong}</p>}
   </>
 }

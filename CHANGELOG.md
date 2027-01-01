@@ -4,6 +4,34 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Added
+- **More MLX chat models can be added** from the model search, for example Nemotron Cascade: some models name Python files of their maker in their settings, although Studio has everything they need. Studio takes these models now and never runs such files.
+
+### Changed
+- **"Simpler" keeps conditions:** words like "if", "provided that" or "unless" must not become a duty for everyone, and no sentence of their own either ("This is only if …"). The chat model now puts such places together again, compares what both versions say rule by rule, and corrects single sentences. Until now, in an English text, one mistake was often enough to throw the whole suggestion away. Above the suggestion Studio says when a condition may be gone or belong to the wrong sentence, when a limit such as "in writing" is gone, and when "may" may have become "must". In a test with 32 tricky texts, 3 suggestions changed the meaning clearly, before it was 8. A suggestion now takes about 13 seconds instead of 4.
+- **Clips in parts keep what is finished.** If you stop a clip of 4 seconds or more, **Try again** goes on after the last finished part. After a restart or a crash it goes on by itself. Until now everything began again. If a part fails, the finished ones still become a shorter clip, and **Make the missing parts** now makes the rest.
+- **Continue this video** puts the words and the format of that video into the field, and chooses a model that takes a picture. **Change and make again** also brings the start number back.
+
+### Fixed
+- **Clips on slower Macs** were stopped after 30 minutes for each part, so longer or larger ones could never be finished. The limit is now 6 hours for each part.
+- **Going on from a 4K video** or a very detailed picture failed each time, without a reason.
+- **The time left of a clip** is right more often: the first part takes longer on a Mac than the others, waiting does not count, and on Windows and Linux your own clips count instead of a guess. While a clip waits between two parts, the page says why. Near the end the time no longer counts up.
+- **Longer clips on a Mac** jumped where two parts meet, because the model draws the picture it begins with anew. The new details now come bit by bit, and a clip from your picture begins with exactly that picture. Fine stripes that got stronger from part to part are taken out.
+- **Closing the app on Windows or Linux** while a video is being made now asks first, as on a Mac.
+- **A full disk** no longer ends the list of videos or keeps Studio from quitting. The computer stays awake while a film from pictures is made.
+- **Dictating and writing down recordings on Windows and Linux**, and with Whisper Tiny on a Mac, left out the end of short or fast sentences without a word about it. Whisper Tiny also skipped whole sentences when somebody spoke fast; Studio notices that now and reads the place again.
+- **Who is speaking:** when two people spoke at once, the words were written twice, and one person's talk fell into many short lines. The first word after a change of speakers stood with the person before. A quiet person was left out if the model for speakers was not installed. The first person is always Voice 1 now, and with several recordings each one begins with its file name.
+- **A dictation in the workspace** was lost when a tool started or the window was closed. A long dictation in a hidden browser tab could lose words, and so could one that ended while **Improve** was writing into the same field.
+- **Reading aloud** with a voice of the computer stopped after two minutes. Lists are read with a pause after each point, paragraphs with a longer one, and a question at the end of a paragraph sounds like one. The last recording no longer plays by itself when you open the workspace again.
+- **German Piper voices** read "am 14. Juni" as two sentences, "18:30 Uhr" as "achtzehn Uhr dreißig Uhr", the line of a list as "minus" and "Nr." or "Dr." letter by letter. Dates, times, results, amounts and short forms are now read in full, and each point of a list ends with a pause.
+- **Writing the same recording down again**, for example after an error, put its text there a second time.
+- **Separated songs** began with a loud click.
+- **Captions** for a film of up to ten minutes are complete. Until now only the first 100 were kept.
+- **The model search** no longer offers large Whisper models that could not start, and the test after an installation notices a Whisper model that does not work.
+
+### Security
+- Updated package in the app for Linux: zbus 5.19.3 (RUSTSEC-2026-0752, a service could stop answering).
+
 ## [4.0.1] – 2026-12-31
 
 ### Fixed

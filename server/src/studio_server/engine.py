@@ -974,7 +974,7 @@ class ImageEngine:
             return
         for entry in entries:
             # tmp: folders of 3.0 builds that did not name them; they can hold a video and its voice
-            if entry.is_dir() and not entry.is_symlink() and entry.name.startswith(("lauf-", "eingabe-", "tmp")):
+            if entry.is_dir() and not entry.is_symlink() and entry.name.startswith(("lauf-", "eingabe-", "video-", "tmp")):
                 shutil.rmtree(entry, ignore_errors=True)
 
     # ---- Orphaned engine (server stopped hard) --------------------------------

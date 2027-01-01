@@ -179,6 +179,20 @@ def test_a_prepared_page_cannot_cause_thousands_of_requests(monkeypatch):
     assert len(asked) == 50
 
 
+def test_large_whisper_models_need_all_their_files(monkeypatch):
+    monkeypatch.setattr(hub, "fetch", lambda *_, **__: b"x" * 20)
+
+    def names(*files):
+        info = {"sha": "a" * 40, "siblings": [
+            {"rfilename": name, "size": 20, **({} if name.endswith(".txt") else {"lfs": {"sha256": "b" * 64}})} for name in files]}
+        return [pack.filename for pack in hub.whisper_packs("demo/sherpa-onnx-whisper-turbo", info, "mit")]
+    small = ["turbo-encoder.int8.onnx", "turbo-decoder.int8.onnx"]
+    large = ["turbo-tokens.txt", "turbo-encoder.onnx", "turbo-decoder.onnx", *small]
+    assert names(*large) == ["turbo-decoder.onnx", "turbo-decoder.int8.onnx"]
+    # The weights of the large one are in a file of their own, which Studio would not load
+    assert names(*large, "turbo-encoder.weights") == ["turbo-decoder.int8.onnx"]
+
+
 def test_image_variants_use_only_the_matched_profile(client, monkeypatch, settings):
     def fetch(path, **params):
         return {"sha": "c" * 40, "cardData": {"license": "apache-2.0"}, "siblings": [

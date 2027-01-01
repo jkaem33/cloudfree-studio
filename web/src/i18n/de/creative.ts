@@ -100,6 +100,7 @@ export const creative: Shape<typeof en> = {
     needLicense: 'Stimme der Lizenz des Modells zu.',
     needNumbers: 'Seed oder Schritte liegen außerhalb des erlaubten Bereichs.',
     voice: 'Die Aufnahme ist zu lang oder zu groß. Möglich sind bis zu zehn Minuten und 100 MB.',
+    voiceAndFilm: 'Film und Stimme sind zusammen zu groß. Möglich sind bis zu 250 MB.',
     voiceRead: 'Die Aufnahme lässt sich hier nicht lesen. Wandle sie zuerst in WAV oder MP3 um.',
     replace: 'Das aktuelle Ergebnis ist nicht gespeichert. Durch ein neues ersetzen?',
     loading: 'Modell wird geladen …',

@@ -1185,7 +1185,7 @@ describe('an answer as a document', () => {
   describe('has the model compare its simpler version with the passage', () => {
     const [passage, first] = ['Pay Ann only if Ben agrees.', 'Pay Ann. Ben must agree.']
     const notes = () => [...host.querySelectorAll('.answer-editor__check p')].map((p) => p.textContent)
-    const unsure = 'Check the meaning. The chat model could not confirm that the suggestion says the same.'
+    const unsure = ['Check the meaning. The chat model could not confirm that the suggestion says the same.', 'Check the meaning. Perhaps no longer a condition: “only if Ben agrees”']
     const taken = async () => {
       await chip('Use this change')
       return area().value
@@ -1198,29 +1198,65 @@ describe('an answer as a document', () => {
     }
 
     it('and takes the corrected one', async () => {
-      answers(() => json({ text: 'The condition is a duty now: <passage> marks it.\n<passage>Pay Ann if Ben agrees, not before.</passage>', truncated: false }))
+      answers(() => json({ text: 'old: pay Ann only if Ben agrees | new: pay Ann, Ben must agree | different\n<wrong>Pay Ann. Ben must agree.</wrong>\n<right>Pay Ann if Ben agrees.</right>', truncated: false }))
       await chip('Simpler')
-      expect(sent(/workspace\/step$/)[1].body).toMatchObject({ text: `<old>${passage}</old>\n<new>${first}</new>`, profile: 'praezise' })
-      expect(notes()).toEqual(['Check the meaning. A negation is new: “not”'])
-      expect(await taken()).toBe('Pay Ann if Ben agrees, not before.')
+      expect(sent(/workspace\/step$/)[1].body).toMatchObject({ text: `<old>${passage}</old>\n<new>${first}</new>\n<look>\n- only if Ben agrees\n</look>`, profile: 'praezise' })
+      expect(notes()).toEqual([])
+      expect(await taken()).toBe('Pay Ann if Ben agrees.')
+    })
+
+    it('first makes one sentence of a condition that stands apart, and warns if it stays behind a "not"', async () => {
+      const apart = 'Do not pay Ann. This is only if Ben agrees.'
+      const whole = 'Do not pay Ann, unless Ben agrees.'
+      const reply = (joined: string) => on('POST', /workspace\/step$/, ({ body }) => {
+        const asked = String(body!.instruction)
+        return json({ text: asked.includes('two versions') ? '<none/>' : asked.includes('with its number') ? joined : apart, truncated: false })
+      })
+      type(area(), 'Never pay Ann unless Ben agrees.')
+      reply(`<1>${whole}</1>`)
+      await chip('Simpler')
+      const [, join, compare] = sent(/workspace\/step$/)
+      expect(join.body!.text).toBe(`<old>Never pay Ann unless Ben agrees.</old>\n<1>${apart}</1>`)
+      expect(compare.body!.text).toBe(`<old>Never pay Ann unless Ben agrees.</old>\n<new>${whole}</new>`)
+      expect(notes()).toEqual([])
+      await chip('Discard')
+      reply('<1>Ben must agree.</1>')
+      await chip('Simpler')
+      expect(sent(/workspace\/step$/)[5].body!.text).toContain(`<new>${apart}</new>\n<look>\n`)
+      expect(notes()).toContain('Check the meaning. This condition may belong to the wrong sentence: “This is only if Ben agrees.”')
+      expect(await taken()).toBe(apart)
+    })
+
+    it('warns when a "may" became a "must", and offers no text that is the old one', async () => {
+      type(area(), 'The tenant may pay the deposit in three instalments.')
+      const reply = (text: string) => on('POST', /workspace\/step$/, ({ body }) => json({ text: String(body!.instruction).includes('two versions') ? '<none/>' : text, truncated: false }))
+      reply('The tenant must pay the deposit in three parts.')
+      await chip('Simpler')
+      expect(sent(/workspace\/step$/)[1].body!.text).toContain('<look>\n- The tenant must pay the deposit in three parts.\n</look>')
+      expect(notes()).toEqual(['Check the meaning. Perhaps what somebody may, must or must not do has changed here: “The tenant must pay the deposit in three parts.”'])
+      await chip('Discard')
+      reply('The tenant may pay the deposit in three instalments.')
+      await chip('Simpler')
+      expect(text()).toContain('found no simpler version that says the same')
     })
 
     it('and says so when that gave nothing to go by', async () => {
       for (const reply of [
         () => json({ text: first, truncated: false }),
-        () => json({ text: `<passage>${first}</passage>`, truncated: true }),
+        () => json({ text: '<none/>', truncated: true }),
+        () => json({ text: '<wrong>Pay Bob.</wrong><right>Pay Ann.</right>', truncated: false }),
         () => json({ detail: 'The model is busy.' }, 409),
       ]) {
         answers(reply)
         await chip('Simpler')
-        expect(notes()).toEqual([unsure])
+        expect(notes()).toEqual(unsure)
         expect(text()).not.toContain('busy')
         expect(await taken()).toBe(first)
       }
     })
 
     it('and suggests nothing if only the old words come back', async () => {
-      answers(() => json({ text: `<passage>${passage}</passage>`, truncated: false }))
+      answers(() => json({ text: `<wrong>${first}</wrong><right>${passage}</right>`, truncated: false }))
       await chip('Simpler')
       expect(text()).toContain('found no simpler version that says the same')
       expect(area().value).toBe(passage)
@@ -1241,7 +1277,7 @@ describe('an answer as a document', () => {
       } finally {
         vi.useRealTimers()
       }
-      expect([gone, notes()]).toEqual([1, [unsure]])
+      expect([gone, notes()]).toEqual([1, unsure])
       expect(await taken()).toBe(first)
       answers(() => json({}))
       await chip('Simpler')
