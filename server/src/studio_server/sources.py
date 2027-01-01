@@ -178,6 +178,15 @@ def find_files(files: list[File], query: str, limit: int = FILES_SHOWN) -> tuple
     return hits[:limit], len(hits)
 
 
+class FolderAway(HTTPException):
+    """The shared folder itself is not there or not allowed right now: the page shows the way to the settings."""
+
+    code = "folder_away"
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(409, detail)
+
+
 def locate(folders: Folders, folder_id: str, rel: str) -> tuple[Path, Path]:
     """The file behind `rel` in a shared folder and that folder, or an HTTPException. The rules are those of the index."""
     item = folders.get(folder_id)
@@ -185,7 +194,7 @@ def locate(folders: Folders, folder_id: str, rel: str) -> tuple[Path, Path]:
         raise HTTPException(404, msg("wissen_api.folder_gone"))
     base = folders.allowed(item)
     if base is None:
-        raise HTTPException(409, folders.away(item) or msg("sources.folder_blocked"))
+        raise FolderAway(folders.away(item) or msg("sources.folder_blocked"))
     parts = rel.split("/")
     gone = HTTPException(404, msg("sources.file_gone", name=parts[-1][:120]))
     path = base

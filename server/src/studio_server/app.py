@@ -2080,7 +2080,8 @@ def create_app(
             # local API: OpenAI-shaped errors
             return JSONResponse(api_error_payload(exc.status_code, str(detail)), status_code=exc.status_code,
                                 headers=getattr(exc, "headers", None))
-        return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
+        code = {"code": exc.code} if isinstance(exc, sources.FolderAway) else {}
+        return JSONResponse({"detail": detail, **code}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
     @app.exception_handler(OSError)
     async def disk_error(request: Request, exc: OSError):

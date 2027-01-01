@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Settings } from '../api/types'
+import { openSettingsAt } from '../state/more'
 import { KnowledgeSection } from './Knowledge'
 import { LocalApiSection } from './LocalApiSection'
 import { ToastProvider } from './ui'
@@ -117,6 +118,16 @@ it('downloads the text recognition for scanned PDFs, then reads them', async () 
   await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
   expect(posted).toEqual(['/api/models/pp-ocrv6-small/download', '/api/wissen/neu-indizieren'])
   expect(host.textContent).not.toContain('scanned PDFs yet')
+})
+
+it('looks at the folders again when a source leads here', async () => {
+  await show(section, 'standard')
+  expect(button('Choose the new place')).toBeUndefined()
+  await show(section, 'standard', { fehlt: true, warum: 'This folder is no longer in its place.' })
+  expect(button('Choose the new place')).toBeUndefined()
+  await act(async () => { openSettingsAt('Knowledge'); await new Promise((r) => setTimeout(r, 20)) })
+  expect(host.textContent).toContain('This folder is no longer in its place.')
+  expect(button('Choose the new place')).toBeTruthy()
 })
 
 it('says what to do about a folder that a link replaced', async () => {

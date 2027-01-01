@@ -287,6 +287,14 @@ def test_the_file_of_a_passage_can_be_opened(shared, knowledge_home):  # noqa: F
     # nothing of it is kept
     assert not list(shared.studio.settings.data_path("documents").glob("*"))
 
+    # only for a folder that is not in its place the page shows the way to the settings
+    docs = knowledge_home / "Dokumente"
+    docs.rename(docs.with_name("Papiere"))
+    away = view(**where)
+    docs.with_name("Papiere").rename(docs)
+    assert away.status_code == 409 and away.json()["code"] == "folder_away" and away.json()["detail"]
+    assert "code" not in view(**{**where, "path": "weg.md"}).json()
+
     # an older answer knows only the whole path, and a folder can be shared anew
     assert view(pfad=hit["pfad"]).json()["name"] == view(**{**where, "folder": "o-00000000"}).json()["name"] == "mietvertrag.md"
     for bad in (str(knowledge_home / "Dokumente" / ".geheim.txt"), str(knowledge_home / "Dokumente" / "link.txt"),

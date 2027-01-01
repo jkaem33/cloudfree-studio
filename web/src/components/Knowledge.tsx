@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { ArrowUp, BookOpenText, Check, ChevronDown, ChevronRight, Copy, FileText, Folder, FolderPlus, HardDrive, MessageSquare, RefreshCw, Search, Trash2, X } from 'lucide-react'
-import { api } from '../api/client'
+import { api, ApiError } from '../api/client'
 import type { DescribeStatus, FolderListing, KnowledgeFolder, KnowledgeOverview, KnowledgePassage, KnowledgeStatus, Settings, SettingsPatch, StudioImage } from '../api/types'
 import { errorText, useStudio } from '../state/studio'
 import { chatDate, integer } from '../lib/format'
@@ -9,6 +9,7 @@ import { useFolded } from '../lib/chatView'
 import { formatBytes, formatPercent } from '../lib/models'
 import { featureReason, fixableOnModelsPage, isMacUI } from '../lib/platform'
 import { openModelsPage } from '../state/models'
+import { openSettingsAt, SETTINGS_PLACE_EVENT } from '../state/more'
 import { t as translate, useT } from '../i18n'
 import { loadModel } from './ChatDocuments'
 import { RowState, Section, Switch } from './Settings'
@@ -125,7 +126,8 @@ export function PassageDialog({ passage, onClose, onOpenChat, onOpenFile }: {
   const titleId = useId()
   const [copied, setCopied] = useState(false)
   const [opening, setOpening] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  /** `folder`: the file is not to blame, its shared folder is not there. */
+  const [error, setError] = useState<{ text: string; folder: boolean } | null>(null)
   const mayCopy = useCopyAllowed()
   useToastHost(ref, !!passage)
   useEffect(() => {
@@ -194,7 +196,7 @@ export function PassageDialog({ passage, onClose, onOpenChat, onOpenFile }: {
                 try {
                   await onOpenFile(passage)
                 } catch (err) {
-                  setError(errorText(err))
+                  setError({ text: errorText(err), folder: err instanceof ApiError && err.code === 'folder_away' })
                 }
                 setOpening(false)
               }}>
@@ -202,7 +204,12 @@ export function PassageDialog({ passage, onClose, onOpenChat, onOpenFile }: {
               {t('chat.knowledge.openFile')}
             </button>
           )}
-          {error && <ErrorNote>{error}</ErrorNote>}
+          {error && (
+            <ErrorNote>
+              {error.text}{' '}
+              {error.folder && <button type="button" className="link-btn" onClick={() => { onClose(); openSettingsAt(t('chat.knowledge.title')) }}>{t('sources.at.openSettings')}</button>}
+            </ErrorNote>
+          )}
           <div className="ps-dialog__text">{passage.text}</div>
           <p className="ci-dialog__note">{passage.chat_id ? t('chatTools.past.passageNote') : t('chat.knowledge.passageNote')}</p>
         </div>
@@ -338,15 +345,17 @@ export function KnowledgeSection({
     soon.current = null
   }, [])
 
-  // a drive is plugged in or pulled out without a word: look again when the person comes back, and while one is missing
+  // a drive is plugged in or pulled out without a word: look again when the person comes back or is sent here, and while one is missing
   const missing = !!data?.ordner.some((f) => f.fehlt)
   useEffect(() => {
     if (connection === 'offline') return
     const again = () => document.visibilityState === 'visible' && void load()
     window.addEventListener('focus', again)
+    window.addEventListener(SETTINGS_PLACE_EVENT, again)
     const timer = missing ? window.setInterval(again, 5000) : undefined
     return () => {
       window.removeEventListener('focus', again)
+      window.removeEventListener(SETTINGS_PLACE_EVENT, again)
       window.clearInterval(timer)
     }
   }, [load, missing, connection])

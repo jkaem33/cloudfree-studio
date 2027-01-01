@@ -1270,11 +1270,31 @@ describe('a source from the folders', () => {
     on('GET', /^\/api\/sources\/view\/original\?/, () => new Response(passage.text))
     await click('View document')
     expect(document.querySelector('.ps-dialog')!.textContent).toContain('It is not in the shared folder any more.')
+    // the settings help only where the folder itself is missing
+    expect(document.querySelector('.ps-dialog')!.textContent).not.toContain('Open settings')
     there = true
     await click('View document')
     await settle()
     expect(document.querySelector('.ps-dialog__text')).toBeNull()
     expect(host.querySelector('.dp .dp-mark')!.textContent).toBe(passage.text)
+  })
+
+  it('leads to the settings when its folder is not in its place', async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+    HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+    chat = CHAT([Q('q1', 'How much?', { wissen: [passage] }), A('a1', 'It is 900 euros [W1].')])
+    on('GET', /^\/api\/sources\/view\?/, () => json({ detail: 'This folder is no longer in its place.', code: 'folder_away' }, 409))
+    const places: string[] = []
+    const note = (e: Event) => places.push((e as CustomEvent<string>).detail)
+    window.addEventListener('studio:settings-place', note)
+    await open()
+    act(() => [...host.querySelectorAll<HTMLElement>('button')].find((b) => b.textContent === '1')!.click())
+    await click('View document')
+    expect(document.querySelector('.ps-dialog')!.textContent).toContain('This folder is no longer in its place.')
+    await click('Open settings')
+    window.removeEventListener('studio:settings-place', note)
+    expect(places).toEqual(['Knowledge'])
+    expect(document.querySelector('.ps-dialog__text')).toBeNull()
   })
 })
 
