@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Job, Nachtschicht, StudioImage } from '../api/types'
 import { setLang } from '../i18n'
-import { StudioProvider } from '../state/studio'
+import { StudioProvider, useStudio } from '../state/studio'
 import { ChatAuftraege, StoryboardPage } from './BigIdeas'
 import { setDraft } from '../lib/drafts'
 import { CompareSettings } from './Creative'
@@ -119,7 +119,7 @@ describe('ordering an image', () => {
       ? Response.json({ id: 'v-1', name: 'me.jpg', url: '/api/vorlagen/v-1/bild', width: 900, height: 1600 }) : plain(url, init))
     localStorage.setItem('studio.draft.v2', JSON.stringify({ prompt: 'a bridge', seed: '' }))
     await show(mode)
-    const size = () => { const { width, height } = JSON.parse(localStorage.getItem('studio.draft.v2')!); return `${width}x${height}` }
+    const size = () => host.querySelector<HTMLSelectElement>('.composer select')!.value
     const drop = new Event('drop', { bubbles: true, cancelable: true })
     Object.assign(drop, { dataTransfer: { types: ['Files'], files: [new File(['x'], 'me.jpg', { type: 'image/jpeg' })] } })
     await act(async () => { host.querySelector('.composer')!.dispatchEvent(drop) })
@@ -166,7 +166,9 @@ describe('ordering an image', () => {
     expect(select().value).toBe('1216x896')
     await role('Change it')
     expect(select().value).toBe('768x1344')
-    // the photo does not survive a reload, and neither does its shape
+    // the photo does not survive a reload, and neither does its shape, in an earlier version as little as in this one
+    expect(JSON.parse(localStorage.getItem('studio.draft.v2')!)).toMatchObject({ width: 1216, height: 896 })
+    expect(localStorage.getItem('studio.draft.v2')).not.toContain('sizeBefore')
     await act(async () => root.unmount())
     root = createRoot(host)
     await show(mode)
@@ -291,12 +293,13 @@ describe('an old gallery image', () => {
 
 describe('with live events', () => {
   let tell: (name: string, data: unknown) => void
-  const live = async () => {
+  const live = async (also?: ReactNode) => {
     const heard: Record<string, (e: { data: string }) => void> = {}
     tell = (name, data) => heard[name]({ data: JSON.stringify(data) })
     vi.stubGlobal('EventSource', class { addEventListener(name: string, listen: (e: { data: string }) => void) { heard[name] = listen } removeEventListener() {} close() {} })
     await act(async () => root.render(<StudioProvider enabled>
       <ImageMode active filter="alle" stream={null} onOpenImage={no} showMenuButton={false} onOpenDrawer={no} onNewImage={no} onUsePrompt={no} />
+      {also}
     </StudioProvider>))
     await settle()
   }
@@ -337,6 +340,66 @@ describe('with live events', () => {
     await settle()
     expect(count()).toBe('49 selected')
     expect(button('Select all')).toBeUndefined()
+  })
+
+  describe('with projects', () => {
+    const GARDEN = 'p-aaaaaaaaaa', WEDDING = 'p-bbbbbbbbbb'
+    let where: Record<string, string | null>
+    let hold: Promise<void> | null
+    let open: (projekt: string | null) => void
+    const Switch = () => { const { setView } = useStudio(); open = (projekt) => setView({ projekt }); return null }
+    const count = () => host.querySelector('.select-bar__count')?.textContent
+    const all = async () => { await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', ctrlKey: true, metaKey: false })) }); await settle() }
+
+    beforeEach(() => {
+      where = Object.fromEntries(Array.from({ length: 450 }, (_, i) => ['i' + (999 - i), i < 250 ? GARDEN : null]))
+      hold = null
+      answers['/api/projekte'] = { projekte: [{ id: GARDEN, name: 'Garden', chats: 0, bilder: 250 }, { id: WEDDING, name: 'Wedding', chats: 0, bilder: 0 }] }
+      const plain = fetch
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (url === '/api/projekte/zuordnen') {
+          const { projekt_id, image_ids } = JSON.parse(String(init!.body))
+          for (const id of image_ids) where[id] = projekt_id
+          return Response.json({ projekt_id, chats: [], images: image_ids })
+        }
+        if (!url.startsWith('/api/images?')) return plain(url, init)
+        const q = new URL(url, 'http://x').searchParams, cursor = q.get('cursor'), project = q.get('projekt')
+        if (cursor && hold) await hold
+        const mine = Object.keys(where).filter((id) => !project || where[id] === project), rest = mine.filter((id) => !cursor || id < cursor)
+        const page = rest.slice(0, Number(q.get('limit')))
+        return Response.json({ images: page.map((id) => image({ id, job_id: id, projekt_id: where[id] })), next_cursor: page.length < rest.length ? page.at(-1) : null,
+          total: mine.length, counts: { alle: mine.length, favoriten: 0, papierkorb: 0 } })
+      })
+    })
+
+    it('takes what was moved out of the open project off the page, without waiting for the live events', async () => {
+      localStorage.setItem('studio.projekt', GARDEN)
+      await live()
+      const title = () => host.querySelector('.images .pane-head__title')!.textContent
+      expect(title()).toBe('All images: 250')
+      await all()
+      expect(count()).toBe('250 selected')
+      await act(async () => button('Add to project').click())
+      await act(async () => host.querySelector<HTMLInputElement>(`input[value=${WEDDING}]`)!.click())
+      await act(async () => host.querySelector<HTMLButtonElement>('.pj-pick [type=submit]')!.click())
+      await settle()
+      expect(host.querySelectorAll('.feed [data-image-id]')).toHaveLength(0)
+      expect(title()).toBe('All images')
+    })
+
+    it('ends the selection when another project is opened while the rest is still loading', async () => {
+      let go = no
+      await live(<Switch />)
+      hold = new Promise<void>((ok) => { go = ok })
+      await all()
+      expect(count()).toBe('40 selected')
+      await act(async () => open(GARDEN))
+      go()
+      await settle()
+      await settle()
+      expect(host.querySelectorAll('.feed [data-image-id]').length).toBeGreaterThan(0)
+      expect(count()).toBeUndefined()
+    })
   })
 })
 

@@ -47,6 +47,7 @@ export const projects = {
     movedTo: 'Moved to “{name}”',
     moved: 'Moved to the project',
     removed: 'Taken out of the project',
+    some: '{count} of {total} images are moved, the others are still where they were.',
     none: 'No project',
     noProjects: 'There is no project yet. Create one and the selection goes straight into it.',
     newProject: 'New project …',
