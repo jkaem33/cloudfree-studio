@@ -7,7 +7,8 @@ of the next one (`Order`).
 
 A clip from a picture also turns dull and dark after its first frames, because the picture is only the template for all
 of them. The engine can hold its colours (`HOLD_COLOURS`); `steady` takes back what is left and leads over at the joints.
-For the same reason the first frame is not the picture but a new drawing of it, with other details: `led_over`.
+For the same reason the first frame is not the picture but a new drawing of it, with other details: `led_over`. And fine
+stripes come up that repeat in every cell of the model, and that the next clip takes over from its start picture: `plain`.
 """
 import logging
 from collections import deque
@@ -28,6 +29,8 @@ MARGIN = 1.1  # so much smoother one order has to be than the other
 BIT_RATE = 20_000_000  # about two bits a pixel: nobody sees the loss of this encoding
 # How far a clip may drift before it counts as a change of light in the scene, which stays as it is
 CONTRAST, BRIGHTNESS = .8, 24.  # logarithm of the contrast, levels
+CELL = 16  # pixels of a picture that the model keeps as one, across and down
+STRIPES = 20  # levels: what stands out more than this is something in the picture
 LEAD = 24  # frames in which a clip leads over from the look of its start picture to its own
 
 
@@ -134,6 +137,54 @@ def steady(frames, start=None):
     return result
 
 
+def _around(field, reach):
+    """The mean of each cell and those around it, as far as there are any."""
+    for axis in (0, 1):
+        size = field.shape[axis]
+        total = np.concatenate([np.zeros_like(field.take([0], axis)), field.cumsum(axis)], axis)
+        low, high = np.maximum(np.arange(size)-reach, 0), np.minimum(np.arange(size)+reach+1, size)
+        field = (total.take(high, axis)-total.take(low, axis))/(high-low).reshape((-1, 1) if axis else (-1, 1, 1))
+    return field
+
+
+def _stripes(frame):
+    """What repeats in every cell of this frame, place by place. In a photo next to nothing does."""
+    down, across = (side//CELL for side in frame.shape[:2])
+    light = frame[:down*CELL, :across*CELL].astype(np.float32)
+    rest = np.stack([channel-_box(channel, CELL//2) for channel in light.transpose(2, 0, 1)], axis=2)
+    cells = rest.reshape(down, CELL, across, CELL, 3).swapaxes(1, 2).reshape(down, across, -1)
+    # a smooth cell says more about them than one full of leaves
+    weight = 1/((cells**2).mean(axis=2, keepdims=True)+9)
+    total = _around(weight, 3)
+    part = np.clip(cells, -STRIPES, STRIPES)
+    shared = _around(weight*part, 3)/total
+    # the mean of a few cells is never quite nothing: only what is more than such a chance counts
+    chance = (_around(weight*(part-shared)**2, 3)/total).mean(axis=2, keepdims=True)*_around(weight**2, 3)/total**2/49
+    shared *= np.clip(1-2*chance/np.maximum((shared**2).mean(axis=2, keepdims=True), 1e-6), 0, 1)
+    # and only as much of it as this place shows
+    found, whole = (_around((each*shared).sum(axis=2, keepdims=True), 1) for each in (part, shared))
+    shared *= np.clip(found/np.maximum(whole, 1e-6), 0, 1)
+    return shared.reshape(down, across, CELL, CELL, 3).swapaxes(1, 2).reshape(light.shape)
+
+
+def plain(frames):
+    """The frames without the stripes of the model. They change slowly, so the neighbours help to tell them."""
+    near, result = deque(maxlen=7), []
+    for at in range(len(frames)+3):
+        if at < len(frames):
+            near.append(_stripes(frames[at]))
+        elif len(near) > 1:
+            near.popleft()
+        if at >= 3:
+            frame, stripes = frames[at-3], sum(near)/len(near)
+            if np.abs(stripes).max() >= .5:
+                frame = frame.copy()
+                part = frame[:stripes.shape[0], :stripes.shape[1]]
+                part[:] = np.clip(part-stripes+.5, 0, 255)
+            result.append(frame)
+    return result
+
+
 def _box(field, reach):
     """The mean of the square around each place."""
     padded = np.pad(field, ((reach+1, reach), (reach+1, reach)), mode="edge").astype(np.float64).cumsum(0).cumsum(1)
@@ -145,17 +196,18 @@ def _resized(field, size):
     return np.asarray(Image.fromarray(field.astype(np.float32)).resize((size[1], size[0]), Image.Resampling.BILINEAR))
 
 
-def _taken(field, flow):
-    """`field` read where each place was before (`flow`: how far away, down and right), between the pixels too."""
-    height, width = field.shape[:2]
-    down, right = np.indices((height, width), np.float32)
-    down, right = (down+flow[0]).clip(0, height-1), (right+flow[1]).clip(0, width-1)
-    top, left = np.minimum(down.astype(np.int32), height-2), np.minimum(right.astype(np.int32), width-2)
-    down, right = down-top, right-left
-    if field.ndim == 3:
-        down, right = down[..., None], right[..., None]
-    return ((field[top, left]*(1-right)+field[top, left+1]*right)*(1-down)
-            + (field[top+1, left]*(1-right)+field[top+1, left+1]*right)*down)
+def _taken(field, flow, soft=True):
+    """`field` read where each place was before (`flow`: how far away, down and right), between the pixels too.
+
+    `soft` mixes the two next to it, which is quick but takes fine detail away. Otherwise four count (Catmull-Rom)."""
+    places = []
+    for way, side, place in zip(flow, field.shape[:2], np.indices(field.shape[:2], np.float32)):
+        place = (place+way).clip(0, side-1)
+        whole = np.minimum(place.astype(np.int32), side-2)
+        x = (place-whole).reshape(place.shape+(1,)*(field.ndim-2))
+        parts = ((0, 1-x), (1, x)) if soft else ((-1, ((2-x)*x-1)*x/2), (0, ((3*x-5)*x*x+2)/2), (1, ((4-3*x)*x+1)*x/2), (2, (x-1)*x*x/2))
+        places.append([((whole+step).clip(0, side-1), share) for step, share in parts])
+    return sum(up*sum(across*field[down, right] for right, across in places[1]) for down, up in places[0])
 
 
 def _followed(first, now, flow):
@@ -183,18 +235,20 @@ def led_over(frames, start):
     The difference moves along with what is seen in the clip, and ends where something new comes into view."""
     size = frames[0].shape[:2]
     half = tuple(side//2 for side in size)
-    lights = [_resized(frame.mean(axis=2), half) for frame in frames[:LEAD]]
+    looks = [np.stack([_resized(channel, half) for channel in frame.transpose(2, 0, 1)], axis=2) for frame in frames[:LEAD]]
     first = frames[0].astype(np.float32)
     missing = start.astype(np.float32)-first
     flow, trust = np.zeros((2, *half), np.float32), np.ones(half, np.float32)
     result = [start]
     for at in range(1, min(LEAD, len(frames))):
-        flow = _followed(lights[0], lights[at], flow)
-        unlike = _box(np.abs(_taken(lights[0], flow)-lights[at]), 2)
-        trust = np.minimum(trust, _box(np.exp(-(unlike/12)**2), 2))
+        flow = _followed(looks[0].mean(axis=2), looks[at].mean(axis=2), flow)
+        # all colours count: a red ball can be as light as the lawn. And beyond the edge of the picture nothing is known
+        unlike = _box(np.abs(_taken(looks[0], flow)-looks[at]).mean(axis=2), 2)
+        seen = [(place+way > -1) & (place+way < side) for place, way, side in zip(np.indices(half), flow, half)]
+        trust = np.minimum(trust, _box(np.exp(-(unlike/12)**2)*seen[0]*seen[1], 2))
         whole = np.stack([_resized(way, size)*2 for way in flow])
         share = _resized(trust, size)*(1+np.cos(np.pi*at/LEAD))/2
-        shown = frames[at]+_taken(missing, whole)*share[..., None]
+        shown = frames[at]+_taken(missing, whole, soft=False)*share[..., None]
         result.append(np.clip(shown+.5, 0, 255).astype(np.uint8))
     return result+list(frames[LEAD:])
 
@@ -239,7 +293,7 @@ def mend(clip, output, order, start=None):
         if start is not None:
             with Image.open(start) as image:
                 picture = np.asarray(image.convert("RGB"))
-            frames = led_over(steady(frames, picture), picture)
+            frames = led_over(steady(plain(frames), picture), picture)
         picture_film.write(frames, output, fps, BIT_RATE)
         return output, True
     except (ValueError, OSError, FFmpegError) as exc:

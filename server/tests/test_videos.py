@@ -393,6 +393,25 @@ def test_studio_starts_with_any_order_that_was_left(client, kind, more):
     assert again.view(again.rows["a" * 16])["state"] == "stopped"
 
 
+def test_the_percent_never_goes_back_and_says_since_when(area):
+    studio = area.app.state.studio.videos
+    row = {"id": "x", "kind": "clip", "state": "running", "size": "832x512", "parts": 3, "started_at": "2026-12-30T10:00:00.000Z"}
+    studio.progress(row, .504)
+    first = studio.view(row)
+    assert first["percent"] == 50 and first["percent_at"]
+    row["percent_at"] = "2026-12-30T10:05:00.000Z"
+    studio.progress(row, .46)  # the next part takes longer than the last clips said
+    assert row["percent"] == 50 and row["percent_at"] == "2026-12-30T10:05:00.000Z"
+    studio._shift(row, 60)  # it waited for somebody else: both move
+    assert (row["started_at"], row["percent_at"]) == ("2026-12-30T10:01:00.000Z", "2026-12-30T10:06:00.000Z")
+    studio.progress(row, .51)
+    assert row["percent"] == 51 and row["percent_at"] > "2026-12-31"
+    row["percent"] = None  # stopped: it begins anew
+    assert studio.view(row)["percent_at"] is None
+    studio.progress(row, .01)
+    assert row["percent"] == 1
+
+
 def test_a_restart_keeps_the_finished_parts(area):
     """Of the files that are there only those count that are written down with their time, and that can be read."""
     studio = area.app.state.studio.videos

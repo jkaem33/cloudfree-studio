@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Redo2, Undo2, X } from 'lucide-react'
 import { errorText } from '../state/studio'
-import { corrected, looseConditions, lostConditions, newNumbers, passageAt, passageFits, passageFrom, passageRequest, turned } from '../lib/passage'
+import { corrected, looseConditions, lostConditions, newNumbers, otherDuties, passageAt, passageFits, passageFrom, passageRequest, rejoined, turned, undoubled } from '../lib/passage'
 import { useHistory } from '../lib/history'
 import { tooMuchMarkdown } from '../lib/markdownBlocks'
 import { wordsIn } from '../lib/richText'
@@ -109,6 +109,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
     const not = said ? {} : turned(passage, next)
     const ifs = said ? [] : lostConditions(passage, next)
     const loose = said ? [] : looseConditions(passage, next).filter((found) => found.turned)
+    const duties = said ? [] : otherDuties(passage, next)
     return [
       ...(added.length ? [t('chatTools.editor.numbers', { numbers: list(added) })] : []),
       ...(lost.length ? [t('chatTools.editor.numbersLost', { numbers: list(lost) })] : []),
@@ -116,28 +117,40 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
       ...(not.added ? [t('chatTools.editor.notAdded', { word: not.added })] : []),
       ...(ifs.length ? [t('chatTools.editor.ifGone', { words: ifs.slice(0, 3).join(' · ') })] : []),
       ...(loose.length ? [t('chatTools.editor.ifLoose', { words: loose.slice(0, 3).map(({ words }) => words).join(' · ') })] : []),
+      ...(duties.length ? [t('chatTools.editor.otherDuty', { words: duties.slice(0, 3).join(' · ') })] : []),
     ]
   }
 
-  /** The suggestion after the model has compared it with the passage and corrected single sentences. The passage itself: it found
-   * no other words with the same meaning. '': it did not get that far in `limit` milliseconds, or its answer fits nowhere. */
-  const compared = async (next: string, limit: number, signal: AbortSignal): Promise<string> => {
-    const [ifs, loose] = [lostConditions(passage, next), looseConditions(passage, next)]
-    const versions = [t('chatTools.editor.versions', { before: passage, after: next })]
-    if (ifs.length) versions.push(t('chatTools.editor.conditions', { list: ifs.map((clause) => `- ${clause}`).join('\n') }))
-    if (loose.length) versions.push(t('chatTools.editor.loose', { list: loose.map(({ text }) => `- ${text}`).join('\n') }))
-    const step = { instruction: t('chatTools.editor.compare'), text: versions.join('\n'), profile: 'praezise' }
-    if (step.text.length > STEP_CHARS) return ''
+  /** The suggestion after the model has made one sentence of each condition and what depends on it, has compared the suggestion with
+   * the passage and has corrected single sentences. The passage itself: it found no other words with the same meaning. Not `sure`: it
+   * did not get that far in `limit` milliseconds, or its answer fits nowhere. */
+  const compared = async (next: string, limit: number, signal: AbortSignal): Promise<{ text: string; sure: boolean }> => {
     const late = new AbortController()
     const stop = () => late.abort()
     const timer = setTimeout(stop, limit)
     signal.addEventListener('abort', stop)
+    const ask = async (instruction: string, parts: string[]) => {
+      const step = { instruction, text: parts.join('\n'), profile: 'praezise' }
+      if (step.text.length > STEP_CHARS) return ''
+      try {
+        const result = await runStep(step, late.signal)
+        return result.truncated ? '' : result.text
+      } catch {
+        signal.throwIfAborted()
+        return ''
+      }
+    }
     try {
-      const result = await runStep(step, late.signal)
-      return result.truncated ? '' : corrected(next, result.text) ?? ''
-    } catch {
-      signal.throwIfAborted()
-      return ''
+      const apart = looseConditions(passage, next)
+      if (apart.length) {
+        const places = apart.map((place, i) => `<${i + 1}>${place.text}</${i + 1}>`)
+        next = rejoined(next, apart, await ask(t('chatTools.editor.rejoin'), [t('chatTools.editor.old', { before: passage }), ...places]))
+      }
+      const hints = [...lostConditions(passage, next), ...looseConditions(passage, next).map(({ text }) => text), ...otherDuties(passage, next)]
+      const answer = await ask(t('chatTools.editor.compare'), [t('chatTools.editor.versions', { before: passage, after: next }),
+        ...(hints.length ? [t('chatTools.editor.hints', { list: hints.map((hint) => `- ${hint}`).join('\n') })] : [])])
+      const better = corrected(next, answer)
+      return { text: undoubled(better || next, passage), sure: !!better }
     } finally {
       clearTimeout(timer)
       signal.removeEventListener('abort', stop)
@@ -160,13 +173,14 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
       const next = passageFrom(result.text, passage)
       if (result.truncated) setError(t('chatTools.editor.cut'))
       else if (!next) setError(t('chatTools.editor.empty'))
-      else if (!compare || next === passage) setOffer({ start, end, text: next, checks: checksOf(next, said) })
+      else if (!compare) setOffer({ start, end, text: next, checks: checksOf(next, said) })
+      else if (next === passage) setError(t('chatTools.editor.same'))
       else {
         setComparing(true)
         const better = await compared(next, Math.max(20_000, 5 * (performance.now() - began)), control.signal)
-        const checks = checksOf(better || next, said)
-        if (better === passage) setError(t('chatTools.editor.same'))
-        else setOffer({ start, end, text: better || next, checks: better ? checks : [t('chatTools.editor.unsure'), ...checks] })
+        const checks = checksOf(better.text, said)
+        if (better.text === passage) setError(t('chatTools.editor.same'))
+        else setOffer({ start, end, text: better.text, checks: better.sure ? checks : [t('chatTools.editor.unsure'), ...checks] })
       }
     } catch (err) {
       if (!control.signal.aborted) setError(errorText(err))

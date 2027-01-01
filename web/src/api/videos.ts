@@ -30,6 +30,8 @@ export interface Video {
   /** How long it took to make. */
   seconds: number | null
   percent: number | null
+  /** When this percent was reached. */
+  percent_at: string | null
   expected: number | null
   /** Why it is not running yet. */
   hold: string | null

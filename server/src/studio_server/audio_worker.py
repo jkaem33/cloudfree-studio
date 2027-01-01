@@ -357,6 +357,13 @@ def looping(text):
     return len(text) > 40 and len(data) > 2.4*len(zlib.compress(data))
 
 
+def once(text):
+    """Without what stands there again and again: a small model writes "9. 9. 9. 9. ..." for a short "Nein.". Somebody may say
+    a word seven times in a row and a sentence four times."""
+    text = re.sub(r"(?<!\w)([^\w\s]?\w.{0,11}?\W+)\1{7,}", r"\1", text+" ")
+    return re.sub(r"(?<!\w)([^\w\s]?\w.{11,119}?\W+)\1{4,}", r"\1", text).strip()
+
+
 def hear(recognizer, window, multilingual, rate=16000):
     """What Whisper writes down for one window.
 
@@ -376,7 +383,8 @@ def hear(recognizer, window, multilingual, rate=16000):
         pcm = (np.clip(part, -1, 32767/32768)*32768).astype("<i2").tobytes()
         if not has_voice(pcm):
             return None
-        text = decode(recognizer, part, multilingual, rate)
+        # "[Music]", "(upbeat music)", "*sad music*": nobody said that
+        text = re.sub(r"\[[^\]]{0,60}\]|\([^)]{0,60}\)|\*[^*]{0,60}\*|[♪♫]+", " ", decode(recognizer, part, multilingual, rate))
         return "" if looping(text) else windows_text([{"text": text, "start": 0, "end": len(part)/rate}], pcm)
 
     def complete(part, text, tries):
@@ -410,7 +418,7 @@ def decode(recognizer, window, multilingual, rate=16000):
     # After an error in the model the result stays empty, without an exception. The language is always there otherwise
     if not text and multilingual and not stream.result.lang:
         raise RuntimeError("Whisper gave no result")
-    return text
+    return once(text)
 
 
 def multilingual(encoder):

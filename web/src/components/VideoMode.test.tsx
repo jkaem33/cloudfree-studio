@@ -50,7 +50,7 @@ const until = (test: () => boolean) => act(async () => { await vi.waitFor(() => 
 
 const video = (over: Partial<Video> = {}): Video => ({
   id: 'a'.repeat(16), state: 'done', kind: 'clip', title: 'Waves', prompt: 'Waves at the beach', created_at: '2026-12-30T01:00:00Z', started_at: null, finished_at: '2026-12-30T01:05:00Z',
-  model: 'wan', model_name: 'Wan', size: '832x512', width: 832, height: 512, duration: 2, length: 2, parts: 1, seed: 7, strength: 0.65, seconds: 100, percent: null, expected: null, hold: null,
+  model: 'wan', model_name: 'Wan', size: '832x512', width: 832, height: 512, duration: 2, length: 2, parts: 1, seed: 7, strength: 0.65, seconds: 100, percent: null, percent_at: null, expected: null, hold: null,
   error: null, note: null, unfinished: false, favorite: false, deleted_at: null, url: '/api/videos/a/file', poster: '/api/videos/a/poster', type: 'video/mp4', start: false, pictures: 0, bytes: 1000, start_url: null, film: null, ...over,
 })
 const WAN = { id: 'wan', name: 'Wan', text_only: false, template: false, lengths: [1, 2, 4] }
@@ -329,15 +329,17 @@ it('says why a clip waits between two parts, and promises no time', async () => 
 it('counts the time left down until the next percent', () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
   try {
-    const half = video({ state: 'running', percent: 80, url: null, poster: null, started_at: new Date(Date.now() - 240_000).toISOString() })
+    const half = video({ state: 'running', percent: 80, url: null, poster: null, started_at: new Date(Date.now() - 240_000).toISOString(), percent_at: new Date().toISOString() })
     const Left = ({ of }: { of: Video }) => String(Math.round(useVideoProgress(of).left ?? -1))
     const page = render(<Left of={half} />), left = () => document.body.textContent
     expect(left()).toBe('60')
     act(() => { vi.advanceTimersByTime(40_000) })
     expect(left()).toBe('20')
+    page.rerender(<Left key="new" of={half} />) // also for a page that was loaded again in between
+    expect(left()).toBe('20')
     act(() => { vi.advanceTimersByTime(30_000) })
     expect(left()).toBe('-1') // it takes longer: no promise instead of a wrong one
-    page.rerender(<Left of={{ ...half, percent: 90 }} />)
+    page.rerender(<Left of={{ ...half, percent: 90, percent_at: new Date().toISOString() }} />)
     expect(left()).toBe('34')
   } finally { vi.useRealTimers() }
 })
