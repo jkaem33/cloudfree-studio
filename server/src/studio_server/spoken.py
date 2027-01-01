@@ -275,6 +275,8 @@ def _span(to: str) -> Callable[[Match], str]:
     """"3-4 Eier" and "100-200 €", but not "Rechnung 2025-118", "Boeing 737-800" or "3-1 gewonnen"."""
     def said(m: Match) -> str:
         first, last = int(m[1]), int(m[2])
+        if _PHONE.search(m.string, max(0, m.start() - 40), m.start()):
+            return m[0]
         years = 1800 < first < last < first + 100 and last < 2200
         return f"{first} {to} {last}" if first < last and (last < 100 or years or m[3]) else m[0]
     return said
@@ -297,13 +299,19 @@ def _dash(to: str) -> tuple[str, Callable[[Match], str]]:
     return r"(?<![\d.,:])(?<!\d–)(\d+(?:[.,:]\d+){0,4})(–| ?– ?)(\d+(?:[.,:]\d+){0,4})(?!\d|–\d)", said
 
 
-_PHONE = re.compile(r"(?<!\w)(?i:Tel(?:efon(?:nummer)?)?|Fax|Handy|Mobil|Rechnung|phone|call|dial|invoice)\b[^\d\n]{0,25}$")
+# "Telefon 555-1234", "0841 12-34", "+49 841 12-34"
+_PHONE = re.compile(r"(?<!\w)(?i:Tel(?:efon(?:nummer)?)?|Fax|Handy|Mobil|Rechnung|phone|call|dial|invoice)\b[^\d\n]{0,25}$|(?<![\w.,:])(?:\(?0|\+)\d[\d ()/-]{1,16}[ /-]$")
 
 
 def _rising(m: Match) -> str:
     """"15 - 25 km/h", "10.000-15.000 €", "10,00 € - 20,00 €"; "100 € - 20 €" takes something away."""
     first, last = (float(number.replace(".", "").replace(",", ".")) for number in (m[1], m[3]))
     return f"{m[1]}{m[2]} bis " if first < last <= 10 * max(first, 1) else m[0]
+
+
+def _per(m: Match) -> str:
+    """"je kg", "3 €/m²": the unit without a number."""
+    return (m[1] if m[1].endswith(" ") else f"{m[1]} pro ") + _UNITS[m[2]].partition("/")[0].split(" ", 1)[1] + (_sentence_ends(m) if m[2].endswith(".") else "")
 
 
 _UNIT = "|".join(map(re.escape, sorted(_UNITS, key=len, reverse=True)))
@@ -333,6 +341,7 @@ _GERMAN = [
     (rf"(?<={_L})(?<!illu)(?<!egi)str\.(?![a-zß-ÿ])", lambda m: "straße" + _sentence_ends(m)),
     (rf"(?<!\w)({_DAY})\.? ?[–-] ?({_DAY})(?!\w)(\.?)", lambda m: f"{_DAYS[m[1]]} bis {_DAYS[m[2]]}{_sentence_ends(m) if m[3] else ''}"),
     (rf"(?<!\w)({_DAY})\.,? (?=\d)(?!(?<=Fr\. )\d+(?:\.[–—-]|[.,]\d\d(?!\s?(?:[\d.–-]|Uhr))))", lambda m: f"{_DAYS[m[1]]}, "),  # not francs
+    (rf"((?<!\w)(?:[Jj]e|[Pp]ro) |€|(?<![^\W\d])(?:Euro|EUR|Cent|ct))(?:(?<! )\s?/\s?|(?<= ))({_UNIT})(?![\w²³/-])", _per),
     # Dates first, before another rule takes their dots. Without a year only behind a word: "1.2." can be a chapter. A year of
     # two digits needs such a word as well or two digits everywhere: "Python 3.11.12"
     (rf"(?<![\w.,])(?:({_L}+\s)(?<!ersion ))?(\d{{1,2}})\. ?(?:(\d{{1,2}})\. ?(\d{{4}})?)?( ?[–/-] ?| bis | und )(\d{{1,2}})\. ?(\d{{1,2}})\.(?: ?(\d{{4}}))?(?![\d.]*\d)", _dates),

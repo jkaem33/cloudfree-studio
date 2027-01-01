@@ -215,16 +215,19 @@ def test_what_the_model_drew_differently_comes_bit_by_bit_and_moves_along():
 def test_what_only_the_start_picture_shows_stays_where_it_belongs():
     def wrong(shown, frame):
         return np.abs(shown.astype(int)-frame).mean(axis=2) > 20
-    # something at the left edge that the clip has not, and the camera moves on: it is not drawn on into what comes into view
+    # something at the left edge that the clip has not, and the camera moves on: it is not drawn on into what comes into view,
+    # nor does it stay there on sand, where nothing tells how far the camera has moved
     noise = np.random.default_rng(1)
-    stones = sum(np.asarray(Image.fromarray(noise.integers(0, 256, (192//cell, 640//cell), np.uint8)).resize((640, 192), Image.Resampling.BICUBIC)).astype(int)
-                 for cell in (4, 8, 16))
-    wall = np.repeat(np.clip(150+(stones-382)*.15, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
-    clip = [wall[:, 300-6*i:620-6*i] for i in range(12)]
-    start = clip[0].copy()
-    start[60:130, :12] = (60, 40, 30)
-    shown = wan_clips.led_over(clip, start)
-    assert max(wrong(shown[i], clip[i])[:, :6*i-10].mean() for i in range(4, 12)) < .02
+    for cells, contrast in (((4, 8, 16), 20), ((2, 4), 6)):
+        stones = sum(np.asarray(Image.fromarray(noise.integers(0, 256, (192//cell, 640//cell), np.uint8)).resize((640, 192), Image.Resampling.BICUBIC)).astype(float)
+                     for cell in cells)
+        stones = np.clip(150+(stones-stones.mean())/stones.std()*contrast, 0, 255).astype(np.uint8)
+        wall = np.repeat(stones[..., None], 3, axis=2)
+        clip = [wall[:, 300-6*i:620-6*i] for i in range(16)]
+        start = clip[0].copy()
+        start[60:130, :12] = (60, 40, 30)
+        shown = wan_clips.led_over(clip, start)
+        assert max(wrong(shown[i], clip[i])[:, :6*i-10].mean() for i in range(4, 16)) < .04
     # a red ball as light as the lawn rolls on. In the start picture it has a white stripe: that does not stay on the lawn
     y, x = np.mgrid[:192, :320]
     lawn = np.clip(np.array([70, 150, 60])+scene((320, 192), 3).mean(axis=2, keepdims=True)*.15-19, 0, 255)
