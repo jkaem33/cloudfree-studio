@@ -415,6 +415,7 @@ export const chat = {
     read: 'read: p. {pages}',
     readParts: 'read the parts that fit',
     readBeginnings: 'read the beginning of every part',
+    readSomeBeginnings: 'read the beginning of {shown} of {total} pages',
     readMore: 'also read: p. {pages}',
     readMoreParts: 'read more parts',
     readSoFar: 'Too long to read at once. This is what the chat model has read so far; with every new question the parts that fit are added.',

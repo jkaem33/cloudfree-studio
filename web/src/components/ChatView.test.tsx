@@ -1930,6 +1930,17 @@ describe('the document panel', () => {
     expect(panel()!.textContent).toContain('Three years')
   })
 
+  it.each([
+    ['pdf', 120, 120, 'read the beginning of every part'],
+    ['pdf', 120, 51, 'read the beginning of 51 of 120 pages'],
+    ['pptx', 90, 45, 'read the beginning of 45 of 90 slides'],
+  ])('says of how many pages a question about the whole got something: %s %i %i', async (kind, pages_total, page_count, says) => {
+    const doc = { ...DOC, name: `Long.${kind}`, kind, original: false, truncated: true, by_question: true, pages_total, page_count, read: [1] }
+    chat = CHAT([Q('q1', 'Summarize it', { documents: [doc] }), A('a1', 'One')])
+    await open()
+    expect(host.querySelector('.msg-doc')!.textContent).toContain(says)
+  })
+
   it('stays open when the first message gives a new chat its id', async () => {
     on('POST', /^\/api\/chats$/, () => json({ id: 'c3', title: 'New', updated_at: '2026-12-20T09:00:00Z', messages: [] }, 201))
     on('GET', /^\/api\/chats\/c3$/, () => json({ ...CHAT([Q('n1', 'Read', { documents: [DOC] }), A('n2', 'Ok')]), id: 'c3' }))

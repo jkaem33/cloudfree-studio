@@ -59,7 +59,10 @@ export function pageRanges(pages: number[]): string {
 function docChoice(d: ChatDocument): string {
   if (!d.read) return translate('chat.docs.byQuestion')
   if (d.kind !== 'pdf' && d.kind !== 'pptx') return translate('chat.docs.readParts')
-  if ((d.page_count ?? 0) > 2 * d.read.length) return translate('chat.docs.readBeginnings')
+  const shown = d.page_count ?? 0, total = d.pages_total ?? 0
+  if (shown > 2 * d.read.length) return shown < total
+    ? translate(d.kind === 'pptx' ? 'share.slides.readSomeBeginnings' : 'chat.docs.readSomeBeginnings', { shown, total })
+    : translate('chat.docs.readBeginnings')
   return translate(d.kind === 'pptx' ? 'share.slides.read' : 'chat.docs.read', { pages: pageRanges(d.read) })
 }
 

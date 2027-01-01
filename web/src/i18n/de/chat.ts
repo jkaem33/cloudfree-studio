@@ -394,6 +394,7 @@ export const chat: Shape<typeof en> = {
     read: 'gelesen: S. {pages}',
     readParts: 'passende Stellen gelesen',
     readBeginnings: 'von allen Teilen den Anfang gelesen',
+    readSomeBeginnings: 'von {shown} der {total} Seiten den Anfang gelesen',
     readMore: 'dazu gelesen: S. {pages}',
     readMoreParts: 'weitere Stellen gelesen',
     readSoFar: 'Zu lang, um alles auf einmal zu lesen. Hier steht, was das Chatmodell bisher gelesen hat; zu jeder neuen Frage kommen die passenden Stellen dazu.',

@@ -14,6 +14,7 @@ export const share: Shape<typeof en> = {
     cut: 'Hier stehen nur die ersten {shown} von {total} Folien.',
     only: 'Nur Folien 1–{shown} von {total}',
     read: 'gelesen: Folie {pages}',
+    readSomeBeginnings: 'von {shown} der {total} Folien den Anfang gelesen',
     readMore: 'dazu gelesen: Folie {pages}',
     searched: 'nur die Folien 1–{shown} werden durchsucht',
     notReadYet: 'Folie {page} hat das Chatmodell noch nicht gelesen. Frag danach, dann kommt sie dazu.',

@@ -11,6 +11,7 @@ export const share = {
     onlyText: 'This is the text of the slides. PowerPoint, Keynote or LibreOffice show how they look.',
     cut: 'Only the first {shown} of {total} slides are shown here.',
     read: 'read: slide {pages}',
+    readSomeBeginnings: 'read the beginning of {shown} of {total} slides',
     readMore: 'also read: slide {pages}',
     searched: 'only slides 1–{shown} are searched',
     notReadYet: 'The chat model has not read slide {page} yet. Ask about it, then it is added.',
