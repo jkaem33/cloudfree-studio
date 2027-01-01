@@ -13,6 +13,19 @@ export type FlowNode = {
 export function node(id: number, parents: number[] = []): FlowNode {
   return {id, parents, kind:'infer', instruction:'', condition:'', invert:false, repeat:1, retries:0}
 }
+/** Steps that run one after the other, as a graph with the same results. There a branch ends with a step that is skipped,
+ *  in the list the next one goes on with the same text: so a step with a condition gets one beside it that hands the text on. */
+export function inRow(steps: { text: string; word: string; not: boolean }[]): FlowNode[] {
+  const nodes: FlowNode[] = []
+  let parents: number[] = []
+  for (const { text, word, not } of steps) {
+    const step: FlowNode = { ...node(nodes.length + 1, parents), instruction: text, condition: word.trim(), invert: !!word.trim() && not }
+    const added = step.condition ? [step, { ...step, id: step.id + 1, kind: 'mergeText' as const, instruction: '', invert: !not }] : [step]
+    nodes.push(...added)
+    parents = added.map(n => n.id)
+  }
+  return nodes
+}
 export function validFlow(value: unknown): value is FlowNode[] {
   if (!Array.isArray(value) || !value.length || value.length > 16) return false
   const seen = new Set<number>()

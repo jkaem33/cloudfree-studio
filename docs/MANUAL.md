@@ -338,7 +338,7 @@ The chat model writes all of it and can be wrong, so compare with your material.
 Say what should happen with the text, one instruction for each step, up to 12. The buttons below the list are ideas to begin with; pasted lines become steps of their own. Each step works with the result of the step before. **Run steps** starts them. If a result hits the length limit, **Continue the answer** goes on.
 
 - **Save for next time** keeps the steps under a name.
-- **Run only sometimes** in the menu of a step (three dots) gives it a condition: it runs only if the text contains a word, or only if it does not. Otherwise the step is skipped.
+- **Run only sometimes** in the menu of a step (three dots) gives it a condition: it runs only if the text contains a word, or only if it does not. Otherwise the step is skipped, and the next one works with the unchanged text.
 
 Under **More settings**, also for the other workflow tools as far as they can use it:
 
@@ -356,6 +356,7 @@ Each result shows what changed, and you can edit it by hand. Save it alone, or a
 
 It has up to 16 steps. A step can be a model instruction, a team review, a template, or a fixed operation: remove duplicate lines, sort lines, merge. Each box on the map shows the beginning of its instruction, and the arrows show which way the text goes. Under **Connections and conditions** you tick the earlier steps it should read, or you connect them on the map. A step without a connection reads the text. There you also say when it runs, for example only if the text contains the word "invoice", and how often in a row. A template comes out as you write it: `{{input}}` stands for the text the step works with, `{{source}}` for your text from the beginning, `{{iteration}}` for the number of the round and `{{1}}` for the result of step 1. You can use the number of every earlier step, also of one that is not connected to the template.
 
+- **Import steps** takes over the steps of **Work through a text**. A step with a condition gets a second one beside it, which hands the text on when the first is skipped.
 - **Team review** lets the model plan, write, check and revise. Each role can use another chat model.
 - **Save and open again** keeps it under a name in a list; the same name replaces the old one, and **Undo** brings that back. A click on a name shows the saved workflow in words, with **Open**. You can also save it as a file and open that again.
 - Sorting follows the alphabet: "Äpfel" stands beside "Apfelsaft", capital or not. Merged texts get an empty line between them. What a fixed operation or a template makes of your own text keeps every line and sign as you typed it, on the page and in the file.

@@ -484,17 +484,19 @@ export function Workspace() {
     let text = input
     for (const [index, instruction] of todo.entries()) {
       signal.throwIfAborted()
-      setProgress([group, t('work.running', { n: index + 1, total: todo.length }), title ?? instruction].filter(Boolean).join(' · '))
+      setProgress([group, t('work.running', { n: index + 1, total: todo.length }), title ?? readStep(instruction).text].filter(Boolean).join(' · '))
       const start = performance.now()
       const step = { instruction, text, profile: cut?.step?.profile ?? profile, ...(model && { model: model.id }) }
       const result = await runStep(step, signal, index ? '' : cut?.text)
       if (result.skipped) {
-        setResults(old => [...old, { ...result, label: result.model, group, text: instruction }])
+        // nothing was made here: a line says why, and the next step works with the same text
+        const { word, not } = readStep(instruction)
+        setResults(old => [...old, { ...result, label: result.model, group, text: '', task: t(not ? 'work.only.found' : 'work.only.missing', { word: word.trim() }) }])
         continue
       }
       recordTiming(result.model, result.stats?.tokens_per_second, result.stats?.first_token_seconds)
       const label = (group || nameOf(result.model)) + ' · ' + formatNumber((performance.now() - start) / 1000, { maximumFractionDigits: 1 }) + ' s'
-      const card: Card = { ...result, label, task: instruction, title, group, ...(result.truncated && { step, rest: todo.slice(index) }) }
+      const card: Card = { ...result, label, task: readStep(instruction).text, title, group, ...(result.truncated && { step, rest: todo.slice(index) }) }
       setResults(old => cut && !index ? old.map(item => item === cut ? card : item) : [...old, card])
       if (result.truncated) return
       text = result.text

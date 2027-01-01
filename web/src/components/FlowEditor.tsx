@@ -1,6 +1,7 @@
 import type {Model} from '../api/models'
 import { FileField } from './FileField'
 import { FlowNodes, FlowWords } from './FlowNodes'
+import { readStep } from './StepList'
 import { Markdown } from './Markdown'
 import { Go, More } from './ToolPane'
 import { ResultActions, ResultText } from './ResultActions'
@@ -13,7 +14,7 @@ import {CutOff,runStep} from '../lib/step'
 import {useDraft} from '../lib/drafts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useT } from '../i18n'
-import { executeFlow, node, validFlow, type FlowNode } from '../lib/flow'
+import { executeFlow, inRow, validFlow, type FlowNode } from '../lib/flow'
 import { downloadText } from '../lib/chatExport'
 
 /** The same object when nothing falls away: moving a step must not save every result again. */
@@ -165,6 +166,7 @@ export function FlowEditor({models,model,propose,nodes,set,source,steps,profile,
     keepFor(list)
     set(list);update({});show({});stopAt(undefined)
   }
+  const row=inRow(steps.map(readStep))
   const empty=nodes.find(n=>['infer','team'].includes(n.kind)&&!n.instruction.trim())
   const lost=lostStep(nodes),forms=formsOf(nodes,values)
   const full=flows.length>=FLOWS_MAX&&!flows.some(v=>v.name===name.trim())
@@ -175,9 +177,10 @@ export function FlowEditor({models,model,propose,nodes,set,source,steps,profile,
       {replaced&&<p role="status">{t('work.flow.replaced')} <button type="button" className="btn btn--ghost btn--sm"
         onClick={()=>{set(replaced.nodes);assign(replaced.roles);remember(undefined);update({});show({});stopAt(undefined)}}>{t('work.flow.undo')}</button></p>}
       <div className="tool-row"><h4>{t('work.flow.steps')}</h4>
-        <button type="button" className="btn btn--ghost btn--sm" disabled={!steps.length || steps.length>16}
-          onClick={() => replace(steps.map((instruction,i) => ({...node(i+1,i?[i]:[]),instruction})))}>
+        <button type="button" className="btn btn--ghost btn--sm" disabled={!row.length || row.length>16}
+          onClick={() => replace(row)}>
           {t('models.workspace.fromSteps')}</button></div>
+      {row.length>16&&<p className="tool-note">{t('work.flow.fromFull',{tool:t('work.tool.steps.name'),max:16})}</p>}
       <FlowNodes nodes={nodes} set={change}>{n=><>
         {reports[n.id]?.map((text,index)=>{
           // "Stage · what it wrote"

@@ -57,7 +57,8 @@ export function StepList({ value, onChange, example, disabled }: {
   function remove(index: number) {
     ask(undefined)
     store(rows.length > 1 ? rows.filter((_, i) => i !== index) : [''])
-    if (rows[index].trim()) undoable('gone', rows[index].length > 40 ? rows[index].slice(0, 40) + '…' : rows[index], () => onChange(value))
+    const name = readStep(rows[index]).text.trim() || t('work.steps.step', { n: index + 1 })
+    if (rows[index].trim()) undoable('gone', name.length > 40 ? name.slice(0, 40) + '…' : name, () => onChange(value))
     else focus(Math.max(0, index - 1))
   }
   function add(text = '') {

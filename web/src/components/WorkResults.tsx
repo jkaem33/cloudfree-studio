@@ -48,7 +48,7 @@ export function WorkResults({ cards, busy, use, resume, clear, proposed = false 
         <strong>{title === undefined ? card.label : title && (card.part || card.title === undefined ? `${index + 1}. ${title}` : title)}</strong>
         {card.text && <Speech text={card.text} />}
       </header>
-      {card.error ? <p className="result-error">{t('work.cut.failed')}: {card.error}</p> : <div className="result-card__text md"><ResultText text={card.text} form={card.lines ? 'lines' : undefined} /></div>}
+      {card.error ? <p className="result-error">{t('work.cut.failed')}: {card.error}</p> : card.text && <div className="result-card__text md"><ResultText text={card.text} form={card.lines ? 'lines' : undefined} /></div>}
       {card.note && <p>{card.note}</p>}
       {card.truncated && <p className="result-cut">{t('work.cut.note')} {(card.rest?.length ?? 0) > 1 && t('work.cut.chain')}</p>}
       {card.text && <ResultActions text={card.text} title={t('work.result.one')} form={card.lines ? 'lines' : undefined} busy={busy} use={use}>

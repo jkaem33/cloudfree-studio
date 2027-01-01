@@ -349,7 +349,7 @@ it('continues a cut file with the instruction and style it was started with', as
   answer = call => call.body.so_far ? { text: 'half and whole', model: 'alpha' } : { text: 'half', model: 'alpha', truncated: true }
   await tool('batch')
   await type(field('Precise or creative'), 'kreativ')
-  const files = visible('.file-field', 'Text, Word and PDF files')[0].querySelector('input')!
+  const files = visible('.file-field', 'Text, Word, LibreOffice and PDF files')[0].querySelector('input')!
   const task = field('What should happen with each file?')
   await type(task, 'translate')
   Object.defineProperty(files, 'files', { configurable: true, value: [new File(['text'], 'a.txt')] })
@@ -707,6 +707,61 @@ it('says in words when a step runs, and keeps the way it is stored', async () =>
   expect(kept()).toBe('Answer it\nTranslate it')
   await type(word(), 'Bill')
   expect(kept()).toBe('[unless:Bill] Answer it\nTranslate it')
+})
+
+/** Skips a step whose condition does not fit, like the server. */
+const withConditions = ({ body }: Sent) => {
+  const [, kind, word, rest] = /^\[(if|unless):(.+?)\] (.*)$/.exec(String(body.instruction)) ?? []
+  const input = String(body.text)
+  return kind && input.includes(word) !== (kind === 'if') ? { text: input, model: 'not met', skipped: true } : { text: `${input} > ${rest ?? body.instruction}`, model: 'alpha', stats: {} }
+}
+
+it('never shows the code of a condition, and says in one line that a step was skipped', async () => {
+  const seen = new Set<string>()
+  answer = call => {
+    seen.add(dialog().querySelector('.workspace-progress')!.textContent!)
+    return withConditions(call)
+  }
+  await tool('steps')
+  await type(input(), 'balcony')
+  await writeSteps('[if:balcony] Shorten it\n[if: zebra ] List it\n[unless:balcony] Sort it')
+  await click(button('Run steps'))
+  expect([...seen].join()).toContain('Step 1 of 3 · Shorten it')
+  expect([...seen].join()).not.toContain('[')
+  const cards = visible('.result-card')
+  expect(cards.map(e => e.querySelector('strong')!.textContent)).toEqual(['1. Shorten it', '2. Skipped: “zebra” is not in the text', '3. Skipped: “balcony” is in the text'])
+  // nothing was made there, so there is nothing to copy, save or go on with
+  expect(cards.map(e => e.querySelectorAll('.result-card__text, button').length > 0)).toEqual([true, false, false])
+  await click(all('.step-list [aria-haspopup=menu]')[1])
+  await click(all('[role=menuitem]', 'Remove')[0])
+  expect(all('.toast').at(-1)!.textContent).toContain('“List it” removed')
+})
+
+it('takes the steps over into a workflow with branches, where a skipped one does not end the rest', async () => {
+  answer = withConditions
+  await tool('steps')
+  await type(input(), 'balcony')
+  await writeSteps('Shorten it\n[if:zebra] List it\nTranslate it\n[unless:zebra] Sort it')
+  await click(button('Run steps'))
+  const [last] = visible('.result-card__text').map(e => e.textContent).slice(-1)
+  expect(last).toBe('balcony > Shorten it > Translate it > Sort it')
+  await tool('graph')
+  await click(button('Import steps'))
+  expect(all<HTMLTextAreaElement>('.flow-node textarea').map(e => e.value)).toEqual(['Shorten it', 'List it', 'Translate it', 'Sort it'])
+  expect(all('.flow-node .only-if').map(e => [e.querySelector('input')!.value, e.querySelector('select')!.value])).toEqual(
+    [['', 'has'], ['zebra', 'has'], ['zebra', 'not'], ['', 'has'], ['zebra', 'not'], ['zebra', 'has']])
+  await click(button('Run workflow'))
+  const results = all('.flow-node').map(e => e.querySelector('.flow-result')?.textContent)
+  expect(results).toEqual(['balcony > Shorten it', undefined, 'balcony > Shorten it', 'balcony > Shorten it > Translate it', last, undefined])
+})
+
+it('says why steps do not fit into a workflow with branches', async () => {
+  const note = () => all('.flow-editor .tool-note', 'counts twice').length
+  await writeSteps(Array(8).fill('[if:a] Shorten it').join('\n'))
+  await tool('graph')
+  expect([button('Import steps').disabled, note()]).toEqual([false, 0])
+  await writeSteps(Array(9).fill('[if:a] Shorten it').join('\n'))
+  expect([button('Import steps').disabled, note()]).toEqual([true, 1])
 })
 
 it('gives back the typed text after a result took its place', async () => {

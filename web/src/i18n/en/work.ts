@@ -88,6 +88,8 @@ export const work = {
     not: 'does not contain this word:',
     word: 'The word',
     example: 'For example: invoice',
+    missing: 'Skipped: “{word}” is not in the text',
+    found: 'Skipped: “{word}” is in the text',
   },
   settings: {
     compare: 'Let several models do it',
@@ -105,7 +107,7 @@ export const work = {
   batch: {
     instruction: 'What should happen with each file?',
     placeholder: 'For example: Translate into English',
-    files: 'Text, Word and PDF files',
+    files: 'Text, Word, LibreOffice and PDF files',
     go: { one: 'Change {count} file', other: 'Change {count} files' },
     goAll: 'Change the files',
     need: 'Choose files and say what should happen with them.',
@@ -263,6 +265,7 @@ export const work = {
   },
   flow: {
     steps: 'The steps',
+    fromFull: 'The steps from “{tool}” do not fit in here: up to {max} are possible, and one with a condition counts twice.',
     uses: 'works with: {what}',
     from: 'Works with the result of',
     inUse: 'Another step works with this one.',

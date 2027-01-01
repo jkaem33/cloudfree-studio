@@ -85,6 +85,8 @@ export const work: Shape<typeof en> = {
     not: 'dieses Wort nicht enthält:',
     word: 'Das Wort',
     example: 'Zum Beispiel: Rechnung',
+    missing: 'Übersprungen: „{word}“ steht nicht im Text',
+    found: 'Übersprungen: „{word}“ steht im Text',
   },
   settings: {
     compare: 'Von mehreren Modellen machen lassen',
@@ -102,7 +104,7 @@ export const work: Shape<typeof en> = {
   batch: {
     instruction: 'Was soll mit jeder Datei passieren?',
     placeholder: 'Zum Beispiel: Übersetze ins Englische',
-    files: 'Text-, Word- und PDF-Dateien',
+    files: 'Text-, Word-, LibreOffice- und PDF-Dateien',
     go: { one: '{count} Datei ändern', other: '{count} Dateien ändern' },
     goAll: 'Dateien ändern',
     need: 'Wähl Dateien aus und sag, was mit ihnen passieren soll.',
@@ -255,6 +257,7 @@ export const work: Shape<typeof en> = {
   },
   flow: {
     steps: 'Die Schritte',
+    fromFull: 'Die Schritte aus „{tool}“ passen hier nicht hinein: Bis zu {max} sind möglich, und einer mit Bedingung zählt doppelt.',
     uses: 'arbeitet mit: {what}',
     from: 'Arbeitet mit dem Ergebnis von',
     inUse: 'Ein anderer Schritt arbeitet mit diesem.',
