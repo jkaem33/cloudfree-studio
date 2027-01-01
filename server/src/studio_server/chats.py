@@ -19,7 +19,8 @@ Once the new answer is saved, nothing is lost either: the answers of a question 
 again are its `answer_versions`; after a changed question, or one with more below it than text of
 answers, the chat goes on in a new course and the old one stays whole in `courses` (`_keep_course`):
 `[{question: message id, at, others: [{messages}]}]`. `messages` of the chat is the course that is
-shown, `at` its place among all of them. `switch_course` shows another one.
+shown, `at` its place among all of them. `switch_course` shows another one. Files that only a course
+that is not shown has are named in `<id>-hidden.json` beside the chat (`ChatStore._note_hidden`).
 
 A **temporary** chat (`temporary: true`) is never written to disk: it lives in `ChatStore.temp`
 until it is deleted, kept (`keep`) or the server ends. `list()`, search, export and backup see
@@ -42,6 +43,7 @@ import logging
 import re
 import secrets
 import shutil
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -49,8 +51,8 @@ from typing import Any, Callable
 from . import i18n, platform_support
 from .chat_images import message_image_ids
 from .storage import (
-    RESCUED, SEEN, aside_since, copy_whole, filled, fitting, notices, now_iso, parse_json, readable_part, remember, unique_target, write_json,
-    written_since,
+    RESCUED, SEEN, aside_since, copy_whole, filled, fitting, notices, now_iso, parse_json, read_json, readable_part, remember,
+    unique_target, write_json, written_since,
 )
 
 log = logging.getLogger("studio.chats")
@@ -67,7 +69,8 @@ PREVIEW_MAX = 120
 VERSIONS_MAX = 10  # previous answers kept per question
 # What an answer can have besides its text that `answer_versions` cannot keep: pictures, results of connected programs, notes
 _BESIDES_TEXT = ("auftraege", "calls", "note_suggestions")
-_HELD = "courses"  # `replaced` with this token only names files, see `_for_older_studio`
+_HELD = "courses"  # `replaced` with this token only names files: a chat from before `_note_hidden`
+HIDDEN = "-hidden.json"  # ending of the file beside a chat, see `ChatStore._note_hidden`
 ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
 # file in the trash: the chat id, "-2" and so on if the same chat was deleted before
 TRASH_KEY_RE = re.compile(r"^[a-f0-9]{16,32}(-[0-9]{1,4})?$")
@@ -214,14 +217,13 @@ def chat_file_ids(chat: Any) -> set[str]:
     return used
 
 
-def _for_older_studio(chat: dict[str, Any]) -> dict[str, Any]:
-    """The chat as it is written. Studio 4.0.1 does not know `courses` and would remove the files that only they show;
-    it also looks for files in `replaced`, and leaves alone what belongs to no question there."""
-    if chat.get("replaced") or not (files := chat_file_ids({"courses": chat.get("courses")}) - chat_file_ids(chat | {"courses": None})):
-        return chat
-    message = {"id": _HELD, "role": "user", "content": "", "images": [{"id": i} for i in sorted(files) if i.startswith("cb-")],
-               "documents": [{"id": i} for i in sorted(files) if not i.startswith("cb-")]}
-    return {**chat, "replaced": {"token": _HELD, "messages": [message]}}
+def _hidden_files(chat: dict[str, Any]) -> list[str]:
+    """Ids of the images and documents only its courses that are not shown have."""
+    return sorted(chat_file_ids({"courses": chat.get("courses")}) - chat_file_ids(chat | {"courses": None}))
+
+
+def _beside(path: Path) -> Path:
+    return path.with_name(path.stem + HIDDEN)
 
 
 def file_ids_in(raw: bytes) -> set[str]:
@@ -471,7 +473,7 @@ class ChatStore:
         path = self._path(chat["id"])
         assert path is not None
         try:
-            write_json(path, _for_older_studio(chat))
+            self._save(path, chat)
         except OSError as exc:
             # An answer cannot be asked for again just like that; for anything else the person hears at once that it did not work
             if not platform_support.disk_full(exc) or not self.answering(chat["id"]):
@@ -481,6 +483,31 @@ class ChatStore:
             self.unsaved[chat["id"]] = copy.deepcopy(chat)
         else:
             self.unsaved.pop(chat["id"], None)
+
+    def _save(self, path: Path, chat: dict[str, Any]) -> None:
+        self._note_hidden(path, chat)
+        write_json(path, chat)
+
+    @staticmethod
+    def _note_hidden(path: Path, chat: dict[str, Any]) -> None:
+        """Files that only `courses` show are named in a file beside the chat. Studio 4.0.1 knows no `courses` and would
+        remove them, but in a file that is no chat every id counts as in use (`file_ids_in`), and its lists leave it out."""
+        beside, files = _beside(path), _hidden_files(chat)
+        try:
+            if not files:
+                beside.unlink(missing_ok=True)
+            elif read_json(beside) != {"files": files}:
+                write_json(beside, {"files": files})
+        except OSError:  # the chat itself counts
+            log.exception("Chat %s: could not note the files of its hidden versions", path.name)
+
+    def _drop_notes_without_chat(self) -> None:
+        """Another version of Studio deleted the chat, and not what stood beside it."""
+        for folder in (self.dir, self.trash):
+            for beside in folder.glob("*" + HIDDEN):
+                name = beside.name.removesuffix(HIDDEN) + ".json"
+                if not (self.dir / name).exists() and not (self.trash / name).exists():
+                    beside.unlink(missing_ok=True)
 
     def save_unsaved(self) -> list[str]:
         """Try again to save what a full disk did not take. Returns the ids of the chats that are saved now."""
@@ -494,7 +521,7 @@ class ChatStore:
                 saved.append(chat_id)
         for key, chat in list(self.unsaved_trash.items()):
             try:
-                write_json(self.trash / f"{key}.json", _for_older_studio(chat))
+                self._save(self.trash / f"{key}.json", chat)
             except OSError:
                 continue
             self.unsaved_trash.pop(key, None)
@@ -944,8 +971,14 @@ class ChatStore:
                 if chat is not None and self._settle(chat):
                     self._write(chat)
                     fixed += 1
+                elif chat is not None and chat.get("courses"):  # a version that does not know them may have taken it away
+                    self._note_hidden(path, chat)
             except Exception:  # noqa: BLE001 - one chat must not keep Studio from starting
                 log.exception("Chat %s: could not mark the interrupted answer", path.name)
+        try:
+            self._drop_notes_without_chat()
+        except OSError:
+            log.exception("What is left of deleted chats could not be removed")
         return fixed
 
     def _settle(self, chat: dict[str, Any]) -> bool:
@@ -969,12 +1002,14 @@ class ChatStore:
         self.trash.mkdir(parents=True, exist_ok=True)
         target = unique_target(self.trash, path.name)
         shutil.move(str(path), str(target))
+        with suppress(OSError):  # not there, mostly
+            shutil.move(str(_beside(path)), str(_beside(target)))
         unsaved = self.unsaved.pop(chat_id, None)
         chat = unsaved or self._trash_read(target)
         if chat is not None:
             chat = {**chat, "deleted_at": now_iso()}
             try:
-                write_json(target, _for_older_studio(chat))
+                self._save(target, chat)
             except OSError:  # full disk: it is in the trash, only without the date
                 log.exception("Chat %s: could not note when it was deleted", path.name)
                 if unsaved is not None:
@@ -1040,6 +1075,7 @@ class ChatStore:
             chat["id"] = secrets.token_hex(16)
         self._write(chat)
         path.unlink(missing_ok=True)
+        _beside(path).unlink(missing_ok=True)
         self.unsaved_trash.pop(key, None)
         return chat
 
@@ -1058,6 +1094,7 @@ class ChatStore:
                 log.exception("Chat %s: could not read which files it shows", path.name)
             self.unsaved_trash.pop(path.stem, None)
             path.unlink(missing_ok=True)
+            _beside(path).unlink(missing_ok=True)
             count += 1
         for chat_id in {path.stem.partition("-")[0] for path in paths}:
             self._drop_broken_copies(chat_id)

@@ -12,7 +12,7 @@ import threading
 import pytest
 
 from studio_server import enterprise
-from studio_server.chats import ChatStore, chat_file_ids, course_view
+from studio_server.chats import ChatStore, chat_file_ids, course_view, file_ids_in
 from studio_server.storage import read_json, write_json
 
 from conftest import read_sse, wait_for
@@ -184,9 +184,6 @@ def test_courses_hold_their_files_and_survive_a_damaged_field(tmp_path):
     edit(first, "Eins anders", images=[])
     data = store.get(chat)
     assert chat_file_ids(data) == {"cb-0123456789abcdef"} and len(data["messages"]) == 2
-    # Studio 4.0.1 looks for the files of a chat here only, and removes the others
-    stored = read_json(store.dir / f"{chat}.json")
-    assert "replaced" not in data and chat_file_ids({"replaced": stored["replaced"]}) == {"cb-0123456789abcdef"}
     data = store.switch_course(chat, first["id"], 0)
     assert course_view(data, question["id"]) == {"at": 1, "count": 2}
     data = store.switch_course(chat, question["id"], 0)
@@ -210,6 +207,53 @@ def test_courses_hold_their_files_and_survive_a_damaged_field(tmp_path):
     data = store.get(chat)
     assert course_view(data, first["id"]) == {"at": 0, "count": 3}
     assert store.switch_course(chat, first["id"], 1) is not None
+
+
+def files_for_older_studio(folder):
+    """What Studio 4.0.1 takes for in use: it does not know `courses`, and in a file that is no chat every id counts."""
+    chats = [path.read_bytes() for path in folder.iterdir()]
+    return set().union(*(chat_file_ids(json.loads(raw) | {"courses": None}) if b'"messages"' in raw else file_ids_in(raw) for raw in chats))
+
+
+def test_going_back_to_an_older_studio_costs_no_file_of_a_hidden_version(tmp_path):
+    store = ChatStore(tmp_path / "chats", tmp_path / "trash")
+    store.dir.mkdir()
+    picture, document = "cb-0123456789abcdef", "fedcba9876543210"
+    chat = store.create()["id"]
+    first = store.append(chat, {"role": "user", "content": "Eins", "images": [{"id": picture}]})
+    store.append(chat, {"role": "assistant", "content": "A1"})
+    store.append(chat, {"role": "user", "content": "Zwei", "documents": [{"id": document}]})
+    store.append(chat, {"role": "assistant", "content": "A2"})
+    assert [p.name for p in store.dir.iterdir()] == [f"{chat}.json"]
+    store.replace_user_message(chat, first["id"], "Eins neu")
+    store.append(chat, {"role": "assistant", "content": "A3"})
+    store.keep_new(chat, store.get(chat)["replaced"]["token"])
+    both, beside = {picture, document}, f"{chat}-hidden.json"
+    assert files_for_older_studio(store.dir) == both
+    assert read_json(store.dir / beside) == {"files": [document]}  # the picture is still shown
+    assert [c["id"] for c in store.list()] == [chat] and not store.broken
+
+    # what an answer there leaves of the chat, and then the chat is used here again
+    data = json.loads((store.dir / f"{chat}.json").read_bytes())
+    assert "replaced" not in data and files_for_older_studio(store.dir) == both
+    store.switch_course(chat, first["id"], 0)
+    assert not (store.dir / beside).exists() and files_for_older_studio(store.dir) == both
+    store.switch_course(chat, first["id"], 1)
+
+    # the Trash and back, and at last for good
+    store.delete(chat)
+    assert [*store.dir.iterdir()] == [] and files_for_older_studio(store.trash) == both and len(store.trash_list()) == 1
+    store.trash_restore(chat)
+    assert [*store.trash.iterdir()] == [] and files_for_older_studio(store.dir) == both
+    store.delete(chat)
+    assert store.trash_purge() == (1, both) and [*store.trash.iterdir()] == []
+
+    # deleted for good by the older one, which left this behind; another one is missing
+    write_json(store.dir / beside, {"files": [document]})
+    other = {**data, "id": "0" * 32}
+    write_json(store.dir / f"{other['id']}.json", other)
+    store.recover_interrupted()
+    assert sorted(p.name for p in store.dir.iterdir()) == [f"{other['id']}-hidden.json", f"{other['id']}.json"]
 
 
 @pytest.mark.parametrize(("content", "extra"), [
