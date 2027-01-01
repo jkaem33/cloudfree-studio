@@ -6,7 +6,7 @@ import threading
 import pytest
 from PIL import Image as PILImage
 
-from conftest import read_sse, wait_for
+from conftest import on_disk, read_sse, wait_for
 from studio_server import chat_tool, skills
 from test_knowledge import open_client, vision_app  # noqa: F401 - fixture
 from studio_server.chat_search import ChatSearch, asks_back
@@ -112,14 +112,8 @@ def test_temporary_chat_leaves_no_trace_on_disk(client, settings):
     assert row["id"] == cid and row["temporary"] is True
     assert client.get(f"/api/chats/{cid}").json()["temporary"] is True
     assert client.get("/api/chats/suche", params={"q": "Zitronenfalter"}).json().get("total", 0) == 0
-    for path in settings.home.rglob("*"):
-        if path.is_file():
-            try:
-                found = path.read_bytes()
-            except (FileNotFoundError, PermissionError):
-                assert path.suffix == ".tmp", path  # Studio is replacing a file: Windows locks it meanwhile
-                continue
-            assert b"Zitronenfalter" not in found, path
+    for path, raw in on_disk(settings.home).items():
+        assert b"Zitronenfalter" not in raw, path
     assert client.delete(f"/api/chats/{cid}").status_code == 204
     assert client.get(f"/api/chats/{cid}").status_code == 404
     assert client.get("/api/chats/papierkorb").json()["chats"] == []

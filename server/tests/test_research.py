@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from conftest import read_sse, wait_for
+from conftest import on_disk, read_sse, wait_for
 from studio_server import research
 from studio_server.documents import message_text
 from studio_server.knowledge import WissenError
@@ -229,9 +229,8 @@ def test_a_temporary_chat_leaves_nothing_behind(studio_client, fake_llm, setting
     cid = new_chat(client, temporary=True)
     ask(client, cid, "Was steht über den Zitronenfalter?")
     assert messages(client, cid)[0]["research"]["state"] == "done"
-    for path in settings.home.rglob("*"):
-        if path.is_file():
-            assert b"Zitronenfalter" not in path.read_bytes(), path
+    for path, raw in on_disk(settings.home).items():
+        assert b"Zitronenfalter" not in raw, path
 
 
 def test_a_waiting_image_job_is_shown_and_the_run_can_be_resumed(studio_client, fake_llm):

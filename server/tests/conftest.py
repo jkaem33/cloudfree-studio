@@ -553,3 +553,13 @@ def wait_for(predicate, timeout: float = 5.0, interval: float = 0.02):
             return value
         time.sleep(interval)
     raise AssertionError("Zeitüberschreitung beim Warten")
+
+
+def on_disk(folder) -> dict:
+    """What is in every file below `folder`. Studio may just be replacing one (Windows locks it meanwhile): then once more."""
+    def read():
+        try:
+            return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+        except (FileNotFoundError, PermissionError):
+            return None
+    return wait_for(read)

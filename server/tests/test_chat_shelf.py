@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
-from conftest import read_sse, wait_for
+from conftest import on_disk, read_sse, wait_for
 from fastapi.testclient import TestClient
 
 from studio_server import answer_manners, chat_shelf, i18n
@@ -99,9 +99,8 @@ def test_a_bookmark_of_a_temporary_chat_stays_in_memory(client, settings):
     mark(client, chat, answer["id"])
     [entry] = client.get("/api/bookmarks").json()["bookmarks"]
     assert entry["temporary"] is True
-    for path in settings.data_dir.rglob("*"):
-        if path.is_file():
-            assert b"Geheimes Thema" not in path.read_bytes() and chat.encode() not in path.read_bytes()
+    for raw in on_disk(settings.data_dir).values():
+        assert b"Geheimes Thema" not in raw and chat.encode() not in raw
 
 
 def test_preview_without_markdown():
