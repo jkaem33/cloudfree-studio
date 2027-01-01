@@ -2,7 +2,8 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { StudioImage } from '../api/types'
+import { api } from '../api/client'
+import type { Projekt, StudioImage } from '../api/types'
 import { VIDEO_NEW_EVENT, type VideoStart } from '../state/videos'
 
 const make = (id: string, over: object = {}) =>
@@ -12,6 +13,7 @@ const studio = vi.hoisted(() => ({ status: {} as object }))
 const bulkImages = vi.hoisted(() => vi.fn(async (ids: string[]) => ({ ok: ids, images: [] })))
 vi.mock('../state/studio', async original => ({ ...await original<object>(), useStudio: () => ({ jobs: [], gallery: { images }, status: studio.status, projekte: [], bulkImages }) }))
 import { SelectionBar, TileMenu, takeChange } from './GalleryTools'
+import { ProjektPicker } from './Projects'
 import { ToastProvider } from './ui'
 
 let host: HTMLDivElement, root: Root
@@ -110,6 +112,19 @@ it('says so when the chosen pictures are more than a ZIP can hold', async () => 
   expect(click).not.toHaveBeenCalled()
   await shown(menu(images[0], { selection: many.slice(1) }))
   expect(click).toHaveBeenCalledTimes(1)
+})
+
+it('moves any number of pictures into a project, in pieces the server takes', async () => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  vi.spyOn(api, 'projekte').mockResolvedValue([{ id: 'p', name: 'Garden', chats: 0, bilder: 0 } as unknown as Projekt])
+  const assign = vi.spyOn(api, 'assignProjekt').mockResolvedValue({ projekt_id: 'p', chats: [], images: [] })
+  const many = Array.from({ length: 501 }, (_, i) => `i${i}`), onDone = vi.fn()
+  await act(async () => root.render(<ProjektPicker open title="Move" current={undefined} imageIds={many} onClose={no} onDone={onDone} />))
+  await act(async () => document.querySelector<HTMLInputElement>('input[value=p]')!.click())
+  await act(async () => document.querySelector<HTMLButtonElement>('.pj-pick [type=submit]')!.click())
+  expect(assign.mock.calls.map(([to, what]) => [to, what.image_ids!.length])).toEqual([['p', 500], ['p', 1]])
+  expect(onDone).toHaveBeenCalledTimes(1)
 })
 
 it('the dialog of a menu gives the focus back to the picture', async () => {
