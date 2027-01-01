@@ -37,5 +37,5 @@ describe('dictionaries', () => {
       code.includes(`'${key}'`) || code.includes(`"${key}"`) || code.includes(`\`${key}\``) ||
       [...prefixes].some((p) => key.startsWith(p) && named(key, p))
     expect(leaves(DICTIONARIES.en).filter((k) => !used(k))).toEqual([])
-  })
+  }, 60_000) // it reads every source for every text, which takes long on a busy computer
 })

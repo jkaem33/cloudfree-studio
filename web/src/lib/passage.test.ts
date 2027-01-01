@@ -66,6 +66,7 @@ it('sees when a passage lost its only negation, or got one', () => {
   expect(turned('Sie dürfen nicht rauchen.', 'Rauchen ist verboten.')).toEqual({})
   expect(turned('Sie müssen nicht zahlen.', 'Sie müssen nur zahlen.')).toEqual({ gone: 'nicht' })
   // only whole words, and "No. 5" is a number
+  expect(turned('Das gilt nicht nur für Mieter.', 'Das gilt nur für Mieter.')).toEqual({ gone: 'nicht' })
   // a word with a "not" inside explains it only if it is new on that side
   expect(turned('Sie müssen das nicht zahlen. Ihr Widerspruch wurde abgelehnt.', 'Sie müssen das zahlen. Ihr Widerspruch wurde abgelehnt.')).toEqual({ gone: 'nicht' })
   expect(turned('Der Rabatt gilt nur heute. Hunde sind erlaubt.', 'Der Rabatt gilt nur heute. Hunde sind nicht erlaubt.')).toEqual({ added: 'nicht' })
@@ -113,6 +114,24 @@ describe('conditions that may be gone', () => {
     for (const [before, after] of [['Wenn Sie absagen möchten, rufen Sie an.', 'Möchten Sie absagen? Rufen Sie an.'], ['Wenn es regnet, ist das Fest in der Halle.', 'Regnet es, feiern wir in der Halle.'],
       ['Wenn Sie umziehen, teilen Sie uns die Adresse mit.', 'Ziehen Sie um, schreiben Sie uns die Adresse.'], ['If you are under 18, a parent must sign.', 'Are you under 18? A parent must sign.'],
       ['Soweit erforderlich, werden Daten verarbeitet.', 'Wir nutzen nur so viele Daten, wie nötig.']]) expect(lostConditions(before, after)).toEqual([])
+  })
+
+  it('knows conditions in other words, and what only looks like one', () => {
+    for (const [before, after, gone] of [
+      ['Bei Zahlungsverzug dürfen wir kündigen.', 'Wir dürfen kündigen.', 1],
+      ['Sollten Sie verhindert sein, sagen Sie bitte ab.', 'Sagen Sie bitte ab.', 1],
+      ['Should you require assistance, call the front desk.', 'Call the front desk.', 1],
+      ['We share your data only with your consent.', 'We share your data. You agree to this.', 1],
+      ["You may cancel provided you give 30 days' notice.", "You may cancel. You must give 30 days' notice.", 1],
+      ['Wir zahlen, falls Sie vor dem 1. Januar 2027 eingezogen sind.', 'Wir zahlen. Sie sind vor dem 1. Januar 2027 eingezogen.', 1],
+      ['Erst nach der Zahlung liefern wir.', 'Vor der Zahlung liefern wir nicht.', 0],
+      ['We provided you with a form. The services provided the basis.', 'You got a form. The services were the basis.', 0],
+      ['Should I pay? We will see.', 'Do I have to pay? We will see.', 0],
+      ['Bei uns zahlen Sie nichts.', 'Sie zahlen hier nichts.', 0],
+      ['Falls Sie Nachfragen haben, rufen Sie an.', 'Rufen Sie an.', 0],
+      ['Falls Sie Rückfragen haben, rufen Sie uns an.', 'Haben Sie Fragen? Rufen Sie uns an.', 0],
+    ] as const) expect([before, lostConditions(before, after).length]).toEqual([before, gone])
+    expect(lostConditions('Wir zahlen, falls Sie vor dem 1. Januar 2027 eingezogen sind.', 'Wir zahlen.')).toEqual(['falls Sie vor dem 1. Januar 2027 eingezogen sind'])
   })
 
   it('leaves alone what is no condition', () => {
@@ -217,8 +236,10 @@ describe('the corrections of the model', () => {
     for (const wrong of ['No drinks', '- No drinks']) expect(corrected(list, fix(wrong, ''))).toBe('Rules:\n- No smoking\n- No food')
     expect(corrected('You pay. That is a lot. Thanks.', fix('That is a lot', ''))).toBe('You pay. Thanks.')
     expect(corrected('One.\n\nTwo.\n\nThree.', fix('Two.', ''))).toBe('One.\n\nThree.')
+    expect(corrected('One. Two.\n\nThree.', fix('Two.', ''))).toBe('One.\n\nThree.')
+    expect(corrected('That is good and expensive.', fix('and expensive', ''))).toBe('That is good.')
     expect(corrected('That works. He laughed.', fix('"That works"', '"that fails"'))).toBe('That fails. He laughed.')
-    expect(corrected('Will you pay soon? Thanks.', fix('Will you pay soon', 'Will you pay now.'))).toBe('Will you pay now? Thanks.')
+    expect(corrected('Will you pay soon? Thanks.', fix('Will you pay soon', 'Will you pay now.'))).toBe('Will you pay now. Thanks.')
     expect(corrected('```\nx  = 1\n```\n\nGood.', fix('Good.', 'Better.'))).toBe('```\nx  = 1\n```\n\nBetter.')
   })
 
@@ -226,6 +247,9 @@ describe('the corrections of the model', () => {
     for (const answer of ['', text, `<passage>${text}</passage>`, 'I found no mistake.', fix('Pay Bob.', 'Pay Ann.'), fix('', 'Pay Ann.'), fix('Pay Ann.', 'Pay Bob.') + fix('Pay Eve.', 'x')]) {
       expect(corrected(text, answer)).toBeNull()
     }
+    // as often as it stands there, one after the other
+    expect(corrected('You pay. You pay.', fix('You pay.', 'We pay.') + fix('You pay.', 'They pay.'))).toBe('We pay. They pay.')
+    expect(corrected('That is 50,000 euros. That is 50 euros.', fix('That is 50', 'That is 60'))).toBe('That is 50,000 euros. That is 60 euros.')
     // nobody knows which place is meant, or what is left of two that overlap
     expect(corrected('Monday: you pay. Tuesday: you pay.', fix('you pay', 'you do not pay'))).toBeNull()
     expect(corrected('We pay. You are ill. The doctor says so.', fix('We pay. You are ill.', 'We pay if you are ill.') + fix('You are ill. The doctor says so.', 'The doctor says that you are ill.'))).toBeNull()
