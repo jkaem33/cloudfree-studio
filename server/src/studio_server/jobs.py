@@ -633,7 +633,7 @@ class JobManager:
         return self.jobs.get(job_id)
 
     def latest(self, job_id: str) -> dict[str, Any] | None:
-        """The job, or the last one "Again" made of it: a card in a chat or a storyboard follows it."""
+        """The job, or the last one "Try again" made of it: a card in a chat or a storyboard follows it."""
         again = {j["retry_of"]: j for j in self.jobs.values() if j.get("retry_of")}
         job = self.jobs.get(job_id)
         while (newer := again.pop(job["id"] if job else job_id, None)) is not None:
@@ -683,7 +683,7 @@ class JobManager:
         self.on_status()
 
     def set_engine_status(self, status: EngineStatus) -> None:
-        changed = status.as_dict() != self.engine_status.as_dict()
+        changed = status.as_dict() != self.engine_status.as_dict() or status.model != self.engine_status.model
         self.engine_status = status
         try:
             self.engine.last_status = status  # for engine.capabilities() (features in /api/status)
@@ -1886,7 +1886,8 @@ class JobManager:
         engine = self.engine
         try:
             if not job.get("tuning"):
-                self.timing.record(timing_kind(job), job["width"], job["height"], result.seconds, engine=engine.id)
+                self.timing.record(timing_kind(job), job["width"], job["height"], result.seconds, engine=engine.id,
+                                   model=described.get("model_id"))
         except Exception:  # noqa: BLE001 - the estimate is secondary, the image is not
             log.exception("Could not write timing.json")
         art = job.get("art") or "text"

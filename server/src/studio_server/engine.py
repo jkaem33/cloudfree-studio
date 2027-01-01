@@ -738,6 +738,8 @@ class EngineStatus:
     models_missing: list[str] = field(default_factory=list)
     # Problems per file/folder (internal, for checking jobs); "_engine" = the program
     problems: dict[str, str] = field(default_factory=dict)
+    # The chosen model, if this engine has several (internal)
+    model: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {"ready": self.ready, "detail": self.detail, "models_missing": list(self.models_missing)}

@@ -6,6 +6,9 @@ e.g. "drawthings:entwurf@1.09" or "sdcpp:entwurf@1.09". Older keys without an en
 `START_SECONDS`) are ignored when reading and dropped at the next write; every engine
 Studio knows is therefore listed there at import time.
 
+An engine with several models measures each of them: "sdcpp:entwurf-<model id>@1.09". Keys that name no
+model are from 4.0.1 and older; they count for the model chosen when the file is read.
+
 An entry holds ONLY real runs (Studio wall clock from process start to the end):
 
     {"seconds": <moving average of the runs>, "count": <number of runs>,
@@ -45,11 +48,18 @@ START_SECONDS: dict[str, dict[str, float]] = {
 }
 
 
-def register_guides(engine_id: str, table: dict[str, float]) -> None:
+# The chosen model of an engine that has several
+MODELS: dict[str, str] = {}
+
+
+def register_guides(engine_id: str, table: dict[str, float], model: str | None = None) -> None:
     """Set the guide values of an engine (before `Timing` reads the file, so its keys stay).
 
     Only positive numbers are taken; keys that are missing keep their current value.
+    `model`: the chosen one, which these values are for.
     """
+    if model:
+        MODELS[engine_id] = model
     current = START_SECONDS.setdefault(engine_id, {})
     for key, value in table.items():
         if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
@@ -65,8 +75,15 @@ def megapixels(width: int, height: int) -> float:
     return round(width * height / 1_000_000, 2)
 
 
-def timing_key(preset: str, width: int, height: int, engine: str = DRAWTHINGS_ID) -> str:
-    return f"{engine}:{preset}@{megapixels(width, height):.2f}"
+def _own_kind(preset: str, engine: str, model: str | None = None) -> str:
+    """`preset` as the key names it. `model`: the one that made the picture (default: the chosen one)."""
+    if engine in MODELS and preset in ("entwurf", "entwurf-bild"):
+        return f"{preset}-{model or MODELS[engine]}"
+    return preset
+
+
+def timing_key(preset: str, width: int, height: int, engine: str = DRAWTHINGS_ID, model: str | None = None) -> str:
+    return f"{engine}:{_own_kind(preset, engine, model)}@{megapixels(width, height):.2f}"
 
 
 def _split_key(key: str) -> tuple[str, str, float] | None:
@@ -123,8 +140,8 @@ class Timing:
             clean = _clean_entry(entry)
             if clean is None:
                 continue
-            new_key = key if ":" in key else f"{DRAWTHINGS_ID}:{key}"
-            self.data.setdefault(new_key, clean)
+            engine, preset, mp = parts
+            self.data.setdefault(f"{engine}:{_own_kind(preset, engine)}@{mp:.2f}", clean)
 
     def start_value(self, preset: str, width: int, height: int, engine: str = DRAWTHINGS_ID) -> float:
         """Guide value from the engine's measurement table, scaled by the pixel count."""
@@ -135,6 +152,7 @@ class Timing:
     def _scaled(self, preset: str, width: int, height: int, engine: str) -> float | None:
         """Other sizes of the same preset (same engine) were measured: seconds per megapixel."""
         rates = []
+        preset = _own_kind(preset, engine)
         for key, e in self.data.items():
             parts = _split_key(key)
             if parts is None:
@@ -170,10 +188,11 @@ class Timing:
         return {"seconds": round(self.expected(preset, width, height, engine)), "count": 0,
                 "source": SOURCE_GUIDE}
 
-    def record(self, preset: str, width: int, height: int, seconds: float, engine: str = DRAWTHINGS_ID) -> float:
+    def record(self, preset: str, width: int, height: int, seconds: float, engine: str = DRAWTHINGS_ID,
+               model: str | None = None) -> float:
         if seconds <= 1:
             return self.expected(preset, width, height, engine)
-        key = timing_key(preset, width, height, engine)
+        key = timing_key(preset, width, height, engine, model)
         entry = self.data.get(key)
         if entry:
             value = ALPHA * seconds + (1 - ALPHA) * float(entry["seconds"])

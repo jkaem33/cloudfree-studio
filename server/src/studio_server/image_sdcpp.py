@@ -698,7 +698,7 @@ class SdCppEngine(ImageEngine):
             table.update({"entwurf": text, change_kind(): round(text * 1.2, 1)})
         table.update({"hochskalieren-x2": 60.0, "hochskalieren-x4": 90.0} if kind == "cpu"
                      else {"hochskalieren-x2": 10.0, "hochskalieren-x4": 15.0})
-        register_guides(SDCPP_ID, table)
+        register_guides(SDCPP_ID, table, entry.id)
 
     # ---- check --------------------------------------------------------------------------------
     def check(self) -> EngineStatus:
@@ -725,7 +725,7 @@ class SdCppEngine(ImageEngine):
         ready = not problems
         detail = None if ready else msg("engine.not_ready_prefix") + " ".join(details)
         return SdCppStatus(ready=ready, detail=detail, models_missing=missing, problems=problems,
-                           upscale_only=self._run_kind == "hochskalieren")
+                           model=entry.id if entry else None, upscale_only=self._run_kind == "hochskalieren")
 
     # ---- what it can do -------------------------------------------------------------------------
     def capabilities(self, status: EngineStatus | None = None) -> dict[str, Any]:

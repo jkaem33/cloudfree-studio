@@ -2041,7 +2041,10 @@ def register(app: Any, studio: Any) -> ModelManager:
 
     @app.post("/api/models/active")
     async def set_active(body: ActiveIn):
-        return await manager.set_active(body.role, body.id)
+        view = await manager.set_active(body.role, body.id)
+        if body.role == "image":
+            await studio.jobs.refresh_engine()  # each model has its own times
+        return view
 
     @app.post("/api/models/onboarding")
     async def onboarding(body: OnboardingIn):

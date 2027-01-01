@@ -772,6 +772,35 @@ def test_timing_keeps_sdcpp_measurements(tmp_path, sd):
     assert timing.START_SECONDS["sdcpp"]["entwurf"] == 20.0 and "bad" not in timing.START_SECONDS["sdcpp"]
 
 
+def test_each_model_has_its_own_times(make_app, sd, settings, cat, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from conftest import wait_for
+
+    install_model(settings, cat, "tiny-qwen")
+    # 4.0.1 did not note the model: what it measured counts for the one that is chosen at the start
+    settings.timing_file.parent.mkdir(parents=True, exist_ok=True)
+    settings.timing_file.write_text(json.dumps({"sdcpp:entwurf@1.09": {"seconds": 33.0, "count": 1, "runs": [33.0], "last": 33.0}}))
+    with TestClient(make_app(engine=sd), base_url="http://localhost:8790", client=("127.0.0.1", 50000)) as c:
+        studio = c.app.state.studio
+        studio.models.cat = cat
+        c.patch("/api/warteschlange", json={"pausiert": True})
+        jid = c.post("/api/jobs", json={"prompt": "ein Leuchtturm"}).json()["id"]
+        waits = lambda: c.get(f"/api/jobs/{jid}").json()["expected_seconds"]  # noqa: E731
+        assert waits() == 33
+        choose = lambda mid: c.post("/api/models/active", json={"role": "image", "id": mid})  # noqa: E731
+        assert choose("tiny-qwen").status_code == 200
+        guide = timing.START_SECONDS["sdcpp"]["entwurf"]
+        assert waits() == guide != 33 and c.get("/api/status").json()["estimates"]["entwurf"] == guide
+        studio.timing.record("entwurf", 1216, 896, 70.0, engine="sdcpp")
+        # A picture that was begun before the model was changed counts for the model that made it
+        studio.timing.record("entwurf", 1216, 896, 43.0, engine="sdcpp", model="tiny-z")
+        assert studio.timing.expected("entwurf", 1216, 896, engine="sdcpp") == 70
+        choose("tiny-z")
+        wait_for(lambda: waits() == 36)  # 0.3 x 43 + 0.7 x 33
+        assert set(json.loads(settings.timing_file.read_text())) == {"sdcpp:entwurf-tiny-z@1.09", "sdcpp:entwurf-tiny-qwen@1.09"}
+
+
 # ---- through the API (job queue, workbench, metadata) ------------------------------------------------
 @pytest.mark.parametrize("vram_gb,seconds", [(0.5, 540), (12, 30)])
 def test_status_tells_the_time_of_this_computer(make_app, settings, monkeypatch, vram_gb, seconds):
