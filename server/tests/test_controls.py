@@ -4,6 +4,7 @@ for multiple selection in the gallery. Everything with the fake engine, no real 
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from studio_server.images import sheet_label, sheet_number
@@ -176,3 +177,50 @@ def test_bulk_trash_reads_gallery_once(tmp_path, monkeypatch):
     assert store.delete_many(["gibt-es-nicht", "../x"]) == []
     assert store.restore_many(["gibt-es-nicht"]) == []
 
+
+
+def test_moving_into_a_project_reads_the_gallery_once(tmp_path, monkeypatch):
+    from studio_server import images
+
+    store = images.ImageStore(tmp_path / "bilder", tmp_path / "papierkorb")
+    ids = _fill_gallery(store, 300)
+    reads: list[str] = []
+    real = images.read_json
+    monkeypatch.setattr(images, "read_json", lambda path: (reads.append(path.name), real(path))[1])
+    assert [m["id"] for m in store.set_project(ids[:100], "p-0123456789")] == ids[:100]
+    assert store.project_counts() == {"p-0123456789": 100} and len(reads) == 300
+    assert images.ImageStore(store.dir, store.trash).project_counts() == {"p-0123456789": 100}
+
+
+def test_a_gallery_read_at_the_same_time_does_not_bring_the_old_project_back(tmp_path, monkeypatch):
+    """The list of projects counts the pictures in a thread while the event loop still moves them."""
+    from studio_server import images
+
+    store = images.ImageStore(tmp_path / "bilder", tmp_path / "papierkorb")
+    first, second = _fill_gallery(store, 2)
+    has_read, goes_on = threading.Event(), threading.Event()
+    real_read, real_write = images.read_json, images.write_json
+    reads: list[Path] = []
+    counting = threading.Thread(target=store.project_counts)
+
+    def read(path):
+        note = real_read(path)
+        if threading.current_thread() is counting:
+            reads.append(path)
+            if len(reads) == 2:  # it knows the old state of both and is not done yet
+                has_read.set()
+                goes_on.wait(5)
+        return note
+
+    def write(path, record):
+        real_write(path, record)
+        if path.stem == second:
+            goes_on.set()
+            counting.join(5)
+
+    monkeypatch.setattr(images, "read_json", read)
+    monkeypatch.setattr(images, "write_json", write)
+    counting.start()
+    assert has_read.wait(5)
+    store.set_project([first, second], "p-0123456789")
+    assert not counting.is_alive() and store.project_counts() == {"p-0123456789": 2}

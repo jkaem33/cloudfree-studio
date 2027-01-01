@@ -106,6 +106,8 @@ class ImageStore:
         self.thumbs = thumbs_dir or bilder_dir.parent / "vorschau"
         self._index: dict[str, dict[str, Any]] = {}
         self._mtime: int | None = None
+        self._own = 0  # changes of our own, which the index already has
+        self._swap = threading.Lock()
         self._trash_cache: tuple[int, list[tuple[str, dict[str, Any]]]] | None = None
         self._deadlines: dict[str, dict[str, str]] | None = None
         self._deadline_lock = threading.RLock()
@@ -113,6 +115,7 @@ class ImageStore:
 
     # ---- Index ------------------------------------------------------------
     def _refresh(self) -> None:
+        own = self._own
         try:
             mtime = self.dir.stat().st_mtime_ns
         except FileNotFoundError:
@@ -135,8 +138,9 @@ class ImageStore:
             meta["url"] = f"/media/{file}"
             meta["thumb_url"] = f"/media/vorschau/{file}"
             index[image_id] = meta
-        self._index = index
-        self._mtime = mtime
+        with self._swap:
+            if own == self._own:  # otherwise another thread wrote while this one read: the index knows more
+                self._index, self._mtime = index, mtime
 
     def _mended(self, note: Path) -> dict[str, Any] | None:
         """A damaged note must not hide the picture beside it: what cannot be read of it is missing from then on."""
@@ -296,10 +300,8 @@ class ImageStore:
             write_json(self.dir / f"{image_id}.json", record)
             record["url"] = meta.get("url")
             record["thumb_url"] = meta.get("thumb_url")
-            self._index[image_id] = record
+            self._keep(image_id, record)
             changed.append(record)
-        if changed:
-            self._remember_mtime()
         pairs = self._pairs()
         return [self.decorate(r, pairs) for r in changed]
 
@@ -315,10 +317,8 @@ class ImageStore:
             write_json(self.dir / f"{image_id}.json", record)
             record["url"] = meta.get("url")
             record["thumb_url"] = meta.get("thumb_url")
-            self._index[image_id] = record
+            self._keep(image_id, record)
             n += 1
-        if n:
-            self._remember_mtime()
         return n
 
     def count(self) -> int:
@@ -350,9 +350,7 @@ class ImageStore:
         write_json(self.dir / f"{image_id}.json", record)
         record["url"] = meta.get("url")
         record["thumb_url"] = meta.get("thumb_url")
-        self._index[image_id] = record
-        # Only this file changed: keep the index instead of reading everything again
-        self._remember_mtime()
+        self._keep(image_id, record)
         return self.decorate(record)
 
     # ---- Image descriptions (idle time, knowledge package) ---------------------
@@ -387,8 +385,7 @@ class ImageStore:
         write_json(self.dir / f"{image_id}.json", record)
         record["url"] = meta.get("url")
         record["thumb_url"] = meta.get("thumb_url")
-        self._index[image_id] = record
-        self._remember_mtime()
+        self._keep(image_id, record)
         return self.decorate(record)
 
     def undescribed(self, skip: set[str] | frozenset[str] = frozenset()) -> list[str]:
@@ -475,7 +472,7 @@ class ImageStore:
         record["url"] = f"/media/{file}"
         record["thumb_url"] = f"/media/vorschau/{file}"
         self._refresh()
-        self._index[image_id] = record
+        self._keep(image_id, record)
         return record
 
     def delete(self, image_id: str) -> bool:
@@ -503,8 +500,15 @@ class ImageStore:
             self._remember_mtime()
         return done
 
+    def _keep(self, image_id: str, record: dict[str, Any]) -> None:
+        """The index learns what was just written, so that the gallery need not be read again."""
+        with self._swap:
+            self._index[image_id] = record
+            self._remember_mtime()
+
     def _remember_mtime(self) -> None:
         """Only our own changes in the folder: keep the index instead of reading everything again."""
+        self._own += 1
         try:
             self._mtime = self.dir.stat().st_mtime_ns
         except OSError:
