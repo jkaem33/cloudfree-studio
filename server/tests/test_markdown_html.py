@@ -26,7 +26,18 @@ def test_paragraphs_breaks_and_emphasis():
     (Path(__file__).parents[2] / "web/src/lib/writtenAs.cases.json").read_text(encoding="utf-8")))
 def test_stars_in_words_and_dates_are_read_as_in_the_chat(text, expected):
     out = re.sub(r"</?p>|\n", "", render(text))
-    assert out.replace("<strong><em>beides</em></strong>", "<em><strong>beides</strong></em>") == expected
+    assert out == expected
+
+
+def test_bold_text_ends_behind_a_sign_also_without_a_blank():
+    # the chat shows the stars here
+    assert render("**Hinweis:**Text, **„Titel“**Untertitel") == "<p><strong>Hinweis:</strong>Text, <strong>„Titel“</strong>Untertitel</p>"
+
+
+def test_numbered_lists_have_boxes_too():
+    assert render("1. [ ] eins\n2. [x] zwei").count('<input type="checkbox" disabled') == 2
+    # with blank lines between the items the box stays on the line of its text
+    assert '<li><p><input type="checkbox" disabled checked> zwei</p></li>' in render("1. [ ] eins\n\n2. [x] zwei")
 
 
 def test_headings_are_shifted_like_the_chat_view():
@@ -213,9 +224,9 @@ def test_a_line_that_never_ends_takes_linear_time(text):
     assert time.perf_counter() - start < 15
 
 
-def test_marks_still_pair_like_before():
+def test_marks_pair_like_in_the_chat():
     assert render("**a *b* c** __d__ ~~e~~ _f_ x_y_z 2 * 3 * 4 **g **h** i") == (
-        "<p><strong>a <em>b</em> c</strong> <strong>d</strong> <del>e</del> <em>f</em> x_y_z 2 * 3 * 4 <strong>g **h</strong> i</p>")
+        "<p><strong>a <em>b</em> c</strong> <strong>d</strong> <del>e</del> <em>f</em> x_y_z 2 * 3 * 4 **g <strong>h</strong> i</p>")
     assert render("## Costs ##\n# C#\n#\n### #") == "<h4>Costs</h4>\n<h3>C#</h3>\n<h3></h3>\n<h5></h5>"
     assert render("`a` ``b`c`` `d``") == "<p><code>a</code> <code>b`c</code> `d``</p>"
     assert render("\\[\na\n\n\\[\nx\n\\]").count("<math") == 1

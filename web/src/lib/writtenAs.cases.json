@@ -8,8 +8,18 @@
   ["*Haus*tür, Haus*tür* und **Haus**tür", "<em>Haus</em>tür, Haus<em>tür</em> und <strong>Haus</strong>tür"],
   ["*geh*en und *lauf*en", "<em>geh</em>en und <em>lauf</em>en"],
   ["*kursiv* und **fett** und ***beides***", "<em>kursiv</em> und <strong>fett</strong> und <em><strong>beides</strong></em>"],
+  ["*Hinweis für Nutzer*innen:* Bitte lesen.", "<em>Hinweis für Nutzer*innen:</em> Bitte lesen."],
+  ["*Das Ärzt*innen-Team* kommt.", "<em>Das Ärzt*innen-Team</em> kommt."],
+  ["Das Abo kostet **19,90 €*** im ersten Jahr und danach **29,90 €*** im Monat.", "Das Abo kostet <strong>19,90 €</strong>* im ersten Jahr und danach <strong>29,90 €</strong>* im Monat."],
+  ["**fett***kursiv* und *kursiv***fett**", "<strong>fett</strong><em>kursiv</em> und <em>kursiv</em><strong>fett</strong>"],
+  ["*Achtung: **sehr*** wichtig", "<em>Achtung: <strong>sehr</strong></em> wichtig"],
+  ["**Mit `Code` darin**, **`nur Code`**", "<strong>Mit <code>Code</code> darin</strong>, <strong><code>nur Code</code></strong>"],
+  ["**offen und **fett** dahinter, a__b__c", "**offen und <strong>fett</strong> dahinter, a__b__c"],
   ["14. Mai: Abfahrt\n16. Mai: Rückkehr", "<ol start=\"14\"><li value=\"14\">Mai: Abfahrt</li><li value=\"16\">Mai: Rückkehr</li></ol>"],
   ["28. Mai: Beginn\n3. Juni: Ende", "<ol start=\"28\"><li value=\"28\">Mai: Beginn</li><li value=\"3\">Juni: Ende</li></ol>"],
+  ["14. Mai: Abreise\n14. Juni: Ankunft\n14. Juli: Abrechnung", "<ol start=\"14\"><li value=\"14\">Mai: Abreise</li><li value=\"14\">Juni: Ankunft</li><li value=\"14\">Juli: Abrechnung</li></ol>"],
+  ["1. Januar: Miete\n1. **April**: Steuer", "<ol><li value=\"1\">Januar: Miete</li><li value=\"1\"><strong>April</strong>: Steuer</li></ol>"],
+  ["1. Maische\n1. Julia\n1. Hefe", "<ol><li>Maische</li><li>Julia</li><li>Hefe</li></ol>"],
   ["1. eins\n2. zwei\n3. drei", "<ol><li>eins</li><li>zwei</li><li>drei</li></ol>"],
   ["1. eins\n1. zwei\n1. drei", "<ol><li>eins</li><li>zwei</li><li>drei</li></ol>"]
 ]

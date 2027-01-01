@@ -22,10 +22,23 @@ const inside = (tag: string, { html, text }: Copy, attributes = ''): Copy => ({ 
 /** Word and mail programs draw no lines of their own. */
 const CELL = ' style="border:1px solid #999;padding:4px 8px;text-align:left;vertical-align:top"'
 
-/** A formula has no signs to read once its dollars are gone; its own stay, so it counts as code. */
-const formulas = (text: string) => {
+/** A formula has no signs to read once its dollars are gone; its own stay, so it counts as code. Code itself stays as it is. */
+function formulas(text: string): string {
   const read = normalizeMath(text)
-  return read.includes('$$') ? read.replace(/(^|[^`])\$\$\s*([^`]+?)\s*\$\$/g, (_, before: string, body: string) => `${before}\`${body.replace(/\s+/g, ' ')}\``) : text
+  if (!read.includes('$$')) return text
+  let prose = read // the same length, with backticks in place of all code: no formula holds one or stands beside one
+  const open = [parser()(read)]
+  for (let node; (node = open.pop()); open.push(...(node.children ?? []))) {
+    if (node.type !== 'code' && node.type !== 'inlineCode') continue
+    const from = node.position?.start.offset ?? 0, to = node.position?.end.offset ?? from
+    prose = prose.slice(0, from) + '`'.repeat(to - from) + prose.slice(to)
+  }
+  let out = '', done = 0
+  for (const { index, 0: all, 1: body } of prose.matchAll(/(?<!`)\$\$\s*([^`]+?)\s*\$\$(?!`)/g)) {
+    out += `${read.slice(done, index)}\`${body.replace(/\s+/g, ' ')}\``
+    done = index + all.length
+  }
+  return out + read.slice(done)
 }
 
 function table(rows: Copy[][], head = true): Copy {
@@ -43,8 +56,9 @@ function chart({ title, unit, labels, series }: ChartSpec): Copy {
 }
 
 export function copyOf(answer: string): Copy {
-  const source = formulas(plainChoices(answer))
-  if (tooMuchMarkdown(source)) return { html: '', text: answer }
+  const said = plainChoices(answer)
+  if (tooMuchMarkdown(said)) return { html: '', text: answer }
+  const source = formulas(said)
 
   const line = (nodes: Md[] = []): Copy => join(nodes.map((node): Copy => {
     const value = node.value ?? ''
@@ -90,7 +104,7 @@ export function copyOf(answer: string): Copy {
           const parts = (item.children ?? []).map((child) => (child.type === 'paragraph' && !loose ? line(child.children) : block(child)))
           const body = join(parts, loose ? '\n\n' : '\n')
           const number = numbers?.[i] ?? (node.start ?? 1) + i
-          return { html: `<li${numbers ? ` value="${number}"` : ''}>${tick}${body.html}</li>`, text: indent(tick + body.text, node.ordered ? `${number}. ` : '- ') }
+          return { html: `<li${numbers ? ` value="${number}"` : ''}>${body.html.replace(/^(<p>)?/, `$&${tick}`)}</li>`, text: indent(tick + body.text, node.ordered ? `${number}. ` : '- ') }
         })
         return inside(node.ordered ? 'ol' : 'ul', join(items, loose ? '\n\n' : '\n'), node.ordered && node.start != null && node.start !== 1 ? ` start="${node.start}"` : '')
       }

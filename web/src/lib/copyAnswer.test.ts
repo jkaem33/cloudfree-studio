@@ -54,6 +54,15 @@ Es gilt a^2 + b^2.
   expect(html).toContain('<a href="https://beispiel.de/seite">Beispiel</a>')
   expect(html).toMatch(/<th [^>]*>Posten<\/th>.*<td [^>]*>600 €<\/td>/)
   expect(html).toContain('<ol><li>Erster Punkt<ul><li>Unterpunkt mit <code>code</code></li><li>☑ erledigt</li></ul></li>')
+  expect(copyOf('1. [x] eins\n\n2. [ ] zwei').html).toBe('<ol><li><p>☑ eins</p></li><li><p>☐ zwei</p></li></ol>')
+})
+
+it('leaves code with dollars as it is', () => {
+  const sql = 'CREATE FUNCTION plus(a int, b int) RETURNS int AS $$\nBEGIN\n  RETURN a + b;\nEND;\n$$ LANGUAGE plpgsql;'
+  const { text, html } = copyOf(`\`\`\`sql\n${sql}\n\`\`\`\n\nDie Nummer zeigt \`echo $$\`, beendet wird mit \`kill -9 $$\`. Es gilt $$a^2$$.\n\n    echo $$\n    kill -9 $$`)
+  expect(text).toBe(`${sql}\n\nDie Nummer zeigt echo $$, beendet wird mit kill -9 $$. Es gilt a^2.\n\necho $$\nkill -9 $$`)
+  expect(html).toContain(`<pre>${sql}</pre>`)
+  expect(html).toContain('<code>kill -9 $$</code>. Es gilt <code>a^2</code>')
 })
 
 it('takes a chart as its table and never brings elements from the answer', () => {

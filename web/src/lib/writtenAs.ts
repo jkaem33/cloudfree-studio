@@ -62,7 +62,7 @@ export function remarkPlainStars(this: { data(): object }) {
           }
           const after: State = (code) => {
             const closes = !isBlank(before) && !isLetter(code) && code !== STAR
-            const own = inWord && closes ? opens || /^in(nen)?$/i.test(word) : !opens || closes
+            const own = inWord && closes ? opens || /^in(nen)?(?![\p{L}\p{N}])/iu.test(word) : !opens || closes
             return (own ? plain : mark)(code)
           }
           return (code) => {
@@ -83,15 +83,19 @@ export function remarkPlainStars(this: { data(): object }) {
   ;(data.micromarkExtensions ??= []).push({ text: { [STAR]: star } })
 }
 
+const ITEM = /^(\d{1,9})[.)]\s*([*_]*(?:J[aä]n(?:uar|ner)?|Feb(?:ruar|er)?|März?|Apr(?:il)?|Mai|Juni?|Juli?|Aug(?:ust)?|Sept?(?:ember)?|Okt(?:ober)?|Nov(?:ember)?|Dez(?:ember)?)(?![\p{L}\p{N}]))?/iu
+
 /**
  * The numbers of a list as they are written: "14. Mai … / 16. Mai …" are no 14 and 15. Null if counting from the first
- * gives the same, or if two in a row are equal: then the list is meant to be counted.
+ * gives the same, or if a 1 or 0 comes twice in a row: then the list is meant to be counted, unless it is the first of
+ * a month.
  */
 export function writtenNumbers(list: Node, source: string): number[] | null {
   if (!list.ordered || !list.children?.length) return null
-  const numbers = list.children.map((item) => Number(/^\d{1,9}/.exec(source.slice(item.position?.start.offset ?? 0).slice(0, 9))?.[0] ?? NaN))
+  const items = list.children.map(({ position }) => ITEM.exec(source.slice(position?.start.offset ?? 0, (position?.start.offset ?? 0) + 40)))
+  const numbers = items.map((item) => Number(item?.[1] ?? NaN))
   const asCounted = numbers.every((n, i) => n === numbers[0] + i)
-  return asCounted || numbers.some((n, i) => Number.isNaN(n) || n === numbers[i - 1]) ? null : numbers
+  return asCounted || numbers.some((n, i) => Number.isNaN(n) || (n < 2 && n === numbers[i - 1] && !items[i]![2])) ? null : numbers
 }
 
 /** remark plugin: `writtenNumbers` for the page. */

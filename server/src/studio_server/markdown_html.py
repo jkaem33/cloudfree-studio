@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from itertools import pairwise
 
@@ -248,12 +249,16 @@ def _list_marker(line: str) -> tuple[str, int, int, str, str | None] | None:
     return None
 
 
-def _numbers(written: list[int]) -> list[str]:
+_MONTH = re.compile(r"[*_]*(?:J[aä]n(?:uar|ner)?|Feb(?:ruar|er)?|März?|Apr(?:il)?|Mai|Juni?|Juli?|Aug(?:ust)?|Sept?(?:ember)?|Okt(?:ober)?"
+                    r"|Nov(?:ember)?|Dez(?:ember)?)(?![^\W_])", re.IGNORECASE)
+
+
+def _numbers(written: list[int], items: list[list[str]]) -> list[str]:
     """The attribute of each item with its number as it is written: "14. Mai … / 16. Mai …" are not 14 and 15. None if
-    counting from the first gives the same, or if two in a row are equal: then the list is meant to be counted.
-    The chat reads it the same way (web: lib/writtenAs.ts)."""
+    counting from the first gives the same, or if a 1 or 0 comes twice in a row: then the list is meant to be counted,
+    unless it is the first of a month. The chat reads it the same way (web: lib/writtenAs.ts)."""
     counted = all(n == written[0] + i for i, n in enumerate(written))
-    if counted or any(a == b for a, b in pairwise(written)):
+    if counted or any(a == b < 2 and not _MONTH.match(item[0]) for (a, b), item in zip(pairwise(written), items[1:], strict=True)):
         return [""] * len(written)
     return [f' value="{n}"' for n in written]
 
@@ -458,11 +463,11 @@ class _Blocks:
         if kind == "ol" and start is not None and start.lstrip("0") not in ("1",):
             attrs = f' start="{int(start)}"'
         parts = [f"<{kind}{attrs}>"]
-        numbers = _numbers(written)
+        numbers = _numbers(written, items)
         for item, number in zip(items, numbers, strict=True):
             body = item
             check = ""
-            if body and kind == "ul":
+            if body:
                 t = _TASK.match(body[0])
                 if t:
                     checked = " checked" if t.group(1) in "xX" else ""
@@ -473,6 +478,8 @@ class _Blocks:
                 # tight list: first paragraph without <p>
                 end = inner.find("</p>")
                 inner = inner[3:end] + inner[end + 4:]
+            elif check and inner.startswith("<p>"):
+                check, inner = "", f"<p>{check}{inner[3:]}"
             parts.append(f"<li{number}>{check}{inner}</li>")
         parts.append(f"</{kind}>")
         self.out.append("\n".join(parts))
@@ -569,7 +576,6 @@ class _Inline:
         self.s = text
         self.notes = notes
         self.links = links  # not inside the label of a link
-        self.out: list[str] = []
         # finished HTML pieces, protected from the emphasis pass by placeholders
         self.tokens: list[str] = []
         self.brackets = _pairs(text, "[", "]")
@@ -606,11 +612,6 @@ class _Inline:
         n = len(s)
         buf: list[str] = []
 
-        def flush() -> None:
-            if buf:
-                self.out.append(_emphasis("".join(buf)))
-                buf.clear()
-
         while i < n:
             c = s[i]
             if c == "\x00":
@@ -625,15 +626,13 @@ class _Inline:
                 if nxt == "(":
                     end = self._find("\\)", i + 2)
                     if end != -1:
-                        flush()
-                        self.out.append(self._token(math_html(s[i + 2:end].strip(), display=False)))
+                        buf.append(self._token(math_html(s[i + 2:end].strip(), display=False)))
                         i = end + 2
                         continue
                 if nxt == "[":
                     end = self._find("\\]", i + 2)
                     if end != -1:
-                        flush()
-                        self.out.append(self._token(math_html(s[i + 2:end].strip(), display=True)))
+                        buf.append(self._token(math_html(s[i + 2:end].strip(), display=True)))
                         i = end + 2
                         continue
                 if nxt in _ESCAPABLE:
@@ -647,8 +646,7 @@ class _Inline:
                     code = s[i + run:end].replace("\n", " ")
                     if code.startswith(" ") and code.endswith(" ") and code.strip():
                         code = code[1:-1]
-                    flush()
-                    self.out.append(self._token(f"<code>{esc(code)}</code>"))
+                    buf.append(self._token(f"<code>{esc(code)}</code>"))
                     i = end + run
                     continue
                 buf.append(s[i:i + run])
@@ -658,8 +656,7 @@ class _Inline:
                 m = self._dollar_math(i)
                 if m is not None:
                     end, body, display = m
-                    flush()
-                    self.out.append(self._token(math_html(body, display=display)))
+                    buf.append(self._token(math_html(body, display=display)))
                     i = end
                     continue
             if c == "<" and (m := _BREAK.match(s, i)):  # models write it in the cells of a table
@@ -669,31 +666,27 @@ class _Inline:
             if c == "<" and self.links:
                 m = _AUTOLINK.match(s, i)
                 if m:
-                    flush()
                     url = m.group(1)
-                    self.out.append(self._token(link(url, esc(url))))
+                    buf.append(self._token(link(url, esc(url))))
                     i = m.end()
                     continue
             if c == "!" and i + 1 < n and s[i + 1] == "[":
                 parsed = self._link(i + 1)
                 if parsed is not None:
                     end, label, _url = parsed
-                    flush()
                     alt = _plain(label)
-                    self.out.append(self._token(f'<span class="img-alt">[{esc(alt)}]</span>' if alt else ""))
+                    buf.append(self._token(f'<span class="img-alt">[{esc(alt)}]</span>' if alt else ""))
                     i = end
                     continue
             if c == "[" and self.notes and (m := _NOTE_MARK.match(s, i)) and (mark := self.notes.mark(m[1])):
-                flush()
-                self.out.append(self._token(mark))
+                buf.append(self._token(mark))
                 i = m.end()
                 continue
             if c == "[" and self.links:
                 parsed = self._link(i)
                 if parsed is not None:
                     end, label, url = parsed
-                    flush()
-                    self.out.append(self._token(link(url, _inline(label, links=False))))
+                    buf.append(self._token(link(url, _inline(label, links=False))))
                     i = end
                     continue
             if c in "hHwW" and self.links and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] in "/@")):
@@ -701,15 +694,13 @@ class _Inline:
                 if m:
                     url = m.group(1).rstrip(_TRAIL_PUNCT)
                     if url:
-                        flush()
                         href = url if not url.lower().startswith("www.") else "https://" + url
-                        self.out.append(self._token(link(href, esc(url))))
+                        buf.append(self._token(link(href, esc(url))))
                         i += len(url)
                         continue
             buf.append(c)
             i += 1
-        flush()
-        return self._untoken("".join(self.out))
+        return self._untoken(_emphasis("".join(buf)))
 
     def _dollar_math(self, i: int) -> tuple[int, str, bool] | None:
         s = self.s
@@ -780,28 +771,9 @@ def _plain(markdown: str) -> str:
     return re.sub(r"[*_`~\[\]]", "", markdown).strip()
 
 
-# What opens and what closes each mark, with something between them that does not start or end with a space
-_MARKS = [(re.compile(opening), re.compile(closing), tag) for opening, closing, tag in (
-    (r"\*\*(?=\S)", r"(?<=\S)\*\*(?!\*)", "strong"),
-    (r"__(?=\S)", r"(?<=\S)__", "strong"),
-    (r"~~(?=\S)", r"(?<=\S)~~", "del"),
-    (r"(?<!\*)\*(?=[^\s*])", r"(?<=[^\s*])\*(?!\*)", "em"),
-    (r"(?<![A-Za-z0-9_])_(?=[^\s_])", r"(?<=[^\s_])_(?![A-Za-z0-9_])", "em"),
-)]
-
-
-def _wrap(text: str, opening: re.Pattern[str], closing: re.Pattern[str], tag: str) -> str:
-    """Every mark with the next one that closes it. Where none follows, none follows a later mark either: one pass."""
-    out: list[str] = []
-    done = 0
-    while (first := opening.search(text, done)) and (last := closing.search(text, first.end() + 1)):
-        out += [text[done:first.start()], f"<{tag}>", text[first.end():last.start()], f"</{tag}>"]
-        done = last.end()
-    return "".join([*out, text[done:]])
-
-
 _STAR = re.compile(r"(?<=[^\W_])\*(?=[^\W_])")
 _PLAIN_STAR = "\x03"
+_ENDING = re.compile(r"in(nen)?(?![^\W_])", re.IGNORECASE)
 
 
 def _plain_stars(text: str) -> str:
@@ -810,7 +782,7 @@ def _plain_stars(text: str) -> str:
     way (web: lib/writtenAs.ts)."""
     if not _STAR.search(text):
         return text
-    lines = text.split("\n")
+    lines = re.split("(\n|\x00BR\x00)", text)
     for i, line in enumerate(lines):
         chars = list(line)
         for word in re.finditer(r"\S+", line):
@@ -822,23 +794,88 @@ def _plain_stars(text: str) -> str:
                 behind = line[other + 1:other + 2]
                 closes = other > 0 and not line[other - 1].isspace() and not behind.isalnum() and behind != "*"
                 if closes and other < word.end():
-                    own = opens or line[at + 1:other].lower() in ("in", "innen")
+                    own = opens or _ENDING.match(line, at + 1)
                 else:
                     own = not opens or closes
                 if own:
                     chars[at] = _PLAIN_STAR
         lines[i] = "".join(chars)
-    return "\n".join(lines)
+    return "".join(lines)
+
+
+_MARK = re.compile(r"\*+|_+|~~+")
+# A longer row of marks is a line, and only the last so many open marks wait for their end: nobody nests deeper
+ROW_MAX = 12
+WAITING_MAX = 20
+
+
+@dataclass(slots=True)
+class _Mark:
+    """A run of stars, underscores or tildes: how many are still to be paired, and the tags made of the others."""
+    sign: str
+    left: int
+    opens: bool = False
+    closes: bool = False
+    least: int = 1  # as many marks at once, or it does not close
+    ends: list[str] = field(default_factory=list)
+    starts: list[str] = field(default_factory=list)
+
+    def fits(self, opener: _Mark) -> bool:
+        if self.sign != opener.sign or opener.left < self.least or (self.sign == "~" and opener.left != self.left):
+            return False
+        return not ((self.opens or (opener.closes and opener.least == 1)) and self.left % 3 and (opener.left + self.left) % 3 == 0)
+
+
+def _beside(char: str) -> str:
+    """What stands beside a mark: " " for a blank or the edge, "." for a sign (also a finished piece), "" for a letter."""
+    if not char or char == "\x00" or char.isspace():
+        return " "
+    return "." if char in "\x01\x02\x03" or unicodedata.category(char)[0] in "PS" else ""
+
+
+def _mark(text: str, m: re.Match[str]) -> _Mark:
+    last = text[m.start() - 1:m.start()]
+    before, after = _beside(last), _beside(text[m.end():m.end() + 1])
+    mark = _Mark(m[0][0], len(m[0]))
+    opens = not after or (after == "." and bool(before))
+    closes = not before or (before == "." and bool(after))
+    if mark.sign == "_":
+        opens, closes = opens and (bool(before) or not closes), closes and (bool(after) or not opens)
+    elif not closes and mark.left > 1 and before == "." and unicodedata.category(last) != "Ps":
+        closes, mark.least = True, 2  # "**Note:**Text": the chat shows the stars, a document is better off without
+    mark.opens, mark.closes = opens, closes
+    return mark
 
 
 def _emphasis(text: str) -> str:
-    """Escape plain text and apply **strong**, *em*, _em_, ~~del~~ (tokens stay as they are)."""
-    out = esc(_plain_stars(text))
-    # esc() leaves \x01n\x02 tokens and \x00BR\x00 untouched
-    for _ in range(3):
-        before = out
-        for mark in _MARKS:
-            out = _wrap(out, *mark)
-        if out == before:
-            break
-    return out.replace(_PLAIN_STAR, "*")
+    """Escape plain text and apply **strong**, *em*, _em_, ~~del~~ (tokens stay as they are). The marks are paired as in
+    CommonMark, so as in the chat: "**5 €*** now" is bold with a star behind it."""
+    text = _plain_stars(text)
+    parts: list[str | _Mark] = []
+    waiting: list[_Mark] = []
+    done = 0
+    for m in _MARK.finditer(text):
+        parts.append(esc(text[done:m.start()]))
+        done = m.end()
+        mark = _mark(text, m)
+        parts.append(mark)
+        if mark.left > ROW_MAX or (mark.sign == "~" and mark.left != 2):
+            continue
+        while mark.closes and mark.left:
+            at = next((i for i in range(len(waiting) - 1, -1, -1) if mark.fits(waiting[i])), -1)
+            if at < 0:
+                break
+            opener = waiting[at]
+            use = min(2, mark.left, opener.left)
+            tag = "del" if mark.sign == "~" else "strong" if use == 2 else "em"
+            mark.ends.append(f"</{tag}>")
+            opener.starts.append(f"<{tag}>")
+            mark.left -= use
+            opener.left -= use
+            del waiting[at + bool(opener.left):]
+        if mark.opens and mark.left:
+            waiting = [*waiting[1 - WAITING_MAX:], mark]
+    parts.append(esc(text[done:]))
+    return "".join(
+        part if isinstance(part, str) else "".join([*part.ends, part.sign * part.left, *reversed(part.starts)]) for part in parts
+    ).replace(_PLAIN_STAR, "*")
