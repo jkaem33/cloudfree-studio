@@ -40,16 +40,18 @@ export function newNumbers(suggestion: string, known: string): string[] {
 }
 
 /** "nicht", "kein", "without": a passage with one that comes back without any may say the opposite now, and the other way round. */
-const NOT = /(?<!\p{L})(?<!zögern Sie )(?:nicht(?! nur)|nichts|kein(?:e[mnrs]?)?|nie|niemals|niemand(?:e[mn])?|nirgends|ohne|weder|not(?! only| hesitate)|no(?!\.)|never|none|nobody|nothing|without|neither|cannot|\p{L}+n['’]t)(?!\p{L})/iu
+const NOT = /(?<!\p{L})(?<!(?:zögern Sie|zöger|hesitate to) )(?:nicht|nichts|kein(?:e[mnrs]?)?|nie|niemals|niemand(?:e[mn])?|nirgends|ohne|weder|not(?! hesitate)|no(?!\.)|never|none|nobody|nothing|without|neither|cannot|\p{L}+n['’]t(?! hesitate))(?!\p{L})/iu
 
 /** Words with a "not" inside: "unless you pay" and "if you do not pay" are the same. */
-const INNER = /(?<!\p{L})(?:unless|except|refus|refrain|avoid|declin|fail|lack|absen|prohibit|forbid|banned|void|invalid|overdue|free of charge|außer(?!dem|halb|gewöhnlich|ordentlich)|es sei denn|verbot|untersag|unzulässig|unwirksam|ungültig|unvollständig|rechtswidrig|mangels|(?:kosten|gebühren)(?:los|frei)|unentgeltlich|ausgeschlossen|verweiger|abgelehnt|lehnt|fehl(?:t|en)|unterbleib|unterlässt|unterlassen|entfällt|entfallen|erlischt)|(?<!\p{L})nicht(?!s(?!\p{L}))\p{L}/giu
+const INNER = /(?<!\p{L})(?:unless|except|refus|refrain|avoid|declin|fail|lack|absen|prohibit|forbid|ban(?:s|ned)?(?!\p{L})|void(?!\p{L})|invalid|overdue|undamaged|free of charge|for free(?!\p{L})|außer(?!dem|halb|gewöhnlich|ordentlich)|es sei denn|verbot|untersag|unzulässig|unwirksam|ungültig|unvollständig|rechtswidrig|mangels|(?:kosten|gebühren)(?:los|frei)|unentgeltlich|ausgeschlossen|verweiger|abgelehnt|lehnt|fehl(?:t|en)|unterbleib|unterlässt|unterlassen|entfällt|entfallen|erlischt)|(?<!\p{L})nicht(?!s(?!\p{L}))\p{L}/giu
 const ONLY = /(?<!\p{L})(?:only|until|nur|erst|lediglich|ausschließlich)(?!\p{L})/giu
 const count = (text: string, words: RegExp) => text.match(words)?.length ?? 0
 
 /** What became of the negations: the first one of the side that has some, if the other side has none and says it in no other word. */
 export function turned(before: string, after: string): { gone?: string; added?: string } {
-  const [was, is] = [NOT.exec(before)?.[0], NOT.exec(after)?.[0]]
+  // "nicht nur A, sondern auch B" is "A und B", but not "nur A"
+  const both = (text: string, other: string) => (/(?<!\p{L})(?<!(?:nicht|not) )(?:nur|only)(?!\p{L})/iu.test(other) ? text : text.replace(/(?<!\p{L})(?:nicht nur|not only)(?!\p{L})/giu, ' '))
+  const [was, is] = [NOT.exec(both(before, after))?.[0], NOT.exec(both(after, before))?.[0]]
   const more = (one: string, other: string, words: RegExp) => count(one, words) > count(other, words)
   // "no refund unless it is cancelled" is "a refund only if it is cancelled"
   if (was && !is) return more(after, before, INNER) || (count(before, INNER) && more(after, before, ONLY)) ? {} : { gone: was }
@@ -97,20 +99,20 @@ const shared = (words: string[], others: string[]) => words.filter((word) => oth
 const COMPARED = 8000
 
 /** "sofern", "if", "unless": words that make a condition. Not "auch wenn" and "even if", which mean "although", and not "Ihres Falls". */
-const IF = /(?<!\p{L})(?<!(?:auch|selbst|als|wie|even|as|des|eines|dieses|ihres|meines|(?:schön|dankbar|freuen|appreciate it|grateful),?)\s)(?:(?:nur|erst|außer|only|except)\s)?(?:wenn|falls|sofern|soweit|sobald|solange|vorausgesetzt|vorbehaltlich|es sei denn|unter der (?:Voraussetzung|Bedingung)|im Falle?|if|unless|provid(?:ed|ing) (?:that|you|we|they|the)|(?:as|so) long as|on (?:the )?condition|in case|in the event|to the extent that|subject to|assuming)(?!\p{L})/giu
+const IF = /(?<!\p{L})(?<!(?:auch|selbst|als|wie|even|as|des|eines|dieses|ihres|meines|(?:schön|dankbar|freuen|appreciate it|grateful),?)\s)(?:(?:nur|erst|außer|only|except)\s)?(?:wenn|falls|sofern|soweit|sobald|solange|vorausgesetzt|vorbehaltlich|es sei denn|unter der (?:Voraussetzung|Bedingung)|im Falle?|if|unless|provid(?:ed|ing) that|(?<!(?:we|I|they|he|she|you|have|has|had|been|be|is|are|was|were|also|and|or|who|that|which|information|services)\s)provided (?:you|we|they|the)(?! with(?!\p{L}))|(?:as|so) long as|on (?:the )?condition|in case|in the event|to the extent that|subject to|assuming)(?!\p{L})/giu
 const CONDITION = new RegExp(IF.source, 'iu')
-/** Conditions in other words: "Sollten Sie …", "Bei Verzug …", "nur mit Zustimmung", "once". Only missed if their words stand elsewhere. */
-const AS_IF = /(?<=^|[.!?]\s+)(?:sollten?|should|bei (?=(?:nicht|\p{L}*(?:verzug|versto|verlust|verspätung|krankheit|bedarf|verdacht|zweifel|schäden))\p{L}*))(?!\p{L})|(?<!\p{L})(?:nur|erst|only) (?:mit|nach|with|after)(?!\p{L})/gimu
+/** Conditions in other words: "Sollten Sie …", "Bei Verzug …", "nur mit Zustimmung". */
+const AS_IF = /(?<=^|[.!?]\s{1,3})(?:(?:sollten?|should)(?=\s[^.!?\n]{1,200},)|bei(?= (?:nicht|\p{L}*(?:verzug|versto|verlust|verspätung|krankheit|bedarf|verdacht|zweifel|schäden))\p{L}*))|(?<!\p{L})(?:nur|erst|only) (?:mit|nach|with|after)(?!\p{L})/gimu
 /** What a simpler sentence can say instead: "Wer zahlt, darf …", "Ohne Antrag …", "Bei Regen …", "Sollten Sie …", "Regnet es? Dann …",
- * "Ist er gut, erhöhen wir …", "nur so viel, wie nötig". */
-const ELSE = /(?<!\p{L})(?:wer|whoever|anyone who|when|once|whether|ob|sonst|otherwise|ohne|without|beim?(?=\s\p{L})(?!\s(?:uns|ihnen|mir|dir|euch|ihm|ihr|ihrer|ihrem|der|dem)(?!\p{L}))|außer(?! wenn)|except(?! if)|(?:nur|erst|only) (?:mit|nach|with|after|by)|so viele?|nur das, was|as much as)(?!\p{L})|(?<=^|[.!?:;,]\s+)(?:sollten?|should)(?!\p{L})|[?,]\s+(?:dann|then)(?!\p{L})|(?<=^|[.!?:;]\s+)(?:\p{L}+(?:t|en)|ist|sind|hat|wird|muss|darf) (?:es|er|sie|der|die|das|dem|den|eine?r?|ihre?|man|wir|du|alles|nichts|etwas)(?!\p{L})(?:[^.!?\n]{0,200}\?|[^.!?\n]{0,200}, (?!sonst|bitte)\p{Ll}+ (?=(?:sie|wir|der|die|das|den|eine?|ihre?|er|es|man)(?!\p{L})))|(?<=^|[.!?]\s+)(?:are|is|do|does|have|has|did|can|will) [^.!?\n]{1,200}\?/gimu
+ * "Ist er gut, erhöhen wir …", "nur so viel, wie nötig", "Vor der Zahlung … nicht". */
+const ELSE = /(?<!\p{L})(?:wer|whoever|anyone who|(?<!(?<!\p{L})(?:tells?|told|knows?|ask|see|say|show|decide|inform|remember)(?!\p{L})[^.!?\n]{0,40})(?:when|once)|whether|ob|sonst|otherwise|ohne|without|beim?(?=\s\p{L})(?!\s(?:uns|ihnen|mir|dir|euch|ihm|ihr|ihrer|ihrem|der|dem)(?!\p{L}))|außer(?! wenn)|except(?! if)|(?:nur|erst|only) (?:mit|nach|with|after|by)|so viele?[nrs]?(?!\p{L})[^.!?\n]{0,80}\swie|(?:be)?vor(?!\p{L})[^.!?\n]{1,80}\s(?:nicht|keine?[mnrs]?)|before(?!\p{L})[^.!?\n]{1,80}\s(?:not|no)|(?:nicht|not) (?:vor|bevor|before)|nur das, was|only what|as (?:much|many|far) as|only as (?:much|many|far))(?!\p{L})|(?<=^|[.!?:;,]\s{1,3})(?:sollten?|should)(?!\p{L})|[?,]\s+(?:dann|then)(?!\p{L})|(?<=^|[.!?:;]\s{1,3})(?:\p{L}+(?:t|en)|ist|sind|hat|wird|muss|darf) (?:es|er|sie|der|die|das|dem|den|eine?r?|ihre?|man|wir|du|alles|nichts|etwas)(?!\p{L})(?:[^.!?\n]{0,200}\?|[^.!?\n]{0,200}, (?!sonst|bitte)\p{Ll}+ (?=(?:sie|wir|der|die|das|den|eine?|ihre?|er|es|man)(?!\p{L})))|(?<=^|[.!?]\s{1,3})(?:are|is|do|does|have|has|did|can|will) [^.!?\n]{1,200}\?/gimu
 
 interface Clause { word: string; clause: string }
 function clausesOf(text: string, words: RegExp): Clause[] {
   return [...text.matchAll(words)].map((found) => {
-    const clause = found[0] + /^,?(?:[^.,;:!?\n]|(?<=\d)[.,:](?=\d)){0,80}/.exec(text.slice(found.index + found[0].length, found.index + found[0].length + 100))![0]
+    const clause = found[0] + /^,?(?:[^.,;:!?\n]|(?<=\d)[.,:](?=\d)|(?<=\d)\.(?=\s?(?:Jan|Feb|Mär|Apr|Mai|Jun|Jul|Aug|Sep|Okt|Nov|Dez))){0,80}/.exec(text.slice(found.index + found[0].length, found.index + found[0].length + 100))![0]
     return { word: found[0].toLowerCase().replace(/^(?:nur|erst|außer|only|except)\s/, ''), clause: clause.length > 80 ? clause.slice(0, 80).replace(/\s+\S*$/, ' …') : clause.trim() }
-  }).filter(({ clause }) => !/(?<!\p{L})(?:(?:Rück)?fragen|questions?)(?!\p{L})/iu.test(clause)) // "if you have any questions" becomes "with questions"
+  }).filter(({ clause }) => !/(?<!\p{L})(?:(?:Rück|An|Nach)?fragen|questions?|weitere Informationen|(?:further|more) information)(?!\p{L})/iu.test(clause)) // "if you have any questions" becomes "with questions"
 }
 
 /** The conditions of a passage that may be gone: a new version often makes a duty of one ("The landlord must agree."). One whose words
@@ -118,12 +120,13 @@ function clausesOf(text: string, words: RegExp): Clause[] {
  * long passage, it counts: there should be as many as before, in whatever words. */
 export function lostConditions(before: string, after: string): string[] {
   const [was, is] = [clausesOf(before, IF), clausesOf(after, IF)]
+  const [wasToo, isToo] = [clausesOf(before, AS_IF), clausesOf(after, AS_IF)]
   const gone: string[] = []
   const kept = new Set<Clause>()
   if (before.length + after.length < COMPARED) {
     const all = sentencesOf(after)
     const sentences = all.map(({ text }, i) => ({ words: topics(text), open: CONDITION.test(text) || count(text, ELSE) > 0 || (/^(?:dann|then)(?!\p{L})/iu.test(all[i + 1]?.text ?? '') && !MUST.test(text)) }))
-    for (const clause of [...was, ...clausesOf(before, AS_IF)]) {
+    for (const clause of [...was, ...wasToo]) {
       const words = topics(clause.clause)
       const enough = words.length > 2 ? 2 : 1
       const most = (open: boolean) => Math.max(0, ...sentences.filter((sentence) => sentence.open === open).map((sentence) => shared(words, sentence.words)))
@@ -132,10 +135,12 @@ export function lostConditions(before: string, after: string): string[] {
       else if (there >= enough) kept.add(clause)
     }
   }
-  const others = (text: string) => count(text, ELSE)
-  if (is.length < was.length && is.length + others(after) < was.length + others(before)) {
-    const words = new Set(is.map(({ word }) => word))
-    const open = was.filter((clause) => !kept.has(clause))
+  // "erst nach der Zahlung" becomes "vor der Zahlung nicht"
+  const counted = (clauses: Clause[]) => clauses.filter(({ word }) => !/nach$|after$/.test(word))
+  const [old, now] = [[...was, ...counted(wasToo)], [...is, ...counted(isToo)]]
+  if (now.length < old.length && is.length + count(after, ELSE) < was.length + count(before, ELSE)) {
+    const words = new Set(now.map(({ word }) => word))
+    const open = old.filter((clause) => !kept.has(clause))
     const other = open.filter(({ word }) => !words.has(word))
     if (!gone.length) gone.push(...(other.length ? other : open).map(({ clause }) => clause))
   }
@@ -225,22 +230,30 @@ export function corrected(text: string, answer: string): string | null {
     .filter(([wrong, right]) => wrong !== right)
   if (!fixes.length) return /<none\s*\/?>|<wrong>/i.test(answer) ? text : null
   const quoted = (words: string) => new RegExp((/^[\p{L}\p{N}]/u.test(words) ? '(?<![\\p{L}\\p{N}])(?<!\\d[.,])' : '') + words.split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
-    .replace(/["„“”«»]/g, '["„“”«»]').replace(/['’‘‚]/g, "['’‘‚]")).join('\\s+') + (/[\p{L}\p{N}]$/u.test(words) ? '(?![\\p{L}\\p{N}])' : ''), 'gu')
+    .replace(/["„“”«»]/g, '["„“”«»]').replace(/['’‘‚]/g, "['’‘‚]")).join('\\s+') + (/[\p{L}\p{N}]$/u.test(words) ? '(?![\\p{L}\\p{N}]|[.,]\\d)' : ''), 'gu')
   const bare = (words: string) => words.replace(/^["„“”«»]+|["„“”«»]+$/g, '')
   const places: { start: number; end: number; right: string }[] = []
-  for (const [wrong, right] of fixes) {
-    const places1 = [...text.matchAll(quoted(wrong))], marked = !places1.length && bare(wrong)
-    const found = marked ? [...text.matchAll(quoted(marked))] : places1
-    if (found.length !== 1) return null
-    let [start, end, words] = [found[0].index, found[0].index + found[0][0].length, marked ? bare(right) : right]
-    if (/^\p{Lu}/u.test(found[0][0]) && /^\p{Ll}/u.test(words)) words = words[0].toUpperCase() + words.slice(1)
+  for (const [i, [wrong, right]] of fixes.entries()) {
+    const exact = [...text.matchAll(quoted(wrong))], marked = !exact.length && bare(wrong)
+    const found = marked ? [...text.matchAll(quoted(marked))] : exact
+    // as often as it is quoted, one after the other
+    const same = fixes.flatMap(([other], at) => (other === wrong ? [at] : []))
+    if (!found.length || found.length !== same.length) return null
+    const place = found[same.indexOf(i)]
+    let [start, end, words] = [place.index, place.index + place[0].length, marked ? bare(right) : right]
+    if (/^\p{Lu}/u.test(place[0]) && /^\p{Ll}/u.test(words)) words = words[0].toUpperCase() + words.slice(1)
     const next = /^[.!?:;,]/.exec(text.slice(end))
     if (!words) {
       // nothing stays of it: neither its full stop nor an empty line or an entry of a list without words
-      if (next) end++
+      const first = !start || /(?:[.!?:]["“”»)]*\s+|\n[ \t>]*(?:(?:[-*+•]|\d+[.)])[ \t]+)?)$/.test(text.slice(0, start))
+      if (next && first) end++
       const line = [text.lastIndexOf('\n', start - 1) + 1, text.indexOf('\n', end) < 0 ? text.length : text.indexOf('\n', end)]
       if (!/[\p{L}\p{N}]/u.test(text.slice(line[0], start).replace(/^\s*\d+[.)]/, '') + text.slice(end, line[1]))) [start, end] = [line[0], Math.min(text.length, line[1] + 1)]
-    } else if (next && /[.!?:;,]$/.test(words) && !/[.!?:;,]$/.test(found[0][0])) words = words.slice(0, -1)
+    } else if (next && /[.!?:;,]$/.test(words) && !/[.!?:;,]$/.test(place[0])) {
+      // a new sentence brings its own end: "Will you pay?" becomes "You must pay."
+      if (/[.!?]/.test(next[0]) && /[.!?]$/.test(words)) end++
+      else words = words.slice(0, -1)
+    }
     places.push({ start, end, right: words })
   }
   places.sort((a, b) => a.start - b.start || b.end - a.end)
@@ -254,7 +267,9 @@ export function corrected(text: string, answer: string): string | null {
   for (const { start, end, right } of outer) {
     out += text.slice(at, start) + right
     at = end
-    if (!right && /(?:^|\s)$/.test(out)) while (/[ \t]/.test(text[at] ?? '')) at++
+    if (right) continue
+    if (/^[ \t]*(?:\n|$|[.,;:!?)])/.test(text.slice(at)) && !/\n[ \t>]*$/.test(out)) out = out.replace(/[ \t]+$/, '')
+    else if (/(?:^|\s)$/.test(out)) while (/[ \t]/.test(text[at] ?? '')) at++
   }
   return (out + text.slice(at)).replace(/\n{3,}/g, '\n\n').trim()
 }

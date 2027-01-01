@@ -36,5 +36,5 @@ describe('dictionaries', () => {
     const literals = new Set(Array.from(code.matchAll(/(?<=['"`])[\w.-]+(?=['"`])/g), (m) => m[0]))
     const used = (key: string) => literals.has(key) || [...prefixes].some((p) => key.startsWith(p) && named(key, p))
     expect(leaves(DICTIONARIES.en).filter((k) => !used(k))).toEqual([])
-  })
+  }, 60_000) // it reads every source for every text, which takes long on a busy computer
 })

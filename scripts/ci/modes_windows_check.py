@@ -263,9 +263,30 @@ def lan_address():
         return probe.getsockname()[0]
 
 
+def web_with_mailboxes(addresses):
+    """`web`, and a socket for datagrams at the same port of each address. Windows keeps some ports back for UDP only, so a
+    port that is free for the server may be refused there (WinError 10013): then another one."""
+    for _ in range(50):
+        server, port, handler = web("0.0.0.0")
+        mailboxes = []
+        try:
+            for address in addresses:
+                mailboxes.append(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                mailboxes[-1].bind((address, port))
+                mailboxes[-1].settimeout(1)
+            return server, port, handler, mailboxes
+        except OSError as exc:
+            print(f"      port {port} is not free for UDP: {exc}")
+            for mailbox in mailboxes:
+                mailbox.close()
+            server.shutdown()
+            server.server_close()
+    raise RuntimeError("no port that is free for TCP and UDP")
+
+
 def check_lock(work, box, sid):
-    server, port, handler = web("0.0.0.0")
     lan, public = lan_address(), socket.getaddrinfo(PUBLIC, 443, socket.AF_INET)[0][4][0]
+    server, port, handler, mailboxes = web_with_mailboxes((lan, "127.0.0.1"))
     private = work / "private.txt"
     private.write_text("only for this user")
     answer = box / "answer.json"
@@ -276,11 +297,6 @@ def check_lock(work, box, sid):
     resolver = try_(lambda: ask(RESOLVER))
     if type(resolver) is not int:
         missing("an answer over UDP from a public address", f"this network does not let it through even outside: {resolver}")
-    mailboxes = []
-    for address in (lan, "127.0.0.1"):
-        mailboxes.append(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-        mailboxes[-1].bind((address, port))
-        mailboxes[-1].settimeout(1)
 
     def arrived():
         count = 0
