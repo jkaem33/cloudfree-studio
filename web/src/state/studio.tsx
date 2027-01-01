@@ -395,7 +395,7 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
     (job: Job, requestedAt?: number) => {
       if (!job || !job.id) return
       const cur = jobMapRef.current[job.id]
-      // an older response (status poll) must not overwrite a newer live event
+      // an older response (status poll, a picture that failed right after it was ordered) must not overwrite a newer live event
       if (requestedAt !== undefined && cur && cur.at > requestedAt) return
       commitJobs({ ...jobMapRef.current, [job.id]: { job, at: Date.now() } })
     },
@@ -988,7 +988,8 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
 
   const restoreJobs = useCallback(
     async (ids: string[]) => {
-      for (const job of await api.restoreJobs(ids)) upsertJob(job)
+      const requestedAt = Date.now()
+      for (const job of await api.restoreJobs(ids)) upsertJob(job, requestedAt)
     },
     [upsertJob],
   )
@@ -1181,8 +1182,9 @@ export function StudioProvider({ enabled, children }: { enabled: boolean; childr
   const retryJob = useCallback(
     async (job: Job) => {
       // server-side clone: same kind, instruction, input picture, mask, photo and figure references
+      const requestedAt = Date.now()
       const again = await api.retryJob(job.id)
-      upsertJob(again)
+      upsertJob(again, requestedAt)
       return again
     },
     [upsertJob],
