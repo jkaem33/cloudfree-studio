@@ -44,7 +44,7 @@ function QueueEdit({ chat, message, onDone }: { chat: string; message: Queued; o
 }
 
 /** Above the message field: what goes out after the running answer. */
-export function ChatQueue({ chat, busy, onNow }: { chat: string; /** An answer is being written here. */ busy: boolean; onNow: (id: string) => void }) {
+export function ChatQueue({ chat, busy, onNow, onRemoved }: { chat: string; /** An answer is being written here. */ busy: boolean; onNow: (id: string) => void; onRemoved: () => void }) {
   const t = useT()
   const announce = useAnnounce()
   useQueueVersion()
@@ -84,7 +84,7 @@ export function ChatQueue({ chat, busy, onNow }: { chat: string; /** An answer i
                 <IconButton label={t('flow.queue.edit')} size="sm" onClick={() => setEdit(q.id)}>
                   <Pencil width={14} height={14} strokeWidth={1.75} aria-hidden />
                 </IconButton>
-                <IconButton label={t('flow.queue.remove')} size="sm" onClick={() => { dropQueued(chat, q.id); announce(t('flow.queue.removed')); toField() }}>
+                <IconButton label={t('flow.queue.remove')} size="sm" onClick={() => { dropQueued(chat, q.id); announce(t('flow.queue.removed')); onRemoved(); toField() }}>
                   <X width={14} height={14} strokeWidth={1.75} aria-hidden />
                 </IconButton>
               </>

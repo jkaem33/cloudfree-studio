@@ -16,8 +16,8 @@ waiting there until the next request for this chat (`Assistant.restore`). What a
 "Edit" had (new question, start of the answer) stays in the chat as `interrupted_edit`.
 
 Once the new answer is saved, nothing is lost either: the answers of a question that was only asked
-again are its `answer_versions`; after a changed question, or one with more below it than answers,
-the chat goes on in a new course and the old one stays whole in `courses` (`_keep_course`):
+again are its `answer_versions`; after a changed question, or one with more below it than text of
+answers, the chat goes on in a new course and the old one stays whole in `courses` (`_keep_course`):
 `[{question: message id, at, others: [{messages}]}]`. `messages` of the chat is the course that is
 shown, `at` its place among all of them. `switch_course` shows another one.
 
@@ -65,6 +65,8 @@ TITLE_MAX_AUTO = 48
 TITLE_MAX = 120
 PREVIEW_MAX = 120
 VERSIONS_MAX = 10  # previous answers kept per question
+# What an answer can have besides its text that `answer_versions` cannot keep: pictures, results of connected programs, notes
+_BESIDES_TEXT = ("auftraege", "calls", "note_suggestions")
 _HELD = "courses"  # `replaced` with this token only names files, see `_for_older_studio`
 ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
 # file in the trash: the chat id, "-2" and so on if the same chat was deleted before
@@ -814,12 +816,13 @@ class ChatStore:
 
     @staticmethod
     def _keep_course(chat: dict[str, Any], old: list[dict[str, Any]]) -> None:
-        """The old question with everything that followed it stays, unless only its answers followed and the question
-        is the same: those are its `answer_versions`."""
+        """The old question with everything that followed it stays, unless only the text of its answers followed and the
+        question is the same: that is in its `answer_versions`."""
         if len(old) < 2:
             return
         now = next((m for m in chat["messages"] if m.get("id") == old[0].get("id")), None)
-        if now is None or (now.get("content") == old[0].get("content") and all(m.get("role") == "assistant" for m in old[1:])):
+        only_text = all(m.get("role") == "assistant" and not any(m.get(key) for key in _BESIDES_TEXT) for m in old[1:])
+        if now is None or (only_text and now.get("content") == old[0].get("content")):
             return
         now.pop("answer_versions", None)  # they went with their course
         course = _course(chat, now["id"])
@@ -966,6 +969,18 @@ class ChatStore:
             except OSError:  # full disk: it is in the trash, only without the date
                 log.exception("Chat %s: could not note when it was deleted", path.name)
         return True
+
+    def drop_unsent(self, chat_id: str) -> dict[str, Any] | None:
+        """The first message of a new chat was taken back before it went out: the chat goes for good. None, and it stays,
+        if there is anything in it, or if the person gave it a name or pinned it."""
+        chat = self.get(chat_id)
+        if chat is None or _all_messages(chat) or any(chat.get(key) for key in ("summary", "pinned")) or not chat.get("auto_title", True):
+            return None
+        if self.temp.pop(chat_id, None) is None:
+            self.unsaved.pop(chat_id, None)
+            if (path := self._path(chat_id)) is not None:
+                path.unlink(missing_ok=True)
+        return chat
 
     # ---- Trash ------------------------------------------------------------
     def _trash_read(self, path: Path) -> dict[str, Any] | None:

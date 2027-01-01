@@ -212,6 +212,50 @@ def test_courses_hold_their_files_and_survive_a_damaged_field(tmp_path):
     assert store.switch_course(chat, first["id"], 1) is not None
 
 
+@pytest.mark.parametrize(("content", "extra"), [
+    ("", {"auftraege": [{"job_id": "j1", "prompt": "Rotes Fahrrad", "state": "fertig", "image_id": "b1"}]}),
+    ("Hier ist es.", {"auftraege": [{"job_id": "j1", "prompt": "Rotes Fahrrad", "state": "fertig", "image_id": "b1"}]}),
+    ("Im Kalender steht nichts.", {"calls": [{"id": "c1", "tool": "termine", "state": "done", "result": "[]"}]}),
+])
+def test_an_answer_with_more_than_text_is_kept_whole_when_asked_again(client, fake_llm, content, extra):
+    chat = talk(client, fake_llm, ("Mal mir ein Fahrrad", "Gleich."))
+    fake_llm.script = ["Zweite"]
+    post(client, f"/api/chats/{chat}/regenerate")
+    question, answer = messages(client, chat)
+    client.app.state.studio.chats.update_message(chat, answer["id"], {"content": content, **extra})
+    before = messages(client, chat)
+    fake_llm.script = ["Nur Text."]
+    post(client, f"/api/chats/{chat}/regenerate")
+    now = messages(client, chat)
+    assert now[-1]["content"] == "Nur Text." and "answer_versions" not in now[0] and now[0]["course"] == {"at": 1, "count": 2}
+    old = client.post(f"/api/chats/{chat}/messages/{question['id']}/course/0").json()["messages"]
+    assert [{k: v for k, v in m.items() if k != "course"} for m in old] == before and old[0]["answer_versions"] == ["Gleich."]
+
+
+@pytest.mark.parametrize("temporary", [False, True])
+def test_a_new_chat_whose_first_message_was_taken_back_goes(client, fake_llm, temporary):
+    new = {"persona_id": "code", "manner": "learn", "persona_style": {"thinking_level": "short"}, "temporary": temporary}
+    chat = client.post("/api/chats", json=new).json()["id"]
+    was = client.delete(f"/api/chats/{chat}", params={"unsent": True})
+    assert was.status_code == 200 and was.json() == {
+        "persona_id": "code", "persona_style": {"thinking_level": "short", "profile": "praezise"}, "changed": {"thinking_level": "short"},
+        "manner": "learn", "connections": []}
+    assert client.get(f"/api/chats/{chat}").status_code == 404
+    assert client.get("/api/chats").json() == [] and client.app.state.studio.chats.trash_list() == []
+    assert client.delete(f"/api/chats/{chat}", params={"unsent": True}).status_code == 409
+
+
+def test_a_chat_with_something_in_it_is_not_taken_back(client, fake_llm):
+    said = talk(client, fake_llm, ("Eins", "Erste"))
+    pinned, named = (client.post("/api/chats", json={}).json()["id"] for _ in range(2))
+    client.patch(f"/api/chats/{pinned}", json={"pinned": True})
+    client.patch(f"/api/chats/{named}", json={"title": "Urlaub"})
+    for chat in (said, pinned, named):
+        answer = client.delete(f"/api/chats/{chat}", params={"unsent": True})
+        assert answer.status_code == 409 and answer.json()["detail"].startswith("In diesem Chat steht schon etwas")
+        assert client.get(f"/api/chats/{chat}").status_code == 200
+
+
 def test_only_answers_to_the_same_question_are_its_previous_answers(client, fake_llm):
     chat = talk(client, fake_llm, ("Tee?", "Alt"))
     question = messages(client, chat)[0]["id"]

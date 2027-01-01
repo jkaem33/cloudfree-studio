@@ -114,6 +114,7 @@ i18n.register({
         "de": "Diese Rolle gibt es nicht (mehr).",
     },
     "app.chat_not_found": {"en": "Chat not found.", "de": "Chat nicht gefunden."},
+    "app.chat_not_empty": {"en": "There is already something in this chat, so it stays.", "de": "In diesem Chat steht schon etwas, deshalb bleibt er."},
     "app.nothing_to_change": {"en": "Nothing to change.", "de": "Nichts zu ändern."},
     "app.title_empty": {"en": "The title must not be empty.", "de": "Titel darf nicht leer sein."},
     "app.pinned_bool": {"en": "Pinning needs true or false.", "de": "Anheften braucht true oder false."},

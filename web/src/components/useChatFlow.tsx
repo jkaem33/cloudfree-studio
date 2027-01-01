@@ -30,7 +30,7 @@ export const quoted = (text: string, most = QUOTE_MOST) => {
   return `${short.split('\n').map((line) => (line.trim() ? `> ${line}` : '>')).join('\n')}\n\n`
 }
 
-export function useChatFlow({ chats, visible, offline, busy, input, scroller, text, setText, onSend, onNewChat, regenerate, copying, say, onCondensed }: {
+export function useChatFlow({ chats, visible, offline, busy, input, scroller, text, setText, onSend, onRemoved, onNewChat, regenerate, copying, say, onCondensed }: {
   chats: ChatsApi
   visible: boolean
   offline: boolean
@@ -42,6 +42,8 @@ export function useChatFlow({ chats, visible, offline, busy, input, scroller, te
   setText: (text: string) => void
   /** Right before a waiting message of the open chat goes out. */
   onSend: () => void
+  /** A waiting message of the open chat was taken back. */
+  onRemoved: () => void
   onNewChat: () => void
   regenerate: (model?: string) => void
   /** For screen readers. */
@@ -151,7 +153,7 @@ export function useChatFlow({ chats, visible, offline, busy, input, scroller, te
   const condenseEntry = { key: 'condense', label: t('flow.condense.menu'), hint: t('flow.condense.menuHint'), icon: <FoldVertical {...icon} /> }
   const above: ReactNode = (
     <>
-      {activeId && <ChatQueue key={`q-${activeId}`} chat={activeId} busy={busy} onNow={(id) => void queue.steer(activeId, id).catch(() => {})} />}
+      {activeId && <ChatQueue key={`q-${activeId}`} chat={activeId} busy={busy} onNow={(id) => void queue.steer(activeId, id).catch(() => {})} onRemoved={onRemoved} />}
       {condense.run && <CondenseProgress run={condense.run} onCancel={condense.cancel} onRetry={() => void condense.start(condense.run?.range)} />}
       <SideQuestion key={`a-${activeId}`} aside={aside} seq={asideSeq}
         onOwnChat={(question, answer) => ownChat(answer, `${question}\n`)}

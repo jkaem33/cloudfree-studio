@@ -259,7 +259,7 @@ describe('messages that wait, when something else happens', () => {
     expect(waiting()).toEqual(['A new topic'])
     expect(current.activeId).toBe('c9')
     expect(field().value).toBe('')
-    expect($('.start-page')).toBeNull()
+    expect($('.start__tile')).toBeNull()
     expect(named('Send now')).toBeUndefined() // it would stop an answer nobody sees here
     await write('And one more')
     await click('Remove the message')
@@ -270,6 +270,39 @@ describe('messages that wait, when something else happens', () => {
     await own[0].end()
     expect(questions()).toEqual(['And one more'])
     expect(sent(/^\/api\/chats$/)).toHaveLength(2)
+  })
+
+  it('leave no empty chat behind when the first one is taken back', async () => {
+    stream(/c1\/messages$/)
+    on('GET', /^\/api\/personas$/, () => json({ personas: [{ id: 'tax', name: 'Taxes', prompt: 'x', thinking: true, profile: 'praezise' }] }))
+    on('POST', /^\/api\/chats$/, () => json({ ...CHAT([]), id: 'c9', persona_id: 'tax', persona_style: { thinking_level: 'short', profile: 'praezise' } }))
+    on('DELETE', /c9\?unsent=true$/, () => json({ persona_id: 'tax', persona_style: { thinking_level: 'short', profile: 'praezise' }, changed: { thinking_level: 'short' }, manner: 'learn', connections: [] }))
+    await open()
+    await write('Third')
+    act(() => current.newChat())
+    await settle()
+    await write('A new topic')
+    on('GET', /^\/api\/chats$/, () => json(['c1', 'c9'].map((id) => ({ id, title: 'New chat', updated_at: '2026-12-20T08:00:00Z' }))))
+    await act(async () => { await current.reloadChats() })
+    expect(current.chats.map((c) => c.id)).toContain('c9')
+    type(field(), 'Or rather this')
+    await click('Remove the message')
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1)
+    expect([current.activeId, current.chats.map((c) => c.id)]).toEqual([null, ['c1']])
+    expect($('.start__tile')).not.toBeNull()
+    // what was chosen and typed there is still there
+    expect([field().value, current.persona, $('.chip--thinking')!.getAttribute('aria-label'), current.manner]).toEqual(['Or rather this', 'tax', 'Think: Short', 'learn'])
+    expect(sent(/messages$/)).toHaveLength(1)
+  })
+
+  it('a chat in which something was said stays when one is taken back', async () => {
+    stream(/c1\/messages$/)
+    await open()
+    await write('Third')
+    await write('Fourth')
+    await click('Remove the message')
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(0)
+    expect(current.activeId).toBe('c1')
   })
 
   it('name their files, so that the server keeps them', () => {

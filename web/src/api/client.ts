@@ -167,6 +167,9 @@ export const api = {
   renameChat: (id: string, title: string) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
   deleteChat: (id: string) => json<unknown>(`/api/chats/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Only a chat in which nothing was said yet; the answer is what was chosen for it. */
+  dropUnsent: (id: string) => json<{ persona_id: string | null; persona_style: PersonaStyle | null; changed: Partial<PersonaStyle> | null; manner: string | null; connections: string[] }>(
+    `/api/chats/${encodeURIComponent(id)}?unsent=true`, { method: 'DELETE' }),
   /** Pin to "Pinned" or unpin; does not change the chat's date. */
   pinChat: (id: string, pinned: boolean) =>
     json<Chat>(`/api/chats/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ pinned }) }),

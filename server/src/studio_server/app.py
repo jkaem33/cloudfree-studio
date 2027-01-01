@@ -2720,7 +2720,15 @@ def create_app(
         return chat_view(chat)
 
     @app.delete("/api/chats/{chat_id}", status_code=204)
-    async def delete_chat(chat_id: str):
+    async def delete_chat(chat_id: str, unsent: bool = False):
+        """`unsent`: only if nothing was ever said in it, and not into the trash. Answers with what was chosen for it."""
+        if unsent:
+            chat = None if studio.assistant.is_generating(chat_id) else studio.chats.drop_unsent(chat_id)
+            if chat is None:
+                raise HTTPException(409, msg("app.chat_not_empty"))
+            studio.bus.publish("chat", {"id": chat_id, "deleted": True})
+            return JSONResponse({"persona_id": chat.get("persona_id"), "persona_style": studio.context.persona_style(chat),
+                                 "changed": chat.get("persona_style"), "manner": chat.get("manner"), "connections": chat.get("connections") or []})
         studio.assistant.stop_chat(chat_id)
         files = chat_file_ids(studio.chats.temp.get(chat_id))
         if not studio.chats.delete(chat_id):

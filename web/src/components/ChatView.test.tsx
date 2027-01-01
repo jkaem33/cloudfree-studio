@@ -290,7 +290,7 @@ describe('edit and regenerate', () => {
   it('a failed new answer brings the old one back and is not announced as ready', async () => {
     on('POST', /regenerate$/, () => sse(['loading', {}], ['error', { detail: 'Text model not found.' }]))
     await open()
-    await click('Regenerate')
+    await click('Answer again')
     expect([...host.querySelectorAll('.msg--ai')].at(-1)?.textContent).toContain('Two')
     expect(alerts()).toContain('Text model not found.')
     expect(host.querySelector('p.sr-only[role=status]')?.textContent).not.toContain('Answer ready')
@@ -301,7 +301,7 @@ describe('edit and regenerate', () => {
     chat = CHAT([Q('q1"]', 'First'), A('a1', 'One')])
     on('POST', /regenerate$/, () => sse(['done', { message: A('a9', 'Another one') }]))
     await open()
-    await click('Regenerate')
+    await click('Answer again')
     expect(sent(/regenerate$/)).toHaveLength(1)
     expect(host.querySelector('.msg--user')?.textContent).toContain('First')
   })
@@ -312,6 +312,8 @@ describe('edit and regenerate', () => {
     await open()
     expect(host.querySelector('.msg--ai')?.textContent).toContain('New answer')
     expect(host.querySelector('.msg--ai .pager')?.textContent).toBe('3 of 3')
+    const again = () => host.querySelector('.msg--ai [aria-label="Answer again"]')
+    expect(again()).not.toBeNull()
     await click('Next version') // there is none: nothing happens
     await click('Previous version')
     await click('Previous version')
@@ -319,7 +321,7 @@ describe('edit and regenerate', () => {
     expect(host.querySelector('.msg--ai .pager')?.textContent).toBe('1 of 3')
     expect(host.querySelectorAll('.msg--ai')).toHaveLength(1)
     expect(host.querySelector('.msg--ai strong')?.textContent).toBe('Old')
-    expect(button('Regenerate')).toBeUndefined() // it would not be this one that gets a new version
+    expect(again()).toBeNull() // it would not be this one that gets a new version
     await click('Use this answer')
     expect(sent(/messages\/q1\/versions\/0\/use$/)).toHaveLength(1)
     expect(host.querySelector('.msg--ai strong')?.textContent).toBe('Old')
@@ -359,6 +361,23 @@ describe('edit and regenerate', () => {
     expect(current.active!.messages[0].answer_versions ?? []).toHaveLength(kept)
   })
 
+  it('an answer with a picture is no previous text: it stays whole, one step back at the question', async () => {
+    const picture = A('a1', 'Here it is', { auftraege: [{ id: 7, modus: 'bild' }] })
+    chat = CHAT([Q('q1', 'First'), picture])
+    let finish!: () => void
+    on('POST', /regenerate$/, () => new Response(new ReadableStream({
+      start: (c) => { finish = () => { c.enqueue(new TextEncoder().encode(`event: done\ndata: ${JSON.stringify({ message: A('a9', 'Only text') })}\n\n`)); c.close() } },
+    }), { headers: { 'content-type': 'text/event-stream' } }))
+    await open()
+    await click('Answer again')
+    expect(host.querySelector('.msg--ai .pager')).toBeNull()
+    chat = CHAT([Q('q1', 'First', { course: { at: 1, count: 2 } }), A('a9', 'Only text')])
+    await act(async () => finish())
+    await settle()
+    expect(host.querySelector('.msg--user .pager')?.textContent).toBe('2 of 2')
+    expect(host.querySelector('.msg--ai .pager')).toBeNull()
+  })
+
   it('claims no other answer when there was none', async () => {
     chat = CHAT([Q('q1', 'First', { answer_versions: ['Old'] }), A('a1', '', { stopped: true })])
     on('POST', /versions\/0\/use$/, () => json(CHAT([Q('q1', 'First', { answer_versions: [] }), A('a9', 'Old')])))
@@ -378,7 +397,7 @@ describe('an answer without a text', () => {
     on('POST', /regenerate$/, () => sse(['token', { text: 'Now' }], ['done', { message: A('a9', 'Now') }]))
     await open()
     expect(host.querySelector('.msg-cut')?.textContent).toContain('No answer received')
-    await click('Regenerate')
+    await click('Answer again')
     expect(sent(/regenerate$/)).toHaveLength(1)
     expect(host.querySelector('.msg-cut')).toBeNull()
   })
@@ -486,11 +505,11 @@ describe('a chat another window writes in', () => {
     expect(sent(/edit$/)[1].body).toMatchObject({ last_message_id: 'a3' })
   })
 
-  it('"Regenerate" says which answer it means', async () => {
+  it('"Answer again" says which answer it means', async () => {
     await open()
     on('POST', /regenerate$/, () => stale())
     chat = CHAT([...chat.messages, Q('q3', 'Third'), A('a3', 'Three')])
-    await click('Regenerate')
+    await click('Answer again')
     expect(sent(/regenerate$/)[0].body).toEqual({ last_message_id: 'a2' })
     expect(ids()).toHaveLength(6)
     expect(alerts()).toContain('This chat has newer messages.')
@@ -743,7 +762,7 @@ describe('an answer that did not come', () => {
     await open()
     await send('First')
     const before = seen()
-    expect(last().textContent).toMatch(/Half.*Interrupted.*The chat model stopped\..*Continue.*Regenerate/)
+    expect(last().textContent).toMatch(/Half.*Interrupted.*The chat model stopped\..*Continue.*Answer again/)
     await reload()
     expect(seen()).toEqual(before)
   })
@@ -760,7 +779,7 @@ describe('an answer that did not come', () => {
     chat = CHAT([Q('q1', 'First'), A('a1', 'One')])
     on('POST', /regenerate$/, () => sse(['error', { detail: 'The chat model stopped.' }]))
     await open()
-    await click('Regenerate')
+    await click('Answer again')
     expect(alerts()).toContain('The chat model stopped.')
     await click('Try again')
     expect(sent(/regenerate$/)).toHaveLength(2)
@@ -1561,6 +1580,37 @@ describe('how long the model thinks', () => {
     await settle()
     expect(chips()).toEqual(['Think: short', true])
     expect([localStorage.getItem('studio.thinking.v1'), localStorage.getItem('studio.profile.v1')]).toEqual([null, null])
+  })
+
+  it('the bar stays one row while a menu hangs out of it', async () => {
+    const width = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return this.querySelector('[role=menu]') ? 500 : 0 })
+    try {
+      await open()
+      const bar = host.querySelector('.composer__bar--chat')!
+      act(() => chip().click())
+      await frame()
+      expect([bar.scrollWidth, bar.hasAttribute('data-tight'), bar.hasAttribute('data-wrap')]).toEqual([500, false, false])
+    } finally {
+      width.mockRestore()
+    }
+  })
+
+  it.each([['open chat', true], ['new chat', false]])('a persona that was changed counts at once: %s', async (_, inChat) => {
+    let tax = { id: 'tax', name: 'Taxes', prompt: 'x', thinking: true, profile: 'praezise' }
+    const style = () => ({ persona_id: 'tax', persona_style: { thinking_level: tax.thinking ? 'full' : 'off', profile: tax.profile } })
+    on('GET', /^\/api\/personas$/, () => json({ personas: [tax] }))
+    if (inChat) on('GET', /^\/api\/chats\/c1$/, () => json({ ...chat, ...style() }))
+    await open()
+    if (!inChat) {
+      act(() => current.newChat())
+      await settle()
+      await choose('Choose how answers are written: Answer style', 'Persona', 'Taxes')
+    }
+    expect([text()[0], !!button('Answer style: Precise · Taxes')]).toEqual(['Think: full', true])
+    tax = { ...tax, thinking: false, profile: 'normal' }
+    act(() => current.personasChanged([tax as never]))
+    await settle()
+    expect([text()[0], !!button('Answer style: Taxes')]).toEqual(['Think', true])
   })
 
   it('says in the answer when Studio kept the thinking short, or could not', async () => {

@@ -297,6 +297,8 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
     const bar = barRef.current
     if (!bar) return
     const check = () => {
+      // an open menu hangs out of the bar and would count; once it is gone, this runs again
+      if (bar.querySelector('[role="menu"]')) return
       const was = bar.hasAttribute('data-tight')
       // measure the unfolded row (synchronous: no paint in between)
       bar.removeAttribute('data-wrap')
@@ -380,13 +382,19 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
   const chatMeter = useMemo(() => meta?.meter ?? meterFromMessages(messages), [meta?.meter, messages])
   const persona = personas.find((p) => p.id === chats.persona) ?? null
 
+  const { personasChanged } = chats
+  const knownPersonas = useRef('')
   const loadPersonas = useCallback(async () => {
     try {
-      setPersonas(await api.personas())
+      const list = await api.personas()
+      setPersonas(list)
+      const [before, now] = [knownPersonas.current, JSON.stringify(list)]
+      knownPersonas.current = now
+      if (before && before !== now) personasChanged(list)
     } catch {
       /* the chip shows "Default"; the dialog reports errors itself */
     }
-  }, [])
+  }, [personasChanged])
   const loadSkills = useCallback(async () => {
     try {
       const list = await api.skills()
@@ -681,6 +689,14 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
       requestAnimationFrame(() => [...(scroller.current?.querySelectorAll('.condensed') ?? [])].at(-1)?.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' }))
     }, scroller, text, setText, onNewChat, copying: mayCopy,
     onSend: () => { pinNext.current = true },
+    onRemoved: () => void chats.unstart().then((gone) => {
+      if (!gone) return
+      const next = chats.temporary ? TEMPORARY_DRAFT : chatDraft(null)
+      carryOver(here, next)
+      late.follow(next)
+      talkFollows(next)
+      moved((n) => n + 1)
+    }),
     regenerate: useCallback((model?: string) => regenerateRef.current(model), []),
   })
 
@@ -1690,7 +1706,7 @@ export function ChatView({ chats, active: visible, onOpenDrawer, drawerOpen, sho
               label={styled ? t('chat.composer.style', { style: styled }) : t('chat.style.title')}
               items={styleItems}
               on={!!styled}
-              className={cx('chip--style', !persona && 'chip--fold')}
+              className={cx('chip--style', persona ? 'chip--persona' : 'chip--fold')}
             />
             {knowledgeOffered && knowledge && <KnowledgeChip on={withKnowledge} onToggle={setWithKnowledge} status={knowledge} />}
             <ConnectionsChip chatId={activeId} disabled={offline} />

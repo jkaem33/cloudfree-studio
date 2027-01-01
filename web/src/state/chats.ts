@@ -5,14 +5,14 @@ import type { Chat, ChatContextInfo, ChatDocument, DocumentPart, ChatMeterInfo, 
 import { CHAT_EVENT, errorText } from './studio'
 import { dateValue } from '../lib/format'
 import { t } from '../i18n'
-import { chatDraft, forgetChatDrafts, hasDraft, keepOnPage, leaveDraft, quotedIn, TEMPORARY_DRAFT } from '../lib/drafts'
+import { chatDraft, forgetChatDrafts, hasDraft, keepOnPage, leaveDraft, quotedIn, setDraft, TEMPORARY_DRAFT } from '../lib/drafts'
 import { forgetQuestions } from '../lib/inputHistory'
 import { storedProjekt } from '../lib/project'
 import { forgetQueues, leaveQueue, queued } from './queue'
 import { SeqGate, autoTitle, createTextBatcher, parseDone, sleep, waitSecondsOf, type TextDelta } from './chatStream'
 import { chatViewApi } from '../api/chatView'
 import { useShelfNews } from './chatShelf'
-import { handOverConnections, withCall } from '../lib/connections'
+import { handOverConnections, setDraftConnections, withCall } from '../lib/connections'
 import type { CondensedPart } from '../api/flow'
 import type { ChatSource } from '../api/sources'
 import { RESEARCH_NOTE, parseResearch, researchStart, withResearch } from './research'
@@ -229,12 +229,16 @@ function withIds(shown: UiMessage[], saved: ChatMessage[]): UiMessage[] {
     .toReversed()
 }
 
-/** Previous answers of the question at `at` once the answers right after it make way (like the server). */
+/** Previous answers of the question at `at`, asked again as it was, once what is below makes way. Only the text of answers
+ *  becomes one; anything else stays together as an earlier course (`_keep_course` on the server). */
 function withVersions(messages: UiMessage[], at: number): string[] | undefined {
-  const next = messages.findIndex((m, i) => i > at && m.role === 'user')
-  const answers = messages.slice(at + 1, next < 0 ? undefined : next).map((m) => m.content).filter(Boolean)
+  const below = messages.slice(at + 1)
+  if (below.some((m) => m.role !== 'assistant' || m.auftraege?.length || m.calls?.length || m.note_suggestions?.length)) return undefined
+  const answers = below.map((m) => m.content).filter(Boolean)
   return answers.length ? [...(messages[at].answer_versions ?? []), ...answers].slice(-10) : messages[at].answer_versions
 }
+
+const styleFrom = (persona: Persona): PersonaStyle => ({ thinking_level: persona.thinking ? 'full' : 'off', profile: persona.profile })
 
 const emptyMeta = (): ChatMeta => ({ persona_id: null, context: null, meter: null, summary: null, summary_of: null, continued_in: null, interrupted_edit: null, temporary: false })
 const emptyConv = (): Conversation => ({ messages: [], loading: false, loaded: false, error: null, remote: false, meta: emptyMeta() })
@@ -809,8 +813,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
           const edited: UiMessage = {
             ...c.messages[at],
             content,
-            // only answers to the same question are versions; all else goes with its course (like the server)
-            answer_versions: content === c.messages[at].content && c.messages.slice(at + 1).every((m) => m.role === 'assistant') ? withVersions(c.messages, at) : undefined,
+            answer_versions: content === c.messages[at].content ? withVersions(c.messages, at) : undefined,
             edited_at: content !== c.messages[at].content ? new Date().toISOString() : c.messages[at].edited_at,
           }
           return { ...c, messages: [...c.messages.slice(0, at), edited, assistant], meta: { ...c.meta, interrupted_edit: null } }
@@ -1181,6 +1184,15 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     }
   }, [patchConv])
 
+  /** A persona was changed or deleted: what it sets counts at once in the chats that have it, and in the next new one. */
+  const personasChanged = useCallback((list: Persona[]) => {
+    setDraftPersona((p) => {
+      const now = p && list.find((one) => one.id === p.id)
+      return now ? { ...p, style: styleFrom(now) } : null
+    })
+    for (const [id, c] of Object.entries(convRef.current)) if (c.meta.persona_id) void refreshMeta(id)
+  }, [refreshMeta])
+
   /** "Discard" for an edit that broke off. */
   const discardEdit = useCallback(async () => {
     if (!activeId) return
@@ -1192,7 +1204,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
   const setChatPersona = useCallback(
     async (persona: Persona | null) => {
       const id = activeId
-      const style: PersonaStyle | null = persona && { thinking_level: persona.thinking ? 'full' : 'off', profile: persona.profile }
+      const style = persona && styleFrom(persona)
       if (!id) return setDraftPersona(persona && style && { id: persona.id, style })
       const { persona_id, persona_style } = convRef.current[id]?.meta ?? emptyMeta()
       patchConv(id, (c) => ({ ...c, meta: { ...c.meta, persona_id: persona?.id ?? null, persona_style: style } }))
@@ -1429,6 +1441,35 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     [activeId, chats, rememberActive, clearPoll],
   )
 
+  /** The first message of the open chat was taken back before it went out: the page is the new chat again, with what was
+   *  chosen for it. False: something was said there, or this is not known; the chat stays. */
+  const unstart = useCallback(async (): Promise<boolean> => {
+    const id = activeId
+    const c = id ? convRef.current[id] : undefined
+    if (!id || !c?.loaded || c.messages.length || queued(id).length) return false
+    ownDeletes.current.set(id, () => {})
+    let was: Awaited<ReturnType<typeof api.dropUnsent>>
+    try {
+      was = await api.dropUnsent(id)
+    } catch {
+      ownDeletes.current.delete(id)
+      return false
+    }
+    setChats((list) => list.filter((chat) => chat.id !== id))
+    setConversations(({ [id]: _gone, ...rest }) => rest)
+    if (activeRef.current !== id) return false
+    // sent again meanwhile: nothing would take it there any more, so it goes back into the field
+    const again = queued(id).map((q) => q.text).join('\n\n')
+    leaveQueue(id)
+    if (again) setDraft(chatDraft(id), (now) => (now.trim() ? `${again}\n${now}` : again))
+    setDraftPersona(was.persona_id && was.persona_style ? { id: was.persona_id, style: was.persona_style, changed: was.changed ?? undefined } : null)
+    setDraftManner(was.manner ?? 'standard')
+    setDraftTemporary(c.meta.temporary)
+    setDraftConnections(was.connections)
+    rememberActive(null)
+    return true
+  }, [activeId, rememberActive])
+
   /** A deleted chat was restored: what was written in it and not sent comes back too. */
   const restored = useCallback(async (id: string) => {
     const putBack = ownDeletes.current.get(id)
@@ -1458,6 +1499,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     switchCourse,
     discardEdit,
     refreshMeta,
+    personasChanged,
     /** An answer is being written in this chat by another window, or was left behind by this one. */
     remoteIn: (id: string) => !!conversations[id]?.remote,
     stream,
@@ -1484,6 +1526,7 @@ export function useChats(enabled: boolean, initialActive?: string | null) {
     keep,
     editAnswer,
     remove,
+    unstart,
     restored,
     retryConversation: loadConversation,
     /** Manner of answering of the open chat; for a new chat null means: as in the settings. */
