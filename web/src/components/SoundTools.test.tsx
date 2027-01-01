@@ -165,3 +165,24 @@ it('names the recognition that Studio uses, and the recording each text is from'
   await take(sound('a.wav'), sound('b.wav'))
   expect(draftOf('work.transcript')).toBe('a.wav\n\none of a.wav\n\ntwo\n\nb.wav\n\none of b.wav\n\ntwo')
 })
+
+it('puts the same recording in place of what it wrote the last time, and leaves edited words alone', async () => {
+  await act(async () => openTool('transcribe'))
+  const input = pane('transcribe').querySelector<HTMLInputElement>('input[type=file]')!
+  const take = async (...files: File[]) => {
+    Object.defineProperty(input, 'files', { value: files, configurable: true })
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })) })
+    await wait(30)
+  }
+  const first = new File(['x'], 'a.wav', { type: 'audio/wav', lastModified: 1 }), other = new File(['x'], 'b.wav', { type: 'audio/wav', lastModified: 1 })
+  heard.mockImplementationOnce(async (_, { add }) => { add('Begin.'); throw Error('The model stopped.') })
+  await take(first)
+  expect(draftOf('work.transcript')).toBe('Begin.')
+  heard.mockImplementation(async (file: File, { add }: { add: (text: string) => void }) => { add('Begin of ' + file.name); add('End.') })
+  await take(other)
+  await take(first)
+  expect(draftOf('work.transcript')).toBe('Begin of a.wav\n\nEnd.\n\nBegin of b.wav\n\nEnd.')
+  setDraft('work.transcript', 'My own words')
+  await take(first)
+  expect(draftOf('work.transcript')).toBe('My own words\n\nBegin of a.wav\n\nEnd.')
+})
