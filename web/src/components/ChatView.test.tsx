@@ -812,9 +812,9 @@ describe('an answer that was stopped', () => {
 
 describe('when Studio is gone while it answers', () => {
   let live: ReadableStreamDefaultController
-  const gone = async (more = {}) => {
+  const gone = async (more = {}, text = 'Half of it') => {
     chat = CHAT([Q('q1', 'First')], { generating: true, ...more })
-    on('GET', /stream/, () => new Response(new ReadableStream({ start: (c) => (live = c).enqueue(new TextEncoder().encode('id: r1-1\nevent: token\ndata: {"text":"Half of it"}\n\n')) }), { headers: { 'content-type': 'text/event-stream' } }))
+    on('GET', /stream/, () => new Response(new ReadableStream({ start: (c) => (live = c).enqueue(new TextEncoder().encode(`id: r1-1\nevent: token\ndata: ${JSON.stringify({ text })}\n\n`)) }), { headers: { 'content-type': 'text/event-stream' } }))
     await open()
     expect(button('Stop answer')).toBeTruthy()
     studio.value = { ...studio.value, connection: 'offline' }
@@ -831,10 +831,15 @@ describe('when Studio is gone while it answers', () => {
     expect(button('Stop answer')).toBeUndefined()
   })
 
-  it('does not call a temporary chat saved, and lets its text be copied', async () => {
-    await gone({ temporary: true })
+  it('does not call a temporary chat saved, and lets its text be copied with its sources', async () => {
+    const lease = { n: 1, name: 'lease.txt', rel: 'Contracts/lease.txt', pfad: '/x', folder: 'f1', path: 'lease.txt', text: '900 euros', score: 1 }
+    await gone({ temporary: true, messages: [Q('q1', 'First', { wissen: [lease] })] }, '900 euros [W1]. And')
     expect(alerts()).toContain('A temporary chat is not saved.')
-    expect(button('Copy text')).toBeTruthy()
+    const write = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: write } })
+    await click('Copy text')
+    delete (navigator as { clipboard?: unknown }).clipboard
+    expect(write).toHaveBeenLastCalledWith('900 euros [1]. And\n\nSources\n[1] Contracts/lease.txt')
   })
 
   it('ends the answer of a temporary chat that is gone once Studio is back, and its text can still be copied', async () => {

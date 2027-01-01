@@ -37,7 +37,7 @@ Das kostet 5 € und etwas Zeit, siehe Beispiel (https://beispiel.de/seite) oder
 1. Erster Punkt
    - Unterpunkt mit code
    - ☑ erledigt
-2. Zweiter Punkt[1]
+2. Zweiter Punkt¹
 
 Posten\tBetrag
 Miete\t600 €
@@ -49,7 +49,7 @@ Sehr geehrte Damen,
 
 Es gilt a^2 + b^2.
 
-[1] Eine Fußnote.`)
+¹ Eine Fußnote.`)
   expect(html).toContain('<h2>Kosten</h2><p>Das kostet <strong>5 €</strong> und <em>etwas</em> Zeit')
   expect(html).toContain('<a href="https://beispiel.de/seite">Beispiel</a>')
   expect(html).toMatch(/<th [^>]*>Posten<\/th>.*<td [^>]*>600 €<\/td>/)
@@ -69,6 +69,12 @@ it('names the sources as the screen does, with plain numbers, and lists them bel
   // no passages with the question, or none named: nothing is added
   expect(copyOf(answer).text).toContain('([W1]), see [W1, W3]')
   expect(copyOf('840 euros.', passages)).toEqual({ html: '<p>840 euros.</p>', text: '840 euros.' })
+})
+
+it('tells a footnote from a source with the same number', () => {
+  const { text, html } = copyOf('Three rents.[^1] So says the contract [W1].[^a]\n\n[^1]: Section 551.\n[^a]: Page 3.', [{ n: 1, rel: 'lease.pdf' }])
+  expect(text).toBe('Three rents.¹ So says the contract [1].[a]\n\n¹ Section 551.\n\n[a] Page 3.\n\nSources\n[1] lease.pdf')
+  expect(html).toContain('<p>Three rents.<sup>1</sup> So says the contract [1].<sup>a</sup></p>')
 })
 
 it('leaves code with dollars as it is', () => {

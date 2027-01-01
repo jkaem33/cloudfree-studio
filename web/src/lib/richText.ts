@@ -47,6 +47,7 @@ const PIECES = new Set(['image', 'imageReference', 'linkReference', 'footnoteRef
 const HEADING = /^H([1-6])$/
 const OUTSIDE = /^(?:https?:\/\/|mailto:)/i
 const BREAK = /^<br\s*\/?>$/i
+export const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹'
 const within = (node: Md): [number, number] => [node.position?.start.offset ?? 0, node.position?.end.offset ?? 0]
 const sourceOf = (node: Md, text: string) => text.slice(...within(node))
 const wordsOf = (node: Md): string => node.value ?? (node.children ?? []).map(wordsOf).join('')
@@ -179,7 +180,7 @@ function runsOf(nodes: Iterable<Node>, marks: Marks, out: Run[], brk: string) {
       const { fontWeight, fontStyle } = el.style
       if (el.matches(PIECE)) out.push({ raw: el.dataset.md!, marks })
       else if (el.matches('.katex,math')) out.push({ raw: `$$${mathSource(el)}$$`, marks: {} })
-      else if (el.matches('sup,sub') && /^\d+$/.test(el.textContent!)) out.push({ text: el.textContent!.replace(/\d/g, (n) => (el.localName === 'sup' ? '⁰¹²³⁴⁵⁶⁷⁸⁹' : '₀₁₂₃₄₅₆₇₈₉')[+n]), marks })
+      else if (el.matches('sup,sub') && /^\d+$/.test(el.textContent!)) out.push({ text: el.textContent!.replace(/\d/g, (n) => (el.localName === 'sup' ? RAISED : '₀₁₂₃₄₅₆₇₈₉')[+n]), marks })
       else if (/#.*-fnref-/.test(el.getAttribute('href') ?? '')) continue // the arrow from a note back to its place
       else if (el.localName === 'br') out.push({ raw: brk, marks: {} })
       else {

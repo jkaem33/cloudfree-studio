@@ -8,7 +8,7 @@ import { plainChoices } from './choice'
 import { plainSources, sourceLabel, type Source } from './knowledgeLinks'
 import { tooMuchMarkdown } from './markdownBlocks'
 import { normalizeMath } from './math'
-import { parser, type Md } from './richText'
+import { parser, RAISED, type Md } from './richText'
 import { writtenNumbers } from './writtenAs'
 
 export interface Copy {
@@ -22,6 +22,9 @@ const join = (parts: Copy[], between = ''): Copy => ({ html: parts.map((p) => p.
 const inside = (tag: string, { html, text }: Copy, attributes = ''): Copy => ({ html: `<${tag}${attributes}>${html}</${tag}>`, text })
 /** Word and mail programs draw no lines of their own. */
 const CELL = ' style="border:1px solid #999;padding:4px 8px;text-align:left;vertical-align:top"'
+
+/** The mark of a footnote. Raised, because "[1]" is a source. */
+const footMark = ({ label }: Md) => (/^\d+$/.test(label ?? '') ? label!.replace(/\d/g, (n) => RAISED[+n]) : `[${label ?? ''}]`)
 
 /** A formula has no signs to read once its dollars are gone; its own stay, so it counts as code. Code itself stays as it is. */
 function formulas(text: string): string {
@@ -82,7 +85,7 @@ export function copyOf(answer: string, passages?: Source[]): Copy {
       case 'delete': return inside('s', line(node.children))
       case 'break': return { html: '<br>', text: '\n' }
       case 'html': return /^<br\s*\/?>$/i.test(value) ? { html: '<br>', text: '\n' } : { html: '', text: '' }
-      case 'footnoteReference': return { html: `<sup>${esc(node.label ?? '')}</sup>`, text: `[${node.label ?? ''}]` }
+      case 'footnoteReference': return { html: `<sup>${esc(node.label ?? '')}</sup>`, text: footMark(node) }
       case 'link': {
         const label = line(node.children)
         if (!OUTSIDE.test(node.url ?? '')) return label
@@ -102,7 +105,7 @@ export function copyOf(answer: string, passages?: Source[]): Copy {
       case 'heading': return inside(`h${node.depth}`, line(children))
       case 'blockquote': return inside('blockquote', join(children.map(block), '\n\n'))
       case 'thematicBreak': return { html: '<hr>', text: '' }
-      case 'footnoteDefinition': return { html: `<p><sup>${esc(node.label ?? '')}</sup> ${join(children.map(block)).html.replace(/^<p>|<\/p>$/g, '')}</p>`, text: `[${node.label ?? ''}] ${join(children.map(block), '\n').text}` }
+      case 'footnoteDefinition': return { html: `<p><sup>${esc(node.label ?? '')}</sup> ${join(children.map(block)).html.replace(/^<p>|<\/p>$/g, '')}</p>`, text: `${footMark(node)} ${join(children.map(block), '\n').text}` }
       case 'code': {
         const drawn = node.lang?.toLowerCase() === 'chart' ? parseChart(node.value ?? '') : null
         return drawn ? chart(drawn) : { html: `<pre>${esc(node.value ?? '')}</pre>`, text: node.value ?? '' }

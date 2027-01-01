@@ -2216,13 +2216,13 @@ function LiveStatus({ stream, modelName, begun, thought }: { stream: StreamState
 }
 
 /** Studio itself is gone while an answer was on its way. */
-function OutOfReach({ saved, text }: { saved: boolean; text: string }) {
+function OutOfReach({ saved, text, sources }: { saved: boolean; text: string; sources?: KnowledgePassage[] }) {
   const t = useT()
   return (
     <div className="msg-cut" role="alert">
       <span className="msg-cut__label">{t('chat.answer.outOfReach')}</span>
       <span className="msg-cut__why">{!saved ? t('chat.answer.outOfReachTemporary') : text ? t('chat.answer.outOfReachPart') : t('chat.answer.outOfReachNothing')}</span>
-      {!saved && <CopyText text={text} />}
+      {!saved && <CopyText text={text} sources={sources} />}
     </div>
   )
 }
@@ -2499,7 +2499,7 @@ function AssistantMessage({
   const wasLive = useRef(live)
   if (live) wasLive.current = true
 
-  const statusLine = offline ? <OutOfReach saved={offline === 'saved'} text={m.content} />
+  const statusLine = offline ? <OutOfReach saved={offline === 'saved'} text={m.content} sources={sources} />
     : m.calls?.some(callOpen) ? null
     : stream ? stream.note !== TOOL_NOTE && <LiveStatus stream={stream} modelName={modelName} begun={!!m.content || !!m.calls?.length} thought={hasThinking} />
     : remotePending && (
