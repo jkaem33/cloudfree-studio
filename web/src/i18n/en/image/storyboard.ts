@@ -110,6 +110,7 @@ export const storyboard = {
   },
   render: {
     saveFirst: 'One scene has no description of its image yet. Fill it in first.',
+    saveFailed: 'Changes not saved: {error}',
     queued: { one: '{count} image queued', other: '{count} images queued' },
     progress: '{done} of {all} done · {running} in progress',
     sheetDone: { one: 'The image is done', other: 'All {count} images are done' },

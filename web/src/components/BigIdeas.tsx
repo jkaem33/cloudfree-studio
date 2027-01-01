@@ -1000,10 +1000,11 @@ function StoryboardView({ sb, onChange, reload, onPrint }: {
   const phase = usePlanning(sb, reload)
   const now = useNow(planning, 1000)
   // the shot list saves 700 ms after typing: what still waits is saved first, for the pictures as for the print
-  const flushRef = useRef<(() => Promise<boolean>) | null>(null)
+  const flushRef = useRef<Flush | null>(null)
   const saved = async () => {
-    if (await (flushRef.current?.() ?? true)) return true
-    toast(t('image.storyboard.render.saveFirst'), 'error')
+    const problem = await flushRef.current?.()
+    if (!problem) return true
+    toast(problem === PROMPT_MISSING ? t('image.storyboard.render.saveFirst') : t('image.storyboard.render.saveFailed', { error: problem }), 'error')
     return false
   }
   const title = useRef<HTMLParagraphElement>(null)
@@ -1271,6 +1272,8 @@ function RenderBar({ sb, make, inSheet, onRendered, onPrint, titleRef }: {
 
 /** Marker for "a saved shot lost its prompt": the field itself says so, the status line does not repeat it. */
 const PROMPT_MISSING = 'prompt-missing'
+/** Saves what is still pending. What came in the way, if it could not be saved: then nothing is made from it. */
+type Flush = () => Promise<string | null>
 
 function ShotEditor({
   sb,
@@ -1280,8 +1283,7 @@ function ShotEditor({
 }: {
   sb: Storyboard
   onChange: (sb: Storyboard) => void
-  /** Saves what is still pending; false: it could not be saved, so nothing is made. */
-  flushRef: React.MutableRefObject<(() => Promise<boolean>) | null>
+  flushRef: React.MutableRefObject<Flush | null>
   make: MakePictures
 }) {
   const t = useT()
@@ -1290,7 +1292,7 @@ function ShotEditor({
   const [error, setError] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const pending = useRef<ShotDraft[] | null>(null)
-  const inflight = useRef<Promise<boolean> | null>(null)
+  const inflight = useRef<Promise<string | null> | null>(null)
   const listRef = useRef<HTMLOListElement>(null)
   const [announce, setAnnounce] = useState('')
   const toast = useToast()
@@ -1309,12 +1311,12 @@ function ShotEditor({
   }, [sb.shots])
 
   const save = useCallback(
-    async (next: ShotDraft[]): Promise<boolean> => {
+    async (next: ShotDraft[]): Promise<string | null> => {
       // a new row without a prompt is not sent yet; a saved shot cannot lose its prompt
       if (next.some((d) => d.id && !d.prompt.trim())) {
         setState('error')
         setError(PROMPT_MISSING)
-        return false
+        return PROMPT_MISSING
       }
       const sent = next.filter((d) => d.id || d.prompt.trim())
       setState('saving')
@@ -1335,11 +1337,11 @@ function ShotEditor({
           onChange(res)
           setState('saved')
           setError(null)
-          return true
+          return null
         } catch (err) {
           setState('error')
           setError(errorText(err))
-          return false
+          return errorText(err)
         }
       })()
       inflight.current = run
@@ -1356,9 +1358,9 @@ function ShotEditor({
   useEffect(() => {
     flushRef.current = async () => {
       window.clearTimeout(timer.current)
-      if (inflight.current && !(await inflight.current)) return false
-      if (pending.current) return save(pending.current)
-      return true
+      const problem = await inflight.current
+      if (problem) return problem
+      return pending.current ? save(pending.current) : null
     }
     return () => {
       flushRef.current = null

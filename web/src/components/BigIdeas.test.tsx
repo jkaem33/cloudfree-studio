@@ -182,6 +182,13 @@ it('prints what was just typed, and nothing while a scene has no description', a
   await press('Print or save as PDF')
   expect(print).toHaveBeenCalledTimes(1)
   expect(document.querySelector('.sb-book')!.textContent).toContain('Words of now')
+  // not saved for another reason: that is said, not that a description is missing
+  vi.mocked(api.patchStoryboard).mockRejectedValueOnce(new Error('The disk is full.'))
+  await type('sb-shot__desc', 'Later words')
+  await press('Print or save as PDF')
+  expect(print).toHaveBeenCalledTimes(1)
+  expect(document.body.textContent).toContain('Changes not saved: The disk is full.')
+  expect(document.body.textContent).not.toContain('Fill it in first.')
   await type('sb-shot__prompt', '')
   await press('Print or save as PDF')
   expect(print).toHaveBeenCalledTimes(1)

@@ -112,6 +112,7 @@ export const storyboard: Shape<typeof en> = {
   },
   render: {
     saveFirst: 'Bei einer Szene fehlt noch, wie das Bild aussehen soll. Füll das zuerst aus.',
+    saveFailed: 'Änderungen nicht gespeichert: {error}',
     queued: { one: '{count} Bild eingereiht', other: '{count} Bilder eingereiht' },
     progress: '{done} von {all} fertig · {running} in Arbeit',
     sheetDone: { one: 'Das Bild ist fertig', other: 'Alle {count} Bilder sind fertig' },
