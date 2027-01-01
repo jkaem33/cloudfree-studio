@@ -302,7 +302,7 @@ def test_idle_work_waits_for_the_cooldown_and_rests_after_a_minute(wissen_app):
     assert gate.reason() is None
     studio.betrieb.cooldown_seconds = 180.0
     studio.betrieb.engine_finished()
-    assert gate.busy_reason() == "Abkühlpause nach dem Render"
+    assert gate.busy_reason() == "Abkühlpause nach dem Bild"
     studio.betrieb.last_engine_end = studio.betrieb.clock() - 200
     idle(studio)
     assert gate.reason() is None

@@ -200,7 +200,7 @@ def test_features_on_simulated_linux(make_app, monkeypatch):
 
 def test_dictation_without_a_model_is_409(make_app, monkeypatch):
     with _client(make_app(diktat_backend=None)) as client:
-        for runtime, text in (("cpu", "the Whisper model is missing"), (None, "Not available on this computer")):
+        for runtime, text in (("cpu", "Dictation needs a Whisper model"), (None, "Not available on this computer")):
             monkeypatch.setattr(ps, "small_model_runtime", lambda value=runtime: value)
             r = client.post("/api/diktat", content=b"RIFF....")
             assert r.status_code == 409 and text in r.json()["detail"]
@@ -225,7 +225,7 @@ def test_mlx_backend_refuses_off_the_mac(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ps, "mlx_supported", lambda: False)
     backend = MlxBackend(tmp_path)
-    with pytest.raises(RuntimeError, match="Apple silicon"):
+    with pytest.raises(RuntimeError, match="Apple silicon|Apple-Chip"):
         backend.load()
     backend.unload()  # nothing loaded: no mlx import
 
