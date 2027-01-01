@@ -393,7 +393,7 @@ class LocalOnlyMiddleware:
                     return await _reject(send, 413, msg("security.too_large"), path, "too_large")
             else:
                 if limit and (path.startswith(("/api/workspace/adapter", "/api/workspace/transform", MODEL_IMPORT_PREFIX))
-                              or path in ("/api/chat-import", "/api/videos/file", "/api/videos/music")):
+                              or path in ("/api/chat-import", "/api/videos/file", "/api/videos/music", "/api/videos/cut")):
                     return await _reject(send, 411, msg("security.bad_request"), path)
                 # without Content-Length (chunked): count along and buffer within the limit
                 body = await _read_limited(receive, limit)

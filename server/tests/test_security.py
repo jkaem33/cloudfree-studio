@@ -231,7 +231,7 @@ def test_refused_requests_share_a_row_of_the_security_log(client, monkeypatch):
     assert rows[1:] == [("access_denied", {"count": 50})]  # nothing is lost, only combined
 
 
-@pytest.mark.parametrize("path", ["/api/videos/file", "/api/videos/music", "/api/chat-import"])
+@pytest.mark.parametrize("path", ["/api/videos/file", "/api/videos/music", "/api/videos/cut", "/api/chat-import"])
 def test_large_uploads_say_how_large_they_are(client, path):
     """Without a length the whole body would be collected in memory first."""
     assert client.post(path, content=iter([b"x", b"x"])).status_code == 411
