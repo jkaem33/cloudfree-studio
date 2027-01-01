@@ -816,24 +816,25 @@ class _Mark:
     left: int
     opens: bool = False
     closes: bool = False
-    least: int = 1  # as many marks at once, or it does not close
     ends: list[str] = field(default_factory=list)
     starts: list[str] = field(default_factory=list)
 
     def fits(self, opener: _Mark) -> bool:
-        if self.sign != opener.sign or opener.left < self.least or (self.sign == "~" and opener.left != self.left):
+        if self.sign != opener.sign or (self.sign == "~" and opener.left != self.left):
             return False
-        return not ((self.opens or (opener.closes and opener.least == 1)) and self.left % 3 and (opener.left + self.left) % 3 == 0)
+        return not ((self.opens or opener.closes) and self.left % 3 and (opener.left + self.left) % 3 == 0)
 
 
 def _beside(char: str) -> str:
-    """What stands beside a mark: " " for a blank or the edge, "." for a sign (also a finished piece), "" for a letter."""
+    """What stands beside a mark: " " for a blank or the edge, "." for a sign (also a finished piece), "" for a letter (or an
+    emoji, as in the chat)."""
     if not char or char == "\x00" or char.isspace():
         return " "
-    return "." if char in "\x01\x02\x03" or unicodedata.category(char)[0] in "PS" else ""
+    return "." if char in "\x01\x02\x03" or (char < "\U00010000" and unicodedata.category(char)[0] in "PS") else ""
 
 
-def _mark(text: str, m: re.Match[str]) -> _Mark:
+def _mark(text: str, m: re.Match[str], waits: bool) -> _Mark:
+    """`waits`: a mark before it is still open."""
     last = text[m.start() - 1:m.start()]
     before, after = _beside(last), _beside(text[m.end():m.end() + 1])
     mark = _Mark(m[0][0], len(m[0]))
@@ -841,8 +842,8 @@ def _mark(text: str, m: re.Match[str]) -> _Mark:
     closes = not before or (before == "." and bool(after))
     if mark.sign == "_":
         opens, closes = opens and (bool(before) or not closes), closes and (bool(after) or not opens)
-    elif not closes and mark.left > 1 and before == "." and unicodedata.category(last) != "Ps":
-        closes, mark.least = True, 2  # "**Note:**Text": the chat shows the stars, a document is better off without
+    elif waits and not closes and mark.left > 1 and before == "." and unicodedata.category(last) != "Ps":
+        closes = True  # "**Hinweis:**Text", also in the chat (lib/writtenAs.ts)
     mark.opens, mark.closes = opens, closes
     return mark
 
@@ -857,7 +858,7 @@ def _emphasis(text: str) -> str:
     for m in _MARK.finditer(text):
         parts.append(esc(text[done:m.start()]))
         done = m.end()
-        mark = _mark(text, m)
+        mark = _mark(text, m, bool(waiting))
         parts.append(mark)
         if mark.left > ROW_MAX or (mark.sign == "~" and mark.left != 2):
             continue

@@ -1,6 +1,5 @@
 import { Component, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import type { ThemedToken } from 'shiki/core'
 import { ChartNoAxesColumn, Check, ChevronDown, Code, Copy, Eye, FileText, ImagePlus, Play, Table2 } from 'lucide-react'
 import { HtmlRun } from './HtmlRun'
@@ -10,7 +9,7 @@ import { remarkLimits, remarkLineBreaks, splitMarkdownBlocks, tooMuchMarkdown } 
 import { ChoiceBlock, ChoiceWait } from './ChoiceBlock'
 import { ChartTable, DRAWN_LANGS, DrawingView, readDrawing } from './Diagram'
 import { parseChoice, settleChoice } from '../lib/choice'
-import { remarkPlainStars, remarkWrittenNumbers } from '../lib/writtenAs'
+import { gfm, remarkPlainStars, remarkWrittenNumbers } from '../lib/writtenAs'
 import { cachedHighlight, highlight } from '../lib/highlight'
 import { isImagePrompt } from '../lib/imagePrompt'
 import { mightHaveMath, normalizeMath, withoutOpenFormula } from '../lib/math'
@@ -444,7 +443,7 @@ export function useMath(needed: boolean): MathPlugins | null {
   return needed ? (plugins ?? mathLoaded) : null
 }
 
-const BASE_PLUGINS: Plugins = [remarkGfm, remarkLimits, remarkPlainStars, remarkLineBreaks, remarkWrittenNumbers]
+const BASE_PLUGINS: Plugins = [gfm, remarkLimits, remarkPlainStars, remarkLineBreaks, remarkWrittenNumbers]
 const NO_PLUGINS: Plugins = []
 
 /** One parsed piece of Markdown. Memoised on its text: finished blocks are not parsed again. */
@@ -577,7 +576,7 @@ function Formatted({
   const remarkPlugins = useMemo<Plugins>(() => {
     if (!math && !pages && !sources) return BASE_PLUGINS
     return [
-      remarkGfm,
+      gfm,
       ...(math ? math.remark : []),
       remarkLimits, // behind the signs of the others
       remarkPlainStars,

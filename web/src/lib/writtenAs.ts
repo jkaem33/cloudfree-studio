@@ -1,21 +1,27 @@
+import remarkGfm from 'remark-gfm'
+
 /**
- * Two things people write in German (and models with them) that Markdown reads as something else. The server reads them
- * the same way for exports (markdown_html.py: `_plain_stars`, `_numbers`).
+ * What people write in German (and models with them) that Markdown reads as something else. The server reads it the same
+ * way for exports (markdown_html.py: `_plain_stars`, `_mark`, `_numbers`).
  */
 
 type Code = number | null
 type State = (code: Code) => State | undefined
-interface Token { type: string }
-interface Effects { enter(type: 'data'): unknown; exit(type: 'data'): unknown; consume(code: Code): void; check(construct: object, ok: State, nok: State): State }
+interface Token { type: string; _open?: boolean; _close?: boolean }
+interface Effects { enter(type: string): Token; exit(type: string): Token; consume(code: Code): void; check(construct: object, ok: State, nok: State): State }
 interface Reader { previous: Code; events: [string, Token][]; sliceSerialize(token: Token): string }
 interface Node { type: string; ordered?: boolean | null; children?: Node[]; position?: { start: { offset?: number } }; data?: { hProperties?: Record<string, unknown> } }
 
-const STAR = 42, BACKSLASH = 92
+const STAR = 42, TILDE = 126, BACKSLASH = 92
 /** How far ahead of a star its counterpart is looked for. */
 const AHEAD = 1_000
 const isLetter = (code: Code) => code !== null && code > 0 && /[\p{L}\p{N}]/u.test(String.fromCharCode(code))
+const endsPhrase = (code: Code) => code !== null && code > 0 && /[^\P{P}\p{Ps}]|\p{S}/u.test(String.fromCharCode(code))
 const isBlank = (code: Code) => code === null || code < 0 || code === 32
 const endsLine = (code: Code) => code === null || code < -2
+
+/** Tables, lists with boxes and "~~struck~~". One "~" is a sign of its own: "10~15 Minuten", "~5 €". */
+export const gfm: [typeof remarkGfm, { singleTilde: boolean }] = [remarkGfm, { singleTilde: false }]
 
 /** Does this word begin with a star that may open, as in "*Haus*tür"? */
 function opened(reader: Reader): boolean {
@@ -30,7 +36,8 @@ function opened(reader: Reader): boolean {
 
 /**
  * remark plugin: a single star between two letters stands for itself ("Nutzer*innen und Bürger*innen", "3*4"). It is a
- * mark only where it clearly belongs to one at the edge of the same word: "*Haus*tür", "Haus*tür*".
+ * mark only where it clearly belongs to one at the edge of the same word: "*Haus*tür", "Haus*tür*". Bold and struck text
+ * ends behind a sign also where the blank is missing: "**Hinweis:**Text", "~~19,90 €~~14,90 €".
  */
 export function remarkPlainStars(this: { data(): object }) {
   const data = this.data() as { micromarkExtensions?: unknown[] }
@@ -80,7 +87,32 @@ export function remarkPlainStars(this: { data(): object }) {
       }
     },
   }
-  ;(data.micromarkExtensions ??= []).push({ text: { [STAR]: star } })
+  const end = (sign: number, type: string) => ({
+    name: 'phraseEnd',
+    tokenize(this: Reader, effects: Effects, ok: State, nok: State): State {
+      // without one that opens, the run belongs to the parser, which also pairs what is marked here
+      const ends = endsPhrase(this.previous) && !(sign === TILDE && this.previous === TILDE)
+        && this.events.some(([phase, token]) => phase === 'exit' && token.type === type && token._open)
+      let size = 0
+      const next: State = (code) => {
+        if (code === sign) {
+          effects.consume(code)
+          size++
+          return next
+        }
+        if (size < 2 || (sign === TILDE && size > 2) || isBlank(code) || /\s/.test(String.fromCharCode(code!))) return nok(code)
+        const run = effects.exit(type)
+        run._open = run._close = true
+        return ok(code)
+      }
+      return (code) => {
+        if (!ends) return nok(code)
+        effects.enter(type)
+        return next(code)
+      }
+    },
+  })
+  ;(data.micromarkExtensions ??= []).push({ text: { [STAR]: [star, end(STAR, 'attentionSequence')], [TILDE]: end(TILDE, 'strikethroughSequenceTemporary') } })
 }
 
 const ITEM = /^(\d{1,9})[.)]\s*([*_]*(?:J[aä]n(?:uar|ner)?|Feb(?:ruar|er)?|März?|Apr(?:il)?|Mai|Juni?|Juli?|Aug(?:ust)?|Sept?(?:ember)?|Okt(?:ober)?|Nov(?:ember)?|Dez(?:ember)?)(?![\p{L}\p{N}]))?/iu

@@ -4,11 +4,10 @@
  * charts, formulas, notes) stands on it as one piece with its source in `data-md`.
  */
 import ReactMarkdown, { type Options } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { remarkLimits } from './markdownBlocks'
 import { normalizeMath } from './math'
 import { mathSource } from './mathSource'
-import { remarkPlainStars, writtenNumbers } from './writtenAs'
+import { gfm, remarkPlainStars, writtenNumbers } from './writtenAs'
 
 type Plugins = NonNullable<Options['remarkPlugins']>
 
@@ -37,7 +36,7 @@ export type Parse = (text: string) => Md
 export function parser(math: Plugins = []): Parse {
   return (text) => {
     let tree: Md = { type: 'root', children: [] }
-    ReactMarkdown({ children: text, remarkPlugins: [remarkGfm, ...math, remarkLimits, remarkPlainStars, () => (root: unknown) => { tree = root as Md }] })
+    ReactMarkdown({ children: text, remarkPlugins: [gfm, ...math, remarkLimits, remarkPlainStars, () => (root: unknown) => { tree = root as Md }] })
     return tree
   }
 }
@@ -379,7 +378,7 @@ function written(nodes: Node[], parse: Parse): string {
   const same = (careful: boolean) => letters(shownBy(parse(normalizeMath(markdownOf(alone, careful))))) === letters(shownIn(nodes))
   if (same(false)) return plain
   if (same(true)) return markdownOf(nodes, true)
-  // marks that do not hold where they stand ("**(a)**b"): the words count
+  // marks that do not hold where they stand ("*(a)*b"): the words count
   return markdownOf(copy('b,strong,i,em,del,s,strike', (el) => [...el.childNodes]), true)
 }
 

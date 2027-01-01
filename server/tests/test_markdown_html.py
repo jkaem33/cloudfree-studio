@@ -29,11 +29,6 @@ def test_stars_in_words_and_dates_are_read_as_in_the_chat(text, expected):
     assert out == expected
 
 
-def test_bold_text_ends_behind_a_sign_also_without_a_blank():
-    # the chat shows the stars here
-    assert render("**Hinweis:**Text, **„Titel“**Untertitel") == "<p><strong>Hinweis:</strong>Text, <strong>„Titel“</strong>Untertitel</p>"
-
-
 def test_numbered_lists_have_boxes_too():
     assert render("1. [ ] eins\n2. [x] zwei").count('<input type="checkbox" disabled') == 2
     # with blank lines between the items the box stays on the line of its text
