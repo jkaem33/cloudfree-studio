@@ -494,6 +494,36 @@ def test_a_schedule_is_changed_while_its_drive_has_another_letter(client, tasks,
     assert client.get("/api/workspace/schedules/files", params={"folder": str(papers)}).json()["count"] == 1
 
 
+def test_a_schedule_keeps_its_drive_when_knowledge_follows_it(client, tasks, plug, papers):
+    """The folder is shared and used by a schedule. Knowledge takes the new letter of the drive, the schedule keeps the old one."""
+    client.post("/api/wissen/ordner", json={"pfad": str(papers)})
+    answers(tasks, {"text": "Summary"})
+    uid = add(client, tasks, read={"folder": str(papers)}, save={"folder": str(papers), "format": "txt"}, text="")
+
+    def run() -> dict:
+        change(tasks, uid, next=time.time() - 1)
+        tick(client, tasks)
+        return view(client, uid)["history"][0]
+
+    assert run()["read"] == ["lease.md"] and len(list(papers.glob("*.txt"))) == 1
+    plug.out("Archive")
+    now = plug.back("Archive", "Archive1") / "Contracts"
+    wissen = client.app.state.studio.wissen
+    assert wissen.follow() and wissen.folders.items[0]["pfad"] == str(now)
+    # what it saved under the old letter is still its own result, no material
+    assert run()["read"] == ["lease.md"] and len(list(now.glob("*.txt"))) == 2
+    # another drive under the old name: nothing of it is read, nothing is saved there
+    other = plug.add("Archive", "B-2") / "Contracts"
+    other.mkdir()
+    (other / "strange.txt").write_text("x")
+    assert run()["read"] == ["lease.md"]
+    plug.out("Archive1")
+    assert "“Archive”, which is not connected" in str(run())
+    assert [path.name for path in other.iterdir()] == ["strange.txt"]
+    # and after a restart
+    assert Folders(wissen.folders.path, wissen.folders.root, []).unplugged(str(papers)) == "Archive"
+
+
 def test_the_agent_starts_in_the_folder_that_was_chosen(client, plug, papers, monkeypatch):
     client.post("/api/wissen/ordner", json={"pfad": str(papers)})
     plug.out("Archive")

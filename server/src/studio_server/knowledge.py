@@ -301,7 +301,7 @@ MAX_FILES_PER_FOLDER = 5000
 # files beyond that are still counted (so the page can say how many are missing), up to here
 COUNT_MAX = 200_000
 MAX_FOLDERS = 20
-DISKS_KEPT = 50  # drives of folders that schedules and the agent use
+DISKS_KEPT = 200  # drives of folders that schedules and the agent use, also of places a shared folder had before
 # A small file can unpack to a thousand sections. Every section costs 2 KB of memory at a search, so a million costs 2 GB;
 # a folder of 5000 long papers stays below its half
 MAX_CHUNKS = 1_000_000
@@ -921,10 +921,10 @@ class Folders:
         """A shared folder has a new place. It keeps its id, so collections, schedules and old answers still know it."""
         p = self.check(raw)
         self._apart(p, item)
-        old = item["pfad"]
+        old = _fold(item["pfad"])
         self._note(p)
-        if _fold(old) != _fold(p):
-            self.disks.pop(_fold(old), None)
+        if old in self.disks:  # a schedule can still name the old place: it needs to know its drive, and is now the newest here
+            self.disks = {**{key: disk for key, disk in self.disks.items() if key != old}, old: self.disks[old]}
         item.update(pfad=str(p), name=self.label(p))
         self._save()
 

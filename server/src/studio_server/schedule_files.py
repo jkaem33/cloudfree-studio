@@ -369,8 +369,11 @@ class Inbox:
         """`files_in` without the results saved there by the schedules that work on this folder. One that somebody changed since
         counts: only its size tells, because a copy or a cloud folder can give a file another date."""
         present = files_in(self.folders, raw, folder=folder)
+        folder = folder or folder_of(self.folders, raw)
         with self.lock:
-            results = self.known.get(RESULTS + str(folder or folder_of(self.folders, raw)), {}).get("files", {})
+            # each row says where the folder was when they were saved; its drive can have another letter since
+            results = {name: sign for key, row in self.known.items() if key.startswith(RESULTS)
+                       and folder in (Path(row["folder"]), folder_of(self.folders, row["folder"])) for name, sign in row["files"].items()}
             return {name: sign for name, sign in present.items() if sign.split(":")[0] != str(results.get(name)).split(":")[0]}
 
     async def text(self, watch: dict[str, Any], name: str) -> tuple[str, bool]:
