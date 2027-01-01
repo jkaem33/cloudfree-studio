@@ -119,6 +119,7 @@ export function VideoComposer({ active, compact, firstRun, focus, start, onWay, 
     if (s.prompt) patch({ way: 'clip', prompt: s.prompt, named: null })
     if (s.film?.length) {
       patch({ way: 'film' })
+      if (pictures.length + s.film.length > FILM_PICTURES) toast(tr('video.film.tooMany', { max: FILM_PICTURES }))
       setPictures((all) => [...all, ...s.film!.map((p) => ({ key: crypto.randomUUID(), id: p.id, url: p.url }))].slice(0, FILM_PICTURES))
     }
     if (s.song) {

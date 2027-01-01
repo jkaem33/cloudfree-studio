@@ -197,6 +197,17 @@ it('gives back what “Change” replaced', async () => {
   expect(shows('2 pictures, 7 s')).toBe(true)
 })
 
+it('says so when more pictures were chosen in the gallery than a film can hold', async () => {
+  const { again } = await page()
+  const film = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({ id: `i${from + i}`, url: `/${from + i}.png` }))
+  again({ start: { seq: 1, start: { film: film(0, 60) } } })
+  await until(() => shows('60 pictures, 3 min'))
+  expect(shows('A film can have up to 60 pictures. The rest was left out.')).toBe(false)
+  again({ start: { seq: 2, start: { film: film(60, 1) } } })
+  await until(() => shows('A film can have up to 60 pictures. The rest was left out.'))
+  expect(shows('60 pictures, 3 min')).toBe(true)
+})
+
 it('asks before the pictures of a film are lost, and closes the picture choice where it was opened', async () => {
   const attached: boolean[] = []
   HTMLDialogElement.prototype.close = function () { attached.push(this.isConnected) }

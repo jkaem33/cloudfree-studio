@@ -177,7 +177,7 @@ Changing works well for lettering and single objects, poorly for light and time 
 
 Search finds your descriptions, image numbers such as B-0012, characters and the descriptions Studio wrote. With the helper model, Studio describes images while idle (Settings › Knowledge › **Describe images**). On a PC the helper is the chat model Qwen3.5 4B (GGUF); it is not yet tested on real PC hardware.
 
-⌘-click selects several images, ⇧-click a range. The bar that appears then moves them to a project or to the Trash, marks them as favorites, saves up to 2,000 of them together as a ZIP (**Download**), or opens a new film with them (**Make a film from them**).
+⌘-click selects several images, ⇧-click a range, and ⌘A or **Select all** every image that the gallery shows at the moment: all of them, or what the search, the stars or the project leave. The bar that appears then moves them to a project or to the Trash, marks them as favorites, saves up to 2,000 of them together as a ZIP (**Download**), or opens a new film with them (**Make a film from them**).
 
 Give a picture one to five **stars** in the viewer. They stand on the picture in the gallery, and the star beside the search shows only pictures with, for example, four stars or more.
 
