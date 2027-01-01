@@ -51,6 +51,12 @@ def fake_sherpa(recognizer):
 
 
 # ---- Transcription ----------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def few_words_are_fine(monkeypatch):
+    """The invented recognizers here write one word for a whole window."""
+    monkeypatch.setattr(audio_worker, "LETTERS", 0)
+
+
 def test_transcription_cuts_only_in_pauses():
     samples, sounding = words_and_gaps(100, word=.55, gap=.25)
     recognizer = Recognizer()
@@ -78,6 +84,36 @@ def test_whisper_may_write_as_many_words_as_were_said_and_does_not_hide_that_it_
         audio_worker.transcribe(fake_sherpa(Recognizer([""], lang="")), files, samples)
     english = ["tiny.en-decoder.onnx", "tiny.en-encoder.onnx", "tokens.txt"]  # names no language
     assert audio_worker.transcribe(fake_sherpa(Recognizer([""], lang="")), english, samples)["text"] == ""
+
+
+def test_sentences_whisper_left_out_are_found_in_the_halves(monkeypatch):
+    monkeypatch.setattr(audio_worker, "LETTERS", 12)
+    samples, sounding = words_and_gaps(16, word=.55, gap=.25)
+    a, b, c, d = ("Im Sommer wollen wir alle zusammen an die Ostsee fahren.", "Der Arzt hat heute nur bis zwölf Uhr Sprechstunde.",
+                  "Kannst du bitte noch Milch und zwei Brote mitbringen?", "Wir haben gestern lange nach dem Hund gesucht.")
+
+    def heard(*texts):
+        recognizer = Recognizer(list(texts))
+        return audio_worker.hear(recognizer, samples, True), recognizer.lengths
+    # everything is there: nothing is read twice
+    assert heard(f"{a} {b} {c} {d}") == (f"{a} {b} {c} {d}", [len(samples)])
+    # only the last sentence came; the first half is still short of some words and is halved again
+    text, lengths = heard(d, "Im Sommer.", f"{b} {c} {d}", a[:25], a[26:])
+    assert text == f"{a} {b} {c} {d}"
+    assert lengths[1] + lengths[2] == len(samples) and lengths[3] + lengths[4] == lengths[1]
+    assert not sounding[lengths[1]] and not sounding[lengths[3]]
+    # slow speech has few words: the halves say nothing more, so the whole stays, and so it does if a half only repeats itself
+    assert heard("Ja. Gut so.", "Ja.", "Gut, so.") == ("Ja. Gut so.", [len(samples), *lengths[1:3]])
+    assert heard("Ja. Gut so.", "Ja.", "[Spring] " * 30)[0] == "Ja. Gut so."
+    # nothing is asked about a half without a voice
+    samples[6*RATE:] = 0
+    text, lengths = heard("Ja.", "Ja. Gut so.", "", "")
+    assert text == "Ja. Gut so." and lengths[2] + lengths[3] == lengths[1] < 11*RATE
+    samples = words_and_gaps(16, word=.55, gap=.25)[0]
+    # and noise is no voice
+    noise = np.random.default_rng(1).normal(0, .01, len(samples)).astype(np.float32)
+    assert audio_worker.voiced_seconds(samples + noise) == pytest.approx(11, abs=.5) == audio_worker.voiced_seconds(samples)
+    assert audio_worker.letters("Ab 3!") == 3 and audio_worker.letters("\u4f60\u597d\u3002") == 6
 
 
 @pytest.mark.parametrize("name, note, languages", [("small_en", b"0", True), ("small.en", b"1", False), ("small", b"", False), ("tiny.en", b"", True)])

@@ -9,9 +9,12 @@ import sys
 import tarfile
 import tempfile
 import wave
+import zlib
 from pathlib import Path
 
 VOICE_BYTES = 300 * 1024**2  # of an unpacked voice
+# Fewer letters for each second of voice mean that Whisper may have left something out. Slow speech has fewer as well
+LETTERS = 12
 
 
 def voiced_part(x, rate):
@@ -295,30 +298,73 @@ def detect(s, files, samples, count):
     return {"turns": turns}
 
 
-def pauses(samples, rate=16000, limit=27, search=3):
-    """Cut a recording into windows Whisper can read (30 s at most), in pauses and not inside words.
-
-    In the last `search` seconds before the limit the quietest 0.2 s are taken, and in there the
-    quietest moment: a pause between two words can be shorter than that.
-    """
+def energies(samples, size):
+    """The energy of each piece of `size` samples."""
     import numpy as np
-    start, windows = 0, []
+    return np.square(np.asarray(samples[:len(samples)//size*size], dtype=np.float64)).reshape(-1, size).sum(axis=1)
+
+
+def calm(samples, first, last, rate=16000):
+    """Where to cut between two places: the quietest 0.2 s, and in there the quietest moment, because a pause between two
+    words can be shorter than that."""
+    import numpy as np
     hop, quiet = rate//100, 20
+    energy = energies(samples[first:last], hop)
+    start = int(np.argmin(np.convolve(energy, np.ones(quiet), "valid")))
+    moment = np.convolve(energy[start:start+quiet], np.ones(5), "valid")
+    return first+(start+int(np.argmin(moment))+2)*hop + hop//2
+
+
+def pauses(samples, rate=16000, limit=27, search=3):
+    """Cut a recording into windows Whisper can read (30 s at most), in pauses and not inside words: in the last `search`
+    seconds before the limit."""
+    start, windows = 0, []
     while len(samples)-start > limit*rate:
-        first = start+(limit-search)*rate
-        part = np.asarray(samples[first:start+limit*rate], dtype=np.float64)
-        energy = np.square(part[:len(part)//hop*hop]).reshape(-1, hop).sum(axis=1)
-        level = np.convolve(energy, np.ones(quiet), "valid")
-        calm = int(np.argmin(level))
-        moment = np.convolve(energy[calm:calm+quiet], np.ones(5), "valid")
-        cut = first+(calm+int(np.argmin(moment))+2)*hop + hop//2
+        cut = calm(samples, start+(limit-search)*rate, start+limit*rate, rate)
         windows.append((start, cut))
         start = cut
     return [*windows, (start, len(samples))]
 
 
+def voiced_seconds(samples, rate=16000):
+    """How long somebody speaks, without the pauses and above the noise of the room."""
+    import numpy as np
+    energy = energies(samples, rate//50)
+    return np.count_nonzero(energy > max(.01*np.percentile(energy, 90), 4*np.percentile(energy, 10)))/50 if len(energy) else 0
+
+
+def letters(text):
+    """Letters and digits. A Chinese or Japanese sign stands for about three."""
+    return sum(3 if ord(char) >= 0x2E80 else 1 for char in text if char.isalnum())
+
+
+def looping(text):
+    """Whether the model wrote the same again and again, with the measure Whisper itself has for it."""
+    data = text.encode()
+    return len(text) > 40 and len(data) > 2.4*len(zlib.compress(data))
+
+
 def hear(recognizer, window, multilingual, rate=16000):
-    """What Whisper writes down for one window."""
+    """What Whisper writes down for one window.
+
+    A small model sometimes leaves out whole sentences of fast speech and does not say so. If there are few words for so much
+    voice, both halves are read again, and they count if they have clearly more.
+    """
+    def complete(part, text):
+        if len(part) <= 5*rate or letters(text) >= LETTERS*voiced_seconds(part, rate):
+            return text
+        cut = calm(part, len(part)//3, len(part)*2//3, rate)
+        # Whisper invents sentences for a half that is nearly silent
+        halves = [(half, decode(recognizer, half, multilingual, rate)) for half in (part[:cut], part[cut:])
+                  if voiced_seconds(half, rate) >= 1]
+        halves = [(half, "" if looping(found) else found) for half, found in halves]
+        if sum(letters(found) for _, found in halves) <= 1.15*letters(text):
+            return text
+        return " ".join(filter(None, (complete(half, found) for half, found in halves)))
+    return complete(window, decode(recognizer, window, multilingual, rate))
+
+
+def decode(recognizer, window, multilingual, rate=16000):
     stream = recognizer.create_stream()
     # Otherwise sherpa-onnx 2 stops after 6 tokens for each second: in the middle of a short or a fast sentence
     stream.set_option("max_tokens_per_second", "50")
