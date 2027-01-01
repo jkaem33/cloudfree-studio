@@ -304,6 +304,8 @@ def doc_text(data: bytes) -> str:
                 for mark in _MARK.finditer(letters):
                     if not fields or fields[-1]:
                         line.append(letters[at:mark.start()].translate(_SIGNS))
+                    # the file counts an emoji as two letters
+                    place += len(letters[at:mark.start()].encode("utf-16-le", "surrogatepass")) // 2 * wide
                     at = mark.end()
                     sign = mark[0]
                     if sign == "\x13":
@@ -315,7 +317,8 @@ def doc_text(data: bytes) -> str:
                         if fields:
                             fields.pop()
                     else:
-                        ends(sign, place + mark.start() * wide)
+                        ends(sign, place)
+                    place += wide
                 if not fields or fields[-1]:
                     line.append(letters[at:].translate(_SIGNS))
                 size += len(letters)

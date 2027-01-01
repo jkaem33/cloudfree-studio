@@ -75,6 +75,12 @@ def test_a_letter_in_an_old_format_is_read_whole(kind):
         "- Stellplatz „12“\n\n| Posten | Betrag |\n| Miete | 840,50 € |\n\nOrt, Datum\nUnterschrift Ελλάδα Привет\n\nSiehe Übergabeprotokoll.")
 
 
+def test_emoji_in_an_old_word_file_move_nothing():
+    """The file counts each of them as two letters: what is behind one is still a table, a list or a heading."""
+    assert text_of("Preise.doc", SAMPLES["emoji"]) == (
+        "Hallo Jana 😀😀😀, hier die Preise:\n\n| Kabel 👍 | 12 € |\n| Lampe | 30 € |\n\n- Leiter 🪜\n\n- Zange\n\n# Gruß\n\nBen")
+
+
 def test_the_file_decides_what_a_doc_is():
     assert extract("alt.doc", SAMPLES["rtf"])["kind"] == "rtf"  # as many programs named it
     assert extract("neu.doc", LETTER)["kind"] == "docx"
