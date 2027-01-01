@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Undo2, X } from 'lucide-react'
 import { errorText } from '../state/studio'
-import { corrected, looseConditions, lostConditions, newNumbers, otherDuties, passageAt, passageFits, passageFrom, passageRequest, rejoined, turned, undoubled } from '../lib/passage'
+import { corrected, looseConditions, lostConditions, lostLimits, newNumbers, otherDuties, passageAt, passageFits, passageFrom, passageRequest, rejoined, turned, undoubled } from '../lib/passage'
 import { runStep, STEP_CHARS } from '../lib/step'
 import { useUnsaved } from '../lib/unsaved'
 import { useT } from '../i18n'
@@ -96,7 +96,8 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
     const not = said ? {} : turned(passage, next)
     const ifs = said ? [] : lostConditions(passage, next)
     const loose = said ? [] : looseConditions(passage, next).filter((found) => found.turned)
-    const duties = said ? [] : otherDuties(passage, next)
+    const duties = said || not.gone || not.added ? [] : otherDuties(passage, next)
+    const limits = said ? [] : lostLimits(passage, next)
     return [
       ...(added.length ? [t('chatTools.editor.numbers', { numbers: list(added) })] : []),
       ...(lost.length ? [t('chatTools.editor.numbersLost', { numbers: list(lost) })] : []),
@@ -104,6 +105,7 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
       ...(not.added ? [t('chatTools.editor.notAdded', { word: not.added })] : []),
       ...(ifs.length ? [t('chatTools.editor.ifGone', { words: ifs.slice(0, 3).join(' · ') })] : []),
       ...(loose.length ? [t('chatTools.editor.ifLoose', { words: loose.slice(0, 3).map(({ words }) => words).join(' · ') })] : []),
+      ...(limits.length ? [t('chatTools.editor.limitGone', { words: limits.map(({ word }) => word).join(' · ') })] : []),
       ...(duties.length ? [t('chatTools.editor.otherDuty', { words: duties.slice(0, 3).join(' · ') })] : []),
     ]
   }
@@ -133,7 +135,8 @@ function Editor({ answer, onSave, onClose, titleId, requestClose }: {
         const places = apart.map((place, i) => `<${i + 1}>${place.text}</${i + 1}>`)
         next = rejoined(next, apart, await ask(t('chatTools.editor.rejoin'), [t('chatTools.editor.old', { before: passage }), ...places]))
       }
-      const hints = [...lostConditions(passage, next), ...looseConditions(passage, next).map(({ text }) => text), ...otherDuties(passage, next)]
+      const hints = [...lostConditions(passage, next), ...lostLimits(passage, next).map(({ word, text }) => `${word}: ${text}`),
+        ...looseConditions(passage, next).map(({ text }) => text), ...otherDuties(passage, next)]
       const answer = await ask(t('chatTools.editor.compare'), [t('chatTools.editor.versions', { before: passage, after: next }),
         ...(hints.length ? [t('chatTools.editor.hints', { list: hints.map((hint) => `- ${hint}`).join('\n') })] : [])])
       const better = corrected(next, answer)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chatTools as de } from '../i18n/de/chatTools'
 import { chatTools as en } from '../i18n/en/chatTools'
-import { corrected, looseConditions, lostConditions, newNumbers, otherDuties, passageAt, passageFrom, passageRequest, rejoined, turned, undoubled } from './passage'
+import { corrected, looseConditions, lostConditions, lostLimits, newNumbers, otherDuties, passageAt, passageFrom, passageRequest, rejoined, turned, undoubled } from './passage'
 
 const text = '# Title\n\nThe first sentence. The second one.\n'
 
@@ -163,6 +163,10 @@ describe('conditions in a sentence of their own', () => {
   it('also where each sentence has a line of its own, and in other words', () => {
     expect(found('Wir sagen nichts.\nDas machen wir nur, wenn Sie zustimmen.\n\nEs regnet.')).toEqual([['Wir sagen nichts.\nDas machen wir nur, wenn Sie zustimmen.', true]])
     expect(found('Sie zahlt höchstens 600 Euro. Es gilt nur, wenn sie schuld ist.')).toHaveLength(1)
+    expect(found('Das sind höchstens 600 Euro. Das gilt nur, wenn sie schuld ist. Und nur, wenn ein Missbrauch droht.')).toEqual([['Das sind höchstens 600 Euro. Das gilt nur, wenn sie schuld ist. Und nur, wenn ein Missbrauch droht.', false]])
+    // twice "not" is right
+    expect(found('Wir zeigen keine Fotos. Das gilt nur dann nicht, wenn beide Eltern zustimmen.')).toEqual([[expect.any(String), false]])
+    expect(found('Wir zeigen keine Fotos. Das gilt nur, wenn die Eltern nicht zustimmen.')).toEqual([[expect.any(String), true]])
     expect(found('We tell nobody. We only do this if you agree.')).toHaveLength(1)
     expect(found('We tell nobody. This applies only when you agree.')).toHaveLength(1)
   })
@@ -199,11 +203,30 @@ it('sees a "may" that became a "must", and the other way round', () => {
   expect(otherDuties(before, 'Die Mieterin muss die Kaution in drei Raten zahlen. Sie müssen den Antrag bis Freitag abgeben.')).toEqual(['Die Mieterin muss die Kaution in drei Raten zahlen.'])
   expect(otherDuties(before, 'Die Mieterin darf die Kaution in drei Raten zahlen. Sie können den Antrag bis Freitag abgeben.')).toEqual(['Sie können den Antrag bis Freitag abgeben.'])
   expect(otherDuties('You may park here, but you must pay.', 'You may park here. You must pay.')).toEqual([])
+  expect(otherDuties('You may not give them any food.', 'You must not give them any food.')).toEqual([])
+  expect(otherDuties('Sie müssen die Gebühr nicht zahlen.', 'Sie dürfen die Gebühr nicht zahlen.')).toEqual(['Sie dürfen die Gebühr nicht zahlen.'])
   const start = performance.now()
+  // another sentence still says what somebody may do, and "nur … nicht nach" both allows and forbids
+  expect(otherDuties('Die Verwaltung darf Dinge im Flur entfernen, nachdem sie den Besitzer zur Räumung aufgefordert hat.', 'Die Verwaltung darf Dinge im Flur entfernen. Sie muss den Besitzer vorher zur Räumung auffordern.')).toEqual([])
+  expect(otherDuties('Elektrogrills dürfen nur im Sommer und nicht nach 22 Uhr benutzt werden.', 'Elektrogrills dürfen nur im Sommer benutzt werden. Du darfst sie nicht nach 22 Uhr benutzen.')).toEqual([])
+  expect(otherDuties('Kann ein Kind nicht zum Unterricht kommen, müssen die Eltern das Sekretariat informieren.', 'Wenn ein Kind nicht zum Unterricht kommt, müssen die Eltern das Sekretariat informieren.')).toEqual([])
   otherDuties('You may go there. '.repeat(200), 'You must go there. '.repeat(200))
   otherDuties('ist '.repeat(20_000), 'You must go. '.repeat(20_000))
   lostConditions('Wir zahlen, wenn Belege vorhanden sind. '.repeat(90), 'Belege sind vorhanden. '.repeat(150))
   expect(performance.now() - start).toBeLessThan(5000)
+})
+
+it('misses the small words that limit a promise', () => {
+  const limits = (before: string, after: string) => lostLimits(before, after).map(({ word }) => word)
+  expect(limits('Keeping pets is subject to the written approval of the committee.', 'You may keep pets if the committee approves.')).toEqual(['written'])
+  expect(limits('Keeping pets is subject to the written approval of the committee.', 'You may keep pets if the committee agrees in a letter.')).toEqual([])
+  expect(limits('Wir behalten einen Teil der Kaution ein, soweit Schäden bestehen.', 'Wir behalten einen Teil der Kaution ein, wenn es Schäden gibt.')).toEqual(['soweit'])
+  expect(limits('Sie zahlen höchstens 50 Euro und warten mindestens 3 Tage.', 'Sie zahlen nicht mehr als 50 Euro und warten 3 Tage oder mehr.')).toEqual([])
+  expect(limits('Wagen dürfen im Flur stehen, soweit der Weg frei bleibt.', 'Wagen dürfen im Flur stehen, wenn der Weg frei bleibt.')).toEqual([])
+  expect(limits('Take no more than two pills.', 'Do not take more than two pills.')).toEqual([])
+  expect(limits('Agree in writing beforehand.', 'Agree in writing beforehand.')).toEqual([])
+  expect(limits('Außer den Eltern dürfen nur benannte Personen das Kind abholen.', 'Nur benannte Personen dürfen das Kind abholen.')).toEqual(['Außer'])
+  expect(limits('He is taller as far as I know.', 'He is taller.')).toEqual([])
 })
 
 it('takes out a sentence that the next one says again with more', () => {
@@ -243,10 +266,36 @@ describe('the corrections of the model', () => {
     expect(corrected('```\nx  = 1\n```\n\nGood.', fix('Good.', 'Better.'))).toBe('```\nx  = 1\n```\n\nBetter.')
   })
 
+  it('may be a piece of a sentence', () => {
+    const data = 'We delete your data after six months. We keep it longer only if you agree. The team may see it. They may not share it.'
+    expect(corrected(data, fix('We keep it longer only if you agree.', 'unless you have agreed that we may keep it.') + fix('The team may see it.', 'Only the team may see it,')))
+      .toBe('We delete your data after six months, unless you have agreed that we may keep it. Only the team may see it. They may not share it.')
+    expect(corrected('You pay. That is fine.', fix('You pay.', 'if you are late, you pay.'))).toBe('If you are late, you pay. That is fine.')
+    expect(corrected('We pay. That is fine.', fix('We pay.', 'unless you are late.'))).toBe('Unless you are late. That is fine.')
+    expect(corrected('Er zahlt alles zurück. Ein Anspruch besteht nicht.', fix('Er zahlt alles zurück.', 'Er zahlt alles zurück;') + fix('Ein Anspruch besteht nicht.', 'ein Anspruch auf mehr besteht nicht.')))
+      .toBe('Er zahlt alles zurück. Ein Anspruch auf mehr besteht nicht.')
+  })
+
+  it('are none if every line is the same and the whole passage comes back', () => {
+    const rules = 'You may leave. You must tell us. We say yes.'
+    const whole = fix(rules, 'You are permitted to leave. You have to tell us. We say yes.')
+    expect(corrected(rules, 'old: a | new: b | same\nold: c | new: d | same\n' + whole)).toBe(rules)
+    expect(corrected(rules, 'old: a | new: b | same\nold: c | new: d | different\n' + whole)).toMatch(/^You are permitted/)
+    expect(corrected(rules, 'old: a | new: b | same\n' + fix('You must tell us.', 'You need not tell us.'))).toBe('You may leave. You need not tell us. We say yes.')
+  })
+
   it('count for nothing if they fit nowhere or are none', () => {
     for (const answer of ['', text, `<passage>${text}</passage>`, 'I found no mistake.', fix('Pay Bob.', 'Pay Ann.'), fix('', 'Pay Ann.'), fix('Pay Ann.', 'Pay Bob.') + fix('Pay Eve.', 'x')]) {
       expect(corrected(text, answer)).toBeNull()
     }
+    expect(corrected('One is enough. Two is too much.', fix('Two is too much.', '<none/>'))).toBe('One is enough.')
+    // a quote that lacks a small word
+    expect(corrected('The tenant must not change the locks. He has to ask.', fix('The tenant must not change locks.', 'The tenant must not change the locks unless the landlord agrees.')))
+      .toBe('The tenant must not change the locks unless the landlord agrees. He has to ask.')
+    // a quote from the passage instead of the new version: what it should say shows the place
+    expect(corrected('We pay only if you fell ill. A doctor must confirm it in writing. Send us the form.', fix('We will pay you only under the condition that you fell ill and that a doctor confirms it.', 'We pay only if you fell ill and a doctor confirms it in writing.')))
+      .toBe('We pay only if you fell ill and a doctor confirms it in writing. Send us the form.')
+    expect(corrected('You pay in May. You pay in June.', fix('You will pay in the summer.', 'x'))).toBeNull()
     // as often as it stands there, one after the other
     expect(corrected('You pay. You pay.', fix('You pay.', 'We pay.') + fix('You pay.', 'They pay.'))).toBe('We pay. They pay.')
     expect(corrected('That is 50,000 euros. That is 50 euros.', fix('That is 50', 'That is 60'))).toBe('That is 50,000 euros. That is 60 euros.')

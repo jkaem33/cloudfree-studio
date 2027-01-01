@@ -147,22 +147,51 @@ export function lostConditions(before: string, after: string): string[] {
   return [...new Set(gone)]
 }
 
-const MAY = /(?<!\p{L})(?:darf|dürfen|kann|können|berechtigt|erlaubt|gestattet|may|can|allowed|entitled|permitted)(?!\p{L})/iu
+const MAY = /(?<!\p{L})(?:darf|dürfen|kann|können|berechtigt|erlaubt|gestattet|(?<!(?:in|of|by|until|till|before|after|since|from|on|early|late|\d|st|nd|rd|th) )may(?! \d)|can|allowed|entitled|permitted)(?!\p{L})/iu
 const MUST = /(?<!\p{L})(?:muss|müssen|verpflichtet|must|shall|(?:have|has|need|needs) to|required|obliged|(?:hat|haben|ist|sind)\s(?![^.!?\n]{0,60}(?:berechtigt|erlaubt|gestattet|möglich|Recht(?!\p{L})))[^.!?\n]{0,120}?(?:(?<!\p{L})zu \p{Ll}+|\p{Ll}{2,}zu\p{Ll}+)e?n)(?!\p{L})/iu
 
-/** Sentences of a new version that say "must" where the passage said "may", or the other way round. */
+/** "darf nicht", "may not", "must not" forbid, "muss nicht", "need not" leave it open. */
+const NO_MAY = /(?<!\p{L})(?:(?:darf|dürfen|kann|können)(?!\p{L})[^.,;:!?\n]*?(?<!\p{L})(?:nicht(?! nur)|kein\p{L}*|nie|niemand\p{L}*)|(?:may|must|shall|can) not|cannot|(?:must|can)n['’]t|not (?:be )?(?:allowed|permitted|entitled)|nicht (?:berechtigt|erlaubt|gestattet))(?!\p{L})/iu
+const NO_MUST = /(?<!\p{L})(?:(?:muss|müssen)(?!\p{L})[^.,;:!?\n]*?(?<!\p{L})(?:nicht(?! nur)|kein\p{L}*)|need not|needn['’]t|(?:not|n['’]t) (?:have|need) to|not (?:be )?(?:required|obliged)|nicht verpflichtet)(?!\p{L})/iu
+/** What a sentence says somebody may or must do. undefined: nothing, or more than one thing. */
+function duty(text: string): 'may' | 'must' | 'no' | 'free' | undefined {
+  const rest = text.replace(NO_MAY, ' ').replace(NO_MUST, ' ')
+  const all = ([['no', NO_MAY.test(text)], ['free', NO_MUST.test(text)], ['may', MAY.test(rest)], ['must', MUST.test(rest)]] as const).filter(([, there]) => there)
+  return all.length === 1 ? all[0][0] : undefined
+}
+
+/** Sentences of a new version that say "must" where the passage said "may", or the other way round. Not if another sentence still says
+ * "may": "You may remove it once you have told the owner" can become "You may remove it. You must tell the owner first." Nor between "may" and "may not": `turned` looks for the negations. */
 export function otherDuties(before: string, after: string): string[] {
   if (before.length + after.length >= COMPARED) return []
-  const was = sentencesOf(before).map(({ text }) => ({ text, words: topics(text) }))
-  return sentencesOf(after).filter(({ text }) => {
-    const [may, must] = [MAY.test(text), MUST.test(text)]
-    if (may === must) return false
+  const was = sentencesOf(before).map(({ text }) => ({ duty: duty(text), words: topics(text) }))
+  const now = sentencesOf(after).map(({ text }) => {
     const words = topics(text)
     const best = Math.max(...was.map((sentence) => shared(words, sentence.words)))
-    const same = was.filter((sentence) => shared(words, sentence.words) === best)
-    return best >= Math.min(2, words.length) && best > 0 && same.every((sentence) => MAY.test(sentence.text) === must && MUST.test(sentence.text) === may)
-  }).map(({ text }) => text)
+    return { text, duty: duty(text), from: best && best >= Math.min(2, words.length) ? was.filter((sentence) => shared(words, sentence.words) === best) : [] }
+  })
+  return now.filter(({ duty: is, from }) => is && from.length && from.every((sentence) => sentence.duty && sentence.duty !== is && !/^(?:no,may|may,no)$/.test(`${is},${sentence.duty}`)
+    && !now.some((other) => other.duty === sentence.duty && other.from.includes(sentence)))).map(({ text }) => text)
 }
+
+/** Small words that limit a promise, each with what can stand for it, and where it counts. "soweit" is more than "wenn" where it is about
+ * an amount, and a "written approval" is more than an approval. */
+const LIMITS: [word: RegExp, same: RegExp, where?: RegExp][] = [
+  [/(?<!\p{L})(?:soweit(?! ich| wir| bekannt)|in dem Umfang|to the extent|insofar as|(?:so|as) far as(?! I | we | is known))(?!\p{L})/iu, /soweit|so ?viel|so ?weit|nur das, was|umfang|höchstens|extent|as far as|so far as|insofar|only what|as much as|at most|no more than/iu,
+    /(?<!\p{L})(?:teil(?:e|s|weise)?|betr[aä]g|kosten|höhe|haft|ersetz|erstatt|zahl|kürz|part|amount|costs?|liab|pay|paid|reimburs|refund|deduct)|[€$£]|(?<!\p{L})Euro(?!\p{L})/iu],
+  [/(?<!\p{L})(?:schriftlich\p{L}*|in writing|written)(?!\p{L})/iu, /schrift|schreib|brief|e-?mail|papier|writ|letter/iu],
+  [/(?<!\p{L})(?:mindestens|wenigstens|at least|not? less than)(?!\p{L})/iu, /mindest|wenigst|oder (?:mehr|älter)|nicht (?:weniger|unter)|(?<!\p{L})ab(?!\p{L})|at least|or (?:more|older)|minimum|not? less|from/iu],
+  [/(?<!\p{L})(?:höchstens|maximal|nicht mehr als|bis zu|at most|up to|not? more than|not exceed\p{L}*)(?!\p{L})/iu, /höchst|maxim|nicht (?:\p{L}+ )?(?:mehr|über|länger)|bis zu|at most|up to|not? (?:\p{L}+ )?(?:more|longer)|maximum|exceed|the most/iu],
+  [/(?<!\p{L})(?:im Voraus|vorher(?:ige[mnrs]?)?|zuvor|in advance|beforehand|prior)(?!\p{L})/iu, /(?<!\p{L})(?:vor|vorher|zuvor|bevor|zuerst|erst|voraus|first|before|beforehand|advance|prior|ahead)(?!\p{L})|(?<!\p{L})(?:wenn|nur|if|unless|only)(?!\p{L})[^.!?\n]* (?:hat|haben|has|have)(?!\p{L})/iu],
+  [/(?<!\p{L})(?:außer(?= (?:de[nmr]|Ihnen|uns)(?!\p{L}))|apart from|except for)(?!\p{L})/iu, /(?<!\p{L})(?:außer|neben|auch|selbst|sowie|abgesehen|ausgenommen|except|apart|besides|also|too|other)(?!\p{L})/iu],
+]
+
+/** Such words of a passage that nothing in the new version stands for, each with its sentence. */
+export const lostLimits = (before: string, after: string): { word: string; text: string }[] =>
+  LIMITS.flatMap(([word, same, where]) => {
+    const text = same.test(after) ? undefined : sentencesOf(before).find((sentence) => word.test(sentence.text) && (!where || where.test(sentence.text)))?.text
+    return text ? [{ word: word.exec(text)![0], text }] : []
+  })
 
 /** "Das gilt nur, wenn …", "This is only if …", but not "Das gilt auch, wenn …" */
 const POINTS = /^(?:es gilt|it (?:only )?applies|it is only)(?!\p{L})|^(?:das|dies|this|that)\s+(?:gilt|geht|ist|darf|dürfen|kann|können|muss|müssen|passiert|geschieht|macht|machen|tut|tun|applies|is|may|can|must|happens|works|holds|only)(?!\p{L})|^(?:we|you|they)\s+(?:may\s+|can\s+|must\s+)?(?:only\s+)?do\s+(?:this|that|so)(?!\p{L})/iu
@@ -186,14 +215,16 @@ export function looseConditions(before: string, after: string): Loose[] {
     const points = POINTS.test(text)
     // "If it rains we stay": in English the comma may be missing
     const loose = lead && !before.includes(text) && (bare
-      ? /es sei denn/i.test(bare[0]) || (!text.includes(',') && !/^if/i.test(text))
+      ? /es sei denn/i.test(bare[0]) || (!text.slice(bare[0].length).includes(',') && !/^if/i.test(text))
       : points && !/(?<!\p{L})(?:auch|even|also)(?!\p{L})/iu.test(text) && (CONDITION.test(text) || /(?<!\p{L})only when(?!\p{L})/iu.test(text))
         && !(NOT.test(lead.text) && RIGHT.test(text)))
     if (loose && open) {
       const last = found.at(-1)!
       last.end = end
       last.text = after.slice(last.start, end)
-    } else if (loose) found.push({ start: lead!.start, end, text: after.slice(lead!.start, end), words: text, turned: NOT.test(lead!.text) })
+    } else if (loose) found.push({ start: lead!.start, end, text: after.slice(lead!.start, end), words: text,
+      // "We tell nobody. This does not apply if you agree" is right, if not pretty
+      turned: NOT.test(lead!.text) && !NOT.test(text.slice(0, CONDITION.exec(text)?.index ?? 0)) })
     else lead = lead && points ? { start: lead.start, end, text: after.slice(lead.start, end) } : sentence
     open = !!loose
   }
@@ -222,26 +253,52 @@ export function passageFrom(answer: string, before: string): string {
   return out
 }
 
+const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+
+/** One to four sentences of the text that say nearly the same as a quote, if there is only one such place: a model leaves out a "the". */
+function nearly(text: string, quote: string): { start: number; text: string } | null {
+  const wanted = wordsOf(quote)
+  if (wanted.length < 4) return null
+  const all = sentencesOf(text)
+  const places = all.flatMap(({ start }, i) => [1, 2, 3, 4].filter((n) => i + n <= all.length).map((n) => {
+    const place = text.slice(start, all[i + n - 1].end)
+    const words = wordsOf(place)
+    // the longest row of words that both have
+    let row = new Array<number>(wanted.length + 1).fill(0)
+    for (const word of words) row = row.reduce<number[]>((next, up, j) => [...next, j === 0 ? 0 : wanted[j - 1] === word ? row[j - 1] + 1 : Math.max(up, next[j - 1])], [])
+    return { start, text: place, same: row[wanted.length] / Math.max(words.length, wanted.length) }
+  })).sort((a, b) => b.same - a.same)
+  return places.length && places[0].same >= 0.8 && (places[1]?.same ?? 0) < places[0].same ? places[0] : null
+}
+
 /** A new version with the corrections of the model: it quotes each wrong place between <wrong> marks and writes it anew between
  * <right> marks, or answers <none/>. null: nothing of that, or a place that is not in the text or there more than once, or two that
  * overlap, so nobody knows whether it is right. */
 export function corrected(text: string, answer: string): string | null {
-  const fixes = [...answer.matchAll(/<wrong>([\s\S]*?)<\/wrong>\s*<right>([\s\S]*?)<\/right>/gi)].map(([, wrong, right]) => [wrong.trim(), right.trim()])
+  const fixes = [...answer.matchAll(/<wrong>([\s\S]*?)<\/wrong>\s*<right>([\s\S]*?)<\/right>/gi)].map(([, wrong, right]) => [wrong.trim(), right.replace(/<\/?(?:none|old|new|right|wrong)\s*\/?>/gi, '').trim()])
     .filter(([wrong, right]) => wrong !== right)
   if (!fixes.length) return /<none\s*\/?>|<wrong>/i.test(answer) ? text : null
+  // it found every line the same and still gives the whole passage back: that corrects nothing
+  const lines = [...answer.matchAll(/\|[ \t]*(?:(same|gleich)|different|anders)[ \t.]*$/gim)]
+  if (fixes.length === 1 && lines.length && lines.every(([, same]) => same) && sentencesOf(text).length > 2 && wordsOf(fixes[0][0]).join() === wordsOf(text).join()) return text
   const quoted = (words: string) => new RegExp((/^[\p{L}\p{N}]/u.test(words) ? '(?<![\\p{L}\\p{N}])(?<!\\d[.,])' : '') + words.split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
     .replace(/["„“”«»]/g, '["„“”«»]').replace(/['’‘‚]/g, "['’‘‚]")).join('\\s+') + (/[\p{L}\p{N}]$/u.test(words) ? '(?![\\p{L}\\p{N}]|[.,]\\d)' : ''), 'gu')
   const bare = (words: string) => words.replace(/^["„“”«»]+|["„“”«»]+$/g, '')
-  const places: { start: number; end: number; right: string }[] = []
+  const places: { start: number; end: number; right: string; joins: boolean }[] = []
   for (const [i, [wrong, right]] of fixes.entries()) {
     const exact = [...text.matchAll(quoted(wrong))], marked = !exact.length && bare(wrong)
     const found = marked ? [...text.matchAll(quoted(marked))] : exact
     // as often as it is quoted, one after the other
     const same = fixes.flatMap(([other], at) => (other === wrong ? [at] : []))
-    if (!found.length || found.length !== same.length) return null
-    const place = found[same.indexOf(i)]
-    let [start, end, words] = [place.index, place.index + place[0].length, marked ? bare(right) : right]
-    if (/^\p{Lu}/u.test(place[0]) && /^\p{Ll}/u.test(words)) words = words[0].toUpperCase() + words.slice(1)
+    // the quote can also be from the passage: then the place is the one that says nearly what it should say
+    const near = found.length ? null : nearly(text, wrong) ?? nearly(text, right)
+    if (!near && (!found.length || found.length !== same.length)) return null
+    const place = near ?? { start: found[same.indexOf(i)].index, text: found[same.indexOf(i)][0] }
+    let [start, end, words] = [place.start, place.start + place.text.length, marked && !near ? bare(right) : right]
+    // "unless you agree." for a whole sentence belongs to the one before it
+    const joins = /^\p{Lu}[\s\S]*[.!]$/u.test(place.text) && (/^(?:unless|except|but only|es sei denn|außer|aber nur|jedoch nur)(?!\p{L})/u.test(words) || /^(?:(?:only|nur) )?(?:if|provided|as long as|wenn|falls|sofern|soweit|solange)(?!\p{L})[^,]*$/u.test(words))
+    if (!joins && /^\p{Lu}/u.test(place.text) && /^\p{Ll}/u.test(words)) words = words[0].toUpperCase() + words.slice(1)
+    if (/[,;]$/.test(words) && /[.!?]$/.test(place.text)) words = words.slice(0, -1) + '.'
     const next = /^[.!?:;,]/.exec(text.slice(end))
     if (!words) {
       // nothing stays of it: neither its full stop nor an empty line or an entry of a list without words
@@ -249,12 +306,12 @@ export function corrected(text: string, answer: string): string | null {
       if (next && first) end++
       const line = [text.lastIndexOf('\n', start - 1) + 1, text.indexOf('\n', end) < 0 ? text.length : text.indexOf('\n', end)]
       if (!/[\p{L}\p{N}]/u.test(text.slice(line[0], start).replace(/^\s*\d+[.)]/, '') + text.slice(end, line[1]))) [start, end] = [line[0], Math.min(text.length, line[1] + 1)]
-    } else if (next && /[.!?:;,]$/.test(words) && !/[.!?:;,]$/.test(place[0])) {
+    } else if (next && /[.!?:;,]$/.test(words) && !/[.!?:;,]$/.test(place.text)) {
       // a new sentence brings its own end: "Will you pay?" becomes "You must pay."
       if (/[.!?]/.test(next[0]) && /[.!?]$/.test(words)) end++
       else words = words.slice(0, -1)
     }
-    places.push({ start, end, right: words })
+    places.push({ start, end, right: words, joins })
   }
   places.sort((a, b) => a.start - b.start || b.end - a.end)
   const outer: typeof places = []
@@ -264,8 +321,11 @@ export function corrected(text: string, answer: string): string | null {
     else if (place.end > last.end) return null // one inside another is done with the larger one
   }
   let [out, at] = ['', 0]
-  for (const { start, end, right } of outer) {
-    out += text.slice(at, start) + right
+  for (const { start, end, right, joins } of outer) {
+    out += text.slice(at, start)
+    if (!joins) out += right
+    else if (/[^.]\.[ \t]*\n?[ \t]*$/.test(out)) out = out.replace(/\.\s*$/, ', ') + right
+    else out += right[0].toUpperCase() + right.slice(1)
     at = end
     if (right) continue
     if (/^[ \t]*(?:\n|$|[.,;:!?)])/.test(text.slice(at)) && !/\n[ \t>]*$/.test(out)) out = out.replace(/[ \t]+$/, '')

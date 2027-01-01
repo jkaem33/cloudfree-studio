@@ -198,8 +198,9 @@ _VOICE = b"\1" * 3
 
 
 def has_voice(pcm: bytes) -> bool:
-    """Does somebody speak here? An instrument holds its notes, a voice glides: measured over 40 ms, the pitch of a melody
-    stays the same in more than 70 % of the moments, that of 15 real talks in at most 48 %."""
+    """Does somebody speak here? An instrument holds its notes, a voice glides: measured over 40 ms, the pitch of a calm
+    melody stays the same in more than 70 % of the moments, that of 15 real talks in at most 48 %. Drums alone, vibrato,
+    very fast notes and many dense chords pass as a voice."""
     import numpy as np
 
     if is_silent(pcm):
@@ -208,8 +209,12 @@ def has_voice(pcm: bytes) -> bool:
     if _VOICE not in sounds:
         return False
     here = np.frombuffer(sounds, np.uint8).astype(bool)
-    held = (cycles[4:] == cycles[:-4])[here[4:] & here[:-4]]
-    return len(held) < 12 or held.mean() < .6
+    both = here[4:] & here[:-4]
+    held = both & (cycles[4:] == cycles[:-4])
+    if both.sum() < 12 or held.sum() < .6*both.sum():
+        return True
+    # Music before or after the words: two seconds in which the pitch glides are enough
+    return bool((np.convolve(.4*both-held, np.ones(200), "valid") > 5).any())
 
 
 def _words(text: str) -> str:

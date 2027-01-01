@@ -1233,7 +1233,7 @@ describe('an answer as a document', () => {
       reply('The tenant must pay the deposit in three parts.')
       await chip('Simpler')
       expect(sent(/workspace\/step$/)[1].body!.text).toContain('<look>\n- The tenant must pay the deposit in three parts.\n</look>')
-      expect(notes()).toEqual(['Check the meaning. Perhaps “may” became “must” here, or the other way round: “The tenant must pay the deposit in three parts.”'])
+      expect(notes()).toEqual(['Check the meaning. Perhaps what somebody may, must or must not do has changed here: “The tenant must pay the deposit in three parts.”'])
       await chip('Discard')
       reply('The tenant may pay the deposit in three instalments.')
       await chip('Simpler')

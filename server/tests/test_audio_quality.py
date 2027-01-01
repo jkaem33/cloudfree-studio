@@ -146,6 +146,23 @@ def test_sentences_whisper_left_out_are_found_in_the_halves(monkeypatch):
     assert audio_worker.letters("Ab 3!") == 3 and audio_worker.letters("\u4f60\u597d\u3002") == 6
 
 
+def test_a_talk_after_a_jingle_counts_as_a_voice():
+    from studio_server.dictation import has_voice
+    def pcm(sound):
+        return (sound*32767).astype("<i2").tobytes()
+
+    def tones(pitch):
+        phase = 2*np.pi*np.cumsum(pitch)/RATE
+        return .2*sum(np.sin(n*phase)/n for n in range(1, 6))
+    t = np.arange(8*RATE)/RATE
+    jingle = tones(220*2**((t//.3*5 % 12)//1/12))*np.exp(-(t % .3)*3)
+    talk = tones(140+35*np.sin(2*np.pi*1.3*t)+15*np.sin(2*np.pi*3.1*t))*(np.sin(2*np.pi*2*t) > -.6)
+    assert not has_voice(pcm(jingle))
+    for sound in (talk, np.append(jingle, talk[:3*RATE]), np.append(talk[:3*RATE], jingle)):
+        assert has_voice(pcm(sound))
+
+
+
 @pytest.mark.parametrize("name, note, languages", [("small_en", b"0", True), ("small.en", b"1", False), ("small", b"", False), ("tiny.en", b"", True)])
 def test_a_whisper_model_says_itself_whether_it_knows_english_only(tmp_path, name, note, languages):
     encoder = tmp_path/f"{name}-encoder.int8.onnx"
