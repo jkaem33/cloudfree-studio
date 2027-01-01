@@ -328,13 +328,19 @@ def test_a_clip_that_an_earlier_version_finished_is_whole(area):
     root.mkdir(parents=True, exist_ok=True)
     clip(root / f"{'b' * 16}.mp4", 145)
     made = {"state": "done", "error": None, "suffix": ".mp4", "finished_at": videos.now_iso()}
-    ident = left_behind(area, **made)
+    ident = left_behind(area, **made, note=None)
     assert not list(root.glob("*.part"))
     for part in (0, 1):
         shutil.copy(root / f"{ident}.mp4", root / f"{ident}.{part}.part")
     assert listed(area)["videos"][0]["state"] == "done" and not listed(area)["videos"][0]["unfinished"]
     assert area.post(f"{videos.ENDPOINT}/{ident}/again?finish=true").status_code == 409
     left_behind(area, **made, note="Nur 2 von 3 Teilen sind fertig: Kaputt")  # one that ended early keeps them
+    assert listed(area)["videos"][0]["unfinished"] and len(list(root.glob("*.part"))) == 2
+    # and still does when the end of its file is damaged, where that stands
+    note = root / f"{ident}.json"
+    text = json.dumps(json.loads(note.read_text("utf-8")), indent=2)
+    note.write_text(text[:text.index('"note"') + 20], "utf-8")
+    area.app.state.studio.videos.load()
     assert listed(area)["videos"][0]["unfinished"] and len(list(root.glob("*.part"))) == 2
 
 

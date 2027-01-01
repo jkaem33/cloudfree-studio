@@ -199,8 +199,9 @@ def _sound(video_id: str, data: Any) -> dict[str, Any] | None:
 
 
 def _whole(row: dict[str, Any]) -> bool:
-    """A finished video with all that was ordered: one that ended early has a note that says so."""
-    return row["state"] == DONE and not row.get("note")
+    """A finished video with all that was ordered: one that ended early has a note that says so. Where the place for it is
+    missing, the file was damaged and nobody knows."""
+    return row["state"] == DONE and row.get("note", "") is None
 
 
 def first_words(text: str, most: int = NAME) -> str:
