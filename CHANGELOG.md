@@ -28,6 +28,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 - **Captions** for a film of up to ten minutes are complete. Until now only the first 100 were kept.
 - **The model search** no longer offers large Whisper models that could not start, and the test after an installation notices a Whisper model that does not work.
 
+### Security
+- Updated package in the app for Linux: zbus 5.19.3 (RUSTSEC-2026-0752, a service could stop answering).
+
 ## [4.0.1] – 2026-12-31
 
 ### Fixed
