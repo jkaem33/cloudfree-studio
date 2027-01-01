@@ -415,6 +415,7 @@ def test_an_answer_the_full_disk_did_not_take_goes_into_the_trash_with_its_chat(
     whole, url = ["Eins", "A1", "Zwei", "Lange Antwort"], f"/api/chats/papierkorb/{chat}"
     row, = client.get("/api/chats/papierkorb").json()["chats"]
     assert row["message_count"] == 4 and row["deleted_at"]
+    assert any("disk is full" in s for s in client.get("/api/status", headers={"X-Cloudfree-Lang": "en"}).json()["closing"])
     assert [m["content"] for m in client.get(url).json()["messages"]] == whole
     if space == "never":
         assert client.post(f"{url}/wiederherstellen").status_code == 507  # it stays in the trash
