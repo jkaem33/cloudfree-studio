@@ -305,6 +305,27 @@ def no_such_tool(called: list[str], offered: list[str]) -> list[dict[str, Any]]:
     ]
 
 
+# What a question about an attached photo begins with, and words that wish for a picture. English and German only: with
+# other words the suggestion of the model stays
+_ASKS = re.compile(
+    r"\b(wie|was|wer|wen|wem|wessen|wo|woran|wofür|wann|warum|wieso|weshalb|welche[rsnm]?|ist|sind|siehst|erkennst|gibt|"
+    r"how|what|who|whose|where|when|why|which|is|are|does|do you see|can you see)\b[^?]*\?", re.IGNORECASE)
+_TELLS = re.compile(
+    r"^\W*(bitte\s+|please\s+)?(beschreib|erklär|zähl|lies|übersetz|nenn|describe|explain|count|read|translate|tell me|name)", re.IGNORECASE)
+_WISHES = re.compile(
+    r"\b(mache?|machen|machst|erstell\w*|erzeug\w*|generier\w*|zeichne\w*|male|malst|malen|entwirf|entwerf\w*|gestalt\w*|render\w*|"
+    r"zeige?|zeigen|zeigst|verwand\w*|änder\w*|bearbeit\w*|füge?|einfüg\w*|hinzufüg\w*|ersetz\w*|entfern\w*|hätte\w*|möchte\w*|will|"
+    r"wünsch\w*|brauche|aussehen|aussähe|make|create|draw|generate|paint|show|give|want|need|like|turn|change|edit|add|replace|"
+    r"remove|imagine)\b", re.IGNORECASE)
+_WHAT_THEY_DO = re.compile(r"\bwas (machen|mache|zeigen)\b", re.IGNORECASE)
+
+
+def asks_about_photo(text: str) -> bool:
+    """Is this a question about what is there, without a wish for a new picture? If that is not certain: no."""
+    text = text[:2000]
+    return bool(_ASKS.search(text) or _TELLS.match(text)) and not _WISHES.search(_WHAT_THEY_DO.sub("", text))
+
+
 def clean_call(call: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
     """Check a call of the tool for images: ({prompt, format}, None) or (None, reason in the UI language)."""
     args = call.get("arguments") or {}

@@ -20,6 +20,9 @@ export function ChoiceWait() {
   return <p className="choice choice--wait"><Spinner size={13} /> {t('flow.choice.waiting')}</p>
 }
 
+/** The page has a button for that itself (`flow.choice.different`). */
+const OTHER = /^(etwas ander(es|em)|was anderes|anderes|sonstiges|something else|other)[\s.…!]*$/i
+
 /** The model asks for a decision: one click answers. */
 export function ChoiceBlock({ choice }: { choice: Choice }) {
   const t = useT()
@@ -27,12 +30,14 @@ export function ChoiceBlock({ choice }: { choice: Choice }) {
   const [picked, setPicked] = useState<string[]>([])
   const said = answered?.split('\n').map((line) => line.trim().replace(/^- /, '')) ?? []
   const chosen = (o: string) => (answered == null ? picked.includes(o) : said.includes(o))
+  const named = choice.options.filter((o) => chosen(o) || !OTHER.test(o))
+  const options = named.length > 1 ? named : choice.options
   return (
     <div className="choice" role="group" aria-label={t('flow.choice.label')}>
       <p className="choice__question"><CircleHelp width={16} height={16} strokeWidth={1.75} aria-hidden />{choice.question}</p>
       {choice.multiple && onAnswer && <p className="choice__hint">{t('flow.choice.pick')}</p>}
       <div className="choice__options">
-        {choice.options.map((o) => (
+        {options.map((o) => (
           <button key={o} type="button" className={cx('choice__option', chosen(o) && 'is-on')} disabled={!onAnswer}
             aria-pressed={choice.multiple || answered != null ? chosen(o) : undefined}
             onClick={() => {

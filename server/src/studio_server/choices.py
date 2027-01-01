@@ -12,6 +12,7 @@ in `server/tests/choice_blocks.json`.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 MOST = 8
@@ -19,12 +20,22 @@ CODE_CHARS = 20_000  # a longer block is no question
 QUESTION_CHARS, OPTION_CHARS = 500, 120  # of one without the language `choice`
 
 
-def _read(code: str) -> dict[str, Any]:
+def _object(code: str) -> dict[str, Any] | None:
     try:
-        data = json.loads(code) if len(code) <= CODE_CHARS else None
+        data = json.loads(code)
     except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _read(code: str) -> dict[str, Any]:
+    """Also with a closing bracket too many or too few, as models sometimes write it."""
+    if len(code) > CODE_CHARS:
         return {}
-    return data if isinstance(data, dict) else {}
+    data = _object(code)
+    if data is None and '"options"' in code and code.rstrip().endswith("}"):
+        data = _object(re.sub(r"([\]}])(?:\s*\1)+", r"\1", code)) or _object(re.sub(r"[\]}\s]+$", "", code) + "]}")
+    return data or {}
 
 
 def _text(value: Any) -> str:

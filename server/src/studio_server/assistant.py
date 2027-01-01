@@ -665,6 +665,16 @@ class Assistant:
             out.append(item)
         return out
 
+    def _dodges_photo(self, run: Run, gen: dict[str, Any], answer: str) -> bool:
+        """Does the model only offer a picture, although the last question is about a photo it sees? About every sixth
+        answer about a photo was one, whatever the description of the tool said."""
+        if (run.kind != "chat" or run.wrong_tools or not gen.get("images") or answer.strip() or run.stop_async.is_set()
+                or {c.get("name") for c in chat_tool.parse_calls(run.tool_raw)} != {chat_tool.TOOL_NAME}):
+            return False
+        messages = (self.chats.get(run.chat_id or "") or {}).get("messages") or []
+        question = next((m for m in reversed(messages) if m.get("role") == "user"), {})
+        return chat_tool.asks_about_photo(str(question.get("content") or ""))
+
     def _with_tools(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Image jobs and fetched skills as tool calls followed by a `tool` result (chat template).
 
@@ -2140,6 +2150,15 @@ class Assistant:
                             break
                         run.wrong_tools = True
                         fetched = chat_tool.no_such_tool(called, [t["function"]["name"] for t in gen.get("tools") or []])
+                if not fetched and offered(chat_tool.TOOL_NAME) and self._dodges_photo(run, gen, "".join(answer)):
+                    # a picture offered instead of an answer: once more, without the tool for it
+                    run.wrong_tools = True
+                    gen["tools"] = [t for t in gen["tools"] if t["function"]["name"] != chat_tool.TOOL_NAME] or None
+                    run.tool_raw = ""
+                    run.stop.clear()
+                    if gen.get("cache") is not None:
+                        gen["cache"] = CacheUse(chat_id=run.chat_id or "", key=None, thinking=thinking)
+                    continue
                 if not fetched:
                     break
                 text = "".join(answer[said:])

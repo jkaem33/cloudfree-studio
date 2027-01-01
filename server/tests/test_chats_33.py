@@ -455,6 +455,37 @@ def test_an_image_call_that_was_not_offered_orders_nothing(client, fake_llm, tem
     assert not client.get(f"/api/chats/{cid}").json()["messages"][-1].get("auftraege")
 
 
+@pytest.mark.parametrize("text,about", [
+    ("Wie viele Berge siehst du, und wo steht die Sonne?", True), ("Welche Farben kommen auf dem Foto vor?", True),
+    ("Was machen die Leute auf dem Bild?", True), ("Beschreib bitte das Foto.", True), ("What is written on the sign?", True),
+    ("Kannst du lesen, was auf dem Schild steht?", True), ("Count the boats", True), ("Ist das ein Hund?", True),
+    ("Mach daraus ein Ölgemälde", False), ("Wie würde das bei Nacht aussehen?", False), ("Kannst du das als Comic zeigen?", False),
+    ("Könntest du mir so ein Bild machen?", False), ("What would it look like in winter?", False), ("Und jetzt bei Nacht", False),
+    ("Is there a way to draw this as a cartoon?", False), ("Peux-tu me dessiner ce chat ?", False), ("", False),
+])
+def test_what_is_a_question_about_a_photo(text, about):
+    assert chat_tool.asks_about_photo(text) is about
+
+
+@pytest.mark.parametrize("text,said,card", [("Was ist das?", "", False), ("Mal es als Comic", "", True), ("Was ist das?", "Ein Quadrat. ", True)])
+def test_a_question_about_a_photo_gets_words_and_no_picture(vision_app, tmp_path, text, said, card):  # noqa: F811
+    llm = vision_app.llm
+    llm.vision_tools = True
+    call = "<tool_call>\n<function=bild_erzeugen>\n<parameter=prompt>\na red square\n</parameter>\n</function>\n</tool_call>"
+    Rounds(llm, [said + call, "Ein rotes Quadrat."])
+    with open_client(vision_app()) as client:
+        cid = new_chat(client)
+        events = send(client, cid, text, images=[upload_image(client, tmp_path)])
+        answer = client.get(f"/api/chats/{cid}").json()["messages"][-1]
+        assert events[-1][0] == "done" and bool(answer.get("auftraege")) is card
+        assert answer["content"] == (said.strip() if card else "Ein rotes Quadrat.")
+        assert len(llm.tools) == (1 if card else 2)
+        names = [[t["function"]["name"] for t in tools or []] for tools in llm.tools]
+        assert chat_tool.TOOL_NAME in names[0] and (card or chat_tool.TOOL_NAME not in names[1])
+        send(client, cid, "Mal es als Comic")  # the next question has the tool again
+        assert chat_tool.TOOL_NAME in [t["function"]["name"] for t in llm.tools[-1]]
+
+
 def test_edited_question_searches_where_the_person_asked(client):
     old = new_chat(client, title="Heizung")
     send(client, old, "Die neue Heizung kommt vom Betrieb Wagner")

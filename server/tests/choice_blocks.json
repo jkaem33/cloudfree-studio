@@ -26,5 +26,11 @@
   {"name": "multiple is not a yes or no", "text": "```json\n{\"question\": \"Tea or coffee?\", \"options\": [\"Tea\", \"Coffee\"], \"multiple\": \"yes\"}\n```"},
   {"name": "broken JSON", "text": "```json\n{\"question\": \"Which?\", \"options\": [\"a\", \"b\"]\n```"},
   {"name": "JSON the person wrote", "own": true, "text": "What does this mean?\n\n```json\n{\"question\": \"Tea or coffee?\", \"options\": [\"Tea\", \"Coffee\"]}\n```"},
-  {"name": "a choice block the person wrote", "own": true, "text": "```choice\n{\"question\": \"Tea or coffee?\", \"options\": [\"Tea\", \"Coffee\"]}\n```", "plain": "**Tea or coffee?**\n\n- Tea\n- Coffee"}
+  {"name": "a choice block the person wrote", "own": true, "text": "```choice\n{\"question\": \"Tea or coffee?\", \"options\": [\"Tea\", \"Coffee\"]}\n```", "plain": "**Tea or coffee?**\n\n- Tea\n- Coffee"},
+  {"name": "one bracket too many", "text": "```choice\n{\"question\": \"Tea or coffee?\", \"options\": [\"Tea\", \"Coffee\"]]}\n```", "plain": "**Tea or coffee?**\n\n- Tea\n- Coffee"},
+  {"name": "one brace too many, bare", "text": "It depends.\n{\"question\": \"Tea or coffee?\", \"options\": [\"Tea\", \"Coffee\"]}}", "plain": "It depends.\n**Tea or coffee?**\n\n- Tea\n- Coffee"},
+  {"name": "a bracket too many before another key", "text": "```choice\n{\"question\": \"Tea or coffee?\", \"options\": [\"Tea\", \"Coffee\"]], \"multiple\": true}\n```", "plain": "**Tea or coffee?**\n\n- Tea\n- Coffee"},
+  {"name": "the bracket of the list is missing", "text": "```choice\n{\"question\": \"Tea or coffee?\", \"options\": [\"Tea\", \"Coffee\"}\n```", "plain": "**Tea or coffee?**\n\n- Tea\n- Coffee"},
+  {"name": "an answer that breaks off is no question", "text": "```choice\n{\"question\": \"Tea or coffee?\", \"options\": [\"Tea\", \"Coffee\"\n```"},
+  {"name": "JSON that is broken in another way", "text": "```json\n{\"question\": \"Tea or coffee?\", options: [\"Tea\", \"Coffee\"]}\n```"}
 ]

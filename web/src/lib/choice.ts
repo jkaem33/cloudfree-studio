@@ -22,13 +22,21 @@ const KEYS = ['question', 'options', 'multiple']
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '')
 const chars = (v: string) => Array.from(v).length
 
-function read(code: string): Record<string, unknown> | null {
+function object(code: string): Record<string, unknown> | null {
   try {
-    const data: unknown = code.length > CODE_CHARS ? null : JSON.parse(code)
+    const data: unknown = JSON.parse(code)
     return data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : null
   } catch {
     return null
   }
+}
+
+/** Also with a closing bracket too many or too few, as models sometimes write it. */
+function read(code: string): Record<string, unknown> | null {
+  if (code.length > CODE_CHARS) return null
+  const whole = object(code)
+  if (whole || !code.includes('"options"') || !code.trimEnd().endsWith('}')) return whole
+  return object(code.replace(/([\]}])(?:\s*\1)+/g, '$1')) ?? object(code.replace(/[\]}\s]+$/, ']}'))
 }
 
 /** null: not a question with at least two answers; the block then stays code. */
@@ -103,9 +111,9 @@ export function settleChoice(content: string, live = false): string {
   if (above.includes('"options"')) return content
   const block = `${above ? `${above}\n` : ''}\`\`\`choice\n`
   const end = found.code.lastIndexOf('}') + 1
-  const object = found.code.slice(0, end), rest = found.code.slice(end).trim()
-  if (exact(object) && (!rest || (live && /^(`{1,2}|~{1,2})$/.test(rest)))) return `${block}${object}\n\`\`\``
-  if (!live || !found.open || found.code.length > LOOSE_CHARS || read(object)) return content
+  const json = found.code.slice(0, end), rest = found.code.slice(end).trim()
+  if (exact(json) && (!rest || (live && /^(`{1,2}|~{1,2})$/.test(rest)))) return `${block}${json}\n\`\`\``
+  if (!live || !found.open || found.code.length > LOOSE_CHARS || read(json)) return content
   const begin = found.code.trimStart().slice(0, 40).replace(/\s/g, '')
   if (begin.startsWith(START)) return block + found.code
   return START.startsWith(begin) ? above : content
